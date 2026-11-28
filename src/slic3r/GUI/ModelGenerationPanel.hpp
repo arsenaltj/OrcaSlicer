@@ -208,6 +208,7 @@ private:
     const Role m_role;
     std::unique_ptr<WorkbenchInstanceLease> m_workbench_instance;
     std::function<bool(WorkbenchOpenRequest)> m_asset_open;
+    std::function<void(const boost::filesystem::path&)> m_history_native_import;
     std::function<bool()> m_asset_replace_guard;
     using NativeWorkbenchPartitionConsumer = WorkbenchArtifacts::NativeWorkbenchPartitionConsumer;
     using NativeWorkbenchPartitionConsumers = WorkbenchArtifacts::NativeWorkbenchPartitionConsumers;

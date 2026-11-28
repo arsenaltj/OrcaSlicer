@@ -1,69 +1,14 @@
 /* Pure presentation projection. It does not authorize or perform native operations. */
 (function (root) {
   "use strict";
-  function project(local, cloud, scope, filter, query, sort) {
-    const q = String(query || "")
-      .trim()
-      .toLocaleLowerCase();
-    let locals =
-      scope === "mine"
-        ? local.filter(
-            (x) =>
-              filter === "all" ||
-              (filter === "models" && !x.designOnly) ||
-              (filter === "prints" &&
-                ["success", "issue"].includes(x.printFeedback)),
-          )
-        : [];
-    if (!["all", "models", "prints"].includes(filter)) locals = [];
-    locals = locals.filter(
-      (x) => !q || (x.title + " " + x.details).toLocaleLowerCase().includes(q),
-    );
-    const remote = cloud.map((x) => ({ ...x, key: x.id + ":" + x.versionId }));
-    const linked = new Set();
-    for (const item of remote) {
-      const linkedLocals = local.filter(
-        (x) =>
-          x.sourceVerified &&
-          x.modelId === item.id &&
-          x.versionId === item.versionId &&
-          /^[0-9a-f]{64}$/.test(x.sha256 || ""),
-      );
-      item.linkedLocal = linkedLocals[0];
-      for (const record of linkedLocals) linked.add(record.key);
-    }
-    const values = [...locals.filter((x) => !linked.has(x.key)), ...remote];
-    if (
-      (scope === "mine" && filter === "all") ||
-      filter === "models" ||
-      filter === "prints"
-    ) {
-      const metric = {
-        views: "viewCount",
-        downloads: "downloadCount",
-        likes: "likeCount",
-        favorites: "favoriteCount",
-      }[sort];
-      if (metric)
-        values.sort(
-          (a, b) =>
-            (Number.isFinite(b[metric]) ? b[metric] : -1) -
-            (Number.isFinite(a[metric]) ? a[metric] : -1),
-        );
-      else if (sort === "title")
-        values.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
-      else if (sort === "newest")
-        values.sort(
-          (a, b) =>
-            (b.local ? b.generatedAt * 1000 : Date.parse(b.createdAt)) -
-            (a.local ? a.generatedAt * 1000 : Date.parse(a.createdAt)),
-        );
-    }
-    return values;
-  }
-  function retainLocalImages(images, local) {
-    const keys = new Set(local.map((x) => x.key));
-    for (const key of images.keys()) if (!keys.has(key)) images.delete(key);
+  function project(cloud, downloadedVersions, scope, filter) {
+    const ownUploads = scope === "mine" && filter === "models";
+    return cloud
+      .filter((item) => !item.local && (!ownUploads || item.owned === true))
+      .map((item) => {
+        const key = item.id + ":" + item.versionId;
+        return { ...item, key, downloaded: downloadedVersions.has(key) };
+      });
   }
   function safeImage(value) {
     return (
@@ -183,7 +128,6 @@
   const api = {
     FrameUpdates,
     project,
-    retainLocalImages,
     safeImage,
     supported,
     statusLabel,

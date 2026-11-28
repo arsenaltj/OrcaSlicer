@@ -1,3 +1,39 @@
+<a id="mainline-login-library-history-20261127"></a>
+
+# MAINLINE-BUGFIX-001｜登录主题与模型历史（2026-11-27）
+
+`task/mainline-bugfix` 基于 `7c7298edc8` 实施。账号页在主题和控件就绪后显示 WebView。荣耀找回密码的 `/AMW/portal/resetPwd/` 页面原先未进入桌面主题范围，专用表单卡片也使用网页默认白底，本轮补齐。两台机器当时的实际构建和页面路径暂未取得对照。
+
+「我的模型」用 `GET /v1/me/models` 获取本人线上上传，保留线上「全部」「点赞」「收藏」「下载」「浏览历史」。本地卡片及本地打印筛选移出模型库。原生层按核验的模型和版本发布「已下载」标记，详情仍可操作对应文件。AI 创作和工作台的共用历史补齐登记的原生格式下载，导入图标的提示与无障碍名称均为「导入模型」。
+
+固定 Windows Release 构建和安装树校验通过，199 项原生和 22 项网页回归通过。实窗进入登录和找回密码页面，验证深色、登录过期后重试、取消。60 fps 连续录像覆盖一次重开，窗口主内容区未出现整块白帧。访客个人标签提示登录，四份本地样本同时出现在 AI 创作和工作台，STL、STEP、3MF 分别进入原生切片准备。真实账号作品状态和换号隔离待实窗核对。[验证记录](D:/TEST/artifacts/mainline-bugfix/evidence/login-library-history-20261127/validation.json)
+
+2026-11-28 用户授权形成本地提交。四项修复与前序账号角色兼容一同提交，22 份源码、资源和测试文件的 SHA-256 与本轮 Release 构建记录一致。真实账号和同事运行版本的对照沿上文待验范围接续。
+
+---
+
+<a id="mainline-bugfix-sync-build-20261127"></a>
+
+# MAINLINE-BUGFIX-001｜同步集成与 Windows V1.0.5 构建（2026-11-27）
+
+本轮按用户要求同步远端最新代码，`task/mainline-bugfix` 从 `fc47246507` 快进到团队集成 `7c7298edc895b1655138f2736bff563d339221aa`。保留五个未提交的账号兼容相关文件，两份协调文档保留双方新增记录，账号源码和测试恢复后与同步前的 SHA-256 一致。
+
+复用固定 `.tmp/dev/build` 增量构建 Windows Release，产物版本为 1.0.5.0，内置运行时和原生启动检查通过。467 项定向 C++ 回归全部通过，覆盖账号、模型库、高级创作、打印机设置及界面生命周期。AI 集成、架构映射与 README 检查通过。[构建及回归证据](/D:/TEST/artifacts/mainline-bugfix/evidence/sync-build-20261127/validation.json)
+
+新产物位于 `.tmp/dev/build/src/Release`。原配置窗口退出后，Electron 对照窗口仍在使用 `.tmp/dev/run`。完整 V1.0.5 运行文件已安装到固定构建的 CMake 安装目录 `.tmp/dev/build/OrcaSlicer`，核对了 EXE、DLL、资源和内置 AI 运行时。原桌面快捷方式已切换到该入口，使用原配置打开主窗口，账号配置读取正常。真实账号授权待实测。[启动记录](D:/TEST/artifacts/mainline-bugfix/evidence/sync-build-20261127/runtime-1.0.5-launch.json)
+
+---
+
+<a id="mainline-bugfix-platform-roles-20261126"></a>
+
+# MAINLINE-BUGFIX-001｜平台账号角色兼容（2026-11-26）
+
+本地复现显示，平台会话携带 `developer` 时，原桌面解析规则会在收到授权码后报协议错误。桌面端校验角色列表格式，按原值保存平台返回的角色。登录、`/v1/me`、会话刷新和本机恢复共用这套规则，平台业务接口判定权限。
+
+固定 Windows Release 构建通过，`HonorAccount|PlatformLibrary` 的 66 项定向回归通过。回归覆盖线上四种角色、平台新增角色、角色随账号资料及会话更新、启动恢复、格式异常和既有账号状态校验。修复已同步到原运行目录，经原快捷方式启动，主窗口加载修复版 DLL 并读取原账号配置。实际账号授权待验证。
+
+---
+
 <a id="windows-installer-v1.0.5-20261126"></a>
 
 # DELIVERY/WINDOWS-INSTALLER-20261126 · 远端合并和 V1.0.5 Windows 安装包（已构建并核验）

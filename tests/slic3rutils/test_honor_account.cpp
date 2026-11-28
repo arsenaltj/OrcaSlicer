@@ -437,6 +437,18 @@ TEST_CASE("Authorization diagnostics classify pages without exposing their conte
         {"about:blank", AuthorizationPage::Blank, "blank", false},
         {"https://hnid-test-drcn.cloud.honor.com/CAS/portal/login",
          AuthorizationPage::CasPortal, "cas_portal", true},
+        {"https://hnid-drcn.cloud.honor.com/CAS/portal/loginAuth.html",
+         AuthorizationPage::CasPortal, "cas_portal", true},
+        {"https://hnid-test-drcn.cloud.honor.com/AMW/portal/resetPwd/forgetbyid.html",
+         AuthorizationPage::PasswordReset, "password_reset", false},
+        {"https://hnid-drcn.cloud.honor.com/AMW/portal/resetPwd/forgetbyid.html",
+         AuthorizationPage::PasswordReset, "password_reset", false},
+        {"https://hnid.cloud.honor.com:443/AMW/portal/resetPwd/forgetbyid.html",
+         AuthorizationPage::PasswordReset, "password_reset", false},
+        {"https://hnid.cloud.honor.com/AMW/portal/unrelated",
+         AuthorizationPage::OtherHttps, "other_https", false},
+        {"https://hnid.cloud.honor.com.evil.test/AMW/portal/resetPwd/forgetbyid.html",
+         AuthorizationPage::OtherHttps, "other_https", false},
         {"https://hnoauth-login-test-drcn.cloud.honor.com/oauth2/v3/login",
          AuthorizationPage::OAuthLogin, "oauth_login", true},
         {"https://hnoauth-login.cloud.honor.com:443/oauth2/v3/authorize",
@@ -489,8 +501,11 @@ TEST_CASE("Platform account and session JSON is strict and versioned", "[HonorAc
     remote["account"]["status"] = "disabled";
     REQUIRE_THROWS_AS(parse_session_response(remote.dump()), Error);
     remote = Json::parse(session_response(original));
-    remote["account"]["roles"] = Json::array({"user", "user"});
-    REQUIRE_THROWS_AS(parse_session_response(remote.dump()), Error);
+    for (const auto& invalid_roles : {Json::array(), Json::array({""}),
+         Json::array({"user", "user"}), Json::array({false}), Json::array({"invalid\nrole"})}) {
+        remote["account"]["roles"] = invalid_roles;
+        REQUIRE_THROWS_AS(parse_session_response(remote.dump()), Error);
+    }
     remote = Json::parse(session_response(original));
     remote["account"]["id"] = "not-a-uuid";
     REQUIRE_THROWS_AS(parse_session_response(remote.dump()), Error);
@@ -511,17 +526,21 @@ TEST_CASE("Platform client follows the desktop authorization and activity header
 {
     const auto config = configuration();
     auto issued = platform_session();
+    issued.identity.roles = {"user", "admin", "operator", "developer"};
+    auto profile = issued.identity;
+    profile.roles.emplace_back("platform.viewer");
     auto rotated = platform_session(now_seconds() + 7200, now_seconds() + 172800);
     rotated.session_id = rotated_session_id;
     rotated.access_token = fixture_token('B');
     rotated.refresh_token = fixture_token('S');
+    rotated.identity.roles = {"user", "developer", "platform.viewer"};
     std::vector<Request> requests;
     Transport transport = [&](const Request& request, Cancellation) {
         requests.push_back(request);
         switch (requests.size()) {
         case 1: return authorization_response();
         case 2: return Response{201, session_response(issued)};
-        case 3: return Response{200, account_response(issued.identity)};
+        case 3: return Response{200, account_response(profile)};
         case 4: return Response{201, session_response(rotated)};
         case 5: return Response{201, R"({"ok":true})"};
         default: return Response{500, R"({"error":{"code":"UNEXPECTED_REQUEST"}})"};
@@ -537,7 +556,10 @@ TEST_CASE("Platform client follows the desktop authorization and activity header
 
     REQUIRE(authorization.url == "https://id.example.test/authorize?state=fixture-state");
     REQUIRE(exchanged.identity.subject == account_id);
+    REQUIRE(exchanged.identity.roles == issued.identity.roles);
+    REQUIRE(validated.identity.roles == profile.roles);
     REQUIRE(refreshed.session_id == rotated_session_id);
+    REQUIRE(refreshed.identity.roles == rotated.identity.roles);
     REQUIRE(requests.size() == 5);
 
     REQUIRE(requests[0].method == Request::Method::Post);
@@ -753,9 +775,11 @@ TEST_CASE("Startup validates the saved account and handles offline or mismatched
           "[HonorAccount]")
 {
     SECTION("matching account") {
-        const auto saved = platform_session();
+        auto saved = platform_session();
+        saved.identity.roles = {"user", "developer"};
         auto profile = saved.identity;
         profile.picture = "https://images.example.test/updated-avatar.png";
+        profile.roles.emplace_back("platform.viewer");
         auto memory = configured_memory(saved);
         std::atomic_bool bearer_matches {false};
         Session session(std::make_unique<MemoryStore>(memory),
@@ -769,6 +793,7 @@ TEST_CASE("Startup validates the saved account and handles offline or mismatched
             return session.snapshot().state == State::SignedIn;
         }));
         REQUIRE(session.snapshot().identity.subject == account_id);
+        REQUIRE(session.snapshot().identity.roles == profile.roles);
         REQUIRE(session.snapshot().avatar_url == profile.picture);
         REQUIRE(session.snapshot().persistent);
         REQUIRE(bearer_matches.load());

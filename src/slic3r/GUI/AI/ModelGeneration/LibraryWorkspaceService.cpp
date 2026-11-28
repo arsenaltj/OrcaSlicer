@@ -1,12 +1,9 @@
 #include "LibraryWorkspaceService.hpp"
 #include "ModelLibraryLoaderFactory.hpp"
-#include "ModelLibraryThumbnail.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 #include "slic3r/GUI/Redesign/PlatformAccountService.hpp"
 #include "slic3r/Utils/HonorAccount/HonorOAuth.hpp"
 #include <wx/base64.h>
-#include <wx/image.h>
-#include <wx/mstream.h>
 #include <algorithm>
 #include <set>
 
@@ -29,14 +26,6 @@ const char* phase_name(DownloadPhase phase)
     return "";
 }
 std::string utf8(const wxString& text) {return std::string(text.utf8_string());}
-std::string thumbnail_data(const ModelLibraryLoader::Thumbnail& thumbnail) {
-    if(thumbnail.width<=0 || thumbnail.height<=0 || thumbnail.rgb.empty()) return {};
-    wxImage image(thumbnail.width,thumbnail.height);std::copy(thumbnail.rgb.begin(),thumbnail.rgb.end(),image.GetData());
-    if(!thumbnail.alpha.empty()) {image.InitAlpha();std::copy(thumbnail.alpha.begin(),thumbnail.alpha.end(),image.GetAlpha());}
-    wxMemoryOutputStream stream;if(!image.SaveFile(stream,wxBITMAP_TYPE_PNG)) return {};
-    const auto size=stream.GetSize();std::vector<char> data(size);stream.CopyTo(data.data(),size);
-    return "data:image/png;base64,"+utf8(wxBase64Encode(data.data(),size));
-}
 bool one_of(const std::string& value,std::initializer_list<const char*> values) {
     return std::any_of(values.begin(),values.end(),[&](const char* allowed){return value==allowed;});
 }
@@ -213,19 +202,15 @@ void LibraryWorkspaceService::refresh_local() {
         if (!registering) emit({{"type","error"},{"message","本地模型读取队列暂不可用，已有模型已保留，请重试。"}});
     }
 }
-void LibraryWorkspaceService::local_cards() {
+void LibraryWorkspaceService::publish_local_downloads() {
     if(!m_local) return;
     m_seen_local_revision=m_local->revision();
-    Json cards=Json::array();
+    std::set<std::string> downloaded;
     for(const auto& e:m_local->entries()) {
-        cards.push_back({{"key",e.job_id},{"title",utf8(e.title)},{"details",utf8(e.details)},
-            {"local",true},{"designOnly",e.design_only},{"canDirectImport",m_ports.native_import && e.can_direct_import},
-            {"generatedAt",e.generated_at},
-            {"printFeedback",e.print_feedback},{"imported",e.imported_at>0},
-            {"modelId",e.website_model_id},{"versionId",e.website_version_id},{"sha256",e.website_sha256},
-            {"sourceVerified",e.website_original_verified},{"extension",e.model_path.extension().string()}});
+        if(e.website_original_verified)
+            downloaded.insert(e.website_model_id+":"+e.website_version_id);
     }
-    emit({{"type","local"},{"revision",m_local->revision()},{"items",cards}});
+    emit({{"type","downloadedVersions"},{"keys",downloaded}});
     publish_file_actions();
 }
 void LibraryWorkspaceService::list() {
@@ -233,11 +218,10 @@ void LibraryWorkspaceService::list() {
     invalidate();if(m_query.value("offset","0")=="0") m_models.clear();
     emit({{"type","loading"},{"active",true},{"stage","正在查询模型…"}});
     const auto c=client();const auto filters=m_query;const auto scope=m_scope,filter=m_filter;
-    if(scope=="mine" && filter=="prints") {
-        local_cards();emit({{"type","catalog"},{"items",Json::array()},{"hasMore",false},{"replace",true}});return;
-    }
-    if(scope=="mine" && filter!="all" && filter!="models" && c.identity().bearer.empty()) {
-        emit({{"type","catalog"},{"items",Json::array()},{"hasMore",false},{"replace",true},{"loginRequired",true}});return;
+    publish_local_downloads();
+    if(scope=="mine" && c.identity().bearer.empty()) {
+        emit({{"type","catalog"},{"items",Json::array()},{"hasMore",false},{"replace",true},
+            {"loginRequired",!m_account_refreshing}});return;
     }
     const auto personal=m_personal;
     const auto epoch=m_epoch;
@@ -254,7 +238,6 @@ void LibraryWorkspaceService::list() {
     else m_worker.submit(epoch,"taxonomy","",[c](PL::Cancellation cancel) {
         return Value{c.query("/v1/library/taxonomy",cancel),{}};
     });
-    local_cards();
 }
 void LibraryWorkspaceService::images(const Json& items) {
     const auto c=client();
@@ -429,8 +412,10 @@ LibraryWorkspaceService::Json LibraryWorkspaceService::file_actions(const ModelL
 void LibraryWorkspaceService::finish_registration(bool scanned)
 {
     if (!m_download || m_download->phase != DownloadPhase::Registering) return;
-    if (scanned && registered_file(m_download->file)) m_download->phase = DownloadPhase::Complete;
-    else m_download->fail("文件已保存，但本地登记尚未完成。请重试登记。");
+    if (scanned && registered_file(m_download->file)) {
+        m_download->phase = DownloadPhase::Complete;
+        if (m_ports.history_changed) m_ports.history_changed();
+    } else m_download->fail("文件已保存，但本地登记尚未完成。请重试登记。");
     publish_download();
 }
 
@@ -445,37 +430,17 @@ void LibraryWorkspaceService::detail_action(const Json& command)
         emit({{"type","error"},{"message","本地模型文件不可用，请重新读取或下载。"},{"downloadError",true}});
         return;
     }
-    const bool workbench = AI::is_model_artifact(entry->model_path);
-    if (workbench || (action == "import" && entry->can_direct_import && m_ports.native_import))
-        local_action({{"key",entry->job_id},{"revision",m_local->revision()},{"action",action}});
-}
-
-void LibraryWorkspaceService::local_action(const Json& command) {
-    if(!m_local) return;
-    const auto id=command.value("key","");const auto revision=command.value("revision",std::uint64_t(0));
-    const ModelLibraryActionToken token{revision,id};const auto* entry=m_local->find(token);
-    if(!entry) {local_cards();emit({{"type","error"},{"message","本地模型记录已更新，请重试。"}});return;}
-    const auto action=command.value("action","");auto copy=*entry;
-    const bool native_model = !copy.design_only && AI::model_artifact_format(copy.model_path).empty();
-    if((action=="open" || action=="import") && native_model) {
-        if (!copy.can_direct_import || !m_ports.native_import)
-            emit({{"type","error"},{"message","当前模型暂不能导入切片。"}});
-        else {
-            m_native_import = token;
-            emit({{"type","loading"},{"active",true},{"stage","正在导入切片…"},{"importPercent",0},{"cancelable",true}});
-        }
+    const ModelLibraryActionToken token{m_local->revision(), entry->job_id};
+    if (!AI::is_model_artifact(entry->model_path)) {
+        if (action != "import" || !entry->can_direct_import || !m_ports.native_import) return;
+        m_native_import = token;
+        emit({{"type","loading"},{"active",true},{"stage","正在导入切片…"},{"importPercent",0},{"cancelable",true}});
         return;
     }
-    static const std::map<std::string,ModelLibraryCommand> actions={
-        {"open",ModelLibraryCommand::OpenModel},{"image",ModelLibraryCommand::OpenImage},
-        {"import",ModelLibraryCommand::Import},{"retexture",ModelLibraryCommand::Retexture},
-        {"remove",ModelLibraryCommand::Remove},{"colors",ModelLibraryCommand::MatchColors},
-        {"export",ModelLibraryCommand::Export},{"print",ModelLibraryCommand::RecordPrintResult}};
-    const auto found=actions.find(action);if(found==actions.end()) return;
-    if(native_model && (action=="colors" || action=="retexture")) return;
-    if(!m_local->execute(copy.design_only && action=="open"?ModelLibraryCommand::OpenImage:found->second,token))
+    const auto operation=action=="open"?ModelLibraryCommand::OpenModel:ModelLibraryCommand::Import;
+    if(!m_local->execute(operation,token))
         emit({{"type","error"},{"message","当前模型正在处理或此操作暂不可用"}});
-    if(found->second==ModelLibraryCommand::Remove) local_cards();else refresh_local();
+    refresh_local();
 }
 
 void LibraryWorkspaceService::run_native_import()
@@ -626,18 +591,17 @@ void LibraryWorkspaceService::command(const Json& message) {
         }
         if(cmd=="query") {
             const auto scope=message.value("scope","library"),filter=message.value("filter","all");
-            if(!one_of(scope,{"library","mine"}) || !one_of(filter,{"all","models","likes","favorites","downloads","prints","views"})) return;
+            if(!one_of(scope,{"library","mine"}) || !one_of(filter,{"all","models","likes","favorites","downloads","views"})) return;
             if(m_scope!=scope && scope=="mine") m_personal=Json::object();
             m_scope=scope;m_filter=filter;m_query=message.value("query",Json::object());m_detail_key.clear();m_detail=Json();m_detail_selection=Json();m_resume_detail=false;list();
         } else if(cmd=="detail") show_detail(message.value("key",""));
         else if(cmd=="back") {
             m_detail_key.clear();m_detail=Json();
-            m_detail_selection=Json();m_resume_detail=false;invalidate();local_cards();
+            m_detail_selection=Json();m_resume_detail=false;invalidate();publish_local_downloads();
             Json cards=Json::array();for(const auto& item:m_models) cards.push_back(item.second);images(cards);
         }
         else if(cmd=="login") {if (!m_account_refreshing && m_ports.login) m_ports.login();}
         else if(cmd=="refresh") {m_personal=Json::object();refresh_local();if (m_detail_key.empty()) list();}
-        else if(cmd=="local") local_action(message);
         else if(cmd=="fileAction" && !download_active()) detail_action(message);
         else if(cmd=="upload") {
             if (m_ports.upload && m_ports.upload()) m_upload_pending = true;
@@ -687,9 +651,9 @@ void LibraryWorkspaceService::poll() {
         m_local_scan_running=m_local_rescan_pending=false;
         if(m_visible && !m_local->removal_active()) refresh_local();
     }
-    if(m_visible && m_local && m_seen_local_revision!=m_local->revision()) {local_cards();refresh_local();}
+    if(m_visible && m_local && m_seen_local_revision!=m_local->revision()) {publish_local_downloads();refresh_local();}
     std::optional<ModelLibraryLoader::Snapshot> snapshot;std::vector<ModelLibraryLoader::Thumbnail> thumbnails;
-    m_loader->take(snapshot,thumbnails,4);
+    m_loader->take(snapshot,thumbnails,0);
     if(snapshot && snapshot->revision==m_scan) {
         m_local_scan_running=false;
         m_local_scan_completed=true;
@@ -706,14 +670,7 @@ void LibraryWorkspaceService::poll() {
             snapshot->revision >= m_download->registration_scan &&
             m_scan_removal_revision == m_local->removal_revision() && !m_local->removal_active())
             finish_registration(true);
-        local_cards();
-        auto request=std::make_shared<ModelLibraryLoader::Request>();request->revision=m_scan;request->root=m_local->root();
-        request->entries=m_local->entries();request->edge=420;
-        m_thumbnail_local_revision=m_local->revision();m_loader->submit(std::move(request));
-    }
-    for(const auto& thumbnail:thumbnails) if(m_visible && thumbnail.revision==m_scan && m_local &&
-        m_thumbnail_local_revision==m_local->revision() && thumbnail.index<m_local->entries().size()) {
-        emit({{"type","image"},{"key",m_local->entries()[thumbnail.index].job_id},{"data",thumbnail_data(thumbnail)}});
+        publish_local_downloads();
     }
     if(m_visible && !m_local_scan_running && m_local_rescan_pending) {m_local_rescan_pending=false;refresh_local();}
     for(auto& result:m_worker.take()) {

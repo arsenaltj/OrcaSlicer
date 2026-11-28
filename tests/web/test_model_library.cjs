@@ -5,145 +5,46 @@ const {
   safeImage,
   supported,
   GeometryTransfer,
-  retainLocalImages,
   statusLabel,
   accessibleVersions,
 } = require("../../resources/web/model_library/library-state.js");
-const local = [
-  {
-    key: "original",
-    title: "本地",
-    details: "GLB",
-    generatedAt: 2,
-    local: true,
-  },
-  {
-    key: "download",
-    title: "下载",
-    details: "",
-    local: true,
-    sourceVerified: true,
-    modelId: "m",
-    versionId: "v",
-    sha256: "a".repeat(64),
-    generatedAt: 3,
-  },
-  { key: "edit", title: "改色", details: "", local: true, generatedAt: 4 },
-  {
-    key: "print",
-    title: "打印",
-    details: "",
-    local: true,
-    generatedAt: 5,
-    printFeedback: "success",
-  },
-  {
-    key: "image",
-    title: "设计图",
-    details: "",
-    local: true,
-    designOnly: true,
-    generatedAt: 6,
-  },
+const owned = [
+  {id: "published", versionId: "v1", title: "已发布", owned: true, status: "published"},
+  {id: "draft", versionId: "v2", title: "待发布", owned: true, status: "draft", visibility: "private"},
+  {id: "withdrawn", versionId: "v3", title: "已撤回", owned: true, withdrawn: true},
 ];
-const cloud = [
-  {
-    id: "m",
-    versionId: "v",
-    title: "网站模型",
-    createdAt: "2026-11-10T00:00:00Z",
-    downloadCount: 3,
-  },
-];
+const activity = {id: "other", versionId: "v1", title: "别人的模型"};
+const local = {key: "local", title: "本地模型", owned: true, local: true};
 test("owned website records use existing tags and only returned versions", () => {
-  assert.equal(statusLabel({owned:true, status:"draft", visibility:"private"}), "草稿 · 私有");
-  assert.equal(statusLabel({owned:true, status:"published", withdrawn:true}), "已撤回");
-  assert.equal(statusLabel({status:"draft"}), "");
-  const value = {owned:true,version:{id:"v"},versions:[{id:"v",status:"published"},{id:"d",status:"draft"}]};
-  assert.deepEqual(accessibleVersions(value),value.versions);
-  assert.deepEqual(accessibleVersions({...value,owned:false}),[value.versions[0]]);
-  const items=project(local,[{...cloud[0],owned:true,status:"draft"}],"mine","models","","newest");
-  assert.ok(items.find(x=>x.id==="m"));
-  assert.ok(items.find(x=>x.key==="edit"));
-  assert.equal(items.find(x=>x.key==="download"),undefined);
+  assert.equal(statusLabel(owned[0]), "已发布");
+  assert.equal(statusLabel(owned[1]), "草稿 · 私有");
+  assert.equal(statusLabel(owned[2]), "已撤回");
+  assert.equal(statusLabel({status: "draft"}), "");
+  const value = {owned: true, version: {id: "v"},
+    versions: [{id: "v", status: "published"}, {id: "d", status: "draft"}]};
+  assert.deepEqual(accessibleVersions(value), value.versions);
+  assert.deepEqual(accessibleVersions({...value, owned: false}), [value.versions[0]]);
 });
-test("the same website version links its download while independent edits remain separate", () => {
-  const values = project(local, cloud, "mine", "all", "", "newest");
-  assert.equal(values.length, 5);
-  assert.equal(values.find((x) => x.id === "m").linkedLocal.key, "download");
-  assert.ok(values.find((x) => x.key === "edit"));
+
+test("my models shows only owned uploads in the supplied catalog order", () => {
+  const items = project([owned[1], local, activity, owned[2], owned[0]], new Set(), "mine", "models");
+  assert.deepEqual(items.map(item => item.key), ["draft:v2", "withdrawn:v3", "published:v1"]);
 });
-test("my models includes generated imported downloaded assets and leaves images in all", () => {
-  const values = project(local, [], "mine", "models", "", "newest");
-  assert.equal(values.length, 4);
-  assert.equal(
-    values.some((x) => x.designOnly),
-    false,
-  );
+
+test("other library scopes display online records without local history", () => {
+  const records = [activity, local, owned[0]];
+  for (const filter of ["all", "likes", "favorites", "downloads", "views"])
+    assert.deepEqual(project(records, new Set(), "mine", filter).map(item => item.id), ["other", "published"]);
+  assert.equal(project([local], new Set(), "library", "all").length, 0);
 });
-test("printing requires an existing real print result and does not infer it from a download", () => {
-  assert.deepEqual(
-    project(local, [], "mine", "prints", "", "newest").map((x) => x.key),
-    ["print"],
-  );
+
+test("download status attaches only to the exact website model and version", () => {
+  const records = [owned[0], {...owned[0], versionId: "v2"}, activity];
+  const items = project(records, new Set(["published:v1", "local-only:v1"]), "mine", "all");
+  assert.deepEqual(items.map(item => item.downloaded), [true, false, false]);
+  assert.equal(project([], new Set(["published:v1"]), "mine", "all").length, 0);
 });
-test("account filters cannot absorb unrelated local records", () => {
-  for (const kind of ["likes", "favorites", "downloads", "views"])
-    assert.equal(project(local, cloud, "mine", kind, "", "newest").length, 1);
-  assert.equal(project(local, cloud, "library", "all", "", "newest").length, 1);
-});
-test("a changed version or missing digest cannot claim a local association", () => {
-  for (const value of [
-    { ...cloud[0], versionId: "other" },
-    { ...cloud[0], id: "other" },
-  ])
-    assert.equal(
-      project(local, [value], "mine", "all", "", "newest").find((x) => x.id)
-        .linkedLocal,
-      undefined,
-    );
-  assert.equal(
-    project(
-      local.map((x) => ({ ...x, sha256: "" })),
-      cloud,
-      "mine",
-      "all",
-      "",
-      "newest",
-    ).length,
-    6,
-  );
-});
-test("local searching and sorting preserve asset identities", () => {
-  assert.deepEqual(
-    project(local, [], "mine", "all", "改色", "title").map((x) => x.key),
-    ["edit"],
-  );
-});
-test("combined account records follow their real metric order without inventing local counts", () => {
-  const records = [
-    { ...cloud[0], id: "low", downloadCount: 1 },
-    { ...cloud[0], id: "high", downloadCount: 9 },
-    { ...cloud[0], id: "zero", downloadCount: 0 },
-  ];
-  const values = project(local, records, "mine", "all", "", "downloads");
-  assert.deepEqual(
-    values.slice(0, 3).map((x) => x.id),
-    ["high", "low", "zero"],
-  );
-  assert.equal(values.find((x) => x.key === "edit").downloadCount, undefined);
-});
-test("query and account changes preserve local thumbnails while clearing website images", () => {
-  const images = new Map([
-    ["original", "local"],
-    ["m:v", "private"],
-    ["removed", "old"],
-  ]);
-  retainLocalImages(images, local);
-  assert.deepEqual([...images], [["original", "local"]]);
-  retainLocalImages(images, []);
-  assert.equal(images.size, 0);
-});
+
 test("only native-provided data images can render and only native formats can be consumed", () => {
   assert.ok(safeImage("data:image/png;base64,YQ=="));
   for (const value of [
@@ -165,18 +66,6 @@ test("only native-provided data images can render and only native formats can be
   assert.equal(supported("model.exe"), false);
 });
 
-test("a changed local original remains separate even with unchanged source metadata", () => {
-  const values = project(
-    local.map((x) => ({ ...x, sourceVerified: false })),
-    cloud,
-    "mine",
-    "all",
-    "",
-    "newest",
-  );
-  assert.equal(values.length, 6);
-  assert.equal(values.find((x) => x.id === "m").linkedLocal, undefined);
-});
 test("geometry delivery rejects stale, missing and oversized chunks", () => {
   const transfer = new GeometryTransfer();
   assert.equal(transfer.begin("m:v", 3, 64 * 1024 * 1024 + 1), false);
@@ -630,90 +519,76 @@ test("the live preview replaces its cover and the image toggle restores it", asy
   assert.equal(page.ids.get("viewer").hidden, true);
 });
 
-test("local card menus expose only opening and server-confirmed direct slicing", () => {
-  const cases = [
-    {key: "native", extension: ".stl", canDirectImport: true, labels: ["打开模型", "导入切片"]},
-    {key: "workbench", extension: ".obj", canDirectImport: false, labels: ["打开模型"]},
-    {key: "unknown", extension: ".stl", labels: ["打开模型"]},
-    {key: "design", designOnly: true, labels: ["打开设计图"]},
-  ];
-  for (const {labels, ...asset} of cases) {
-    const page = installedPage();
-    page.handshake();
-    page.login();
-    page.scopes[0].onclick();
-    page.receive({type: "local", revision: 15, items: [{
-      title: asset.key, local: true, imported: true, generatedAt: 1, ...asset,
-    }]});
-    page.flush();
-    const more = page.ids.get("grid").querySelector(".menu-button");
-    const menu = page.ids.get("menu");
-    more.onclick({stopPropagation() {}});
-    assert.deepEqual(menu.children.map(button => button.textContent), labels);
-    menu.children[0].onclick();
-    assert.equal(menu.hidden, true);
-    const opened = page.sent.at(-1);
-    assert.deepEqual([opened.command, opened.action, opened.key, opened.revision], ["local", "open", asset.key, 15]);
-    if (asset.canDirectImport) {
-      more.onclick({stopPropagation() {}});
-      menu.children[1].onclick();
-      const imported = page.sent.at(-1);
-      assert.deepEqual([imported.command, imported.action, imported.key, imported.revision], ["local", "import", asset.key, 15]);
-    }
-  }
+test("personal tabs request online records and never render local history", () => {
+  const page = installedPage();
+  page.handshake();
+  page.login("anonymous", 0);
+  page.scopes[0].onclick();
+  page.flush();
+
+  const filters = page.ids.get("filters");
+  assert.deepEqual(filters.children.map(button => button.textContent),
+    ["全部", "我的模型", "点赞", "收藏", "下载", "浏览历史"]);
+  assert.equal(page.ids.get("emptyLogin").hidden, false);
+  filters.children[1].onclick();
+  page.flush();
+  assert.equal(page.sent.at(-1).filter, "models");
+  assert.equal(page.ids.get("emptyLogin").hidden, false);
+
+  page.login();
+  page.receive({type: "local", revision: 15, items: [local]});
+  page.receive({type: "catalog", items: [owned[1], local, activity, owned[0]], replace: true});
+  page.flush();
+  const grid = page.ids.get("grid");
+  assert.deepEqual(grid.children.map(card => card.dataset.key), ["draft:v2", "published:v1"]);
+  assert.match(grid.textContent, /草稿 · 私有/);
+  assert.equal(page.ids.get("emptyLogin").hidden, true);
+
+  filters.children[2].onclick();
+  assert.equal(page.sent.at(-1).filter, "likes");
+  page.receive({type: "catalog", items: [activity], replace: true});
+  page.flush();
+  assert.deepEqual(grid.children.map(card => card.dataset.key), ["other:v1"]);
 });
 
-test("account avatar changes update only local and owned card images in place", () => {
+test("only owned cards use the current account avatar and account changes clear previous cards", () => {
   const page = installedPage();
   const first = "data:image/png;base64,AAAA";
   const next = "data:image/png;base64,AQID";
   const author = "data:image/png;base64,BAUG";
-  const guest = "data:image/png;base64,BwgJ";
   page.handshake();
   page.login("account", 1, first);
   page.scopes[0].onclick();
-  page.receive({type: "local", revision: 2, items: [
-    {key: "shape", title: "本地模型", local: true, generatedAt: 1},
-    {key: "design", title: "设计图", local: true, designOnly: true, generatedAt: 2},
-  ]});
   page.receive({type: "catalog", items: [
     {...scriptCard, title: "自有作品", owned: true, author: {displayName: "我"}},
     {...scriptCard, id: "by-other", title: "收藏作品", author: {displayName: "作者", avatarUrl: author}},
   ], replace: true});
   page.flush();
   const grid = page.ids.get("grid");
-  const card = title => grid.children.find(node => node.querySelector(".name").textContent === title);
+  const [mine, other] = grid.children;
   const avatarOf = node => node.querySelector(".avatar").querySelector("img");
-  const owned = [card("本地模型"), card("设计图"), card("自有作品")];
-  const other = card("收藏作品");
   const otherImage = avatarOf(other);
   assert.equal(otherImage.src, author);
-  for (const node of owned) assert.equal(avatarOf(node).src, first);
+  assert.equal(avatarOf(mine).src, first);
 
   page.login("account", 1, next);
   page.flush();
-  for (const node of owned) {
-    assert.ok(grid.children.includes(node));
-    assert.equal(avatarOf(node).src, next);
-  }
+  assert.ok(grid.children.includes(mine));
+  assert.equal(avatarOf(mine).src, next);
   assert.equal(avatarOf(other), otherImage);
 
-  page.login("anonymous", 2, guest);
-  page.receive({type: "account", accountGeneration: 1, accountTag: "account", signedIn: true, avatarData: next});
+  page.login("another-account", 2);
+  page.receive({type: "catalog", accountTag: "account", accountGeneration: 1,
+    items: [{...scriptCard, owned: true}], replace: true});
   page.flush();
-  assert.equal(avatarOf(card("本地模型")).src, guest);
-  assert.equal(avatarOf(card("设计图")).src, guest);
-  assert.equal(card("自有作品"), undefined);
+  assert.equal(grid.children.length, 0);
 });
 
 test("public card menus always open the selected version's details", () => {
   const page = installedPage();
   page.handshake();
   page.login("account", 1, "data:image/png;base64,AAAA");
-  page.receive({type: "local", revision: 3, items: [{
-    key: "download", title: "本地副本", local: true, extension: ".3mf", canDirectImport: true,
-    modelId: scriptCard.id, versionId: scriptCard.versionId, sourceVerified: true, sha256: "a".repeat(64),
-  }]});
+  page.receive({type: "downloadedVersions", keys: [scriptCard.id + ":" + scriptCard.versionId]});
   const authorAvatar = "data:image/png;base64,AQID";
   const firstVersion = {...scriptCard, author: {...scriptCard.author, avatarUrl: authorAvatar}};
   const otherVersion = {...firstVersion, version: 2, versionId: "version-two"};

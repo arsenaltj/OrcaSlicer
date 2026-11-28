@@ -58,7 +58,7 @@ public:
         const auto type = value.value("type",std::string());
         // A minimized WebView may defer presentation for a long time. Retain
         // only the latest snapshots/progress, never duplicate thumbnail bytes.
-        const bool snapshot = type == "account" || type == "local" || type == "loading" ||
+        const bool snapshot = type == "account" || type == "downloadedVersions" || type == "loading" ||
             type == "downloadState" || type == "fileActions" ||
             type == "statistics" || type == "taxonomy";
         if (snapshot || type == "image") {

@@ -1,3 +1,43 @@
+# MAINLINE-BUGFIX-001｜登录主题与模型历史（2026-11-27）
+
+**主线**　`task/mainline-bugfix` 的基线为 `7c7298edc8`，接续本机账号角色兼容改动。
+
+**本轮**　固定 Windows Release 构建、199 项原生与 22 项网页回归通过。独立实窗核对了登录等待和取消、找回密码深色、未登录线上模型库，两处历史和三种原生格式导入。2026-11-28 用户授权将这些修复及前序账号角色兼容形成本地提交。
+
+**未结**　真实测试账号的已发布和未发布作品及换号待核对。首次点击已通过实窗进入登录页，连续录屏覆盖重新登录。
+
+**下一步**　测试账号就绪后核对线上子标签、作品状态和换号隔离。
+
+**计划变更**　按用户确认保留线上活动标签，移除本地打印筛选，本地模型统一进入共用历史。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-login-library-history-20261127)
+
+---
+
+# MAINLINE-BUGFIX-001｜同步集成与 Windows V1.0.5 构建（2026-11-27）
+
+**主线**　`task/mainline-bugfix` 已同步团队集成 `7c7298edc8`，保留此前的账号角色兼容改动。
+
+**本轮**　固定 Release 增量构建和 467 项定向回归通过。原配置已启动 V1.0.5 主窗口，账号配置读取正常。
+
+**未结**　真实账号授权待实测。
+
+**下一步**　通过「Honor Forge 正式修复验证」复验账号授权。
+
+**计划变更**　Electron 对照窗口仍使用旧运行目录，原快捷方式已指向固定构建目录内的完整 V1.0.5 运行文件。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-bugfix-sync-build-20261127)
+
+---
+
+# MAINLINE-BUGFIX-001｜平台账号角色兼容（2026-11-26）
+
+`task/mainline-bugfix` 的桌面端已支持平台返回的 `developer` 角色及新增角色。
+
+固定 Windows Release 构建通过，账号和模型库 66 项定向回归通过。
+
+修复已同步到原运行目录，原快捷方式启动后账号配置读取正常。真实账号授权待验证。
+
+登录、会话刷新和恢复共用角色格式校验，权限由平台业务接口判定。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-bugfix-platform-roles-20261126)
+
+---
+
 # 2026-11-26 当前 · 高级首次建模已验收，V1.0.5 修复包已构建
 
 **主线**　`UX/ADVANCED-MULTIVIEW-20261107`／`ADV-2D-06`。[首次建模修复、验收与打包](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-3d-first-submit-race-verified-20261126)

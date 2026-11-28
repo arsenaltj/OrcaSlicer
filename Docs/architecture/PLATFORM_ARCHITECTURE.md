@@ -141,7 +141,7 @@ DFX 按用户确认定义为**诊断、日志、故障定位、性能与可靠�
 | 3D 后处理/人像/配色 | `GUI/AI/ModelGeneration/BeautyWorkbenchSession*`、`BeautyWorkbenchTransactionController*`、`PostGenerationWorkbench*`、`GUI/AI/ColorMatching` | 候选、当前作品、预览和历史需区分；颜色、几何与实物打印质量分别验证 |
 | 原生导入/应用 | `AI/Contracts/IModelArtifactConsumer.hpp`、`GUI/AI/Orca`、`PlaterWorkbenchImport*.ipp`、`PlaterAITransaction.ipp` | Plater/Model/Config 保有工程真值；明确应用和撤销；侧车不直接修改原生工程 |
 | 智能切片 | `AI/SmartSlicing/{Domain,Application,Ports}`、`GUI/AI/SmartSlicing` | 按工程 revision 绑定几何分析、原生试切证据和正式应用。应用及恢复由 Plater 的快照事务维护 |
-| 账号 | `Redesign/PlatformAccountService*`、AccountWorkspace、`Utils/HonorAccount/{HonorSession,HonorClient,HonorStore,HonorServices}*` | 共享会话为账号页、模型库和原生账户接口提供同一身份。凭据保留在原生安全存储，异步结果遵循账号范围与取消状态 |
+| 账号 | `Redesign/PlatformAccountService*`、AccountWorkspace、`Utils/HonorAccount/{HonorSession,HonorClient,HonorStore,HonorServices}*` | 共享会话为账号页、模型库和原生账户接口提供同一身份。桌面端校验角色列表格式并保留平台返回的角色值，业务权限由平台判定。凭据保留在原生安全存储，异步结果遵循账号范围与取消状态 |
 | 模型库/资产 | `resources/web/model_library`、AssetsWorkspace、LibraryWorkspaceService、`Utils/PlatformLibrary`、ModelLibraryApplication、Repository/Loader | HTML只展示；C++管理查询、个人记录与下载，登记资产仍由本地库消费；用户目录保留原件与独立编辑成果 |
 | 打印/设备 | 原生 Print/GCode、PrinterWorkspace/OrcaPrinterAdapter、DeviceManager、SendJob/PrintJob、Honor Forge/Moonraker agent、`orca_mobile_device_sdk` | Honor Forge 使用独立 agent ID，mDNS/受控子网候选通过 Moonraker 探测后进入既有 DeviceManager；UI 只选择导出、仅上传或上传并打印，传输继续由既有 Job 和 agent 执行，raw G-code 与 3MF 能力按 agent 显式声明 |
 | 打印机配置 | Redesign 设置窗口、`PrinterSettingsService`、`PresetBundle`、`AppConfig`、`Plater` | 由主窗口齿轮进入「设置 → 打印机」。设置持有候选，原生持有当前预设和工程。应用前按盘验证实体、叠色及已用引用，成功后刷新工作台并使旧切片失效。工作台会话持有模型和配色，耗材区展示容量。 |
@@ -167,7 +167,9 @@ flowchart LR
 
 `HonorSession` 保存本次登录的 PKCE verifier。`HonorClient` 发起 `POST /v1/identity/honor/desktop/authorize`，`AccountWorkspace` 用原有的内嵌 WebView 打开荣耀授权页。WebView 在当前登录代次内拦截 `honorforge://auth/callback`，交给原生会话交换。刷新和撤销沿用平台身份接口，安全存储仅恢复 `desktop` 会话。升级后的旧凭据需重新登录，应用配置与 WebView 登录记录仍按原配置隔离。
 
-`HonorSession` 通过 `GET /v1/me` 确认头像地址。更换头像时，`HonorClient` 用 `PATCH /v1/me` 提交 96×96 PNG 的 `avatarUrl`，收到成功回执后回读资料。回读失败时，重试继续原会话内的读取。`PlatformAccountService` 负责头像解码和会话内展示状态，供账户页、侧栏及本地和自有模型卡片订阅。默认头像随账号状态选择。远程图片使用独立请求，晚到结果按账号与会话代次核对。模型库通过现有桥接收到 PNG 数据，更新对应图片。`HonorClient` 为平台鉴权请求设置五个 `X-Orca-*` 客户端标识头，由后端在成功的鉴权业务请求完成后统计活跃。
+账号页保留原生深色等待界面，直到当前顶层登录文档的主题和交互控件就绪。脚本回执按 WebView、登录代次和导航核对。登录、授权和荣耀 `/AMW/portal/resetPwd/` 的深色样式在各自官方页面生效，密码找回表单由荣耀处理。
+
+`HonorSession` 通过 `GET /v1/me` 确认头像地址。更换头像时，`HonorClient` 用 `PATCH /v1/me` 提交 96×96 PNG 的 `avatarUrl`，收到成功回执后回读资料。回读失败时，重试继续原会话内的读取。`PlatformAccountService` 负责头像解码和会话内展示状态，供账户页、侧栏及线上自有模型卡片订阅。默认头像随账号状态选择。远程图片使用独立请求，晚到结果按账号与会话代次核对。模型库通过现有桥接收到 PNG 数据，更新对应图片。`HonorClient` 为平台鉴权请求设置五个 `X-Orca-*` 客户端标识头，由后端在成功的鉴权业务请求完成后统计活跃。
 
 `HonorServices` 通过当前会话访问积分、容量和云文件。上传会话返回 `fileId`，传输失联后用原 ID 查询状态。票据和上传会话绑定账号生命周期，原件下载核对大小与 SHA-256 后返回。积分与云空间界面留待 UX 设计稿。现有模型生成入口继续读取供应商和模型配置。
 
@@ -177,11 +179,11 @@ AssetsWorkspace 装配安装目录的 HTML 和受限消息桥。LibraryWorkspace
 
 安装文档每次加载先由 `LibraryPresentationChannel` 单独发送 init；网页必须回传匹配 nonce／文档代次的 ready，之后才接收账号和业务快照。账号变更不能删除初始化控制消息，重复展示会恢复未完成握手及合并消息；安装页URL经规范化同路径校验。业务消息另外绑定账号及网页请求代次，旧文档、旧账号、旧查询不能更新DOM。公共目录与分类分别加载，本人作品和活动记录渐进发布；失败保留同筛选中已取得的列表，坏条目和部分接口不可用不能伪装为空列表。
 
-本地历史删除由同一 ModelGenerationPanel 命令承接，右侧历史、原生回退及网页本地资产共用 ModelLibraryDeletion 文件事务。GUI 只核对选择和编辑资格并立即确认；路径、元数据、依赖扫描和清理由现有 TaskRunner 执行，不在确认前同步读盘。事务在明确库根内拒绝越界和符号链接，允许缺少可选元数据的旧模型。先原子提交独立 `.removed` 删除记录，再清理独占文件；被其他成果引用或依赖无法核实的文件及精确原元数据保留，历史项仍可移除且刷新／重启不重现。取消在提交前生效，提交后完成有界清理并在关闭排空；不递归删除共享目录。删除记录不授权模型恢复，保留的隐藏来源仍进入只读修复关系索引，恢复／导入继续验证完整摘要和凭证。外观载体不作为独立历史卡片。菜单资格与执行入口一致，失败有可见中文反馈，远端生成不受删除影响；文件状态观察不用于模型检查凭证缓存。
+本地历史删除由 AI 创作和工作台共用的 ModelGenerationPanel 命令承接，复用 ModelLibraryDeletion 文件事务。GUI 只核对选择和编辑资格并立即确认；路径、元数据、依赖扫描和清理由现有 TaskRunner 执行，不在确认前同步读盘。事务在明确库根内拒绝越界和符号链接，允许缺少可选元数据的旧模型。先原子提交独立 `.removed` 删除记录，再清理独占文件；被其他成果引用或依赖无法核实的文件及精确原元数据保留，历史项仍可移除且刷新／重启不重现。取消在提交前生效，提交后完成有界清理并在关闭排空；不递归删除共享目录。删除记录不授权模型恢复，保留的隐藏来源仍进入只读修复关系索引，恢复／导入继续验证完整摘要和凭证。外观载体不作为独立历史卡片。菜单资格与执行入口一致，失败有可见中文反馈，远端生成不受删除影响；文件状态观察不用于模型检查凭证缓存。
 
 历史筛选和邻项计算使用后台已核验的列表投影，不在GUI逐文件重新检查；外部已消失的文件仍可移除旧记录。删除受理、失败和成功进入已有工作台刷新调度，隐藏旧面板只发布状态，不同步全树布局；队列拒绝释放busy并恢复列表扫描。成功提交才回退邻项，独立任务模型同时清理所属旧job记录，防止残留设计再次登记；共享来源和原凭证的生命周期不随卡片显隐结束。
 
-删除一致性补修（2026-11-17）：FeatureHost为既有历史消费者与ModelLibraryApplication共享GUI所有的ModelLibraryRemovalState，仅记录删除受理／提交代次及临时排除，不代替文件凭证。受理后从内存快照投影立即移除卡片，使用原RefreshScheduler合并卡片、计数、分页和操作更新；失败仅撤销本次排除，保留期间新增记录。文件事务在原子删除记录提交点通知GUI，独占文件继续后台清理，提交后的清理失败不恢复卡片。旧扫描代次不能恢复被删项；新扫描只有在同一删除代次、任务已排空且仓库确认没有删除记录时，才承认显式重新下载的登记。网页本地列表与原生回退同步同一投影，受理不作为完成重扫。
+删除一致性补修（2026-11-17）：FeatureHost为既有历史消费者与ModelLibraryApplication共享GUI所有的ModelLibraryRemovalState，仅记录删除受理／提交代次及临时排除，不代替文件凭证。受理后从内存快照投影立即移除卡片，使用原RefreshScheduler合并卡片、计数、分页和操作更新；失败仅撤销本次排除，保留期间新增记录。文件事务在原子删除记录提交点通知GUI，独占文件继续后台清理，提交后的清理失败不恢复卡片。旧扫描代次不能恢复被删项；新扫描只有在同一删除代次、任务已排空且仓库确认没有删除记录时，才承认显式重新下载的登记。下载标记和详情文件操作随本地登记更新，删除受理不作为完成重扫。
 
 工作台保留历史原始选择与最终解析身份绑定；匹配删除时先关闭操作并使旧回调失效，提交时通过原Session重置解除检查、编辑、撤销／重做、原生上下文及GL完整帧。排空后按删除前筛选顺序优先下一项、再上一项；无可用项或邻项加载失败保留空态，不能恢复被删模型，也不能抢占用户后来选择的页面。历史解析在后台核对原始项与修复候选的删除记录，安装前再核对GUI删除代次；隐藏来源可作只读证据，不能成为已删除的编辑成果。任务镜像身份仅连接同一job的既有下载／任务副本，不以相同内容合并不同历史版本。
 
@@ -197,11 +199,13 @@ AssetsWorkspace 装配安装目录的 HTML 和受限消息桥。LibraryWorkspace
 
 下载任务只有在有界队列受理后才进入忙碌状态，拒绝、取消和所有终态都解除对应状态。未登录下载保存原详情和文件选择，登录／单次401刷新后重新读取该版本资格；换账号、注销或主动返回撤销续接意图。网络、权限、文件下架、写入、大小及摘要错误分别显示中文原因，原始诊断不进入网页。既有完整文件保持可用；下载并不自动打开工作台、导入或打印。
 
-LibraryClient直接使用平台`/v1/library`契约，图片只取已登记的相对预览资源，3D数据以有界分块交给本地WebGL展示。下载固定模型/版本/文件ID，在后台校验资格、大小和SHA-256；GUI复核当前请求及账号后原子登记，不发表临时文件。重复版本内容一致才复用；来源元数据不能代替内容校验或工作台检查凭证。原件被修改时仍保留本地资产，停止与网站原件合并显示。GLB/OBJ沿用完整首帧切换和修复成果索引；3MF/STL/STEP使用既有原生导入，3MF保留工程/几何选择及打印配置，不送入GLB历史解析。
+LibraryClient直接使用平台`/v1/library`契约，图片只取已登记的相对预览资源，3D数据以有界分块交给本地WebGL展示。下载固定模型/版本/文件ID，在后台校验资格、大小和SHA-256；GUI复核当前请求及账号后原子登记，不发表临时文件。重复版本内容一致才复用；来源元数据不能代替内容校验或工作台检查凭证。原件被修改时仍保留本地资产，移除该网站版本的下载标记。GLB/OBJ沿用完整首帧切换和修复成果索引；3MF/STL/STEP使用既有原生导入，3MF保留工程/几何选择及打印配置，不送入GLB历史解析。
 
 网站独立仓库以迁移039追加账号浏览记录，并补齐`me/likes`、`me/downloads`、`me/views`及详情文件摘要；匿名统计口径、原收藏接口和网页兼容性保留。迁移和API在网站正式发布前，桌面个人记录端到端仍待真实环境验收。客户端不上传本机模型，不包含网站Next.js运行时；下载、导入及切片均不计为打印。
 
-本人作品复用已上线的`GET /v1/me/models?offset=N`，以100条页协议读取完整列表；LibraryCatalog归一化模型／版本／发布状态后执行搜索、排序及24条展示分页。LibraryWorkspaceService只在当前账号代次内缓存成功来源，进入或刷新重新同步，换账号及注销清除；“全部”分别读取个人活动，单路失败保留其他成功来源。本地下载原件仍通过现有摘要规则关联，修复／改色成果保持独立。详情统计及互动为可选数据，缺少时展示未知，私有／草稿／撤回作品不提交公共互动；可选版本只来自当前账号的详情响应。安装页的根背景固定在视口，单一文档内容滚动，不随内容移动渐变。
+本人作品复用 `GET /v1/me/models?offset=N` 读取当前账号的线上上传作品，包含未发布版本。LibraryCatalog 归一化模型和版本状态后执行搜索、排序及分页。LibraryWorkspaceService 按账号代次缓存成功来源，换账号及注销时清除。个人页「全部」汇总上传和线上活动，点赞、收藏、下载及浏览历史各走对应的线上接口。模型库依据摘要确认的模型和版本标记「已下载」，详情文件操作继续核对具体原件。
+
+本地生成、导入、编辑成果及已登记的下载进入 AI 创作与工作台共用的右侧历史。本地 GLB 和 OBJ 打开工作台。可直导的 STL、3MF 和 STEP 进入 Orca 切片准备，沿用原生导入的取消及撤销。线上页面打开失败时提供重试入口。
 
 ### 桌面模型库四张画板
 

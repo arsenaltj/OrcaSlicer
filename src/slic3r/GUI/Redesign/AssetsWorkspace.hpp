@@ -9,17 +9,16 @@
 class wxWebView;
 namespace Slic3r::GUI {
 class LibraryWorkspaceService;
-class ModelLibraryApplication;
 class AssetsWorkspace final : public wxPanel {
 public:
     explicit AssetsWorkspace(wxWindow*);
     ~AssetsWorkspace() override;
-    void attach(std::shared_ptr<LibraryWorkspaceService>, std::shared_ptr<ModelLibraryApplication>,
-                std::function<void(bool)> detail_layout);
+    void attach(std::shared_ptr<LibraryWorkspaceService>, std::function<void(bool)> detail_layout);
     void set_project_available(bool);
     void set_presented(bool);
 private:
     void load();
+    void show_unavailable();
     void send(const nlohmann::json&);
     void send_initialization();
     void flush_messages();
@@ -28,7 +27,6 @@ private:
     LibraryPresentationChannel m_channel;
     nlohmann::json m_initialization;
     std::shared_ptr<LibraryWorkspaceService> m_service;
-    std::shared_ptr<ModelLibraryApplication> m_local;
     wxWebView* m_web {nullptr};
     wxWindow* m_fallback {nullptr};
     std::function<void(bool)> m_detail_layout;

@@ -568,6 +568,9 @@ void ModelGenerationFeatureHost::set_history_navigation_handler(std::function<vo
   m_impl->workbench->set_history_navigation_handler(std::move(handler)); }
 void ModelGenerationFeatureHost::set_history_model_open_handler(ModelHistoryOpenHandler handler)
 { m_impl->workbench->set_history_model_open_handler(std::move(handler)); }
+void ModelGenerationFeatureHost::set_history_native_import_handler(
+    std::function<void(const boost::filesystem::path&)> handler)
+{ m_impl->workbench->m_history_native_import = std::move(handler); }
 void ModelGenerationFeatureHost::finish_history_model_open(bool accepted, std::function<void()> complete)
 {
     m_impl->creation_context.finish(accepted);

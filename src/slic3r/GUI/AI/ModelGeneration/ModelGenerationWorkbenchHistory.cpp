@@ -2,6 +2,7 @@
 #include "WorkbenchStyle.hpp"
 #include "ModelGenerationPresentation.hpp"
 #include "WorkbenchHistorySnapshot.hpp"
+#include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include <wx/statbmp.h>
@@ -246,8 +247,8 @@ wxWindow* ModelGenerationPanel::build_workbench_history(wxWindow* parent)
     search_row->Add(search, 1, wxALIGN_CENTER_VERTICAL);
     m_workbench_history_upload = workbench_button(panel, wxEmptyString);
     m_workbench_history_upload->SetIcon("workbench_upload");
-    m_workbench_history_upload->SetName(_L("上传模型"));
-    m_workbench_history_upload->SetToolTip(_L("上传模型"));
+    m_workbench_history_upload->SetName(_L("导入模型"));
+    m_workbench_history_upload->SetToolTip(_L("导入模型"));
     m_workbench_history_upload->SetMinSize(FromDIP(wxSize(32, 32)));
     m_workbench_history_upload->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         if (!m_workbench_import_feedback && can_replace_model_asset()) choose_local_model();
@@ -424,6 +425,14 @@ void ModelGenerationPanel::open_workbench_history_entry(const std::string& key)
         [&](const auto& entry) { return workbench_history_key(entry) == key; });
     if (found == m_library_entries.end()) {
         m_workbench_history_status->SetLabel(_L("模型列表已变化，请刷新后重试。"));
+        return;
+    }
+    if (!AI::is_model_artifact(found->model_path)) {
+        if (found->can_direct_import && m_history_native_import && !m_library_removals->blocked(*found)) {
+            // The progress dialog processes events that can replace the entry vector.
+            const auto path = found->model_path;
+            m_history_native_import(path);
+        } else m_workbench_history_status->SetLabel(_L("当前模型暂不能导入切片。"));
         return;
     }
     load_library_entry(found->model_path, found->reference_image_path, found->ai_image_path,

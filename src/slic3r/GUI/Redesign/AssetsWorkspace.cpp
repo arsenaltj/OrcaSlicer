@@ -1,7 +1,7 @@
 #include "AssetsWorkspace.hpp"
 #include "RedesignTheme.hpp"
+#include "RedesignWidgets.hpp"
 #include "../AI/ModelGeneration/LibraryWorkspaceService.hpp"
-#include "../AI/ModelGeneration/ModelLibraryPanel.hpp"
 #include "../Widgets/WebView.hpp"
 #include "../GUI.hpp"
 #include "slic3r/Utils/HonorAccount/HonorOAuth.hpp"
@@ -50,9 +50,9 @@ AssetsWorkspace::~AssetsWorkspace() {
     m_messages.stop();
     if(m_service) {m_service->subscribe({});m_service->visible(false);}
 }
-void AssetsWorkspace::attach(std::shared_ptr<LibraryWorkspaceService> service,std::shared_ptr<ModelLibraryApplication> local,
+void AssetsWorkspace::attach(std::shared_ptr<LibraryWorkspaceService> service,
                              std::function<void(bool)> detail_layout) {
-    m_service=std::move(service);m_local=std::move(local);
+    m_service=std::move(service);
     m_detail_layout=std::move(detail_layout);
     m_service->subscribe([this](const nlohmann::json& value){send(value);});
     m_service->set_project_available(m_project);
@@ -125,11 +125,52 @@ void AssetsWorkspace::send_initialization() {
     if(!WebView::RunScript(m_web,"window.modelLibraryReceive("+wxString::FromUTF8(m_initialization.dump())+");"))
         wxLogWarning("模型库页面初始化失败，请重新进入模型库。");
 }
+void AssetsWorkspace::show_unavailable() {
+    if (m_fallback) return;
+    m_loaded=false;
+    m_detail_active=false;
+    update_detail_layout();
+    m_service->visible(false);
+    m_service->ready(false);
+    if (m_web) m_web->Hide();
+
+    auto* panel = new wxPanel(this);
+    m_fallback = panel;
+    panel->SetBackgroundColour(RedesignTheme::background_colour());
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    panel->SetSizer(layout);
+    layout->AddStretchSpacer();
+    auto* message = new wxStaticText(panel, wxID_ANY, wxString::FromUTF8("暂时无法打开线上模型库"));
+    RedesignTheme::style_text(message, RedesignTheme::primary_text_colour(), 14);
+    layout->Add(message, 0, wxALIGN_CENTER_HORIZONTAL | wxBOTTOM, FromDIP(12));
+    auto* retry = new RoundedActionButton(panel, wxString::FromUTF8("重试"), true, 40);
+    retry->SetMinSize(FromDIP(wxSize(120, 40)));
+    layout->Add(retry, 0, wxALIGN_CENTER_HORIZONTAL);
+    layout->AddStretchSpacer();
+    retry->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        CallAfter([this] {
+            if (!m_fallback) return;
+            if (m_web) {
+                GetSizer()->Detach(m_web);
+                m_web->Destroy();
+                m_web=nullptr;
+            }
+            GetSizer()->Detach(m_fallback);
+            m_fallback->Hide();
+            m_fallback->Destroy();
+            m_fallback=nullptr;
+            set_presented(m_presented);
+        });
+    });
+    GetSizer()->Add(panel, 1, wxEXPAND);
+    Layout();
+}
 void AssetsWorkspace::load() {
     if(m_web || m_fallback || !m_service) return;
     m_web=WebView::CreateWebView(this,"about:blank");
     if(!m_web) {
-        m_fallback=new ModelLibraryPanel(this,m_local);GetSizer()->Add(m_fallback,1,wxEXPAND);Layout();return;
+        show_unavailable();
+        return;
     }
     m_web->Hide();m_web->SetBackgroundColour(RedesignTheme::background_colour());GetSizer()->Add(m_web,1,wxEXPAND);
     m_web->EnableContextMenu(false);
@@ -137,17 +178,11 @@ void AssetsWorkspace::load() {
         if(!installed_document(event.GetURL()) && event.GetURL()!="about:blank") event.Veto();
     });
     m_web->Bind(wxEVT_WEBVIEW_NEWWINDOW,[](wxWebViewEvent& event){event.Veto();});
-    m_web->Bind(wxEVT_WEBVIEW_ERROR,[this](wxWebViewEvent&) {
-        if (m_fallback) return;
-        m_loaded=false;
-        m_detail_active=false;update_detail_layout();
-        if (m_service) m_service->visible(false);
-        m_web->Hide();
-        m_fallback=new ModelLibraryPanel(this,m_local);
-        GetSizer()->Add(m_fallback,1,wxEXPAND);Layout();
+    m_web->Bind(wxEVT_WEBVIEW_ERROR,[this](wxWebViewEvent& event) {
+        if (event.GetEventObject()==m_web) show_unavailable();
     });
     m_web->Bind(wxEVT_WEBVIEW_LOADED,[this](wxWebViewEvent& event) {
-        if(!installed_document(event.GetURL()) || m_fallback) return;
+        if(event.GetEventObject()!=m_web || !installed_document(event.GetURL()) || m_fallback) return;
         m_service->ready(false);m_loaded=true;
         m_detail_active=false;update_detail_layout();
         m_initialization=m_channel.begin(HonorAccount::random_value());
@@ -155,14 +190,14 @@ void AssetsWorkspace::load() {
         send_initialization();
     });
     m_web->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED,[this](wxWebViewEvent& event) {
-        if(!m_loaded || !installed_document(m_web->GetCurrentURL())) return;
+        if(event.GetEventObject()!=m_web || !m_loaded || !installed_document(m_web->GetCurrentURL())) return;
         const auto text=std::string(event.GetString().utf8_string());if(text.size()>8192) return;
         auto value=nlohmann::json::parse(text,nullptr,false);
         if(!value.is_object()) return;
         // Commands carry opaque registered identities; the service never accepts a URL or local path.
         for(const auto& field:value.items())
             if(field.key()!="nonce" && field.key()!="command" && field.key()!="scope" && field.key()!="filter" &&
-               field.key()!="query" && field.key()!="key" && field.key()!="revision" && field.key()!="action" &&
+               field.key()!="query" && field.key()!="key" && field.key()!="action" &&
                field.key()!="file" && field.key()!="kind" && field.key()!="active" && field.key()!="comment" &&
                field.key()!="documentGeneration" && field.key()!="accountTag" &&
                field.key()!="accountGeneration" && field.key()!="requestGeneration" && field.key()!="downloadRequest") return;

@@ -200,7 +200,8 @@ void AccountWorkspace::commit_view()
     m_avatar->SetToolTip(text(can_edit_avatar?"更换头像":s.has_identity()?"连接账号服务后可更换头像":"登录后可更换头像"));
     m_avatar->SetCursor(wxCursor(can_edit_avatar?wxCURSOR_HAND:wxCURSOR_ARROW));
     const bool login_active=s.state==HA::State::Preparing||s.state==HA::State::Authorizing||s.state==HA::State::Exchanging;
-    m_browser_status->SetLabel(text(m_browser&&m_browser_initializing?"正在打开荣耀登录页…":s.message));
+    m_browser_status->SetLabel(text(m_browser && !m_browser->IsShown() && s.state==HA::State::Authorizing
+        ? "正在打开荣耀登录页…" : s.message));
     m_browser_status->Show(login_active&&!m_clear_only);m_cancel_login->Show(login_active&&!m_clear_only);
     m_summary->Layout();Layout();
 }
@@ -234,6 +235,14 @@ void AccountWorkspace::poll()
         close_browser();changed=true;
     }
     const auto state=m_session.snapshot().state;
+    if(m_browser&&!m_clear_only&&state==HA::State::Authorizing&&!m_browser->IsShown()&&
+       !m_browser_initializing) {
+        if(std::chrono::steady_clock::now()>=m_browser_show_deadline) {
+            BOOST_LOG_TRIVIAL(warning) << "[HonorAccount] stage=auth_presentation result=timeout";
+            browser_failed("荣耀登录页面加载超时，请重试");
+            close_browser();changed=true;
+        } else probe_browser_presentation();
+    }
     if(m_browser&&!m_browser_initializing&&!m_clear_only&&state==HA::State::Authorizing&&
        m_browser_deadline!=std::chrono::steady_clock::time_point::max()&&
        std::chrono::steady_clock::now()>=m_browser_deadline) {
@@ -368,6 +377,9 @@ void AccountWorkspace::edit_avatar()
 void AccountWorkspace::close_browser()
 {
     m_browser_deadline=std::chrono::steady_clock::time_point::max();
+    m_browser_show_deadline=std::chrono::steady_clock::time_point::max();
+    m_browser_loaded_url.clear();
+    m_browser_probe_pending=false;
     if(m_browser) {
         if(m_browser_reset&&!m_browser_reset->done.load()) {
             // Native completion can be lost if the controller is destroyed.
@@ -406,6 +418,10 @@ bool AccountWorkspace::open_browser(const std::string& url,bool clear_only)
     if(!m_browser->Create(m_browser_host,wxID_ANY,"about:blank",wxDefaultPosition,wxDefaultSize,wxBORDER_NONE)) {
         m_browser->Destroy();m_browser=nullptr;return false;
     }
+    // The native host can paint the dark background while the hidden browser
+    // prepares its profile and the remote document.
+    auto* browser=m_browser;
+    browser->Hide();
     const auto generation=m_session.generation();
     m_browser_generation=generation;
     m_browser_initializing=true;m_clear_only=clear_only;m_pending_authorization=url;
@@ -430,33 +446,57 @@ bool AccountWorkspace::open_browser(const std::string& url,bool clear_only)
         BOOST_LOG_TRIVIAL(info) << "[HonorAccount] attempt=" << generation
             << " stage=auth_submit result=received page=" << HA::authorization_page_name(page);
     });
-    m_browser->Bind(wxEVT_WEBVIEW_LOADED,[this,theme_script,submit_script,submit_bridge,generation](wxWebViewEvent& event) {
-        if(generation!=m_browser_generation)return;
+    m_browser->Bind(wxEVT_WEBVIEW_LOADED,[this,browser,theme_script,submit_script,submit_bridge,generation](wxWebViewEvent& event) {
+        if(m_browser!=browser||generation!=m_browser_generation||generation!=m_session.generation()||
+           event.GetURL()!=browser->GetCurrentURL())return;
         m_browser_ready=true;
         update_browser_zoom();
-        if(m_browser_initializing&&event.GetURL()=="about:blank") {
+        if(event.GetURL()=="about:blank") {
+            if(!m_browser_initializing)return;
             // Start outside the native callback; cancellation can close a view
             // before this queued preparation runs.
-            auto* browser=m_browser;
-            CallAfter([this,browser]{if(m_browser==browser&&m_browser_initializing)prepare_browser();});
+            CallAfter([this,browser,generation] {
+                if(m_browser==browser&&m_browser_initializing&&generation==m_browser_generation&&
+                   (m_clear_only||generation==m_session.generation()))prepare_browser();
+            });
             return;
         }
+        if(m_clear_only||m_browser_initializing||m_session.snapshot().state!=HA::State::Authorizing)return;
         m_browser_deadline=std::chrono::steady_clock::time_point::max();
+        m_browser_loaded_url=event.GetURL();
         const auto page=HA::classify_authorization_page(
             event.GetURL().ToStdString(wxConvUTF8),m_session.config().callback_uri);
         BOOST_LOG_TRIVIAL(info) << "[HonorAccount] attempt=" << generation
             << " stage=auth_loaded result=ready page=" << HA::authorization_page_name(page);
         // Reapply idempotently if a backend couldn't inject before first paint.
-        if(m_browser) {
-            m_browser->RunScriptAsync(theme_script);
-            if(submit_bridge)m_browser->RunScriptAsync(submit_script);
-        }
+        browser->RunScriptAsync(theme_script);
+        if(submit_bridge)browser->RunScriptAsync(submit_script);
     });
-    m_browser->Bind(wxEVT_WEBVIEW_NAVIGATING,[this,generation](wxWebViewEvent& event) {
+    m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_RESULT,[this,browser,generation](wxWebViewEvent& event) {
+        if(m_browser!=browser||generation!=m_browser_generation||generation!=m_session.generation()||
+           event.GetClientData()!=&m_browser_probe_navigation)return;
+        m_browser_probe_pending=false;
+        if(m_clear_only||browser->IsShown()||m_session.snapshot().state!=HA::State::Authorizing||
+           m_browser_navigation!=m_browser_probe_navigation||m_browser_loaded_url.empty()||
+           m_browser_loaded_url!=browser->GetCurrentURL()||event.IsError()||
+           event.GetString()!="honor-page-ready")return;
+        m_browser_show_deadline=std::chrono::steady_clock::time_point::max();
+        browser->Show();
+        m_browser_host->Layout();
+        BOOST_LOG_TRIVIAL(info) << "[HonorAccount] attempt=" << generation
+            << " stage=auth_presentation result=shown page=" << HA::authorization_page_name(
+                HA::classify_authorization_page(m_browser_loaded_url.ToStdString(wxConvUTF8),m_session.config().callback_uri));
+        render();
+    });
+    m_browser->Bind(wxEVT_WEBVIEW_NAVIGATING,[this,browser,generation](wxWebViewEvent& event) {
+        if(m_browser!=browser||generation!=m_browser_generation)return;
         const auto url=event.GetURL().ToStdString(wxConvUTF8);
         const auto page=HA::classify_authorization_page(url,m_session.config().callback_uri);
-        if(generation==m_browser_generation)
+        if(event.IsTargetMainFrame() && page!=HA::AuthorizationPage::Blank) {
+            ++m_browser_navigation;
+            m_browser_loaded_url.clear();
             m_browser_deadline=std::chrono::steady_clock::time_point::max();
+        }
         BOOST_LOG_TRIVIAL(info) << "[HonorAccount] attempt=" << generation
             << " stage=auth_navigation result=observed page=" << HA::authorization_page_name(page);
         if(m_session.callback(url,generation)) {
@@ -467,13 +507,16 @@ bool AccountWorkspace::open_browser(const std::string& url,bool clear_only)
         }
         if(url!="about:blank"&&url.compare(0,8,"https://")!=0)event.Veto();
     });
-    m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW,[this,generation](wxWebViewEvent& event) {
-        event.Veto();auto url=event.GetURL().ToStdString(wxConvUTF8);
-        m_browser_deadline=std::chrono::steady_clock::time_point::max();
+    m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW,[this,browser,generation](wxWebViewEvent& event) {
+        event.Veto();
+        if(m_browser!=browser||generation!=m_browser_generation)return;
+        auto url=event.GetURL().ToStdString(wxConvUTF8);
         if(m_session.callback(url,generation))render();
         else if(url.compare(0,8,"https://")==0 && m_browser)m_browser->LoadURL(text(url));
     });
-    m_browser->Bind(wxEVT_WEBVIEW_ERROR,[this,generation](wxWebViewEvent& event) {
+    m_browser->Bind(wxEVT_WEBVIEW_ERROR,[this,browser,generation](wxWebViewEvent& event) {
+        if(m_browser!=browser||generation!=m_browser_generation||
+           (!event.GetURL().empty()&&event.GetURL()!=browser->GetCurrentURL()))return;
         m_browser_deadline=std::chrono::steady_clock::time_point::max();
         // Do not display WebView's error text: it may contain the full URL.
         if(m_clear_only||m_session.snapshot().state==HA::State::Authorizing) {
@@ -483,11 +526,23 @@ bool AccountWorkspace::open_browser(const std::string& url,bool clear_only)
             browser_failed("荣耀授权页面未能打开，请稍后重试或联系软件提供方");render();
         }
     });
-    m_browser_host->GetSizer()->Add(m_browser,1,wxEXPAND);
-    if(clear_only)m_browser->Hide();
-    else {m_summary->Hide();m_browser_host->Show();}
+    m_browser_host->GetSizer()->Add(m_browser,1,wxEXPAND|wxRESERVE_SPACE_EVEN_IF_HIDDEN);
+    if(!clear_only) {m_summary->Hide();m_browser_host->Show();}
     Layout();
     m_browser->LoadURL("about:blank");return true;
+}
+void AccountWorkspace::probe_browser_presentation()
+{
+    if(m_browser_probe_pending||m_browser_loaded_url.empty()||
+       m_browser_loaded_url!=m_browser->GetCurrentURL())return;
+    const auto page=HA::classify_authorization_page(
+        m_browser_loaded_url.ToStdString(wxConvUTF8),m_session.config().callback_uri);
+    if(page==HA::AuthorizationPage::Blank||page==HA::AuthorizationPage::Callback||
+       page==HA::AuthorizationPage::Blocked)return;
+    m_browser_probe_pending=true;
+    m_browser_probe_navigation=m_browser_navigation;
+    m_browser->RunScriptAsync(honor_account_first_presentation_probe(page!=HA::AuthorizationPage::OtherHttps),
+        &m_browser_probe_navigation);
 }
 void AccountWorkspace::update_browser_zoom()
 {
@@ -520,6 +575,7 @@ void AccountWorkspace::navigate_authorization()
     const auto url=std::move(m_pending_authorization);m_pending_authorization.clear();
     m_browser_initializing=false;
     m_browser_deadline=std::chrono::steady_clock::time_point::max();
+    m_browser_show_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
     BOOST_LOG_TRIVIAL(info) << "[HonorAccount] attempt=" << m_browser_generation
         << " stage=auth_navigation result=start page="
         << HA::authorization_page_name(HA::classify_authorization_page(url,m_session.config().callback_uri));

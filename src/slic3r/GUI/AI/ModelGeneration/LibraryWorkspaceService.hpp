@@ -20,6 +20,7 @@ public:
         std::function<bool(const boost::filesystem::path&, const std::function<bool(int)>&)> native_import;
         std::function<bool()> upload;
         std::function<bool(const std::string&)> share;
+        std::function<void()> history_changed;
     };
     LibraryWorkspaceService(std::shared_ptr<PlatformAccountService>, std::shared_ptr<ModelLibraryApplication>, Ports);
     ~LibraryWorkspaceService() override;
@@ -41,7 +42,7 @@ private:
     void invalidate();
     Client client() const;
     void list();
-    void local_cards();
+    void publish_local_downloads();
     void images(const Json&);
     void show_detail(const std::string& key);
     void request_detail();
@@ -59,7 +60,6 @@ private:
     void request_community(const std::string& kind, std::size_t offset=0, bool recovery=false);
     void change_community(const std::string& kind, const Json&);
     void request_geometry(bool interactive);
-    void local_action(const Json&);
     void run_native_import();
     void geometry_chunks();
     bool require_login();
@@ -82,7 +82,6 @@ private:
     std::string m_comment_body,m_comment_token;
     std::uint64_t m_epoch {1},m_account_generation {0},m_logout_revision {0},m_scan {0};
     std::uint64_t m_scan_removal_revision {0},m_scan_commit_revision {0},m_seen_removal_revision {0},m_seen_local_revision {0};
-    std::uint64_t m_thumbnail_local_revision {0};
     bool m_local_scan_running {false},m_local_rescan_pending {false},m_local_scan_completed {false};
     std::shared_ptr<const std::string> m_geometry;
     std::size_t m_geometry_offset {0};
