@@ -8,6 +8,7 @@
 - [快速开发](coordination/quick-development.md)：本机独立增量构建和验证；机器路径以 checkout 的忽略配置为准，不照抄历史 `D:/Workspace/11_3DDY_Continue` 或其他机器路径。
 - [架构评审](coordination/architecture-review.md)、[集成锁](../docs/architecture/ai-integration-lock.json)、[打印与颜色边界](domain/printing-color-boundaries.md)：按修改范围读取。Accepted 设计不代表已实现/验收。
 - [平台分层与解耦路线](architecture/PLATFORM_ARCHITECTURE.md)：业务到源码、状态归属、实际构建边界、DFX 与渐进优化；结构化映射维护于 review-map.json。
+- 高风险方案或 PR 可从架构影响报告出发，沿现有业务入口复核实际消费者和回归。试点由团队按需发起。[独立只读审查](coordination/architecture-review.md#独立-pr-审查试点)
 - [团队 SOP](coordination/team-integration-sop.md)仅用于明确请求的远程协作；[交接流程](coordination/validation-handoff.md)仅用于相应交付。
 - [PR文档同步](coordination/documentation-sync.md)：随相关代码维护说明，PR声明与CI核对实际文档差异；主计划/历史不代替维护文档。
 - [配色历史证据](plans/model-coloring/README.md)和 `Docs/audits/`、`Docs/history/` 保留版本结论，不提供另一套当前待办。[续建来源](../CONTINUATION.md)解释已退役入口的 Git 追溯方法。
