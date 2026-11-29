@@ -15,6 +15,8 @@
 
 `Docs/` 与 `docs/` 有历史 Git 大小写差异，按目标实际拼写链接，不批量改名。忽略目录中的模型、用户资产、运行实例及证据不因文档清理而删除。
 
+- 团队通过 `$windows-gui-regression` 选择飞书快照或仓库用例，操作 Windows 主窗口并生成本地 HTML。详见 [Windows 实窗回归](../tests/gui/README.md)。
+
 ## 按任务定位
 
 历史删除反馈沿 `ModelGenerationLibraryRemoval` → 共享 `ModelLibraryRemovalState` → 既有刷新调度；文件提交和清理仍在 `ModelLibraryDeletion` 后台事务。当前工作台必须同时核对原始选择与实际解析资产，完整卸载后才沿原历史加载器选择邻项；不能只删除卡片或清空路径。自动检查／拓扑修复通过 `WorkbenchLibraryBinding` 延续原选择，显示与登记别名仅按精确资产路径识别；显式保存版本独立，删除排除键和凭证规则不扩张。

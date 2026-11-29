@@ -40,6 +40,10 @@ C++ 逻辑修改增量构建对应 `<suite>_tests`，再按 CTest 标签或名�
 
 实际验收走真实主窗口及真实服务，不准备独立 mock 服务。离线测试中的 fixture 保留。查看、编辑、导入和恢复复用软件历史中的已有真实资产；新生成沿用明确的输入、接收服务和剩余预算，不能因重试或换电脑重置额度。明确的平台拒绝保留原始理由并走正式复核，不能换脚本或任务执行同一动作。
 
+## Windows 实窗回归用例
+
+团队可用 `$windows-gui-regression` 从[飞书分享链接](../../tests/gui/README.md#使用飞书分享链接)读取本轮用例，按模块和优先级筛选后生成实窗报告。仓库试点用例保存在 JSON 中，`python tests/gui/qa.py validate` 检查引用，`python tests/gui/qa.py export` 生成[用例表](../../tests/gui/CASE_INDEX.md)。[实窗入口](../../tests/gui/README.md#一键实窗和夜跑)说明样本准备、`qa.py run` 和仓库用例夜跑。
+
 ## 两台电脑使用同一套规则
 
 先保存另一台电脑的未提交工作，再拉取包含本次改动的分支。PR 合入前需拉取 PR 分支；合入后按[团队 SOP](team-integration-sop.md)同步集成。不要用 reset/clean 覆盖本机未完成工作。

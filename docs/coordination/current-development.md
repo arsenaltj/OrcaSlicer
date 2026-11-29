@@ -1,3 +1,13 @@
+# 2026-11-29 当前 · Windows 实窗回归试点
+
+**主线**　[QA/WINDOWS-GUI-REGRESSION-20261129](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-gui-regression-pilot-20261129)。
+**本轮**　试点准备提交团队集成 PR。分享链接、快照筛选和运行说明已补齐。工具测试 25/25，AI 集成校验通过。
+**未结**　PR 候选验证、非作者评审与维护者合入。成员机器试用、飞书正式 API 实测及持续画面采样仍待验证。
+**下一步**　在 `codex/task/windows-gui-regression-20261129` 验证提交候选，提交 PR。
+**计划变更**　团队成员优先通过分享链接取快照。既有快照实窗 3/3、8 步通过。[本机实窗 HTML](../../.tmp/dev/evidence/windows-gui-feishu-20261129-live-01/index.html)
+
+---
+
 # Latest desktop7c7298 + skirt repair2 source combination (2026-11-27)
 
 Mainline: Android nonGLB SDK adaptation; separate repair2 commit0a443086c3, repair1 review failure1 retained.
