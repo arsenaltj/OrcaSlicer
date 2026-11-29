@@ -1,0 +1,14 @@
+{
+  "clean-creation-profile-v1": {
+    "kind": "profile",
+    "description": "独立的已完成首次引导的 Windows 测试配置副本。进入空闲创作页，当前没有任务、项目和未保存改动。"
+  },
+  "advanced-history-single-glb-v1": {
+    "kind": "local-history",
+    "description": "已有高级模式单主图 GLB 成果与匹配的历史配置副本。记录来源、历史 ID、模型 SHA-256 和检查结果预期。"
+  },
+  "multicolor-3mf-native-v1": {
+    "kind": "local-project",
+    "description": "能在目标 Windows 运行版打开的多色 3MF 副本。记录来源、SHA-256、对象数、活动盘、槽位和预期 G-code 换色特征。"
+  }
+}

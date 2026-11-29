@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "id": "CRE-MODE-SWITCH-EXIT",
+  "title": "智能与高级创作来回切换后正常退出",
+  "source": {
+    "path": "Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-creation-exit-model-gate-plan-20261125",
+    "label": "高级模式退出崩溃回归 · 空闲场景"
+  },
+  "fixture": "clean-creation-profile-v1",
+  "steps": [
+    {
+      "action": "creation.open_smart",
+      "expect": [
+        "creation.smart_input_ready"
+      ]
+    },
+    {
+      "action": "creation.open_advanced",
+      "expect": [
+        "creation.advanced_input_ready"
+      ]
+    },
+    {
+      "action": "creation.switch_smart_and_back",
+      "expect": [
+        "creation.both_modes_remain_usable"
+      ]
+    },
+    {
+      "action": "application.close_main_window",
+      "expect": [
+        "application.exit_zero"
+      ]
+    }
+  ],
+  "profile": "offline"
+}

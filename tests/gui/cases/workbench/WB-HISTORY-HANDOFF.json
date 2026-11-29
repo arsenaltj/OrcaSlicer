@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "WB-HISTORY-HANDOFF",
+  "title": "从高级创作历史恢复同一模型到工作台并完成检查",
+  "source": {
+    "path": "Docs/plans/ui-redesign/2026-11-24-advanced-2d-description-preview-test-cases.md#a2d-selected-design-model-core-tests-20261126",
+    "label": "高级模式 2D 描述与预览 · 核心-04"
+  },
+  "fixture": "advanced-history-single-glb-v1",
+  "steps": [
+    {
+      "action": "creation.open_saved_model",
+      "expect": [
+        "creation.preview_shows_fixture_model"
+      ]
+    },
+    {
+      "action": "creation.enter_workbench",
+      "expect": [
+        "workbench.active_model_matches_fixture"
+      ]
+    },
+    {
+      "action": "workbench.run_model_check",
+      "expect": [
+        "workbench.check_finishes_on_same_model",
+        "creation.no_new_generation"
+      ]
+    }
+  ],
+  "profile": "offline"
+}
