@@ -1,5 +1,15 @@
 [
   {
+    "pr": 93,
+    "run": 46254692627,
+    "head": "a79832396664b3513cf0eef2a6e3be0d589085cb",
+    "base": "99b6fcc4015627a7d239db63262842bcd16b735c",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "test: 新增 Windows 实窗回归 Skill 与飞书用例快照",
+    "path": "pr/93/a79832396664b3513cf0eef2a6e3be0d589085cb/46254692627",
+    "created": "2026-11-29T10:58:39+00:00"
+  },
+  {
     "pr": 91,
     "run": 46129196249,
     "head": "10746212a2dcf1bf354d466c97386ff855402039",
