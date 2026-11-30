@@ -8,11 +8,14 @@
 - [快速开发](coordination/quick-development.md)：本机独立增量构建和验证；机器路径以 checkout 的忽略配置为准，不照抄历史 `D:/Workspace/11_3DDY_Continue` 或其他机器路径。
 - [架构评审](coordination/architecture-review.md)、[集成锁](../docs/architecture/ai-integration-lock.json)、[打印与颜色边界](domain/printing-color-boundaries.md)：按修改范围读取。Accepted 设计不代表已实现/验收。
 - [平台分层与解耦路线](architecture/PLATFORM_ARCHITECTURE.md)：业务到源码、状态归属、实际构建边界、DFX 与渐进优化；结构化映射维护于 review-map.json。
+- 高风险方案或 PR 可从架构影响报告出发，沿现有业务入口复核实际消费者和回归。试点由团队按需发起。[独立只读审查](coordination/architecture-review.md#独立-pr-审查试点)
 - [团队 SOP](coordination/team-integration-sop.md)仅用于明确请求的远程协作；[交接流程](coordination/validation-handoff.md)仅用于相应交付。
 - [PR文档同步](coordination/documentation-sync.md)：随相关代码维护说明，PR声明与CI核对实际文档差异；主计划/历史不代替维护文档。
 - [配色历史证据](plans/model-coloring/README.md)和 `Docs/audits/`、`Docs/history/` 保留版本结论，不提供另一套当前待办。[续建来源](../CONTINUATION.md)解释已退役入口的 Git 追溯方法。
 
 `Docs/` 与 `docs/` 有历史 Git 大小写差异，按目标实际拼写链接，不批量改名。忽略目录中的模型、用户资产、运行实例及证据不因文档清理而删除。
+
+- 团队通过 `$windows-gui-regression` 选择飞书快照或仓库用例，操作 Windows 主窗口并生成本地 HTML。详见 [Windows 实窗回归](../tests/gui/README.md)。
 
 ## 按任务定位
 
@@ -23,6 +26,7 @@
 | 任务 | 先读 | 再沿调用链阅读 |
 |---|---|---|
 | 生成界面/结果交互 | [ModelGeneration FeatureHost](../src/slic3r/GUI/AI/ModelGeneration/ModelGenerationFeatureHost.hpp) | `ModelGenerationPanel.cpp`、`ModelGenerationPresentation*`、`ModelGenerationArtifactFlow.cpp`、`AIModelGenerationClient.cpp` |
+| AI 创作描述与润色 | [AITextFeatureHost](../src/slic3r/GUI/AI/Text/AITextFeatureHost.hpp)、[AITextClient](../src/slic3r/GUI/AI/Text/AITextClient.cpp)、[文本应用](../tools/ai/text_capability_application.py) | 两模式共用文本能力、请求序号、参考图快照与静态图归一化。智能输入归 SmartCreation panel，高级草稿归 Session。完成资产在独立工作台浏览，高级历史命令先校验目标再切换。 |
 | 高级多视角创作 | [高级独立宿主](../src/slic3r/GUI/AI/ModelGeneration/AdvancedCreationFeatureHost.hpp)、[原子能力说明](../tools/ai/README_atomic_capabilities.md) | `AdvancedCreationSession`持有全局草稿／3D偏好／确认窗候选，`AdvancedCreationWorkspace`消费投影并只在内存维护四格／单图预览及局部浮层；`advanced_multiview_application.py`区分all_inputs与严格single_view，冻结相机／单次调用及独立局部文字，局部受理／恢复不改全局提交基线，workflow／repository编排版本、失败保留和显式重试，独立Job-v2冻结主图必选的1～4图，单／多图分派；AdvancedModelTaskMonitor观察明确Job，共享产物获取后显式进入唯一编辑工作台；智能仍走原连续流程 |
 | 创作页内3D与编辑交接 | [共用展示](../src/slic3r/GUI/Redesign/InlineModelGenerationView.hpp)、[来源适配](../src/slic3r/GUI/Redesign/RedesignCreationModel.cpp)、[平台说明](architecture/PLATFORM_ARCHITECTURE.md#统一工作台与生成来源2026-11-12) | 智能／高级在各自中央显示任务及真实模型；来源／任务／成果与有效首帧控制完成动作，状态刷新不导航。显式进入工作台沿原资产校验及呈现／回滚事务，Tab直达编辑；原Host／Session仍拥有提交、资格及恢复，Plater拥有工程及下游 |
 | Provider/任务/质量 | [Gateway](../tools/ai/model_provider_gateway.py)、[任务应用](../tools/ai/model_job_application.py) | `model_job_lifecycle.py`、`model_job_repository.py`及对应能力/供应商模块；HTTP与界面调用应用入口 |

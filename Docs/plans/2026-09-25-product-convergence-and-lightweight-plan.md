@@ -1,3 +1,13 @@
+<a id="mainline-team-integration-20261130"></a>
+
+# MAINLINE-BUGFIX-001｜同步团队主线及代码管理规范（2026-11-30）
+
+先将工作台原色保存和 Windows DPI 切换修复提交为 `431967f198`，再将团队主线 `da6920948857b16381f23611efc221b11d61ea09` 合入 `task/mainline-bugfix`。主线的创作草稿流程与本分支的模型库原生导入在同一版本中保留。两侧原有的任务及验收记录见下文。
+
+本分支采用团队主线的独立 PR 审查试点、PR 模板及 Windows 实窗回归用例，沿固定 Windows Release 构建目录核对本次合并。[本轮验证记录](D:/TEST/artifacts/mainline-bugfix/evidence/team-integration-sync-20261130/validation.json)
+
+---
+
 <a id="mainline-workbench-original-color-dpi-20261130"></a>
 
 # MAINLINE-BUGFIX-001｜工作台原色保存与切屏崩溃（2026-11-30）
@@ -43,6 +53,101 @@
 固定 Windows Release 构建通过，`HonorAccount|PlatformLibrary` 的 66 项定向回归通过。回归覆盖线上四种角色、平台新增角色、角色随账号资料及会话更新、启动恢复、格式异常和既有账号状态校验。修复已同步到原运行目录，经原快捷方式启动，主窗口加载修复版 DLL 并读取原账号配置。实际账号授权待验证。
 
 ---
+# Android latest desktop7c7298 integration (2026-11-27)
+
+Merge7c7298 after standalone skirt repair2; maintain all SDK guards and both current/historical desktop records. Conflict resolution preserves GUI include compatibility while relocating upstream palette changes into the existing GUI-free shared header, so Model as well as Slicing needs actual affected Android compilation. Source-only, no binaries rebuilt or phone pass; repair1 reviewed failure1 remains. Final combination review precedes normal own Android builds and package/consumer qualification; Windows native and held GLB/AI/16KiB/physical work remain excluded.
+
+# MOB-LOCAL-MFG-SKIRT-DIRECTIVE-01 repair2 source (2026-11-27)
+
+Mainline: retain repair1 independent review failure1: classic stream accepted leading plus while Native fast_float reader rejects it. Same issue, no counter reset.
+This round: inspection invokes the exact existing Native string_to_double_decimal_point parser with full-consumption/finite/range checks. Fraction45.5 stays positive; +45.5 is an explicit rejection regression. Native parser and desktop behavior unchanged.
+Open: source/fixture validation only, no C++ execution or rebuild. Actual new SDK/phone qualification pending; all held histories retained.
+Next: separate fixed latest desktop merge, complete combination review, then authorized Android-only source-identity rebuild.
+Plan change: lexical alignment correction after review, not acceptance relaxation or new contract.
+
+# MOB-LOCAL-MFG-SKIRT-DIRECTIVE-01 repair1 source (2026-11-27)
+
+Mainline: continue the nonGLB Android manufacture/slice flow; b5f original phone first failure and all unrelated held histories remain.
+This round: inspector validates native skirt_start_angle plate metadata (finite [-180,180], complete scalar, no conflicting duplicate), then load_project verifies the actual Native PlateData option before existing single/explicit selected plate configuration application. Unknown directives and invalid metadata on every source plate still block. Original source bytes are retained.
+Open: source and pure fixture checks only; no compiler, SDK loading, Android rebuild or phone retry. Public-CABI positive/negative/source-override/selected-plate/export/slice regression assertions are prepared, not executed.
+Next: freeze this source, independent review, then root-authorized incremental Android producer/package/consumer rebuild and different phone QA using the preserved first 3MF. No Windows native build.
+Plan change: narrow compatibility bug repair, no new contract, process-prefix key, UI route, unsupported-content waiver or GLB/16KiB/physical qualification.
+
+# NATIVE-HOST-B6-THERMAL-01 empty-map oracle correction (2026-11-25)
+
+Mainline: same task/B6 issue, original pre3/post1 history not reset; next real failed verification is post2. Independent oracle review proves e8/406/01 routing same blob: empty map requires REQUIRED, duplicate invalid map AMBIGUOUS, missinglogical UNMAPPED.
+This round: only physical({},0) expected string AMBIGUOUS→REQUIRED; keep empty input/required rejection, other2negative expectations, all13 real export inputs/temperature/preview/assert/order and product code unchanged. Necessary docs maintain actual state.
+Open: normalWin01 fullproducer passed with new rawbc836e/601actualcommands/deps+own87/406audits. Post1 actual13Gcodes exist but whole target failed negative oracle, other3CPP unrun; old files/firsterror preserved. No newly correctedsource compiler/SDK run yet.
+Next: cleanfreeze plus narrow v6 exactnewsource/currentownsuccessful01 predecessor from current3021file/fullCLreadmetadata snapshot, other3still406, cumulative406GCode proof and rawmarker mandatory. Fresh realCore/cooling outputs must not overwrite failed13Gcodes; reviewed sixDLL/fiveprocessPATHprefix preserved, no globalPATH/payload changes. Differentreview/necessary identityfixture before rootGO.
+Plan change: formal1-line oracle correction with exactold/current proof, not sample/config/product safety relaxation, no framework or unchangedmatrix restart. B5tools still need exact future newsourcebinding; all GLBheld/phone/service restrictions remain.
+
+## Prior repair retained
+# NATIVE-HOST-B6-THERMAL-01 round3 test ownership (2026-11-25)
+
+Mainline: same task/writer, stable B6 issue: initial406 missing heat; round1 beda source review failed; round2_87 actual C2280 fixture compile failed, Coreexports0. This is next round3; another failed repair/verification requires root arbitration, not another automatic repair.
+This round: only Export test-holder move ownership via GCodeProcessorResult's existing move-assignment. Preserve all13 real export inputs, assertions, order and production code. Before editing captured exact Win87 prior-live full3011-file hash/size and CL read/commands/generated/projects plus full unique source/header inputs, without archiving intermediate object bytes.
+Open: no new compile/SDK/Core; Win failed87 lineage differs from historical406 base. v5 will validate exact prior-live own87 bytes/source/header/flags/deps/argv before configure and record87-to-new plus cumulative406-to-new object hashes; unchanged GCode may reuse normally only with complete evidence. Other3producers retain406 premise. New actual raw marker remains mandatory.
+Next: newclean source and v5 narrow source/tool review/necessary fixtureQA/freshGO; owner waiting alone no longer creates failure, while exactownership/resource/cancel/IO/timeout failures remain. No kill/name whitelist or automatic retry; root handles any verified own auxiliary separately.
+Plan change: narrow source fixture and provenance/owner correction after preserved firstfailures; no product assertion, profile/config/temperature/budget or GLBheld change, originalB5 histories and pending futurebinding retained.
+
+## Previous correction retained
+# NATIVE-HOST-B6-THERMAL-01 zero-delta correction (2026-11-25)
+
+Mainline: task-20261124-v102-desktop-sdk-sync, original isolated Native dev writer; preserve original source fix1 reviewfailed1 and dynamic validation0, all product/tool histories and immutable406/851/411/192 evidence.
+This round: only the exact SDK Honor mapped multihead startup condition now permits noninitial idle/standby targets when standby delta is nonzero, matching unchanged OozePrevention::post_toolchange restoration. Zero delta keeps the actual first-layer print target and wait. Ten original actual-export test sources/assertions remain; add delta0 idle177,235,0 controls (13 exports total).
+Open: no corrected-source compiler/Core/SDK run; real13exports/fourproducer package/source-artifact review/affected Host remain pending. Actual custody copied4151 verified rows but final global rehash failed foreignDart; it is failed_incomplete, not qualification. Existing619 immutable references and both environment stops are preserved.
+Next: corrected clean freeze, different source review and precise producer-v4 identity/CLI preparation. Reuse of4151 partial requires a separate reviewed strict validation design, smallQA and freshGO; do not change fixed619script or automatically repeat custody. Compilation/SDK requires root freshGO, originaltools/flags/owner logic unchanged.
+Plan change: root-authorized narrow SOURCE_OOZE_ZERO_DELTA_IDLE_TARGET correction, no globaldesktop behavior/template/config/profile/thermal oracle changes. Original B5 prepared beda tools require explicit newsource+package binding later, not a historical text replacement. GLB/held/collector/phone/services remain stopped.
+
+## Earlier source preparation (review failed; retained)
+# NATIVE-HOST-B6-THERMAL-01 fix1 (2026-11-24)
+
+Mainline: task-20261124-v102-desktop-sdk-sync, authorized Native dev writer; preserve immutable406 bundle and original851/411 failure evidence and all issue histories.
+This round: only exact SDK Honor mapped-template independent Klipper multihead exports initialize actual sliced-tool-order participants after START_PRINT through the existing logical-to-physical Writer once; keep source/mapped templates, config, initial tool, user/ooze and normal-layer semantics. Add a permanent actual-Core export boundary target.
+Open: source prepared; compilation, public SDK self-tests, four exact-source normal producers/new immutable sdk-resource-complete bundle and independent review/affected nonGLB QA remain pending. No runtime success is asserted.
+Next: freeze source, provide resource/producer plan with old raw/object custody before reusing any build site; fresh root GO before any compiler or SDK operation. No Mobile, device, service, GLB/held/collector restart.
+Plan change: necessary real thermal-initialization repair after B5 standalone18-call diagnostic closure; original B5 qualification driver/oracle/profile and samples remain unchanged.
+
+# SDK-V102-FILAMENT-VARIANT-01 (2026-11-22)
+
+- DEC06 repair2: independent review v2 changes_requested on ordinary generic public-CABI logical1 missing-self output, failed repair1/pre-arbitration1 retained. The68d/0c5b artifact/source audit passed its exact scope but cannot qualify erroneous execution. Preserve every old package/request/G-code and all other issue histories.
+- Ordinary execution now requires known logical/variant ownership covering the actual material domain. Legitimate repeated logical IDs across distinct variant rows, shared singleton parameters and one-value-per-material inputs are interpreted deterministically; selected rows become a detached SDK execution layout. Verify actual Print::apply material parameters/routing for every slice entry, without a brand predicate, blanket generic ban, desktop Core fallback change, false native-authority flag or rehashing drifted output. Bad layouts fail before executable publication while import/history preview remain available.
+- New permanent ordinary public-CABI tests cover the exact missing-self case, duplicate/zero/out-of-range/unknown/unmatched/ambiguous layouts with no executable files, legal differing-temperature/fan/flow/diameter/nonzero-PE logical1 control, legal repeated self1/multiple-variant and singleton/per-material broadcasts. Actual Core gather drift is independently rejected by the postcondition unit. The final WIP production-input batch passed unit, ordinary6positive/9negative, Honor identity/sparse/permutation, fullbridge36 negatives and mixedsupportT3/5+1. Initial test-const compile error and optional GUI metadata false rejection, the partial native-six-variant fixture replacement and implicit-T0 oracle correction are preserved as actual development evidence. Generic authority remains false. Singleton self1 may explain multiple known variants only for actual N1; it never invents missing self2 in N2. WIP binaries retain the old HEAD marker and cannot qualify as a release. Next: final source freeze and four actual producer markers/new immutable package, different review and third QA; original safety/resource and Android/consumer gates remain.
+
+- Same task/worktree/session and dev writer. ca592/c74 remains immutable historical evidence, with actual native PLA/PETG prepare temperatures220/255 becoming effective220/220, fan100/20 becoming100/100 and flow.98/1 becoming.98/.98. Independent SE confirmed the missing logical variant ownership contract, initial0; no prior issue or correction count is reset.
+- Authorized DEC05 implementation is limited to native material selection/flattening and a post-PrintApply material preservation guard. Select the trusted preset row matching the resolved physical machine variant; emit logical self IDs1..N, preserve singleton/nonvariant meanings, reject unknown/ambiguous/unmatched/malformed layouts, and leave global Core/UI fallback unchanged. Binding order and repeated presets must not change logical ownership.
+- Permanent internal tests cover a non-first trusted machine fixture, actual Core gathering, guard drift and strict negatives; full normal C ABI tests require native PLA/PETG parameters in effective config and actual thermal/fan/feedrate G-code across identity/sparse/permutation. Existing single T4, supportT3,5+1, authority, Model resource and PE controls remain required. Honor catalog DDStandard/1.75 support is not expanded by internal or generic fixtures.
+- Before freeze, a normal one-compiler WIP build and the strict internal unit/Cooling16 passed. The normal Model→manufacturing→slice PLA/PETG identity, sparse4/5 and permutation1/0 now preserve effective220/255,100/20,.98/1,4/8 and logical self1,2; actual main-fan values differ and the208 fan/1185 feed command sequences are invariant across mappings. Existing full bridge36 negatives plus mixed PETG supportT3 and5model+support six tools passed. The first support helper lacked its relative OBJ fixture; that tool failure is preserved and the corrected explicit original fixture passed, without a product code change. WIP binaries bearing the old HEAD marker are never a qualified release. Next: all four real producers/new immutable SDK/source manifest and shared runtime regression, different review and third HostQA; Android4K/16K and consumer integration remain pending. Historical1b/af0/ca result compatibility uses full producer identities and exact Git blobs, with no generic/brand/PE0 safety shortcut.
+
+## Earlier records retained
+# SDK-V102-SPARSE-COOLING-01 (2026-11-22)
+
+- Same task-20261122-v102-model-resource-closure / session-v102-model-resource-dev-20261122 / isolated branch and writer. af0/40ee artifacts and source commit remain historical immutable evidence. Independent HostQA changes_requested and SE brief confirm a manufacturing blocker; Model2M Host partial pass is retained, not counted as a new resource failure.
+- First correction, initial round0: CoolingBuffer parse and apply use a shared strict emitted-physical-to-logical conversion and active membership; current state/configuration stay logical. PressureEqualizer gets the planner's already-logical initial ID and final active materials, resolves emitted tools with the same inverse map, and bounds material cross-sections. No changes to physical output, filament_map, Spiral/FanMover algorithms or resource caps.
+- Permanent actual-Core regressions use unequal fan/slowdown/bridge/support parameters, sparse T4/T5, supportT3, identity six, in-range permutation, logical1 initialization, transitions and flush persistence; nonzero pressure slope and unequal diameters require real output oracles. Old af0 Core baseline shows logical1 fan S191/bridgeS229/supportS217/F240 replaced by logical0 S51/S102/S76 with sparseT5. Normal new Core build plus the integration executable passed (PID28472, 16 raw G-code files); PE really splits/adjusts, unequal/equal diameters differ and routing permutations preserve logical behavior. Initial compile/environment/fixture failures and raw outputs remain separately preserved; no independent correction round has completed.
+- Resource coordination: respected root-owned Mobile COLD window without new execution; after its release normally rebuilt Core with dependencies enabled, preserving the original archive only as historical baseline. Root requested graceful own-build scheduling change to one compiler; no producer qualification uses dependency suppression. Source self-test is now stable: freeze once, then normally rebuild four actual producers/new immutable complete package/single-runtime provenance, different review then thirdHostQA. Do not reuse another checkout's objects or relabel old binaries. Android4K/16K/consumer/final integration gates remain pending and root-owned.
+- Scope change: necessary repair of this flow's failed manufacturing regression; no separate task/renumbering to erase initial failure, no change to any Mobile six issue round or old Model2M scope.
+
+## Earlier records retained
+# SDK-MODEL-2M-BUDGET-01 (2026-11-22)
+
+- task-20261122-v102-model-resource-closure; session-v102-model-resource-dev-20261122; branch task/task-20261122-v102-model-resource-closure; isolated writer, base1b01. Existing2M v1 admission gap is round0, separate from Mobile Java heap prep failure.
+- Implement actual streamed accessor/index storage and reserved dense geometry; preserve original double/world/appearance semantics and all CGAL checks. Inspect phase admission stays within768MiB; limited v1 repair keeps its previous conservative policy. No existingcap is raised and no v2 repair is used for inspect.
+- Initial Windows development closed2M f943 inspection verified in10.109s at535281664B process HWM; final frozen-source regressions, exact-source Android/Windows producer bundle, independent review/third QA and Android4K/16K/consumer gates remain pending. Old SDK/active Mobile QA/phone/AVD/service state remains frozen.
+- Return point: complete this narrow native resource fix, hand off stable commit/new immutable package, then root coordinates parent integration after original QA releases. No paused desktop algorithm work, push or production action is resumed.
+
+## Earlier records retained
+# MOBILE-COLOR-SDK-20261120
+
+Mainline: isolated task-20261120-color-model-sdk, merged desktop reference f9d52e76ba via d6ba6e4153. User authorized mobile color workbench and native manufacturing implementation; no push, deployment or physical print.
+This round: share the existing desktop Direct/CIEDE2000 core with transactional Model commands, authoritative native project export/rebind and native material config preparation; preserve current process and explicit model/support routing.
+Open: independent review and different QA, final Android producer bundle/runtime qualification, real device/visual/physical loading and printing. Enhanced repair stays bounded; the separate full strict repair path is unsupported.
+Next: finish sparse physical-tool G-code/file-readback and support regressions, freeze exact source/manifest, then independently review and accept the combined mobile consumer.
+Plan change: original project remains unchanged; device/process/material configuration applies only to the derivative. Trial colors are preview/draft-only and require a new confirmed native match before manufacturing.
+
+## Earlier records retained
+
+## Latest desktop incoming records retained (7c7298ed)
 
 <a id="windows-installer-v1.0.5-20261126"></a>
 
@@ -4004,6 +4109,53 @@ Windows 联调使用本机 `127.0.0.1:7125` 虚拟打印机和测试立方体。
 
 # 开发主计划与记录索引
 
+<a id="windows-gui-regression-pilot-20261129"></a>
+## QA/WINDOWS-GUI-REGRESSION-20261129 · Windows 实窗回归试点
+
+目标：将首批 Windows 主窗口回归用例与产品代码放在同一仓库，由同一套定义生成用例表并承接实窗证据和 HTML 结果。首批为创作模式切换与退出、已有历史交接工作台、固定多色 3MF 原生切片。
+
+状态：2026-11-29 用户确认开始实施，本会话单写者，`codex/team/integration` 基线 `99b6fcc401`。范围为测试用例、样本引用、校验与报告入口、团队 Skill 和相关维护文档。状态和结果由原 GUI、Creation Session、工作台和 Orca 切片流程提供。
+
+验收：三条用例能够校验和生成可审查表格。实窗结果注明实际运行身份、样本、证据和未执行步骤。真实生成走原授权和预算流程。
+
+本轮结果：新增 [团队 Skill](../../.agents/skills/windows-gui-regression/SKILL.md)、[用例维护入口](../../tests/gui/README.md)和[生成表格](../../tests/gui/CASE_INDEX.md)。用例引用与索引一致性校验通过，定向工具测试 10/10。旧运行树被前置检查拦截，报告显示 3 条未执行。
+
+实窗证据：同 checkout 增量 Windows Release `dev.ps1 Run -NoLaunch` 成功，执行基线 `99b6fcc401`、源码快照 `0b8a9ff2b1b0`、完整运行树摘要 `92e074e0a07b`。本轮核对 19,609 个运行文件，三个独立配置均从匹配程序启动。
+
+- 智能／高级来回切换后关闭，退出码 0。高级单图历史恢复可旋转 GLB，进入工作台后自动修复，手动复检通过，修复产物来源与原任务一致，生成 POST 计数为 0。
+- 多色 3MF 原生切片、层滑块和本地导出通过。G-code 有 140 个层变化及 T0、T2，样本保留原哈希。测试关闭时出现项目与预设保存提示，所列三项预设值与输入和导出一致。三例共 10 步通过。[运行报告](../../.tmp/dev/evidence/windows-gui-pilot-20261129-live-01/index.html) · [构建收据](../../.tmp/dev/logs/20261129-003847-223/result.json)。
+
+首轮有人监督的实窗证据及当时用例定义归原报告。
+
+自动执行阶段（2026-11-29）
+
+团队 Skill 增加 `qa.py run` 和 `nightly.ps1` 入口。Windows 控件驱动在测试进程外执行，以受测进程及其窗口限制输入。中文用例复用 UI Automation 定位。自绘历史卡片、3D 标签与层滑块结合相邻控件或窗口画面定位。每例复制绑定样本并验证摘要，记录退出、耗时、截图和产物。
+
+- 同版连续三轮每轮 3/3，共 30 个步骤。基线提交 `99b6fcc401`，试点源码快照 `9500d93b255a`，实际运行树摘要 `92e074e0a07b`。切片验证 140 层、T0 与 T2，历史模型同源复检且生成 POST 为 0。工作台自动检查的单步记录为 128–129 秒，供响应时间基线参考。工具定向测试 18/18。[三轮验证收据](../../.tmp/dev/evidence/windows-gui-automatic-20261129-qualification.json)
+- 受控执行把层数期望改为 141，并移除历史样本绑定。实窗导出仍为 140 层，报告记录断言失败并注明样本预期变化。历史用例阻塞，随后创作运行并通过。[受控报告](../../.tmp/dev/evidence/windows-gui-automatic-20261129-negative/index.html)
+- PowerShell 7 夜跑入口完成一次构建及全套 3/3，入口快照 `5901595599e5`，运行树摘要一致。缺清单时生成阻塞报告并返回 2。[完整夜跑报告](../../.tmp/dev/evidence/windows-gui-nightly-20261129-100922-841/index.html) · [缺清单报告](../../.tmp/dev/evidence/windows-gui-nightly-20261129-101423-664/index.html)
+
+2026-11-29 团队执行方式调整。用户明确由团队成员在各自 Windows 电脑空闲时运行回归。已验证的一键入口与夜间入口用于个人按需执行。各机独立构建、运行配置、样本副本及证据，同一交互桌面串行测试。原专用测试机部署项由团队成员机器上的实际运行验收承接。
+
+飞书共享用例提案（讨论中）。评估通过飞书电子表格的模块 Sheet 管理场景、稳定 ID、P0/P1/P2、样本、操作、逐步预期、负责人和启用状态。飞书官方提供工作表查询和多范围读取接口。仓库保留已验证运行器、公共动作与断言、样本绑定和结构校验。建议在每轮开始冻结当前表格内容，按用户指定模块及优先级筛选并转成现有 JSON 结构。已有执行映射直接运行，缺少动作、断言或样本的用例保留待接入或阻塞状态。报告关联源码及运行身份、用例快照、样本摘要、执行人和本轮证据。实际飞书权限与转换入口列为后续方案验收内容，当前处于设计评估。
+
+飞书用例源试点（2026-11-29）。用户提供共享工作簿并授权在现有两个 Sheet 写入和读回首批用例。本会话在同一工作区维护 `tests/gui` 与团队 Skill。用例主数据由飞书维护，运行器继续使用已有动作、断言和独立样本。本次用两个 Sheet 验证 P0/P1/P2、单模块和全量筛选，报告冻结输入快照。
+
+《Honor Forge Studio自动化用例》的 AI创作-智能模式与 AI创作-高级模式 Sheet 已填入三条启用用例。智能模式 P0 切换退出与 P1 入口，高级模式 P0 历史恢复并复检。重新加载浏览器后逐格读回，快照 SHA-256 前缀 042461198fbe。负责人待团队分配。
+
+增量 Windows Release 版本 99b6fcc401，源码快照 7bc3e2feecce。从读回快照加载并全量实窗执行，3/3 通过，共 8 步。核对智能 P1、高级 P0、两个模块 P0、P2 无匹配和全量五组筛选。工具测试 25/25。[本轮报告](../../.tmp/dev/evidence/windows-gui-feishu-20261129-live-01/index.html) · [筛选核对](../../.tmp/dev/feishu-qa-20261129/selection-check.json)
+
+官方 API 读取入口和本机工作簿配置已准备。API 使用获授权的访问凭证。缺授权的实际试跑生成阻塞报告并返回 2。[缺授权报告](../../.tmp/dev/evidence/windows-gui-feishu-20261129-no-api-auth/index.html)
+
+2026-11-29 只读 API 复验。用户确认本轮按 API 只读访问共享工作簿。本会话在 `codex/team/integration`（基线 `99b6fcc401`）核对两个已配置 Sheet 并执行 `qa.py select --feishu`。本机缺读取令牌或应用凭据，读取停在本机预检，退出码 2。凭据就绪后，直接读取两张 Sheet，核对模块、用例 ID、优先级以及现有自动化映射。[复验日志](../../.tmp/dev/feishu-qa-20261129/api-readonly-20261129-181424-845339.log)
+
+同日核对链接读取方式。未登录直接访问共享链接返回 HTTP 302 并跳转飞书登录页。既有登录浏览器读回的快照可由 `qa.py select --sheet-snapshot` 复用，本轮复核选中 2 条 P0、1 条 P1，均有执行映射。`qa.py run --sheet-snapshot` 可执行已准备的快照。
+
+2026-11-29 团队提交。用户授权提交代码并推送 PR 至 `codex/team/integration`。分支 `codex/task/windows-gui-regression-20261129`，基线 `99b6fcc401`。交付范围包括 `tests/gui`、团队 Skill、工程导航和快速开发说明。飞书测试用例由已登录的浏览器只读取数，快照、凭据、样本及实窗报告由各成员在本机管理。三个仓库用例及索引检查通过，工具测试 25/25，AI 集成校验通过。
+
+剩余　当前 PR 候选检查、非作者评审与维护者合入、团队成员机器试用、飞书正式 API 授权实测及持续画面采样。卡顿判定及业务扩围保留在后续试点。
+
+
 ## SDK/MOBILE-WORKFLOW-20261104：独立模型与制造SDK
 
 目标：交付独立Model SDK、共享Core/SmartSlicing制造桥与公开ABI，供平台Worker和Android封装显式消费；与普通桌面构建解耦。
@@ -4653,3 +4805,26 @@ R1验证与交付：Windows Release GUI库与slic3rutils目标编译通过，相
 [完整原记录（含状态、未结与证据）](../history/development-records-20261103.md#record-146)
 
 <!-- prior-records-index:end -->
+<a id="v102-native-pr-integration-20261127"></a>
+
+# 2026-11-27 1.0.2 原生来源按最新远端集成
+
+`V102-NATIVE-PR-INTEGRATION-20261127`。用户授权本任务关联所有本地修改提交正式 PR，并要求基于最新远端适配。负责流 `task-20261127-v102-native-pr-integration`，独立分支同名；base `7c7298edc895b1655138f2736bff563d339221aa`。源码最终来源为 SDK `0a86364f85d807ee24250789b74440b22f74c1b5`、SDK 工具 `7b03dbf3dc77636fcc67e7fce75623dde0792d01`、虚拟打印机 `819e4e609c6f136f5458f7d6304a7d452874f44b`。
+
+SDK 来源已包含远端 base；以其最终净差为共享 C++ 真值，再按共同祖先仅合入工具与 VM 的最终有效差异。工具分支额外两份进度文档属于旧 prepared/fix1 阶段，逐路径登记而不覆盖现有状态；旧共享源码差异由 SDK 来源保留，不倒灌。文档维护同步在模块 README、领域边界与既有工具/VM 协议说明中，PR 填写文档同步声明。
+
+本轮状态是源码集成与纯测试自测，尚待不同 Agent review 后第三 QA。只运行轻量 Python、图谱/架构及文档检查，无 Windows/原生编译、服务、手机、VM 服务、AI 或实体打印。旧真机、SDK、APK 与制品报告仍只证明其固定来源，不作为本合流提交的动态资格；GLB/受影响 AI、16KiB 动态资格、实体打印及未完成手机路线继续明确保留。提交不含大型制品、数据库、运行日志或私人配置。
+
+下一步：冻结单一提交与全来源 coverage、验证/首错记录，释放唯一 writer；协调者安排独立 review→QA 后才 push/正式 PR，目标 `codex/team/integration`，不自动合并。原桌面 UX 与 held 专项按下方返回点保留，不恢复执行。
+
+# 2026-11-27 CI shared color guardrail fix1
+
+**主线**　`V102-NATIVE-PR-INTEGRATION-20261127` / `NATIVE-PR-SHARED-GUARD-PATH-01`，PR90 / run46022779649 / job140586381831 原1355项中1失败保留。
+
+**本轮**　只适配测试的GUI转发入口与canonical共享实现联动，保留原physical-channel/兼容性断言；新增缺失/空实现及错误转发负例，完整guardrails59项通过。生产算法/SDK原件未改。
+
+**未结**　fix1独立review/第三QA及更新后的CI待执行，不以本地59项替代全1355或新源码动态资格。
+
+**下一步**　冻结本地测试修复提交并释放writer，交独立复检后由Root普通push更新PR90；不运行Windows/native/服务/设备。
+
+**计划变更**　原CI首失败作为initial0保留，当前fix1尚待独立验证；不删断言、不恢复held流程。
