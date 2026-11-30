@@ -4100,6 +4100,81 @@ Windows 联调使用本机 `127.0.0.1:7125` 虚拟打印机和测试立方体。
 
 剩余　当前 PR 候选检查、非作者评审与维护者合入、团队成员机器试用、飞书正式 API 授权实测及持续画面采样。卡顿判定及业务扩围保留在后续试点。
 
+<a id="smart-creation-style-filter-flicker-20261130"></a>
+
+2026-11-30 智能创作风格卡片闪烁诊断。本会话在 `codex/team/integration`（`da69209488`）核对原录屏、日志和本机实窗。1.0.3 录屏 6.100 秒从「多色风格化」切回「全部」时，同一缩略图占据新旧两格，6.232 秒的下一帧恢复。同期风格输入同步日志显示 `busy=false`、`download=false`、`image=false`。
+
+本机 Windows 1.0.5 开发运行树来源 `a798323966`，Git 树与当前提交一致，运行收据中的 19,609 个文件哈希通过。用独立配置在空白智能创作页采样。「多色风格化」切回「全部」8 次中 6 次采到新旧布局混合帧。同一分类内交替点选雕塑和多色写实 10 次，采样期间图片主体保持稳定。分类变化时 `RedesignShell` 先显示新可见的卡片，再重排整组子窗口，画面可短暂露出重排中的新旧位置。诊断完成，修复后按相同路径复测。[原录屏帧](../../.tmp/dev/evidence/smart-style-flicker-20261130/reported-frame-124-comparison.png) · [智能修前实窗帧](../../.tmp/dev/evidence/smart-style-flicker-20261130/live-v1/stylized-to-all-08.jpg) · [智能修前实窗记录](../../.tmp/dev/evidence/smart-style-flicker-20261130/live-v1/live-result.json) · [运行树核验](../../.tmp/dev/evidence/smart-style-flicker-20261130/runtime-verification.json)
+
+
+2026-11-30 用户确认按风险复核后的范围实施。本会话使用 `codex/team/integration`（`da69209488`）。改动在 `RedesignShell.cpp` 与 `AdvancedCreationWorkspace.cpp` 的分类显隐和左栏布局提交处。智能输入由模型生成宿主接收，高级草稿和套图视图勾选由高级会话管理。高级模式修前独立实窗往返 8 轮，「全部」切到「多色风格化」5 次采到混合帧，切回「全部」7 次采到混合帧。[高级修前采样](../../.tmp/dev/evidence/smart-style-flicker-20261130/advanced-before-v2/result.json) · [中间帧](../../.tmp/dev/evidence/smart-style-flicker-20261130/advanced-before-v2/stylized-to-all-08.jpg)
+
+验收按两种模式分别采样分类往返，核对卡片数和选中状态，再验证自定义描述、滚动、既有高级套图和模式切换。首轮仅加绘制锁仍采到中间帧。隔离测试实例开启左侧滚动区的 Windows 子窗口合成之后，智能和高级各 16 次分类切换均仅采到完整布局。将双缓冲落到两个左栏的构建入口，待以实际编译产物复测。[智能试验](../../.tmp/dev/evidence/smart-style-flicker-20261130/smart-composited-probe-v2/result.json) · [高级试验](../../.tmp/dev/evidence/smart-style-flicker-20261130/advanced-composited-probe-v2/result.json)
+
+修后验收完成。Windows 1.0.5 增量开发运行树源码快照 `f421d4cc3795`，编译、安装及 19,609 项运行文件核验通过。「全部」与「多色风格化」往返时，智能、高级各 16 次切换，合计 2,134 帧，混合和空白闪帧均为 0。两种模式四分类分别显示 9／1／1／7 张，筛选后的已选标记、普通点选、自定义描述往返、左栏滚动和模式切换通过。已有高级套图恢复同源 GLB 并进入工作台，通过自动检查后返回原套图的只读页面。此时点选雕塑仍显示多色写实，恢复编辑后成功选中雕塑。生成提交 0 次，现有自定义草稿与高级套图设计目标更新用例 2/2 通过。[构建收据](../../.tmp/dev/logs/20261130-151858-193/result.json) · [智能实窗](../../.tmp/dev/evidence/smart-style-flicker-20261130/smart-final/result.json) · [高级实窗](../../.tmp/dev/evidence/smart-style-flicker-20261130/advanced-final/result.json) · [只读恢复](../../.tmp/dev/evidence/smart-style-flicker-20261130/advanced-history-final-v4/result.json)。
+
+<a id="advanced-creation-mixed-dpi-20261130"></a>
+
+2026-11-30 高级创作跨屏字号诊断。用户观察窗口在主屏正常、拖到笔记本副屏后标题与上传格文字放大、拖回即恢复。本机会话在 `codex/team/integration` 核对 Windows 1.0.5 开发运行树 `f421d4cc3795`。外接主屏 100%／96 DPI，笔记本副屏 200%／192 DPI，当前窗口的 Per-Monitor V2 生效。高级创作的自绘标题及上传占位使用 `figma_font()`，在 `SetPixelSize()` 前先按窗口 DPI 调用 `FromDIP()`，随后 wxWidgets 绘制字体时又按目标绘制 DPI 换算。用运行树同版 wxWidgets 做离屏同窗口往返，13 逻辑像素的当前实现分别为 13／52／13 物理像素，按逻辑字号设点数的对照为 13／26／13。定位范围为截图内自绘标题和空上传格，其他界面按具体控件待查。[同窗口往返测量](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/wx-font-probe/metrics-move.log)。
+
+2026-11-30 启动画面补充诊断。Windows 1.0.5 开发运行树 `f421d4cc3795` 的两份启动日志均记录 `StartupSplash` 为 1180×1180、200% 缩放。`StartupSplashView::font()` 同样先调用 `FromDIP()` 再设字体像素值。运行树同版 wxWidgets 的离屏绘制测得，20 逻辑像素的启动状态字在 96／192 DPI 下为 20／80 物理像素，固定点数对照为 20／40。根因与高级创作字号一致。[启动字号数据](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/wx-font-probe/metrics-splash.log)。
+
+<a id="settings-startup-dpi-crash-20261130"></a>
+
+2026-11-30 副屏启动崩溃诊断。本会话在 `codex/team/integration` 核对同一运行树及用户原始日志。Windows 应用程序事件于北京时间 16:15:38.873、16:16:04.911 记录 PID 4732、54896 的 `0xC0000005`，两个崩溃转储指向相同的 DLL 位置，均读取 `0x2d8`。主窗口构造期间恢复设置对话框位置，触发 `SettingsDialog::on_dpi_changed()`，其中 `MainFrame.cpp:4379` 访问仍为 `nullptr` 的 `m_tabpanel`。诊断完成，启动崩溃修复及混合 DPI 启动验收待后续实施。[事件与调用栈](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/startup-crash-evidence.json)。
+
+2026-11-30 用户确认实现。当前会话在 `codex/team/integration`（`da69209488`）保护 `SettingsDialog` 对可选标签容器的 DPI 回调访问。`RedesignTheme` 提供固定逻辑字号入口，供已有智能创作字号助手、启动画面、加载页、首次配置向导和高级创作使用。独立配置验收覆盖 100% 主屏、200% 副屏、原窗口位置恢复、向导步骤、高级创作跨屏往返和风格分类。原焦点为 Windows 实窗回归试点。
+
+首轮源码快照 `e5ee1663d20a` 的实窗完成原失败窗口位置、主屏与副屏正常启动、保存副屏位置再启，以及高级创作跨屏文字测量。200% 副屏直接进入首次配置时，欢迎卡片可见内容裁成左上角，遮住「开始」按钮。将向导的外层尺寸按宿主主窗口 DPI 换算，并同步滚动视口。保留首轮的实际阻塞和截图。[副屏首轮向导](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/fixed-secondary-setup-native/setup-native-welcome.png)。
+
+修后验收完成。Windows 1.0.5 增量运行树 `56713d7d1fbc` 编译、安装、原生启动检查及 19,609 项文件核验通过。原失败窗口位置启动后进入主窗口，100%／200% 实窗可启动，副屏保存位置后可在同一副屏重开。9 轮启动与交互的测试进程均正常退出，对应 PID 无新的 Windows 崩溃事件。设置页在 96→192→96 DPI 可切换常规和开发者页。启动画面和加载页双屏可见，现行逻辑字号入口的离屏测量为启动状态字 20→40 像素，高级上传占位设计字号 13→26→13 像素。实窗占位字可见宽度 36→73→36 像素，副屏直接进入高级模式可显示上传提示。两屏首次配置均验证欢迎、地区、打印机和耗材，返回再进入后完成并保存测试预设。首次配置既有逻辑用例 11/11 通过，智能和高级风格往返合计 8 次未采到混合帧。[构建收据](../../.tmp/dev/logs/20261130-170538-430/result.json) · [原崩溃场景](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/final-original-geometry/result.json) · [设置跨屏](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/final-settings/result.json) · [高级跨屏](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/final-cross-screen/result.json) · [副屏首次配置](../../.tmp/dev/evidence/advanced-mixed-dpi-20261130/verified-setup-200/result.json)。
+
+2026-11-30 混合 DPI 补查。用户要求排查其他入口。本会话在 `codex/team/integration`（`da69209488`）复用 Windows 1.0.5 开发运行树 `56713d7d1fbc`，用隔离配置对照外接 100% 主屏和笔记本 200% 副屏。两项实窗发现挂在 `advanced-creation-mixed-dpi-20261130`，修复待安排。
+
+- 耗材颜色选择器的色号与颜色名使用 `SetPointSize(FromDIP(8))`，在 200% 下把 8 pt 先换成 16 pt，再由 wxWidgets 随窗口 DPI 绘制。组件诊断使用 Windows 1.0.5 开发 EXE，从 PowerShell 给测试进程临时传入 `ORCASLICER_UI_REDESIGN_SHELL=0`，并在隔离的 `--datadir` 配置中设 `default_page=1`，因此启动到 Orca 原生「准备」页。两屏直接打开相同 Bambu PLA Basic 颜色目录，`#26A69A` 字形宽度 51→199 物理像素，相邻耗材名 97→191。[字号实现](../../src/slic3r/GUI/FilamentPickerDialog.cpp#L309) · [旧布局测试](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/native-preset-200/result.json) · [主屏](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/filament-picker-100/filament-picker-100.png) · [副屏](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/filament-picker-200/filament-picker-200.png)
+- 用户确认可见界面统一走新版 UX。保留新版外壳时，同样的 `default_page=1` 实窗进入新版工作台。上项色号截图保留为组件诊断，产品回归统一以新版 UX 为入口。新版工作台「配置打印机耗材 → 选择实物色号」有同一选择器的调用，需从该入口完成双屏复验。[新版启动对照](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/native-200-entry/result.json) · [新版耗材入口](../../src/slic3r/GUI/AI/Orca/OrcaFilamentSelection.cpp#L406)
+- 智能和高级创作共用的错误提示在 `Move()` 前按提示窗口当前 DPI 测量，换屏后 Windows 更新外框，内层黑底仍用移动前的 `m_body`。高级模式留空主视角并点左视角触发本地校验，副屏直接打开和往返后的第一次显示均复现文字在黑底外，切回主屏的第一次提示也有偏移。副屏同屏第二次显示黑底恢复，文字和主屏同屏第二次均为约 129×13 物理像素。Windows 分层位图用 `font.GetPixelSize()` 创建绘制字体，与按窗口 DPI 测量的布局使用不同的字号。验收覆盖副屏直开、跨屏后首次提示和同屏再次提示，并带上智能和高级入口。[测量与绘制](../../src/slic3r/GUI/Redesign/GenerationCompletionToast.cpp#L140) · [测试数据](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/toast-200-and-cross-repeat/result.json) · [副屏错位截图](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/toast-200-and-cross-repeat/error-toast-0-200.png)
+- 高级上传说明弹窗实测 200%→100%→200% 为 566×370→283×185→566×370。工作台人像优化进度卡已有 125%→200% 放大记录。当前代码在浮窗移动前从宿主计算最小尺寸，显示后混合 DPI 的重新布局仍待实窗复验。[上传说明证据](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/popup-200-direct/result.json) · [人像优化旧记录](#mainline-bugfix-portrait-cancel-20261126)
+- 主窗口恢复位置时，笔记本控件与 Plater 已创建。旧设置对话框仍共用 `window_mainframe`，启动时跟着恢复位置，写入该键还要求对话框收到关闭事件。当前可见设置走重设计入口，旧窗覆盖保存值待确认触发路径。8 轮完成的实窗探查进程均以 0 退出。另一次主屏直开的提示补测因测试窗口失去前台中断，随后通过副屏直开、跨至主屏并再次触发取得对照。[几何持久化](../../src/slic3r/GUI/GUI_App.cpp#L5962) · [本轮证据](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/)
+
+2026-11-30 用户指定优先排查新版创作的顶部错误提示，仍归 `advanced-creation-mixed-dpi-20261130`。本会话在 `codex/team/integration`，基线 `da69209488`。借助用户截图和 Windows 1.0.5 开发运行树 `56713d7d1fbc` 的既有双屏证据，定位截图中「请上传参考图或填写模型描述。」为 `empty_input`，经 Shell 进入智能和高级创作共用的 `GenerationCompletionToast`。截图内提示字形约 13 物理像素高，同画面「等待生成」约 22 物理像素高。独立隐藏窗口探针使用同版 wxWidgets 和该句原文。在 96／192 DPI 下 `wxClientDC` 测得 196×17／392×33，当前 `wxImage` 分层绘制均为 196×17。`GetPixelSize().y` 两屏都给出 14，离屏画布报告 96 DPI。把目标窗口换算的 14／28 物理像素交给绘制后，两屏测量与绘制分别一致。此轮取得离屏数据，保留既有正常 UX 的实窗对照。[同版字体探针](../../.tmp/dev/evidence/mixed-dpi-followup-20261130/toast-render-font-probe/metrics.log)
+
+<a id="toast-dpi-proposal-20261130"></a>
+### 顶部错误提示混合 DPI 修复（已实施，验收通过）
+
+2026-11-30，本会话沿 `codex/team/integration`／`da69209488`。目标是在新版智能与高级创作中，按当前屏的 DPI 显示顶部错误提示。用户已批准实施与验收。返回点为 Windows 实窗回归试点，耗材色号另待新版工作台复验。
+
+- 范围为 Windows 的共用 `GenerationCompletionToast.cpp` 及所需的私有声明，附对应定向测试与维护说明。该组件拥有提示的文字排版、图标、位置和显示周期，从新版创作宿主读取当前窗口 DPI 和屏幕工作区。智能、高级模式通过现有 Shell 入口传入提示内容，生成资格、命令、草稿和任务生命周期由各自的现有模块管理。[共用展示入口](../../src/slic3r/GUI/Redesign/RedesignCreationModel.cpp#L134)
+- 先以宿主窗口的 DPI 计算本次字号、行高、内边距和图标。字号规格为 14 逻辑像素，在 100%／200% 屏传给 Windows 分层位图的字体分别为 14／28 物理像素。宽度计算与换行复用现有 `generation_toast_lines()`，测量与绘制使用相同的图形渲染器、字体及像素字号。分层通路失败后，恢复普通窗口样式，用目标屏上的普通绘制字体和对应测量显示提示。[当前绘制](../../src/slic3r/GUI/Redesign/GenerationCompletionToast.cpp#L76)
+- 根据目标 DPI 得出的完整外框尺寸（含阴影）计算水平居中及显示器工作区限位。窗口落到目标屏后，用本轮计算的最终尺寸校准弹窗并提交分层画面，确保首次 `Show()` 使用同一套位置和尺寸。已显示时沿用宿主移动、尺寸、DPI 事件，复用弱引用延后重排，并检查当前提示仍属于有效显示周期。重排延续原截止时间，重新触发提示才开始新的 3000ms 周期。[当前位置与计时](../../src/slic3r/GUI/Redesign/GenerationCompletionToast.cpp#L161)
+
+| 修改风险 | 影响与控制 |
+| --- | --- |
+| 中 · 跨屏事件顺序 | 移动、改尺寸和 DPI 回调可能连续到达，造成首帧错位、抖动或已关闭提示重现。布局和画面取同一次宿主 DPI，丢弃过期回调，检查拖动时的首帧及反向跨屏。 |
+| 中 · 长文案和边缘 | 字号恢复后能放下的文字可能变少。按实际绘制字体折行，用含阴影的窗口外框做限位，核对极窄窗口与靠边位置。 |
+| 中低 · 同窗复用与分层失败 | 成功提示复用该窗口，样式恢复顺序异常会出现黑块、透明残留或空白。回归成功→错误→成功和分层绘制失败的普通绘制回退，核对焦点、阴影与图标。 |
+| 低 · 生成与草稿 | 改动集中在展示层。用空输入的原有拒绝规则复验实际入口，按点击前后日志与界面状态确认草稿保留以及无新增生成组或任务。 |
+
+实窗采用同一份独立配置，使用新版创作主窗口和 100% 主屏、200% 副屏。空输入用例沿用 TG-05 与 TG-11，智能模式无图无描述时点击「生成3D模型」，高级模式同样留空并点击底部「生成2D设计图」。前置条件为两模式按钮满足原点击资格，相关模型配置检查已经结束。短文案预期为「请上传参考图或填写模型描述。」。记录提示所在 DPI、首帧、字形裁图、外框和日志。200% 的字号应为 100% 的约两倍物理像素，对照同一字体并允许字形取整。空输入路径使用本地预检，成功及分层回退用真实 wxWidgets 提示组件做对照。
+
+| 用例 | 操作 | 通过条件 |
+| --- | --- | --- |
+| TOAST-DPI-01 | 两模式各在 100% 主屏触发空输入提示 | 文案、布局、颜色、阴影和位置与主屏基线一致，确认暂无生成任务新增。 |
+| TOAST-DPI-02 | 两模式在主屏先显示一次，等提示关闭，拖到 200% 副屏，先后触发两次，再拖回主屏立即触发 | 首次弹出即按所在屏比例绘制，红叉和文字在黑框内，同屏两次尺寸一致，拖回主屏恢复基线。 |
+| TOAST-DPI-03 | 保存副屏位置，智能、高级模式各用独立新进程从副屏进入新版界面，分别首次触发提示 | 首个提示在副屏即可读且居中，窗口和图标均按目标 DPI。 |
+| TOAST-DPI-04 | 提示可见时立即跨屏和移动窗口，验证两个方向 | 提示随宿主定位，经过屏幕边界时无持续错位、重影或抢焦点，以本次最初展示时间为计时起点。 |
+| TOAST-DPI-05 | 两屏将窗体收窄到支持的尺寸，触发实际提示，用同组件补测必定换行的长中英文文案 | 正常排版和多行完整显示，图标、文字与黑框对齐，外框留在可见工作区。 |
+| TOAST-DPI-06 | 3 秒内连续两次触发提示，再做切换模式、切页和最小化恢复的对照 | 同一时刻只有一个提示，最后一次触发后约三秒收起，切换或最小化立即收起，恢复时旧提示不重现。空闲时录屏按原 ±300ms 口径。 |
+| TOAST-DPI-07 | 在提示显示或 DPI 重排排队时关闭测试主窗口 | 提示随窗口关闭，测试进程正常退出。 |
+| TOAST-DPI-08 | 组件级执行成功→错误→成功，再检查分层绘制失败后的普通绘制 | 正常成功提示文字、图标与布局可见，分层样式准确恢复，普通绘制兜底的文字可读且显示生命周期正确。 |
+
+审批后复用现有 `GenerationClickFeedback` 定向测试验证换行和计时，进行 Windows 增量构建，再用源码匹配的运行树完成实窗用例。交付本轮运行身份、对照截图或录屏和用例结果。回退单元为本次提示组件和对应测试补丁。
+
+2026-11-30 完成修复与 Windows 内部验收。同一顶部提示组件以宿主 DPI 对错误排版和 Windows 分层位图应用一次像素转换。首个提示在移动至目标屏后校准最终物理尺寸。可见提示在移动和尺寸事件中跟随宿主，DPI 回调延后校正并用本次提示身份及到期时间排除过期重排。[实现](../../src/slic3r/GUI/Redesign/GenerationCompletionToast.cpp)
+
+最终 Windows 1.0.5 运行树的源码身份为 `6e64ddd46e16`，DLL SHA-256 为 `63f9c45d9f751eae528ef30e9cdf61c96852c7aa76ce11cbdd3a34da17509b18`，19,609 项安装文件通过完整性验证。用例 `TOAST-DPI-01`～`08` 全部通过。新版智能和高级模式主屏→200% 副屏→主屏字形分别为 185×13→372×26→185×13 物理像素。副屏冷启动及跨屏后首个提示均已覆盖。四次显示中往返拖动的录像采样，在主窗口完整进入目标屏的首个样本里，提示已匹配目标屏。窗口跨着屏幕边界重排时仍有短暂过渡，实际收起用时 3002～3334ms，计时从首次显示开始。静止状态重复触发后用时 3010～3014ms，切页、模式切换和最小化恢复均清理旧提示。6 个最终产品测试进程均以 0 退出，对应 PID 无 Windows Application Error 事件，测试期间生成提交及新模型产物均为 0。[构建收据](../../.tmp/dev/logs/20261130-190230-741/result.json) · [用例报告和截图](../../.tmp/dev/evidence/toast-dpi-fix-20261130/index.html) · [退出检查](../../.tmp/dev/evidence/toast-dpi-fix-20261130/clean-exits.json)
+
+计时和换行复用原 `GenerationClickFeedback` 的两条用例，使用当前源码头文件定向编译，通过 23 条断言。原测试目标触发较多无关文件重编译，已结束自有该次构建，保留其日志。使用同版 wxWidgets 和两个产品 SVG 对成功→错误→成功、长文本和真实 Win32 分层失败回退做组件验证。两个 DPI 下成功提示前后截图相同，普通绘制回退可读。耗材仍待新版工作台复验，返回 Windows 实窗回归试点。[定向逻辑测试](../../.tmp/dev/evidence/toast-dpi-fix-20261130/logic/result.log) · [组件测试](../../.tmp/dev/evidence/toast-dpi-fix-20261130/component/delivery/component-result.log)
 
 ## SDK/MOBILE-WORKFLOW-20261104：独立模型与制造SDK
 

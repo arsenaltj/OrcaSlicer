@@ -136,17 +136,6 @@ private:
         Refresh(false);
     }
 
-    wxFont font(int pixels, wxFontWeight weight = wxFONTWEIGHT_NORMAL) const
-    {
-        wxFontInfo info(pixels * 0.75);
-        info.Family(wxFONTFAMILY_SWISS).Weight(weight);
-        const wxString family = RedesignTheme::font_family();
-        if (!family.empty()) info.FaceName(family);
-        wxFont result(info);
-        result.SetPixelSize(wxSize(0, FromDIP(pixels)));
-        return result;
-    }
-
     struct FittedLabel {
         wxString text;
         wxRect bounds;
@@ -157,9 +146,9 @@ private:
     {
         const auto bounds = GetClientSize();
         const int top = std::max(FromDIP(64), bounds.y / 2 - FromDIP(176));
-        dc.SetFont(font(pixels, weight));
+        dc.SetFont(RedesignTheme::logical_font(pixels, weight));
         while (dc.GetTextExtent(text).x > bounds.x - FromDIP(48) && pixels > 16)
-            dc.SetFont(font(--pixels, weight));
+            dc.SetFont(RedesignTheme::logical_font(--pixels, weight));
         const auto fitted = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END,
             std::max(1, bounds.x - FromDIP(48)));
         const auto extent = dc.GetTextExtent(fitted);

@@ -112,18 +112,6 @@ wxColour upload_outer_colour() { return black_overlay(panel_colour(), 102); }
 wxColour upload_slot_colour() { return black_overlay(upload_outer_colour(), 38); }
 
 
-wxFont figma_font(wxWindow* window, int pixel_size, wxFontWeight weight = wxFONTWEIGHT_NORMAL)
-{
-    wxFontInfo info(10);
-    info.Family(wxFONTFAMILY_SWISS);
-    const wxString family = font_family();
-    if (!family.empty()) info.FaceName(family);
-    wxFont font(info);
-    font.SetPixelSize(wxSize(0, window->FromDIP(pixel_size)));
-    font.SetWeight(weight);
-    return font;
-}
-
 class UploadInfoPopup final : public wxPopupTransientWindow {
 public:
     explicit UploadInfoPopup(wxWindow* owner) : wxPopupTransientWindow(owner, wxBORDER_SIMPLE)
@@ -136,14 +124,14 @@ public:
 
         auto* heading = new wxStaticText(this, wxID_ANY, t("多视角图片上传"));
         heading->SetBackgroundColour(face);
-        heading->SetFont(figma_font(heading, 13, wxFONTWEIGHT_MEDIUM));
+        heading->SetFont(logical_font(13, wxFONTWEIGHT_MEDIUM));
         heading->SetForegroundColour(text);
         content->Add(heading, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(16));
 
         const auto add_text = [this, content, face](const wxString& text, const wxColour& colour, int top) {
             auto* label = new wxStaticText(this, wxID_ANY, text);
             label->SetBackgroundColour(face);
-            label->SetFont(figma_font(label, 12));
+            label->SetFont(logical_font(12));
             label->SetForegroundColour(colour);
             content->Add(label, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP,
                          FromDIP(top));
@@ -234,7 +222,7 @@ public:
         m_info_dot = create_scaled_bitmap("advanced_upload_info_dot", this, 1);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
             wxAutoBufferedPaintDC dc(this); dc.SetBackground(wxBrush(panel_colour())); dc.Clear();
-            dc.SetFont(figma_font(this, 14, wxFONTWEIGHT_MEDIUM));
+            dc.SetFont(logical_font(14, wxFONTWEIGHT_MEDIUM));
             dc.SetTextForeground(wxColour(255, 255, 255, 230));
             dc.DrawText(t("生成模型"), 0, 0);
             const int icon_x = FromDIP(60);
@@ -726,7 +714,7 @@ private:
             gc.DrawBitmap(icon, slot.x + (slot.width - FromDIP(16)) / 2.0,
                           icon_y, FromDIP(16), FromDIP(16));
         }
-        dc.SetFont(figma_font(this, 13));
+        dc.SetFont(logical_font(13));
         dc.SetTextForeground(wxColour(255, 255, 255, 204));
         const wxString caption = label();
         dc.DrawText(caption, slot.x + (slot.width - dc.GetTextExtent(caption).x) / 2,
@@ -1980,6 +1968,10 @@ struct AdvancedCreationWorkspace::Impl {
         stage_tabs->SetName("advanced-creation-stage-tabs");
         left->Add(stage_tabs, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
         input_scroll = new wxScrolledWindow(sidebar, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxBORDER_NONE);
+#ifdef __WXMSW__
+        // Composite the card child windows together within this sidebar.
+        input_scroll->SetDoubleBuffered(true);
+#endif
         input_scroll->SetMinSize(wxSize(0, 0));
         input_scroll->SetBackgroundColour(panel_colour()); input_scroll->SetScrollRate(0, page.FromDIP(12));
         input_scroll->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_NEVER); left->Add(input_scroll, 1, wxEXPAND);
@@ -1994,7 +1986,7 @@ struct AdvancedCreationWorkspace::Impl {
         auto* upload_title = new wxStaticText(design_inputs, wxID_ANY, t("上传多视角图片"));
         upload_title->SetBackgroundColour(panel_colour());
         upload_title->SetForegroundColour(wxColour(255, 255, 255, 230));
-        upload_title->SetFont(figma_font(upload_title, 14, wxFONTWEIGHT_MEDIUM));
+        upload_title->SetFont(logical_font(14, wxFONTWEIGHT_MEDIUM));
         upload_header->Add(upload_title, 0, wxALIGN_CENTER_VERTICAL);
         auto* upload_info = new UploadInfoIcon(design_inputs);
         upload_header->Add(upload_info, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, page.FromDIP(4));
@@ -3319,6 +3311,12 @@ struct AdvancedCreationWorkspace::Impl {
             AITextClient::valid_description(draft.design.prompt));
         label(polish, polish_state.active() ? t("正在润色…") : t("AI润色"));
         provider->set_selection(draft.design.provider == "yoyoclaw" ? 1 : 0, false);
+        std::optional<wxWindowUpdateLocker> style_updates;
+        if (applied_style_filter && *applied_style_filter != style_filter &&
+            input_scroll && input_scroll->IsShownOnScreen()) {
+            // refresh_styles() shows the cards before this snapshot lays out the sidebar.
+            style_updates.emplace(input_scroll);
+        }
         refresh_styles(); refresh_provider_status(false); refresh_provider_status(true);
         const bool over_limit = draft.design.prompt.size() > 2000;
         label(count, wxString::Format("%zu/2000", draft.design.prompt.size()));
@@ -3382,7 +3380,10 @@ struct AdvancedCreationWorkspace::Impl {
         if (layout_changed) {
             const auto started=std::chrono::steady_clock::now();
             applying_layout=true;
-            page.Layout(); layout_inputs(); layout_grid();
+            page.Layout();
+            layout_inputs();
+            style_updates.reset();
+            layout_grid();
             if (history_layout_changed) { history_scroll->Layout(); history_scroll->FitInside(); }
             wxString trace;
             if (wxGetEnv("ORCASLICER_UI_LATENCY_TRACE",&trace) && trace=="1")

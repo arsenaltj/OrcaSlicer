@@ -4375,8 +4375,9 @@ void SettingsDialog::on_dpi_changed(const wxRect& suggested_rect)
     const int& em = em_unit();
     const wxSize& size = wxSize(85 * em, 50 * em);
 
-    // BBS
-    m_tabpanel->Rescale();
+    // Restoring the dialog position can change DPI before a notebook is attached.
+    if (m_tabpanel)
+        m_tabpanel->Rescale();
 
     // update Tabs
     for (auto tab : wxGetApp().tabs_list)

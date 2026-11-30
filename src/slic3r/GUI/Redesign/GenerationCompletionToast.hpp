@@ -3,6 +3,7 @@
 #include <wx/timer.h>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 class wxGraphicsContext;
@@ -55,15 +56,22 @@ public:
 private:
     bool AcceptsFocus() const override { return false; }
     bool AcceptsFocusFromKeyboard() const override { return false; }
-    void update_layout();
+    wxWindow* layout_window();
+    bool update_layout(bool use_layered_text = true);
+    void place_window();
+    void queue_position();
     void show_for_interval();
     void trace(const char* action) const;
-    void draw_bubble(wxGraphicsContext& gc) const;
-    void update_native_surface();
+    void draw_bubble(wxGraphicsContext& gc);
+#ifdef __WXMSW__
+    bool update_native_surface();
+    void restore_plain_window();
+#endif
     wxWindow* m_owner;
     wxTimer m_timer;
     GenerationToastTiming m_timing;
     unsigned m_presentation {0};
+    std::optional<unsigned> m_queued_position;
     wxBitmap m_icon;
     bool m_error {false};
     wxString m_message;
