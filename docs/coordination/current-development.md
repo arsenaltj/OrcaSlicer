@@ -1,3 +1,17 @@
+# MAINLINE-BUGFIX-001｜工作台原色保存与切屏崩溃（2026-11-30）
+
+**主线**　`task/mainline-bugfix` 从 `28c65dc4ee` 继续。
+
+**本轮**　原色接缝保存和 Windows DPI 重入修复已更新到原快捷方式。Release 构建、88 项 C++ 回归和本地模型实窗验证通过，1 项符号链接用例跳过。
+
+**未结**　骑毛驴原始 GLB 和双屏切主屏、跨 DPI 移动待现场复测。
+
+**下一步**　取得原件后重跑原色对照，在同驱动双屏环境复测切屏。
+
+**计划变更**　按用户要求复用已关闭的原运行目录，以独立配置完成实窗验证。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-original-color-dpi-20261130)
+
+---
+
 # MAINLINE-BUGFIX-001｜登录主题与模型历史（2026-11-27）
 
 **主线**　`task/mainline-bugfix` 的基线为 `7c7298edc8`，接续本机账号角色兼容改动。

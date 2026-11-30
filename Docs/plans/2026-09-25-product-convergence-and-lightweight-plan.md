@@ -1,3 +1,13 @@
+<a id="mainline-workbench-original-color-dpi-20261130"></a>
+
+# MAINLINE-BUGFIX-001｜工作台原色保存与切屏崩溃（2026-11-30）
+
+`task/mainline-bugfix` 基于 `28c65dc4ee` 实施。11 月 28 日现场日志记录模型通过几何检查后因共顶点原色冲突中止保存。工作台在暂存阶段为冲突角点复制同坐标顶点，双 OBJ 共用索引，分别写入配色和原色。回读通过后沿用原子发布与 v1 引用。Windows 主窗口延后合并 DPI 布局，预览与导航画布在布局结束后呈现，尺寸事件只请求重绘。
+
+固定 Windows Release 构建通过，88 项 C++ 定向回归通过，1 项符号链接用例跳过。复用原快捷方式对应的安装目录，核对 19,757 个运行文件。隔离配置实窗发布本地样本，保存后原色对照、旋转、最大化、还原及最小化恢复通过。保存文件逐角点核对原色 RGB 和有序坐标。共顶点冲突、回滚及保存后原生导入由自动回归覆盖。骑毛驴原始 GLB 和双屏主屏切换留待现场复测。[验收记录](D:/TEST/artifacts/mainline-bugfix/evidence/workbench-original-color-dpi-20261130/validation.json)
+
+---
+
 <a id="mainline-login-library-history-20261127"></a>
 
 # MAINLINE-BUGFIX-001｜登录主题与模型历史（2026-11-27）

@@ -168,7 +168,7 @@ public:
 	            m_scale_factor = (float)evt.GetNewDPI().x / (float)DPI_DEFAULT;
 	            m_new_font_point_size = get_default_font_for_dpi(this, evt.GetNewDPI().x).GetPointSize();
 	            if (m_can_rescale && (m_force_rescale || is_new_scale_factor()))
-	                rescale(wxRect());
+	                request_rescale(wxRect());
             });
 #endif // no __WXOSX__
 
@@ -189,7 +189,7 @@ public:
             // If scale factor is different after moving of MainFrame ...
             if (m_can_rescale)
                 // ... rescale application
-                rescale(event.GetRect());
+                request_rescale(event.GetRect());
             else
             // set value to _true_ in purpose of possibility of a display dpi changing from System Settings
                 m_can_rescale = true;
@@ -231,6 +231,7 @@ public:
     void    set_prev_scale_factor(float v) { m_prev_scale_factor = v; }
     void    set_em_unit(int v)             { m_em_unit = v; }
     bool    force_rescale() const          { return m_force_rescale; }
+    bool    dpi_layout_pending() const     { return m_dpi_layout_queued || m_applying_dpi_layout; }
 
     int     em_unit() const             { return m_em_unit; }
 //    int     font_size() const           { return m_font_size; }
@@ -256,6 +257,9 @@ public:
 protected:
     virtual void on_dpi_changed(const wxRect &suggested_rect) = 0;
     virtual void on_sys_color_changed() {};
+#ifdef __WXMSW__
+    void defer_dpi_layout(std::function<void()> settled) { m_after_dpi_layout = std::move(settled); }
+#endif
 
 private:
     float m_scale_factor;
@@ -267,6 +271,11 @@ private:
     bool  m_can_rescale{ true };
     bool m_force_rescale{ false };
 
+    bool  m_dpi_layout_queued {false};
+    bool  m_applying_dpi_layout {false};
+#ifdef __WXMSW__
+    std::function<void()> m_after_dpi_layout;
+#endif
     int   m_new_font_point_size;
 
 //    void recalc_font()
@@ -292,6 +301,38 @@ private:
 
     // check if new scale is differ from previous
     bool    is_new_scale_factor() const { return fabs(m_scale_factor - m_prev_scale_factor) > 0.001; }
+
+    void request_rescale(const wxRect& suggested_rect)
+    {
+#ifdef __WXMSW__
+        if (m_after_dpi_layout) {
+            if (!dpi_layout_pending()) {
+                m_dpi_layout_queued = true;
+                this->CallAfter([this] {
+                    m_dpi_layout_queued = false;
+                    if (this->IsBeingDeleted() || !m_can_rescale) return;
+                    if (m_force_rescale || is_new_scale_factor()) {
+                        const float applied_scale = m_scale_factor;
+                        m_applying_dpi_layout = true;
+                        {
+                            const Slic3r::ScopeGuard release([this] { m_applying_dpi_layout = false; });
+                            rescale(wxRect());
+                        }
+                        // Layout/Thaw may have recorded a newer DPI for the next dispatch.
+                        m_prev_scale_factor = applied_scale;
+                        if (m_can_rescale && (m_force_rescale || is_new_scale_factor())) {
+                            request_rescale(wxRect());
+                            return;
+                        }
+                    }
+                    m_after_dpi_layout();
+                });
+            }
+            return;
+        }
+#endif
+        rescale(suggested_rect);
+    }
 
     void    rescale(const wxRect &suggested_rect)
     {
@@ -328,6 +369,12 @@ private:
 };
 
 typedef DPIAware<wxFrame> DPIFrame;
+
+inline bool window_dpi_layout_pending(wxWindow* window)
+{
+    const auto* frame = dynamic_cast<const DPIFrame*>(wxGetTopLevelParent(window));
+    return frame && frame->dpi_layout_pending();
+}
 class DPIDialog : public DPIAware<wxDialog>
 {
 public:

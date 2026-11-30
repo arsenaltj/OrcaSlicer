@@ -40,6 +40,7 @@
 #include <functional>
 #include <utility>
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/GLModel.hpp"
 #include "slic3r/GUI/GLShader.hpp"
 #include "slic3r/GUI/GLTexture.hpp"
@@ -130,7 +131,8 @@ public:
                 weak->set_auto_rotation(false);
                 weak->m_camera_rotation.set(rotation);
                 weak->m_canvas->Refresh(false);
-            });
+            },
+            [weak] { return weak && !weak->viewport_layout_pending() && weak->viewport_shown(); });
     }
     enum class InitialView { Automatic, WorkbenchFront };
 
@@ -295,11 +297,16 @@ public:
         trace_stage("gl_context");
         m_canvas->Bind(wxEVT_PAINT, &ModelPreview3D::on_paint, this);
         m_canvas->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
-            m_preview_frame.invalidate();
-            // Native resize can stretch the old front buffer before the next
-            // full model paint. Submit a cheap, proportionate completed frame.
-            present_resize_frame();
-            m_canvas->Refresh(false);
+            request_viewport_refresh();
+            event.Skip();
+        });
+        m_canvas->Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+            request_viewport_refresh();
+            event.Skip();
+        });
+        m_canvas->Bind(wxEVT_IDLE, [this](wxIdleEvent& event) {
+            if (!m_in_paint && !window_dpi_layout_pending(m_canvas) && m_preview_frame.take_viewport_refresh())
+                m_canvas->Refresh(false);
             event.Skip();
         });
         m_canvas->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
@@ -4442,24 +4449,36 @@ private:
         }
     }
 
-    void present_resize_frame()
+    void request_viewport_refresh()
     {
-        if (m_in_paint || !m_resize_frame_valid || !m_has_model ||
-            !m_canvas->IsShownOnScreen() || !m_context || !m_context->IsOK()) return;
-        const wxSize size = m_canvas->GetClientSize();
-        const auto frame = m_preview_frame.begin(size, m_canvas->GetDPIScaleFactor());
-        wxSize pixels = size;
-#if defined(__APPLE__)
-        pixels = wxSize(int(std::lround(size.x * frame.dpi_scale)),
-                        int(std::lround(size.y * frame.dpi_scale)));
-#endif
+        if (m_preview_frame.invalidate_viewport()) wxWakeUpIdle();
+    }
+
+    bool viewport_layout_pending() const
+    {
+        return m_preview_frame.viewport_refresh_pending() || window_dpi_layout_pending(m_canvas);
+    }
+
+    bool viewport_shown() const
+    {
+        if (!m_canvas || m_canvas->IsBeingDeleted() || !m_canvas->IsShownOnScreen()) return false;
+        const auto* owner = dynamic_cast<const wxTopLevelWindow*>(wxGetTopLevelParent(m_canvas));
+        return !owner || !owner->IsIconized();
+    }
+
+    bool preview_frame_current(const ModelPreviewFrameState::Frame& frame) const
+    {
+        return !window_dpi_layout_pending(m_canvas) &&
+            m_preview_frame.current(frame, m_canvas->GetClientSize(), m_canvas->GetDPIScaleFactor(), viewport_shown());
+    }
+
+    // Only called from paint while the viewport's context is current.
+    void present_resize_frame(const ModelPreviewFrameState::Frame& frame, const wxSize& pixels)
+    {
+        if (!m_resize_frame_valid || !m_has_model || !preview_frame_current(frame)) return;
         const auto extents = preview_frame_extents(
             wxSize(int(m_resize_frame_size[0]), int(m_resize_frame_size[1])), pixels);
-        if (!extents || !m_canvas->SetCurrent(*m_context) ||
-            !wxGetApp().get_shader("flat_texture")) return;
-        m_in_paint = true;
-        Slic3r::ScopeGuard paint_guard([this] { m_in_paint = false; });
-        (void)paint_guard;
+        if (!extents || !wxGetApp().get_shader("flat_texture")) return;
         glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
         glsafe(::glViewport(0, 0, pixels.x, pixels.y));
         glsafe(::glDisable(GL_SCISSOR_TEST));
@@ -4477,8 +4496,7 @@ private:
         const GLTexture::Quad_UVs uvs {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
         GLTexture::render_sub_texture(m_resize_frame_texture, -(*extents)[0], (*extents)[0],
                                      -(*extents)[1], (*extents)[1], uvs);
-        if (m_preview_frame.current(frame, m_canvas->GetClientSize(),
-                m_canvas->GetDPIScaleFactor(), m_canvas->IsShownOnScreen()))
+        if (preview_frame_current(frame))
             m_canvas->SwapBuffers();
         // This transition must neither complete a model waiter nor replace the
         // cached full frame. The already queued paint owns both operations.
@@ -4489,18 +4507,44 @@ private:
         wxPaintDC dc(m_canvas);
         // Match the native Orca canvas: nested paints must not render or swap
         // the same context while a frame is already being submitted.
+        if (viewport_layout_pending()) {
+            if (!m_preview_frame.viewport_refresh_pending()) request_viewport_refresh();
+            return;
+        }
         if (m_in_paint) {
             m_canvas->Refresh(false);
             return;
         }
         const wxSize drawable_size = m_canvas->GetClientSize();
         const auto frame = m_preview_frame.begin(drawable_size, m_canvas->GetDPIScaleFactor());
-        if (!m_canvas->IsShownOnScreen() || drawable_size.x <= 0 || drawable_size.y <= 0)
+        if (!preview_frame_current(frame)) return;
+        m_in_paint = true;
+        const Slic3r::ScopeGuard paint_guard([this] { m_in_paint = false; });
+        const bool context_ok = m_context != nullptr && m_context->IsOK();
+        const bool current_ok = context_ok && m_canvas->SetCurrent(*m_context);
+        if (!m_paint_diagnostics_logged) {
+            BOOST_LOG_TRIVIAL(info) << "AI model preview paint: has_model=" << m_has_model
+                                    << ", context_ok=" << context_ok
+                                    << ", current_ok=" << current_ok
+                                    << ", shown=" << m_canvas->IsShownOnScreen();
+            m_paint_diagnostics_logged = true;
+        }
+        if (!preview_frame_current(frame)) {
+            request_viewport_refresh();
             return;
+        }
+        if (!current_ok || !wxGetApp().init_opengl()) {
+            fail_model_installation_frame();
+            return;
+        }
+
+        int width = drawable_size.x;
+        int height = drawable_size.y;
+#if defined(__APPLE__)
+        width = std::max(1, int(std::lround(width * frame.dpi_scale)));
+        height = std::max(1, int(std::lround(height * frame.dpi_scale)));
+#endif
         if (m_gpu_upload_pending) {
-            if (!m_context || !m_context->IsOK() || !m_canvas->SetCurrent(*m_context) || !wxGetApp().init_opengl()) {
-                fail_model_installation_frame(); return;
-            }
             const auto step = [this] {
                 for (auto& model : m_models) if (model && !model->upload_step()) return false;
                 for (auto* model : {m_current_appearance_model.get(), m_direct_original_model.get(), m_manual_color_model.get()})
@@ -4528,42 +4572,15 @@ private:
                 }
             }
             if (m_gpu_upload_pending) {
-                present_resize_frame();
+                present_resize_frame(frame, wxSize(width, height));
                 if (!m_gpu_upload_failed) m_canvas->Refresh(false);
                 return;
             }
         }
-        m_in_paint = true;
-        Slic3r::ScopeGuard paint_guard([this]() { m_in_paint = false; });
-        (void)paint_guard;
-        const bool context_ok = m_context != nullptr && m_context->IsOK();
-        const bool current_ok = context_ok && m_canvas->SetCurrent(*m_context);
-        if (!m_paint_diagnostics_logged) {
-            BOOST_LOG_TRIVIAL(info) << "AI model preview paint: has_model=" << m_has_model
-                                    << ", context_ok=" << context_ok
-                                    << ", current_ok=" << current_ok
-                                    << ", shown=" << m_canvas->IsShownOnScreen();
-            m_paint_diagnostics_logged = true;
-        }
-        if (!current_ok) {
-            fail_model_installation_frame();
+        if (!preview_frame_current(frame)) {
+            request_viewport_refresh();
             return;
         }
-        if (!wxGetApp().init_opengl()) {
-            fail_model_installation_frame();
-            return;
-        }
-
-        int width = drawable_size.x;
-        int height = drawable_size.y;
-#if defined(__APPLE__)
-        const double dpi_scale = frame.dpi_scale;
-        width = std::max(1, int(std::lround(width * dpi_scale)));
-        height = std::max(1, int(std::lround(height * dpi_scale)));
-#else
-        width = std::max(1, width);
-        height = std::max(1, height);
-#endif
         while (::glGetError() != GL_NO_ERROR) {}
         glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, 0));
         glsafe(::glDisable(GL_SCISSOR_TEST));
@@ -4894,14 +4911,18 @@ private:
         }
         // Native messages may change visibility or size while GL work finishes.
         // A rejected capture must not become the next resize transition.
-        if (!m_preview_frame.current(frame, m_canvas->GetClientSize(),
-                m_canvas->GetDPIScaleFactor(), m_canvas->IsShownOnScreen())) {
+        if (!preview_frame_current(frame)) {
             m_resize_frame_valid = false;
-            m_canvas->Refresh(false);
+            request_viewport_refresh();
             return;
         }
         const bool frame_submitted = m_canvas->SwapBuffers();
         m_resize_frame_valid = frame_submitted && resize_frame_captured;
+        if (!preview_frame_current(frame)) {
+            m_resize_frame_valid = false;
+            request_viewport_refresh();
+            return;
+        }
         // Reuse the complete GPU frame beneath the navigation surface. Native
         // GL children are opaque, so clearing that surface alone masks a zoomed
         // model with a rectangle even when the navigator itself is transparent.
@@ -4912,8 +4933,12 @@ private:
                 m_beauty_view && m_has_model, !m_workbench_input_locked && !m_drawing_selection && !m_dragging);
         } catch (const std::exception& failure) {
             BOOST_LOG_TRIVIAL(error) << "Model installation navigation frame failed: " << failure.what();
-            if (m_context) m_canvas->SetCurrent(*m_context);
+            if (m_context && preview_frame_current(frame)) m_canvas->SetCurrent(*m_context);
             fail_model_installation_frame();
+            return;
+        }
+        if (!preview_frame_current(frame)) {
+            request_viewport_refresh();
             return;
         }
         if (m_context) m_canvas->SetCurrent(*m_context);
@@ -4926,8 +4951,7 @@ private:
             wxWeakRef<ModelPreview3D> weak(this);
             CallAfter([weak, frame, token, identity] {
                 if (!weak) return;
-                const bool current = weak->m_preview_frame.current(frame, weak->m_canvas->GetClientSize(),
-                    weak->m_canvas->GetDPIScaleFactor(), weak->m_canvas->IsShownOnScreen());
+                const bool current = weak->preview_frame_current(frame);
                 const bool uploaded = weak->m_has_model && weak->m_color_shader &&
                     !weak->m_gpu_upload_pending && !weak->m_gpu_upload_failed;
                 weak->m_installation_frame_completion.complete(token, weak->m_model_sha256, true,
@@ -4939,8 +4963,7 @@ private:
             const auto token = m_overlay_frame_completion.token();
             wxWeakRef<ModelPreview3D> weak(this);
             CallAfter([weak, frame, token] {
-                if (!weak || !weak->m_preview_frame.current(frame, weak->m_canvas->GetClientSize(),
-                    weak->m_canvas->GetDPIScaleFactor(), weak->m_canvas->IsShownOnScreen())) return;
+                if (!weak || !weak->preview_frame_current(frame)) return;
                 weak->m_overlay_frame_completion.complete(token);
             });
         }
@@ -4952,8 +4975,7 @@ private:
                 if (!weak || sequence != weak->m_presentation_observer_sequence ||
                     !weak->m_presentation_frame_observer || !weak->m_has_model ||
                     identity != weak->m_model_sha256 ||
-                    !weak->m_preview_frame.current(frame, weak->m_canvas->GetClientSize(),
-                        weak->m_canvas->GetDPIScaleFactor(), weak->m_canvas->IsShownOnScreen())) return;
+                    !weak->preview_frame_current(frame)) return;
                 auto observer = weak->m_presentation_frame_observer;
                 observer();
             });
@@ -4967,8 +4989,7 @@ private:
                 if (!weak || sequence != weak->m_diagnostic_frame_sequence ||
                     !weak->m_diagnostic_frame_observer || identity != weak->m_model_sha256 ||
                     !weak->m_has_model || weak->m_gpu_upload_pending || weak->m_gpu_upload_failed) return;
-                if (!weak->m_preview_frame.current(frame, weak->m_canvas->GetClientSize(),
-                        weak->m_canvas->GetDPIScaleFactor(), weak->m_canvas->IsShownOnScreen())) return;
+                if (!weak->preview_frame_current(frame)) return;
                 auto observer = std::move(weak->m_diagnostic_frame_observer);
                 ++weak->m_diagnostic_frame_sequence;
                 observer();
@@ -4979,10 +5000,15 @@ private:
             // The page commit and first-frame observers run before this work.
             auto sha = std::exchange(m_pending_library_thumbnail_sha, {});
             wxWeakRef<ModelPreview3D> weak(this);
-            CallAfter([weak, sha = std::move(sha), path = m_model_path] {
+            CallAfter([weak, frame, sha = std::move(sha), path = m_model_path] {
                 if (!weak || weak->m_model_path != path || weak->m_model_sha256 != sha ||
-                    !weak->m_canvas->IsShownOnScreen() || weak->m_gpu_upload_pending ||
-                    !weak->m_context || !weak->m_canvas->SetCurrent(*weak->m_context)) return;
+                    weak->m_gpu_upload_pending || !weak->m_context) return;
+                if (!weak->preview_frame_current(frame)) {
+                    if (weak->m_pending_library_thumbnail_sha.empty()) weak->m_pending_library_thumbnail_sha = sha;
+                    weak->m_canvas->Refresh(false);
+                    return;
+                }
+                if (!weak->m_canvas->SetCurrent(*weak->m_context)) return;
                 weak->cache_library_model_thumbnail(sha);
             });
         }
@@ -4992,8 +5018,7 @@ private:
             wxWeakRef<ModelPreview3D> weak(this);
             CallAfter([weak, frame, sequence] {
                 if (!weak || sequence != weak->m_after_preview_sequence || !weak->m_after_preview_frame) return;
-                if (!weak->m_preview_frame.current(frame, weak->m_canvas->GetClientSize(),
-                        weak->m_canvas->GetDPIScaleFactor(), weak->m_canvas->IsShownOnScreen())) {
+                if (!weak->preview_frame_current(frame)) {
                     // Keep this waiter until a complete frame at the latest
                     // size is presented; a resize must not lose completion.
                     weak->m_canvas->Refresh(false);
