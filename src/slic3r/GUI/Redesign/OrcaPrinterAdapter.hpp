@@ -44,6 +44,7 @@ public:
     // Returns a user-facing explanation of the native G-code boundary check.
     // The string is empty when no current preview is outside the build volume.
     std::string preview_toolpath_diagnostic() const;
+    std::string slice_result_diagnostic() const;
     PrinterDiscoveryStartResult request_discovery() const;
     PrinterDiscoveryBackendStatus discovery_status() const;
     std::string active_agent_id() const;

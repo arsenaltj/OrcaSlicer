@@ -1,3 +1,140 @@
+# MAINLINE-BUGFIX-001｜PR #94 审查修复（2026-12-01）
+
+**主线**　`task/mainline-bugfix` 接续 PR #94，目标为 `codex/team/integration`。
+
+**本轮**　处理更新目标、登录续期、Windows 凭据迁移和发布回执四项 P2。323 项原生与 26 项网页回归通过，两项符号链接用例跳过。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-pr94-review-20261201)
+
+**未结**　首次保存草稿的回执丢失待平台支持，真实断网和发布更新待实窗复测。
+
+**下一步**　按团队流程复核最新 PR 候选。
+
+**计划变更**　发布结果以当前请求的有效回执确认。原草稿可查时重试，响应无法确认时可退出向导核对个人作品。
+
+---
+
+# MAINLINE-BUGFIX-001｜历史模型去切片耗材确认（2026-12-01）
+
+**主线**　`task/mainline-bugfix` 沿用固定 Windows Release。
+
+**本轮**　确认耗材映射后保存版本并进入切片页。124 项原生回归通过，实窗验证近白不匹配、同色多槽、取消和已有绑定。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-history-filament-import-20261201)
+
+**未结**　故障报告原模型待现场复测。
+
+**下一步**　返回模型库发布页实窗验收。
+
+**计划变更**　去切片确认入口复用现有精确匹配、保存及导入。
+
+---
+
+# MAINLINE-BUGFIX-001｜模型库发布页适配（2026-12-01）
+
+**主线**　`task/mainline-bugfix` 从 `7a4d9ac252` 继续。
+
+**本轮**　固定 Windows Release 更新模型库发布上传。文件 PUT 使用 15 秒连接上限及 60 秒无进展超时，确认和查询可沿用原文件 ID。81 项原生、25 项网页通过，实窗完成真实模型上传并进入资料页。
+
+**未结**　真实断网重试、草稿保存与恢复、发布和更新待实窗验收。
+
+**下一步**　沿新版实窗继续核对草稿、发布和更新。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-library-publication-20261201)
+
+**计划变更**　沿用现有整文件 PUT，部分传输失败仍需要重发该文件。按字节续传需要后端分片或偏移接口。
+
+---
+
+# MAINLINE-BUGFIX-001｜切片判定和错误提示（2026-11-30）
+
+**主线**　`task/mainline-bugfix` 从 `7a4d9ac252` 继续。
+
+**本轮**　两种切片模式按当前盘的 Orca 规则校验摆放，区分模型实例和擦料塔路径冲突，预览超时显示当前结果的诊断或重开预览。
+
+**未结**　本轮内部实窗已验收，待用户用实际工程试用。
+
+**下一步**　用本轮独立 Windows Release 试用。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-slice-diagnostics-20261130)
+
+**计划变更**　实窗补修了冲突定位时的渲染重入，以及手动擦料塔被工作台额外门禁拦截的问题。
+
+---
+
+# MAINLINE-BUGFIX-001｜切片导入尺寸和满盘摆放（2026-11-30）
+
+**主线**　`task/mainline-bugfix` 从 `7a4d9ac252` 继续。
+
+**本轮**　新增模型按 XYZ 最长边限制到 100 mm，按较小打印范围等比例缩小。找不到当前盘空位时放到盘旁，支持选择、删除和拖回。
+
+**未结**　前轮的骑毛驴原件和同驱动双屏切换仍待现场复测。
+
+**下一步**　使用固定 Windows 验证入口试用，回归记录见[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-import-sizing-full-plate-20261130)。
+
+**计划变更**　模型库、工作台和普通文件导入共用尺寸和摆放规则，打开完整 3MF 工程按保存的尺寸和位置恢复。
+
+---
+
+# MAINLINE-BUGFIX-001｜同步团队主线及代码管理规范（2026-11-30）
+
+**主线**　`task/mainline-bugfix` 合入团队主线 `da69209488`。
+
+**本轮**　工作台原色保存和切屏修复先提交为 `431967f198`。合并保留创作草稿恢复、模型库原生导入及双方记录。
+
+**未结**　骑毛驴原件和同驱动双屏切换待现场复测。
+
+**下一步**　本轮合并后的构建和定向验收见[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-team-integration-20261130)。
+
+**计划变更**　采用主线的独立 PR 审查试点和 Windows 实窗回归目录。
+
+---
+
+# MAINLINE-BUGFIX-001｜工作台原色保存与切屏崩溃（2026-11-30）
+
+**主线**　`task/mainline-bugfix` 从 `28c65dc4ee` 继续。
+
+**本轮**　原色接缝保存和 Windows DPI 重入修复已更新到原快捷方式。Release 构建、88 项 C++ 回归和本地模型实窗验证通过，1 项符号链接用例跳过。
+
+**未结**　骑毛驴原始 GLB 和双屏切主屏、跨 DPI 移动待现场复测。
+
+**下一步**　取得原件后重跑原色对照，在同驱动双屏环境复测切屏。
+
+**计划变更**　按用户要求复用已关闭的原运行目录，以独立配置完成实窗验证。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-original-color-dpi-20261130)
+
+---
+
+# MAINLINE-BUGFIX-001｜登录主题与模型历史（2026-11-27）
+
+**主线**　`task/mainline-bugfix` 的基线为 `7c7298edc8`，接续本机账号角色兼容改动。
+
+**本轮**　固定 Windows Release 构建、199 项原生与 22 项网页回归通过。独立实窗核对了登录等待和取消、找回密码深色、未登录线上模型库，两处历史和三种原生格式导入。2026-11-28 用户授权将这些修复及前序账号角色兼容形成本地提交。
+
+**未结**　真实测试账号的已发布和未发布作品及换号待核对。首次点击已通过实窗进入登录页，连续录屏覆盖重新登录。
+
+**下一步**　测试账号就绪后核对线上子标签、作品状态和换号隔离。
+
+**计划变更**　按用户确认保留线上活动标签，移除本地打印筛选，本地模型统一进入共用历史。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-login-library-history-20261127)
+
+---
+
+# MAINLINE-BUGFIX-001｜同步集成与 Windows V1.0.5 构建（2026-11-27）
+
+**主线**　`task/mainline-bugfix` 已同步团队集成 `7c7298edc8`，保留此前的账号角色兼容改动。
+
+**本轮**　固定 Release 增量构建和 467 项定向回归通过。原配置已启动 V1.0.5 主窗口，账号配置读取正常。
+
+**未结**　真实账号授权待实测。
+
+**下一步**　通过「Honor Forge 正式修复验证」复验账号授权。
+
+**计划变更**　Electron 对照窗口仍使用旧运行目录，原快捷方式已指向固定构建目录内的完整 V1.0.5 运行文件。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-bugfix-sync-build-20261127)
+
+---
+
+# MAINLINE-BUGFIX-001｜平台账号角色兼容（2026-11-26）
+
+`task/mainline-bugfix` 的桌面端已支持平台返回的 `developer` 角色及新增角色。
+
+固定 Windows Release 构建通过，账号和模型库 66 项定向回归通过。
+
+修复已同步到原运行目录，原快捷方式启动后账号配置读取正常。真实账号授权待验证。
+
+登录、会话刷新和恢复共用角色格式校验，权限由平台业务接口判定。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-bugfix-platform-roles-20261126)
+
+---
 # 2026-11-29 当前 · Windows 实窗回归试点
 
 **主线**　[QA/WINDOWS-GUI-REGRESSION-20261129](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-gui-regression-pilot-20261129)。

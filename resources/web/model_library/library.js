@@ -17,19 +17,21 @@
       q: "",
       offset: 0,
       cloud: [],
-      local: [],
+      downloadedVersions: new Set(),
       images: new Map(),
       cardImages: new Map(),
       recommendationImages: new Map(),
       detailImages: new Set(),
+      descriptionMedia: new Map(),
       accountAvatars: new Map(),
       avatarData: "",
       accountTag: "",
+      accountName: "",
+      publishedKey: "",
       taxonomy: [],
       signedIn: false,
       refreshing: false,
       loginRequired: false,
-      revision: 0,
       detail: null,
       detailKey: "",
       stats: {},
@@ -132,9 +134,12 @@
       $("listing").scrollTop = 0;
       state.listPosition = null;
       const identity = JSON.stringify([state.scope,state.filter,state.q,state.category,state.format,state.sort]);
-      if (identity !== state.catalogQuery) state.cloud = [];
+      if (identity !== state.catalogQuery) {
+        state.cloud = [];
+        state.hasMore = false;
+        state.images.clear();
+      }
       state.catalogQuery = identity;
-      window.libraryState.retainLocalImages(state.images, state.local);
     }
     state.detail = null;
     state.detailKey = "";
@@ -169,7 +174,6 @@
         ["likes", "点赞"],
         ["favorites", "收藏"],
         ["downloads", "下载"],
-        ["prints", "打印"],
         ["views", "浏览历史"],
       ];
     else
@@ -197,9 +201,6 @@
       host.append(b);
     }
   }
-  function localAction(item, action) {
-    send("local", { key: item.key, revision: state.revision, action });
-  }
   function menu(item, anchor) {
     const host = $("menu");
     host.replaceChildren();
@@ -212,13 +213,7 @@
       };
       host.append(b);
     };
-    if (item.local) {
-      add(item.designOnly ? "打开设计图" : "打开模型", () => open(item));
-      if (!item.designOnly && item.canDirectImport === true)
-        add("导入切片", () => localAction(item, "import"));
-    } else {
-      add("模型详情", () => open(item));
-    }
+    add("模型详情", () => open(item));
     host.hidden = false;
     const rect = anchor.getBoundingClientRect();
     host.style.left =
@@ -237,16 +232,13 @@
     host.querySelector("button")?.focus();
   }
   function open(item) {
-    if (item.local) localAction(item, "open");
-    else {
-      if ($("detail").hidden) state.listPosition = listPosition();
-      state.download = null;
-      state.detailKey = item.key;
-      state.fileActions = null;
-      selectFile("");
-      renderDownloadFeedback();
-      send("detail", { key: item.key });
-    }
+    if ($("detail").hidden) state.listPosition = listPosition();
+    state.download = null;
+    state.detailKey = item.key;
+    state.fileActions = null;
+    selectFile("");
+    renderDownloadFeedback();
+    send("detail", { key: item.key });
   }
   function metric(name, count) {
     const n = el("span", "metric");
@@ -282,12 +274,10 @@
   function renderNow() {
     const position = $("listing").hidden ? null : listPosition();
     const items = window.libraryState.project(
-        state.local,
         state.cloud,
+        state.downloadedVersions,
         state.scope,
         state.filter,
-        state.q,
-        state.sort,
       ),
       grid = $("grid");
     grid.replaceChildren();
@@ -306,26 +296,15 @@
         img.src = image;
         img.alt = "";
         cover.append(img);
-      } else
-        cover.append(
-          el(
-            "span",
-            "placeholder",
-            item.designOnly ? "设计图" : item.local ? "本地模型" : "",
-          ),
-        );
+      } else cover.append(el("span", "placeholder", ""));
       const overlay = el("div", "stats-overlay");
-      const status = item.local
-        ? ({ success: "打印成功", issue: "打印有问题" }[item.printFeedback] || "本机")
-        : item.withdrawn ? "已撤回" : item.linkedLocal ? "已下载"
-          : item.visibility === "public" && (!item.status || item.status === "published") ? "在线" : "";
+      const status = item.withdrawn ? "已撤回" : item.downloaded ? "已下载"
+        : item.visibility === "public" && (!item.status || item.status === "published") ? "在线" : "";
       overlay.append(el("span", status === "在线" ? "status online" : "status", status));
-      if (!item.local) {
-        const counts = el("span", "counts");
-        if (Number.isFinite(item.viewCount)) counts.append(metric("eye", item.viewCount));
-        if (Number.isFinite(item.likeCount)) counts.append(metric("like", item.likeCount));
-        overlay.append(counts);
-      }
+      const counts = el("span", "counts");
+      if (Number.isFinite(item.viewCount)) counts.append(metric("eye", item.viewCount));
+      if (Number.isFinite(item.likeCount)) counts.append(metric("like", item.likeCount));
+      overlay.append(counts);
       cover.append(overlay);
       const caption = el("div", "caption"),
         title = el("div", "title-row"),
@@ -340,20 +319,16 @@
       if (tag) title.append(el("span", "tag", tag));
       const footer = el("div", "card-footer"),
         author = el("span", "author");
-      const authorName = item.local
-        ? "本地资产"
-        : item.author?.displayName || "作者";
+      const authorName = item.author?.displayName || "作者";
       const avatar = el("span", "avatar");
-      const useAccountAvatar = item.local || (state.scope === "mine" && item.owned === true);
+      const useAccountAvatar = state.scope === "mine" && item.owned === true;
       const fallback = authorName.slice(0, 1);
       if (useAccountAvatar) state.accountAvatars.set(avatar, fallback);
       displayAvatar(avatar, useAccountAvatar ? state.avatarData : item.author?.avatarUrl, fallback);
       author.append(avatar, document.createTextNode(authorName));
       footer.append(author);
-      if (!item.local) {
-        if (Number.isFinite(item.downloadCount)) footer.append(metric("download", item.downloadCount));
-        if (Number.isFinite(item.favoriteCount)) footer.append(metric("heart", item.favoriteCount));
-      }
+      if (Number.isFinite(item.downloadCount)) footer.append(metric("download", item.downloadCount));
+      if (Number.isFinite(item.favoriteCount)) footer.append(metric("heart", item.favoriteCount));
       const more = el("button", "menu-button", "···");
       more.setAttribute("aria-label", item.title + " 的操作");
       more.onclick = (event) => {
@@ -367,16 +342,11 @@
     }
     $("empty").hidden = items.length !== 0;
     $("emptySaveProject").hidden = !state.projectAvailable;
-    $("emptyLogin").hidden =
-      state.signedIn ||
-      state.scope !== "mine" ||
-      ["all", "models", "prints"].includes(state.filter);
+    $("emptyLogin").hidden = state.signedIn || state.scope !== "mine" || state.refreshing;
     $("emptyText").textContent =
-      state.scope === "mine" &&
-      !["all", "models", "prints"].includes(state.filter) &&
-      !state.signedIn
-        ? "登录后查看账号记录"
-        : "暂无模型";
+      state.scope === "mine" && !state.signedIn
+        ? (state.refreshing ? "正在刷新登录状态…" : "登录后查看账号记录")
+        : state.scope === "mine" && state.filter === "models" ? "暂无上传的模型" : "暂无模型";
     $("more").hidden = !state.hasMore;
     restoreListPosition(position);
   }
@@ -639,6 +609,7 @@
     state.commentsLoaded = false;
     state.recommendationsLoaded = false;
     state.detailImages.clear();
+    state.descriptionMedia.clear();
     state.moreComments = false;
     state.following = null;
     state.mutation = "";
@@ -654,7 +625,13 @@
     $("detailTags").replaceChildren();
     for (const tag of Array.isArray(value.tags) ? value.tags : [])
       $("detailTags").append(el("span", "tag", tag));
-    $("description").textContent = value.description;
+    renderDescription();
+    if ($("updateModel")) $("updateModel").hidden = !value.owned || state.publishedKey === state.detailKey;
+    if ($("publishedHeader")) {
+      $("publishedHeader").hidden = state.publishedKey !== state.detailKey;
+      $("publishedUpdate").hidden = !value.owned;
+      $("publishedShare").hidden = !value.publicInteraction;
+    }
     $("license").textContent = value.version.licenseName;
     $("licenseDescription").textContent = value.version.licenseDescription;
     $("eligibility").textContent = value.access.allowed
@@ -693,6 +670,25 @@
     updateCommunityButtons();
     detailTab(false);
   }
+  function renderDescription() {
+    const node = $("description"), description = state.detail?.description || "";
+    if (window.libraryDescription) window.libraryDescription.render(node, description, state.descriptionMedia);
+    else node.textContent = description;
+  }
+  const publication = window.libraryPublication?.create({
+    send, el,
+    profile: () => ({ name: state.accountName, avatar: state.avatarData }),
+    entered() {
+      busy(false);
+      hideViewer();
+      $("listing").hidden = $("detail").hidden = true;
+      $("menu").hidden = true;
+    },
+    exited() {
+      $("listing").hidden = !!state.detail;
+      $("detail").hidden = !state.detail;
+    },
+  });
   window.modelLibraryReceive = (message) => {
     if (!message || typeof message !== "object") return;
     if (message.type === "init") {
@@ -704,6 +700,7 @@
         state.accountGeneration = state.requestGeneration = 0;
         state.connected = false;
         state.download = null;
+        publication?.reset();
         updateAccountAvatar("");
       }
       filters();
@@ -719,19 +716,26 @@
       case "account": {
         const changed = state.accountTag !== message.accountTag || state.accountGeneration !== message.accountGeneration;
         const redraw = changed || !state.connected || state.signedIn !== message.signedIn ||
+          state.refreshing !== !!message.refreshing ||
           state.projectAvailable !== message.projectAvailable;
         state.accountTag = message.accountTag;
         state.accountGeneration = message.accountGeneration;
         state.connected = true;
         state.signedIn = message.signedIn;
+        state.accountName = message.name || "";
         state.refreshing = !!message.refreshing;
         state.loginRequired = !!message.loginRequired;
         state.projectAvailable = message.projectAvailable;
         updateAccountAvatar(message.avatarData);
         if (changed) {
+          publication?.reset();
+          state.publishedKey = "";
+          if ($("publishedToast")) $("publishedToast").hidden = true;
           busy(false);
           state.cloud = [];
-          window.libraryState.retainLocalImages(state.images, state.local);
+          state.hasMore = false;
+          state.images.clear();
+          state.downloadedVersions.clear();
           state.detail = null;
           state.detailKey = "";
           state.download = null;
@@ -758,6 +762,7 @@
         break;
       }
       case "inactive":
+        publication?.reset();
         hideViewer();
         busy(false);
         if (downloadActive()) {
@@ -771,10 +776,8 @@
         state.taxonomy = message.value?.categories || [];
         filters();
         break;
-      case "local":
-        $("menu").hidden = true;
-        state.local = message.items;
-        state.revision = message.revision;
+      case "downloadedVersions":
+        state.downloadedVersions = new Set(message.keys);
         render();
         break;
       case "catalog": {
@@ -793,9 +796,7 @@
         filters();
         busy(false);
         notice(
-          message.loginRequired ? "登录后查看账号记录" :
-            message.unavailable?.length ? "部分账号记录暂不可用，已显示可取得的模型与记录。" : "",
-          message.loginRequired,
+          message.unavailable?.length ? "部分账号记录暂不可用，已显示可取得的模型与记录。" : "",
         );
         render();
         break;
@@ -823,6 +824,36 @@
           b.onclick = () => ($("hero").src = message.data);
           $("gallery").append(b);
           if (!$("hero").src) $("hero").src = message.data;
+        }
+        if (state.detail && message.key === state.detailKey && message.mediaId && window.libraryState.safeImage(message.data)) {
+          state.descriptionMedia.set(message.mediaId, message.data);
+          if (state.detail.description?.includes(message.mediaId)) renderDescription();
+        }
+        break;
+      case "publication":
+      case "publicationImage":
+      case "publicationCloudImage":
+      case "publicationGeometryBegin":
+      case "publicationGeometryChunk":
+      case "publicationGeometryEnd":
+        publication?.receive(message);
+        break;
+      case "publicationComplete":
+        state.publishedKey = message.key;
+        state.scope = "mine";
+        state.filter = "models";
+        state.category = state.format = state.q = "";
+        $("format").value = $("search").value = "";
+        state.sort = $("sort").value = "newest";
+        state.cloud = [];
+        state.hasMore = false;
+        state.listPosition = null;
+        filters();
+        render();
+        if ($("publishedToast")) {
+          $("publishedToast").hidden = false;
+          clearTimeout(toast.publicationTimer);
+          toast.publicationTimer = setTimeout(() => { $("publishedToast").hidden = true; }, 6500);
         }
         break;
       case "statistics":
@@ -1001,11 +1032,18 @@
     state.detail = null;
     state.detailKey = "";
     state.download = null;
+    state.publishedKey = "";
+    if ($("publishedHeader")) $("publishedHeader").hidden = $("publishedToast").hidden = true;
     $("detail").hidden = true;
     $("listing").hidden = false;
     restoreListPosition(state.listPosition);
     send("back");
   };
+  if ($("publishedBack")) {
+    $("publishedBack").onclick = $("back").onclick;
+    $("publishedUpdate").onclick = () => send("updateModel");
+    $("publishedShare").onclick = () => send("share");
+  }
   $("cancel").onclick = () => {
     if ($("loading").dataset.importing !== "true") geometryTransfer.reset();
     send("cancel");

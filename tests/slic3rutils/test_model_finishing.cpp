@@ -310,6 +310,80 @@ TEST_CASE("workbench repair publishes a short staged candidate into a deep libra
     CHECK(identity.geometry_id == partition.geometry_id);
 }
 
+TEST_CASE("Workbench publication retains both colors at a shared original seam",
+    "[ModelFinishing][OriginalAppearance][Regression]")
+{
+    Fixture fixture;
+    const auto companion = fixture.directory / "edited.source-appearance.obj";
+    indexed_triangle_set geometry;
+    geometry.vertices = {{0, 0, 0}, {10, 0, 0}, {0, 10, 0}, {0, 0, 10}};
+    geometry.indices = {{0, 2, 1}, {0, 1, 3}, {1, 2, 3}, {2, 0, 3}};
+    const RGBA red {1.f, 0.f, 0.f, 1.f}, blue {0.f, 0.f, 1.f, 1.f}, green {0.f, 1.f, 0.f, 1.f};
+    indexed_triangle_set original = geometry;
+    for (int corner = 0; corner < 3; ++corner) {
+        const Vec3f position = original.vertices[geometry.indices[0][corner]];
+        original.indices[0][corner] = int(original.vertices.size());
+        original.vertices.push_back(position);
+    }
+    std::vector<RGBA> source_colors(original.vertices.size(), red);
+    std::fill(source_colors.begin() + geometry.vertices.size(), source_colors.end(), blue);
+    std::string error, hash;
+    REQUIRE(write_model_artifact(fixture.source, original, source_colors, error));
+    const auto original_hash = model_artifact_sha256(fixture.source);
+    const GUI::OriginalAppearanceReference inherited {canonical_model_path(fixture.source), original_hash,
+        SurfaceSelectionPersistence::topology_fingerprint(original), canonical_model_path(fixture.source), original_hash};
+    auto candidate = geometry;
+    std::vector<RGBA> palette(candidate.vertices.size(), green);
+
+    SECTION("Both staged OBJ files reopen through the immutable reference") {
+        GUI::WorkbenchRepairStaging staging(fixture.directory);
+        const auto mapped = GUI::stage_workbench_candidate_appearance(staging, candidate, palette, inherited,
+            companion, fixture.directory, hash);
+        staging.publish(staging.model(), fixture.output, hash, {});
+        staging.publish(staging.appearance(), companion, mapped.carrier_sha256, {});
+        staging.keep_published();
+        TriangleMesh reopened;
+        ObjInfo colors;
+        REQUIRE(load_model_artifact(fixture.output, reopened, colors, error));
+        REQUIRE(colors.vertex_colors.size() == geometry.vertices.size() + 3);
+        CHECK(std::all_of(colors.vertex_colors.begin(), colors.vertex_colors.end(), [&](const RGBA& c) { return c == green; }));
+        CHECK(GUI::NativePortrait::same_native_triangle_corners(reopened.its, geometry));
+        GUI::ResolvedOriginalAppearance original_reopened;
+        REQUIRE(GUI::resolve_original_appearance(fixture.output, reopened.its,
+            {{"original_appearance", mapped.encode(fixture.directory)}}, fixture.directory, original_reopened, error));
+        REQUIRE(original_reopened.carrier_mesh.its.indices == reopened.its.indices);
+        CHECK(original_reopened.reference.origin_sha256 == original_hash);
+        for (size_t face = 0; face < geometry.indices.size(); ++face)
+            for (int corner = 0; corner < 3; ++corner)
+                CHECK(original_reopened.carrier_appearance.vertex_colors[reopened.its.indices[face][corner]] ==
+                    (face == 0 ? blue : red));
+    }
+    SECTION("A changed source carrier is rejected before either write") {
+        auto changed = inherited;
+        changed.carrier_sha256.front() = changed.carrier_sha256.front() == 'a' ? 'b' : 'a';
+        GUI::WorkbenchRepairStaging staging(fixture.directory);
+        CHECK_THROWS(GUI::stage_workbench_candidate_appearance(staging, candidate, palette, changed,
+            companion, fixture.directory, hash));
+        CHECK_FALSE(boost::filesystem::exists(staging.model()));
+        CHECK_FALSE(boost::filesystem::exists(staging.appearance()));
+    }
+    SECTION("Cancellation between publishes rolls back the pair") {
+        boost::filesystem::path scratch;
+        {
+            GUI::WorkbenchRepairStaging staging(fixture.directory);
+            scratch = staging.model().parent_path();
+            const auto mapped = GUI::stage_workbench_candidate_appearance(staging, candidate, palette, inherited,
+                companion, fixture.directory, hash);
+            staging.publish(staging.appearance(), companion, mapped.carrier_sha256, {});
+            CHECK_THROWS(staging.publish(staging.model(), fixture.output, hash, [] { return true; }));
+        }
+        CHECK_FALSE(boost::filesystem::exists(scratch));
+        CHECK_FALSE(boost::filesystem::exists(companion));
+        CHECK_FALSE(boost::filesystem::exists(fixture.output));
+    }
+    CHECK(model_artifact_sha256(fixture.source) == original_hash);
+}
+
 TEST_CASE("Topology repair never removes an existing destination or its source", "[ModelFinishing][WorkbenchTopology]")
 {
     Fixture f; f.write(tetrahedron);

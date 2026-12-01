@@ -305,11 +305,15 @@ Identity parse_account(const Json& account)
         protocol("平台账号响应不完整，请重新登录");
     std::vector<std::string> roles;
     std::set<std::string> unique_roles;
+    // The platform owns authorization. Preserve its role identifiers as account metadata.
     for (const auto& role : account["roles"]) {
         if (!role.is_string()) protocol("平台账号响应不完整，请重新登录");
         const auto value = role.get<std::string>();
-        if ((value != "user" && value != "admin" && value != "operator") ||
-            !unique_roles.insert(value).second)
+        const bool valid_role_text = !value.empty() &&
+            std::none_of(value.begin(), value.end(), [](unsigned char c) {
+                return c < 0x20 || c == 0x7f;
+            });
+        if (!valid_role_text || !unique_roles.insert(value).second)
             protocol("平台账号响应无效，请重新登录");
         roles.push_back(value);
     }
@@ -503,9 +507,13 @@ AuthorizationPage classify_authorization_page(const std::string& value,
         const auto authority_is = [&parsed](const char* host) {
             return parsed.authority == host || parsed.authority == std::string(host) + ":443";
         };
-        if (authority_is("hnid-test-drcn.cloud.honor.com") &&
-            parsed.path.rfind("/CAS/portal/", 0) == 0)
-            return AuthorizationPage::CasPortal;
+        if (authority_is("hnid-test-drcn.cloud.honor.com") ||
+            authority_is("hnid-drcn.cloud.honor.com") || authority_is("hnid.cloud.honor.com")) {
+            if (parsed.path.rfind("/CAS/portal/", 0) == 0)
+                return AuthorizationPage::CasPortal;
+            if (parsed.path.rfind("/AMW/portal/resetPwd/", 0) == 0)
+                return AuthorizationPage::PasswordReset;
+        }
         if ((authority_is("hnoauth-login-test-drcn.cloud.honor.com") ||
              authority_is("hnoauth-login.cloud.honor.com"))) {
             if (parsed.path == "/oauth2/v3/login") return AuthorizationPage::OAuthLogin;
@@ -524,6 +532,7 @@ const char* authorization_page_name(AuthorizationPage page) noexcept
     case AuthorizationPage::CasPortal: return "cas_portal";
     case AuthorizationPage::OAuthLogin: return "oauth_login";
     case AuthorizationPage::OAuthAuthorize: return "oauth_authorize";
+    case AuthorizationPage::PasswordReset: return "password_reset";
     case AuthorizationPage::Callback: return "callback";
     case AuthorizationPage::OtherHttps: return "other_https";
     case AuthorizationPage::Blocked: return "blocked";

@@ -7,6 +7,10 @@
 namespace Slic3r::GUI {
 
 namespace {
+constexpr double round_base_min_radius = 4.0;
+constexpr double round_base_margin = 2.0;
+constexpr double round_base_max_overlap = 0.2;
+
 bool is_generated_base_name(const std::string& name)
 {
     return name == "AI round base" || name == "AI oval base" || name == "AI rectangle base";
@@ -53,8 +57,8 @@ std::optional<WorkbenchRoundBaseLayout> workbench_round_base_layout(
         return fail("当前模型尺寸无效，无法安全生成底座。");
 
     WorkbenchRoundBaseLayout layout;
-    layout.radius = std::max(4.0, std::max(size.x(), size.y()) / 2.0 + 2.0);
-    const double overlap = std::min(0.2, size.z() / 2.0);
+    layout.radius = std::max(round_base_min_radius, size.head<2>().maxCoeff() / 2.0 + round_base_margin);
+    const double overlap = std::min(round_base_max_overlap, size.z() / 2.0);
     layout.body_transform.translation().z() = layout.height - overlap;
 
     Vec3d origin = body_bounds.min + size / 2.0;
@@ -69,13 +73,26 @@ std::optional<WorkbenchRoundBaseLayout> workbench_round_base_layout(
     return layout;
 }
 
+std::optional<Vec3d> workbench_round_base_body_limit(const Vec3d& total_limit)
+{
+    const double diameter = total_limit.head<2>().minCoeff();
+    const double height_above_base = total_limit.z() - WorkbenchRoundBaseLayout::height_mm;
+    if (diameter < 2.0 * round_base_min_radius || height_above_base <= 0.0)
+        return std::nullopt;
+    const double body_xy = diameter - 2.0 * round_base_margin;
+    // The body overlaps the base by up to half of its own height.
+    const double body_z = height_above_base + std::min(round_base_max_overlap, height_above_base);
+    return Vec3d(body_xy, body_xy, body_z);
+}
+
 ModelPreparation prepare_workbench_round_base(const ModelObject& source)
 {
     const auto& body = preparation_body(source, true);
     ModelPreparation result;
     result.instance = source.instances.front()->get_transformation();
     const auto& matrix = result.instance.get_matrix();
-    if (!matrix.matrix().allFinite() || std::abs(matrix.linear().determinant()) < 1e-12)
+    const double scale = matrix.linear().cwiseAbs().maxCoeff();
+    if (!matrix.matrix().allFinite() || scale <= 0.0 || std::abs((matrix.linear() / scale).determinant()) < 1e-12)
         throw std::invalid_argument("invalid_transform");
     const auto layout = workbench_round_base_layout(source.instance_bounding_box(0));
     if (!layout) throw std::invalid_argument("invalid_dimensions");

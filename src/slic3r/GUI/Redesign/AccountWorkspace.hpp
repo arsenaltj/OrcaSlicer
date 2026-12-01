@@ -34,6 +34,7 @@ private:
     bool open_browser(const std::string& url, bool clear_only = false);
     void prepare_browser();
     void navigate_authorization();
+    void probe_browser_presentation();
     void update_browser_zoom();
     void poll();
     void update_avatar();
@@ -60,11 +61,16 @@ private:
     std::uint64_t m_avatar_revision {0};
     bool m_browser_initializing {false};
     bool m_browser_ready {false};
+    bool m_browser_probe_pending {false};
     bool m_clear_only {false};
     std::shared_ptr<HonorBrowserProfile::Reset> m_browser_reset;
     std::string m_logout_message;
     std::string m_pending_authorization;
+    wxString m_browser_loaded_url;
     std::chrono::steady_clock::time_point m_browser_deadline {std::chrono::steady_clock::time_point::max()};
+    std::chrono::steady_clock::time_point m_browser_show_deadline {std::chrono::steady_clock::time_point::max()};
     std::uint64_t m_browser_generation {0};
+    std::uint64_t m_browser_navigation {0};
+    std::uint64_t m_browser_probe_navigation {0};
 };
 } // namespace Slic3r::GUI

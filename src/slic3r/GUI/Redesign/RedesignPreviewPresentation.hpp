@@ -34,6 +34,26 @@ private:
     std::optional<unsigned int> m_last_result;
 };
 
+struct SlicePreviewIdentity
+{
+    std::size_t plate_id;
+    unsigned int result_id;
+
+    bool operator==(const SlicePreviewIdentity& other) const
+    {
+        return plate_id == other.plate_id && result_id == other.result_id;
+    }
+};
+
+enum class SlicePreviewTimeoutAction { Ignore, AdjustSlicing, RetryPreview };
+
+inline SlicePreviewTimeoutAction slice_preview_timeout_action(const SlicePreviewIdentity& expected,
+    const std::optional<SlicePreviewIdentity>& current, bool has_diagnostic)
+{
+    if (!current || !(*current == expected)) return SlicePreviewTimeoutAction::Ignore;
+    return has_diagnostic ? SlicePreviewTimeoutAction::AdjustSlicing : SlicePreviewTimeoutAction::RetryPreview;
+}
+
 class RedesignPreviewFrameGate
 {
 public:
@@ -41,14 +61,15 @@ public:
     using Clock = std::chrono::steady_clock;
     enum class Status { Stale, Waiting, Ready, TimedOut };
 
-    void begin(Token token, unsigned int result_id, Clock::time_point now)
+    void begin(Token token, SlicePreviewIdentity result, Clock::time_point now)
     {
         m_token = token;
-        m_result = result_id;
+        m_result = result;
         m_deadline.begin(now); m_paused = false;
         m_frame.reset();
     }
 
+    SlicePreviewIdentity result() const { return m_result; }
     void invalidate_frame() { m_frame.reset(); }
     void finish() { m_token.reset(); m_frame.reset(); }
     void set_paused(bool paused, Clock::time_point now) {
@@ -63,7 +84,7 @@ public:
         if (!m_token || token != *m_token) return Status::Stale;
         if (m_deadline.observe(now, m_paused)) return Status::TimedOut;
         if (m_paused) return Status::Waiting;
-        if (loaded_result != m_result || !content_ready || !viewport_ready || width <= 0 || height <= 0) {
+        if (loaded_result != m_result.result_id || !content_ready || !viewport_ready || width <= 0 || height <= 0) {
             m_frame.reset();
             return Status::Waiting;
         }
@@ -79,7 +100,7 @@ public:
 private:
     struct Frame { int width; int height; std::size_t count; };
     std::optional<Token> m_token;
-    unsigned int m_result {0};
+    SlicePreviewIdentity m_result {0, 0};
     RedesignPresentationDeadline m_deadline;
     bool m_paused {false};
     std::optional<Frame> m_frame;

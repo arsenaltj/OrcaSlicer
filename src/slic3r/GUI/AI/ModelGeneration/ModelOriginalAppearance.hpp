@@ -7,6 +7,7 @@
 #include "slic3r/GUI/AI/Model/SurfaceSelectionState.hpp"
 #include "WorkbenchRepairStaging.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
+#include "libslic3r/MeshResourceBudget.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <boost/filesystem.hpp>
@@ -18,6 +19,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -179,11 +181,12 @@ inline bool load_carrier(const boost::filesystem::path& path, const std::string&
 // surface or the other side of a material seam.
 inline bool map_ordered_corner_appearance(const indexed_triangle_set& source,
                                           const ObjInfo& appearance,
-                                          const indexed_triangle_set& target,
+                                          indexed_triangle_set& target,
                                           std::vector<RGBA>& colors,
                                           std::string& error,
                                           const std::function<bool()>& canceled = {},
-                                          bool require_same_positions = true)
+                                          bool require_same_positions = true,
+                                          std::vector<RGBA>* staged_candidate_colors = nullptr)
 {
     const bool vertex_colors = appearance.vertex_colors.size() == source.vertices.size();
     const bool face_colors = appearance.face_colors.size() == source.indices.size();
@@ -191,8 +194,10 @@ inline bool map_ordered_corner_appearance(const indexed_triangle_set& source,
         error = "原始配色缺少可验证的面角点对应关系。";
         return false;
     }
-    colors.assign(target.vertices.size(), RGBA {1.f, 1.f, 1.f, 1.f});
-    std::vector<bool> bound(target.vertices.size(), false);
+    const auto vertex_count = target.vertices.size();
+    colors.assign(vertex_count, RGBA {1.f, 1.f, 1.f, 1.f});
+    std::vector<bool> bound(vertex_count, false);
+    std::map<std::pair<int, RGBA>, int> split_vertices;
     for (size_t face = 0; face < source.indices.size(); ++face) {
         if ((face & 4095) == 0 && stopped(canceled)) {
             error = "Original appearance mapping canceled.";
@@ -201,15 +206,41 @@ inline bool map_ordered_corner_appearance(const indexed_triangle_set& source,
         for (int corner = 0; corner < 3; ++corner) {
             const int from = source.indices[face][corner], to = target.indices[face][corner];
             if (from < 0 || size_t(from) >= source.vertices.size() ||
-                to < 0 || size_t(to) >= target.vertices.size() ||
+                to < 0 || size_t(to) >= vertex_count ||
+                !source.vertices[from].allFinite() || !target.vertices[to].allFinite() ||
                 (require_same_positions && source.vertices[from] != target.vertices[to])) {
                 error = "原始配色的有序面角点与候选模型不匹配。";
                 return false;
             }
             const RGBA& color = vertex_colors ? appearance.vertex_colors[from] : appearance.face_colors[face];
-            if (bound[to] && colors[to] != color) {
-                error = "候选模型合并了不同的原始面角点颜色。";
+            if (!std::all_of(color.begin(), color.end(), [](float channel) { return std::isfinite(channel); })) {
+                error = "原始配色包含无效颜色。";
                 return false;
+            }
+            if (bound[to] && colors[to] != color) {
+                if (!staged_candidate_colors) {
+                    error = "候选模型合并了不同的原始面角点颜色。";
+                    return false;
+                }
+                // The private workbench OBJ and its companion share indices.
+                // Copy the palette color and position while binding the original seam.
+                const auto key = std::make_pair(to, color);
+                auto split = split_vertices.find(key);
+                if (split == split_vertices.end()) {
+                    if (!MeshResourceBudget::editable(target.vertices.size() + 1, target.indices.size())) {
+                        error = "原始配色边界超出模型编辑资源上限。";
+                        return false;
+                    }
+                    const Vec3f position = target.vertices[to];
+                    const RGBA candidate_color = (*staged_candidate_colors)[to];
+                    const int index = int(target.vertices.size());
+                    target.vertices.push_back(position);
+                    staged_candidate_colors->push_back(candidate_color);
+                    colors.push_back(color);
+                    split = split_vertices.emplace(key, index).first;
+                }
+                target.indices[face][corner] = split->second;
+                continue;
             }
             colors[to] = color;
             bound[to] = true;
@@ -311,6 +342,42 @@ inline bool map_appearance_to_vertices(const indexed_triangle_set& source,
     }
 }
 
+inline bool map_candidate_appearance(const indexed_triangle_set& current, const ObjInfo& appearance,
+    indexed_triangle_set& candidate, std::vector<RGBA>& colors, std::string& error,
+    const std::function<bool()>& canceled, std::vector<RGBA>* staged_candidate_colors = nullptr)
+{
+    if (staged_candidate_colors && staged_candidate_colors->size() != candidate.vertices.size()) {
+        error = "待保存的配色候选缺少顶点颜色。";
+        return false;
+    }
+    const bool ordered_connectivity = current.vertices.size() == candidate.vertices.size() &&
+        current.indices == candidate.indices;
+    if (ordered_connectivity)
+        return map_ordered_corner_appearance(current, appearance, candidate, colors, error, canceled,
+                                             false, staged_candidate_colors);
+    const auto geometry = AI::SurfaceSelectionPersistence::geometry_fingerprint(current);
+    if (!geometry.empty() && geometry == AI::SurfaceSelectionPersistence::geometry_fingerprint(candidate))
+        return map_ordered_corner_appearance(current, appearance, candidate, colors, error, canceled,
+                                             true, staged_candidate_colors);
+    return map_appearance_to_vertices(current, appearance, candidate, colors, error, canceled);
+}
+
+inline boost::filesystem::path validate_companion_destination(
+    const boost::filesystem::path& destination, const boost::filesystem::path& root)
+{
+    if (boost::filesystem::is_symlink(AI::model_io_path(destination)))
+        throw std::runtime_error("原始配色伴随文件路径无效。");
+    boost::system::error_code path_error;
+    const auto canonical_root = AI::canonical_model_path(root, path_error);
+    if (path_error) throw std::runtime_error("模型目录不可用。");
+    const auto canonical_parent = AI::canonical_model_path(destination.parent_path(), path_error);
+    if (path_error) throw std::runtime_error("原始配色伴随文件目录不可用。");
+    const auto relative_parent = canonical_parent.lexically_relative(canonical_root);
+    if (relative_parent.empty() || relative_parent.is_absolute() || *relative_parent.begin() == "..")
+        throw std::runtime_error("原始配色伴随文件必须位于模型目录中。");
+    return canonical_parent / destination.filename();
+}
+
 inline std::optional<OriginalAppearanceReference> decode_reference(
     const nlohmann::json& value, const boost::filesystem::path& root,
     const std::string& expected_topology, std::string& error)
@@ -371,6 +438,64 @@ inline bool missing_appearance_companion(const nlohmann::json& value,
 }
 
 } // namespace original_appearance_detail
+
+// Both OBJ files are still private to the repair transaction. Their ordered
+// faces are shared with the certified native mesh, while the two color layers
+// may require additional coincident vertices in the serialized carriers.
+inline OriginalAppearanceReference stage_workbench_candidate_appearance(
+    const WorkbenchRepairStaging& staging, indexed_triangle_set& candidate,
+    std::vector<RGBA>& candidate_colors, const OriginalAppearanceReference& inherited,
+    const boost::filesystem::path& destination, const boost::filesystem::path& root,
+    std::string& candidate_hash, const std::function<bool()>& canceled = {})
+{
+    using namespace original_appearance_detail;
+    const auto companion = validate_companion_destination(destination, root);
+    std::string error;
+    std::vector<RGBA> original_colors;
+    const auto decoded = decode_reference(inherited.encode(root), root, inherited.topology_sha256, error);
+    if (!decoded) throw std::runtime_error(error);
+    {
+        ResolvedOriginalAppearance resolved;
+        if (!load_carrier(decoded->carrier_model, decoded->carrier_sha256, decoded->topology_sha256,
+                          resolved, error, canceled) ||
+            !map_candidate_appearance(resolved.carrier_mesh.its, resolved.carrier_appearance,
+                                      candidate, original_colors, error, canceled, &candidate_colors))
+            throw std::runtime_error(error);
+    }
+    if (AI::model_artifact_sha256(decoded->carrier_model) != decoded->carrier_sha256)
+        throw std::runtime_error("当前模型在原始配色映射期间发生变化。");
+    const auto topology = AI::SurfaceSelectionPersistence::topology_fingerprint(candidate);
+    if (!AI::SurfaceSelectionPersistence::detail::valid_fingerprint(topology))
+        throw std::runtime_error("无法建立修复候选的拓扑身份。");
+
+    const auto stage_verified_obj = [&](const boost::filesystem::path& path,
+                                        const std::vector<RGBA>& colors) {
+        if (stopped(canceled)) throw std::runtime_error("Original appearance mapping canceled.");
+        if (!AI::write_model_artifact(path, candidate, colors, error)) throw std::runtime_error(error);
+        const auto hash = AI::model_artifact_sha256(path);
+        TriangleMesh reopened;
+        ObjInfo appearance;
+        if (!AI::SurfaceSelectionPersistence::detail::valid_fingerprint(hash) ||
+            !AI::load_model_artifact(path, reopened, appearance, error, canceled) ||
+            reopened.its.indices != candidate.indices || reopened.its.vertices != candidate.vertices ||
+            appearance.vertex_colors.size() != colors.size())
+            throw std::runtime_error(error.empty() ? "原始配色与候选文件读回校验失败。" : error);
+        // The existing vertex-colored OBJ stores sRGB. Alpha and texture
+        // sampling remain available from the referenced immutable origin.
+        for (size_t vertex = 0; vertex < colors.size(); ++vertex) {
+            if ((vertex & 4095) == 0 && stopped(canceled))
+                throw std::runtime_error("Original appearance mapping canceled.");
+            if (!std::equal(colors[vertex].begin(), colors[vertex].begin() + 3,
+                            appearance.vertex_colors[vertex].begin()))
+                throw std::runtime_error("原始配色与候选文件的颜色读回校验失败。");
+        }
+        return hash;
+    };
+    const auto model_hash = stage_verified_obj(staging.model(), candidate_colors);
+    const auto companion_hash = stage_verified_obj(staging.appearance(), original_colors);
+    candidate_hash = model_hash;
+    return {companion, companion_hash, topology, decoded->origin_model, decoded->origin_sha256};
+}
 
 inline bool resolve_original_appearance_reference(
     const OriginalAppearanceReference& reference, const indexed_triangle_set& current_mesh,
@@ -450,30 +575,12 @@ inline bool prepare_original_appearance_for_candidate(
         }
 
         std::vector<RGBA> colors;
-        const bool ordered_surface = AI::SurfaceSelectionPersistence::geometry_fingerprint(current_mesh.its) ==
-            AI::SurfaceSelectionPersistence::geometry_fingerprint(candidate_mesh.its);
-        const bool ordered_connectivity = topology == inherited.topology_sha256 &&
-            current_mesh.its.vertices.size() == candidate_mesh.its.vertices.size() &&
-            current_mesh.its.indices == candidate_mesh.its.indices;
-        const bool mapped = ordered_surface || ordered_connectivity
-            ? map_ordered_corner_appearance(current_mesh.its, resolved.carrier_appearance,
-                candidate_mesh.its, colors, error, canceled, ordered_surface)
-            : map_appearance_to_vertices(current_mesh.its, resolved.carrier_appearance,
-                candidate_mesh.its, colors, error, canceled);
-        if (!mapped)
+        if (!map_candidate_appearance(current_mesh.its, resolved.carrier_appearance,
+                candidate_mesh.its, colors, error, canceled))
             return false;
         if (AI::model_artifact_sha256(current_model) != expected_current_sha256)
             throw std::runtime_error("当前模型在原始配色映射期间发生变化。");
-        if (boost::filesystem::is_symlink(AI::model_io_path(carrier_destination)))
-            throw std::runtime_error("原始配色伴随文件路径无效。");
-        boost::system::error_code path_error;
-        const auto canonical_root = AI::canonical_model_path(root, path_error);
-        if (path_error) throw std::runtime_error("模型目录不可用。");
-        const auto canonical_parent = AI::canonical_model_path(carrier_destination.parent_path(), path_error);
-        if (path_error) throw std::runtime_error("原始配色伴随文件目录不可用。");
-        const auto relative_parent = canonical_parent.lexically_relative(canonical_root);
-        if (relative_parent.empty() || relative_parent.is_absolute() || *relative_parent.begin() == "..")
-            throw std::runtime_error("原始配色伴随文件必须位于模型目录中。");
+        validate_companion_destination(carrier_destination, root);
         temporary = repair_staging ? repair_staging->appearance() :
             carrier_destination.parent_path() / boost::filesystem::unique_path(".source-appearance-%%%%-%%%%.obj");
         if (!AI::write_model_artifact(temporary, candidate_mesh.its, colors, error)) {

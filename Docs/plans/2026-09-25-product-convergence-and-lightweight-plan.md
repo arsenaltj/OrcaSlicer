@@ -1,3 +1,124 @@
+<a id="mainline-pr94-review-20261201"></a>
+
+# MAINLINE-BUGFIX-001｜PR #94 审查修复（2026-12-01）
+
+`task/mainline-bugfix` 在 `c1f4a5f223` 上处理四项 P2。模型更新预先绑定作品 ID，原文件恢复失败时停留在当前步骤并提供重试。平台鉴权 401 复用账号会话刷新，同账号保留表单、原草稿和文件回执。Windows 迁移遇到旧索引或分块消失时回读并发保存的 DPAPI 记录。发布按原草稿核对重试资格，以有效发布回执打开详情。
+
+323 项原生定向回归和 26 项网页回归通过，2 项 Windows 符号链接用例跳过。覆盖更新恢复失败与重试、草稿目标不一致、拒绝的凭据与排队请求、凭据迁移并发及发布回执丢失。首次创建草稿的响应若丢失，仍缺少可关联原请求的服务端回执，重复草稿风险待平台处理。真实断网、草稿恢复和发布更新待测试账号实窗复验。[PR #94](https://github.com/arsenaltj/OrcaSlicer/pull/94)
+
+---
+
+<a id="mainline-history-filament-import-20261201"></a>
+
+# MAINLINE-BUGFIX-001｜历史模型去切片耗材确认（2026-12-01）
+
+`task/mainline-bugfix` 在 `7a4d9ac252` 工作树修复历史模型「去切片」的耗材确认流程。配色不匹配或多个同色槽缺少绑定时，用户可以选择「映射耗材并去切片」。工作台沿用已有精确配色、版本保存和原生导入。映射版本保存成功后，校验当前工作台、模型与耗材配置再开始导入。关闭提示时留在工作台。
+
+固定 Windows Release 构建、124 项原生回归及 AI 集成检查通过，1 项符号链接用例跳过。用隔离配置和历史样本副本实测 `#FEFEFE` 对 `#FFFFFF`、六个同色槽缺少绑定、关闭提示和带绑定历史版本直接导入。两次确认各提交一个模型实例，近白样本实际切片并显示 G-code 预览。两份原始测试模型摘要一致。故障报告中的原模型待现场复测。模型库发布页验收作为返回点保留。[验证记录](/D:/TEST/artifacts/mainline-bugfix/evidence/history-filament-import-20261201/verification.json)
+
+---
+
+<a id="mainline-library-publication-20261201"></a>
+
+# MAINLINE-BUGFIX-001｜模型库发布页适配（2026-12-01）
+
+在 `task/mainline-bugfix` 的 `7a4d9ac252` 工作树接入软件内发布。用户从模型库「上传模型」进入上传文件、填写资料与配置、发布并预览。草稿、云文件、上传和新版本提交复用平台接口。所有上传路径及认证材料由原生会话持有。缺失的三项活动路由按空结果呈现，真实服务错误继续显示。
+
+发布界面用官方 Figma MCP 的七个桌面状态作为对照。复用现有侧栏、GLB 查看器和作品详情操作。格式及大小提示读取线上能力，当前图片最多九张，每张 20 MiB，说明附件使用 PDF、TXT。确认发布时携带同一个草稿 ID，响应丢失后核对草稿和作品版本。
+
+同轮 Windows 凭据保存复现了 `CredWriteW` 错误 8。512 字节的合成凭据可保存，1024、1536 和当前使用的 1800 字节均失败。本机有 544 个 Honor 相关凭据目标，其中 42 个是旧版长会话测试索引。Windows 保存改用当前用户的 DPAPI 加密文件，兼容旧分块读取，覆盖和退出使用原子替换。见 [凭据实现](../../src/slic3r/Utils/HonorAccount/HonorStore.cpp)。
+
+固定 Windows Release、76 项定向原生测试及 24 项网页测试通过。实窗核对了访客点击「上传模型」后的登录路由，桌面和窄窗口布局使用浏览器样本验证。真实账号验收待验证上传与校验、草稿恢复、发布和更新。[验证记录](/D:/TEST/artifacts/mainline-bugfix/evidence/model-library-publication-20261201/validation.json)
+
+同日实窗上传后，线上账号文件列表确认模型和两张图片均已校验为 `ready`。桌面轮询的单文件详情只返回 `actions.saveToCloud`，文件列表则返回四项操作。共享解析器原先要求四项都出现，导致已校验文件在页面被标成失败。现按响应实际提供的布尔字段读取操作，缺省操作视为不可用。定向用例覆盖提交校验后的状态查询和错误字段类型。
+
+后续实窗的网络提示由旧版统一映射，日志无法定位到具体连接错误。旧文件 PUT 的连接上限为 8 秒，整次请求上限为 180 秒，速率低于 64 B/s 持续 20 秒也会中止。固定 Release 将文件 PUT 的连接上限调至 15 秒，传输过程按连续 60 秒无进展中止，诊断日志按上传步骤记录错误码。
+
+当前发布会话在原生端保留文件 ID。确认上传或查询校验遇到临时错误时最多补试两次。用户重试会先核对现有记录，已成功传输时沿用原 ID 确认或查询。只传了部分字节时重新发送该文件。平台现有整文件 PUT 契约需要扩展才能按字节续传。
+
+此版固定 Windows Release 已重建并核对安装树。81 项原生、25 项网页和 AI 集成检查通过。实窗观察到实际文件上传后进入填写资料步骤。断流后确认和停止重试由定向用例验证，真实断网、草稿恢复、发布和更新待验。[上传验证记录](/D:/TEST/artifacts/mainline-bugfix/evidence/model-library-publication-20261201/upload-retry-validation.json)
+
+---
+
+<a id="mainline-slice-diagnostics-20261130"></a>
+
+# MAINLINE-BUGFIX-001｜切片判定和错误提示（2026-11-30）
+
+`task/mainline-bugfix` 从 `7a4d9ac252` 继续。智能切片、Orca 原生切片和重试共用当前盘的原生归属和越界校验。当前盘模型跨边或超高时拦截，完全移出所有打印盘后由 Orca 跳过。导入沿用 100 mm 静默缩放及满盘暂放。
+
+G-code 警告区分两个模型实例重叠与模型碰擦料塔，保持 Orca 的警告等级和切片规则。手动擦料塔沿用原生判定。冲突定位在 ImGui 帧结束后切换至模型编辑画布，仍有效的当前盘结果可以定位到原生模型实例。预览首帧超时以当前盘和 G-code 结果为准，优先提示已知诊断，符合条件时可重开同一个预览。
+
+固定 Windows Release 构建及 35 项定向 C++ 回归通过。实窗覆盖两种切片模式的跨边和超高、拖出盘后的恢复、多盘分开校验、两类冲突警告及定位、旧警告随切盘消失、正常预览和实际预览超时。实窗用合成工程及独立配置，超时通过延迟测试进程的首帧呈现复现。[验证记录](D:/TEST/artifacts/mainline-bugfix/evidence/slice-diagnostics-20261130/validation.json)
+
+---
+
+<a id="mainline-import-sizing-full-plate-20261130"></a>
+
+# MAINLINE-BUGFIX-001｜切片导入尺寸和满盘摆放（2026-11-30）
+
+在 `task/mainline-bugfix` 为新增到切片准备页的模型统一应用尺寸和摆放规则。单位、方向转换后，按 X、Y、Z 中的最长边等比例缩至 100 mm。打印范围较小时进一步缩小，工作台的 3 mm 圆底座计入总尺寸。缩放作用于导入实例，源模型用于原件和历史回读。打开完整 3MF 工程恢复保存的尺寸与位置。
+
+优先使用当前打印盘的合规空位。现有模型或打印范围限制导致没有空位时，把新模型放到盘旁，避开其他打印盘和已暂放的对象。暂放对象走原生对象列表、选择、编辑和撤销。正式切片读取当前盘对象。
+
+定向 C++ 回归覆盖尺寸和底座、边界和障碍、满盘连续导入及原有事务。Windows 实窗以独立配置验证文件导入、模型库下载记录经历史导入、工作台「去切片」、持续满盘、删除、拖回、切片和 3MF 重开。使用合成样本与同一打印配置进行验证。[验证记录](D:/TEST/artifacts/mainline-bugfix/evidence/import-sizing-full-plate-20261130/validation.json)
+
+---
+
+<a id="mainline-team-integration-20261130"></a>
+
+# MAINLINE-BUGFIX-001｜同步团队主线及代码管理规范（2026-11-30）
+
+先将工作台原色保存和 Windows DPI 切换修复提交为 `431967f198`，再将团队主线 `da6920948857b16381f23611efc221b11d61ea09` 合入 `task/mainline-bugfix`。主线的创作草稿流程与本分支的模型库原生导入在同一版本中保留。两侧原有的任务及验收记录见下文。
+
+本分支采用团队主线的独立 PR 审查试点、PR 模板及 Windows 实窗回归用例，沿固定 Windows Release 构建目录核对本次合并。[本轮验证记录](D:/TEST/artifacts/mainline-bugfix/evidence/team-integration-sync-20261130/validation.json)
+
+---
+
+<a id="mainline-workbench-original-color-dpi-20261130"></a>
+
+# MAINLINE-BUGFIX-001｜工作台原色保存与切屏崩溃（2026-11-30）
+
+`task/mainline-bugfix` 基于 `28c65dc4ee` 实施。11 月 28 日现场日志记录模型通过几何检查后因共顶点原色冲突中止保存。工作台在暂存阶段为冲突角点复制同坐标顶点，双 OBJ 共用索引，分别写入配色和原色。回读通过后沿用原子发布与 v1 引用。Windows 主窗口延后合并 DPI 布局，预览与导航画布在布局结束后呈现，尺寸事件只请求重绘。
+
+固定 Windows Release 构建通过，88 项 C++ 定向回归通过，1 项符号链接用例跳过。复用原快捷方式对应的安装目录，核对 19,757 个运行文件。隔离配置实窗发布本地样本，保存后原色对照、旋转、最大化、还原及最小化恢复通过。保存文件逐角点核对原色 RGB 和有序坐标。共顶点冲突、回滚及保存后原生导入由自动回归覆盖。骑毛驴原始 GLB 和双屏主屏切换留待现场复测。[验收记录](D:/TEST/artifacts/mainline-bugfix/evidence/workbench-original-color-dpi-20261130/validation.json)
+
+---
+
+<a id="mainline-login-library-history-20261127"></a>
+
+# MAINLINE-BUGFIX-001｜登录主题与模型历史（2026-11-27）
+
+`task/mainline-bugfix` 基于 `7c7298edc8` 实施。账号页在主题和控件就绪后显示 WebView。荣耀找回密码的 `/AMW/portal/resetPwd/` 页面原先未进入桌面主题范围，专用表单卡片也使用网页默认白底，本轮补齐。两台机器当时的实际构建和页面路径暂未取得对照。
+
+「我的模型」用 `GET /v1/me/models` 获取本人线上上传，保留线上「全部」「点赞」「收藏」「下载」「浏览历史」。本地卡片及本地打印筛选移出模型库。原生层按核验的模型和版本发布「已下载」标记，详情仍可操作对应文件。AI 创作和工作台的共用历史补齐登记的原生格式下载，导入图标的提示与无障碍名称均为「导入模型」。
+
+固定 Windows Release 构建和安装树校验通过，199 项原生和 22 项网页回归通过。实窗进入登录和找回密码页面，验证深色、登录过期后重试、取消。60 fps 连续录像覆盖一次重开，窗口主内容区未出现整块白帧。访客个人标签提示登录，四份本地样本同时出现在 AI 创作和工作台，STL、STEP、3MF 分别进入原生切片准备。真实账号作品状态和换号隔离待实窗核对。[验证记录](D:/TEST/artifacts/mainline-bugfix/evidence/login-library-history-20261127/validation.json)
+
+2026-11-28 用户授权形成本地提交。四项修复与前序账号角色兼容一同提交，22 份源码、资源和测试文件的 SHA-256 与本轮 Release 构建记录一致。真实账号和同事运行版本的对照沿上文待验范围接续。
+
+---
+
+<a id="mainline-bugfix-sync-build-20261127"></a>
+
+# MAINLINE-BUGFIX-001｜同步集成与 Windows V1.0.5 构建（2026-11-27）
+
+本轮按用户要求同步远端最新代码，`task/mainline-bugfix` 从 `fc47246507` 快进到团队集成 `7c7298edc895b1655138f2736bff563d339221aa`。保留五个未提交的账号兼容相关文件，两份协调文档保留双方新增记录，账号源码和测试恢复后与同步前的 SHA-256 一致。
+
+复用固定 `.tmp/dev/build` 增量构建 Windows Release，产物版本为 1.0.5.0，内置运行时和原生启动检查通过。467 项定向 C++ 回归全部通过，覆盖账号、模型库、高级创作、打印机设置及界面生命周期。AI 集成、架构映射与 README 检查通过。[构建及回归证据](/D:/TEST/artifacts/mainline-bugfix/evidence/sync-build-20261127/validation.json)
+
+新产物位于 `.tmp/dev/build/src/Release`。原配置窗口退出后，Electron 对照窗口仍在使用 `.tmp/dev/run`。完整 V1.0.5 运行文件已安装到固定构建的 CMake 安装目录 `.tmp/dev/build/OrcaSlicer`，核对了 EXE、DLL、资源和内置 AI 运行时。原桌面快捷方式已切换到该入口，使用原配置打开主窗口，账号配置读取正常。真实账号授权待实测。[启动记录](D:/TEST/artifacts/mainline-bugfix/evidence/sync-build-20261127/runtime-1.0.5-launch.json)
+
+---
+
+<a id="mainline-bugfix-platform-roles-20261126"></a>
+
+# MAINLINE-BUGFIX-001｜平台账号角色兼容（2026-11-26）
+
+本地复现显示，平台会话携带 `developer` 时，原桌面解析规则会在收到授权码后报协议错误。桌面端校验角色列表格式，按原值保存平台返回的角色。登录、`/v1/me`、会话刷新和本机恢复共用这套规则，平台业务接口判定权限。
+
+固定 Windows Release 构建通过，`HonorAccount|PlatformLibrary` 的 66 项定向回归通过。回归覆盖线上四种角色、平台新增角色、角色随账号资料及会话更新、启动恢复、格式异常和既有账号状态校验。修复已同步到原运行目录，经原快捷方式启动，主窗口加载修复版 DLL 并读取原账号配置。实际账号授权待验证。
+
+---
 # Android latest desktop7c7298 integration (2026-11-27)
 
 Merge7c7298 after standalone skirt repair2; maintain all SDK guards and both current/historical desktop records. Conflict resolution preserves GUI include compatibility while relocating upstream palette changes into the existing GUI-free shared header, so Model as well as Slicing needs actual affected Android compilation. Source-only, no binaries rebuilt or phone pass; repair1 reviewed failure1 remains. Final combination review precedes normal own Android builds and package/consumer qualification; Windows native and held GLB/AI/16KiB/physical work remain excluded.

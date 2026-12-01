@@ -858,6 +858,12 @@
       "detail": "目录、本人作品与活动渐进查询，保留各成功来源；下载受理后才busy，终态释放，登录后恢复选定详情／文件再验证资格。仅业务会话拥有查询及下载状态。"
     },
     {
+      "id": "library_publish_session",
+      "path": "src/slic3r/GUI/AI/ModelGeneration/LibraryPublishSession.hpp",
+      "needle": "class LibraryPublishSession",
+      "detail": "原生发布会话管理文件上传和校验、草稿、预览与版本提交。按账号和会话代次接收后台结果。"
+    },
+    {
       "id": "platform_library_download",
       "path": "src/slic3r/Utils/PlatformLibrary/LibraryClient.cpp",
       "needle": "std::string StagedDownload::commit"
@@ -2167,16 +2173,17 @@
         ],
         "evidence": [
           "assets_workspace",
-          "image_history"
+          "image_history",
+          "library_publish_session"
         ],
         "tests": [
           "tests/slic3rutils/test_model_library*",
           "tests/ui_redesign/*",
           "tests/slic3rutils/test_platform_library.cpp"
         ],
-        "state_owner": "HTML展示投影；业务由LibraryWorkspaceService管理",
-        "contract": "浏览、载入、导出不隐式生成或切片",
-        "note": "Figma 桌面模型库 1.1–1.4。列表滚动锚点、详情面板及预览由安装页展示。受限桥仅传注册身份和评论正文。WebView 不可用时使用原生本地列表。网页资源由 Node 回归覆盖。",
+        "state_owner": "HTML 展示投影。LibraryWorkspaceService 管理目录，LibraryPublishSession 管理三步发布。",
+        "contract": "浏览、载入和导出沿用显式操作。发布确认页提交当前草稿与文件标识。",
+        "note": "桌面模型库展示线上目录、账号上传和活动。软件内上传包括文件、发布资料和预览确认。受限桥传递文件标识、预览、进度和已验证下载标记。WebView 不可用时显示原生重试入口。本地作品在 AI 创作与工作台共用的右侧历史中展示。",
         "build_boundary": "桌面 C++；主要共同编译进 libslic3r_gui STATIC，并非每个能力一个库或进程。"
       },
       {
@@ -2327,6 +2334,7 @@
           "src/slic3r/GUI/AI/ModelGeneration/ModelLibraryLoader*",
           "src/slic3r/GUI/AI/ModelGeneration/ModelWorkspaceFeatureHost*",
           "src/slic3r/GUI/AI/ModelGeneration/LibraryWorkspaceService*",
+          "src/slic3r/GUI/AI/ModelGeneration/LibraryPublishSession*",
           "src/slic3r/GUI/AI/ModelGeneration/LibraryDownloadRequest.hpp",
           "src/slic3r/GUI/PlaterFileImport.ipp",
           "src/slic3r/Utils/PlatformLibrary"
@@ -2335,6 +2343,7 @@
           "model_library_application",
           "minimal_model_gui",
           "library_workspace_service",
+          "library_publish_session",
           "platform_library_download",
           "platform_library_native_import",
           "platform_owned_catalog"
@@ -2343,8 +2352,8 @@
           "tests/slic3rutils/test_model_library*",
           "tests/slic3rutils/test_platform_library.cpp"
         ],
-        "state_owner": "LibraryWorkspaceService 管理目录、个人记录、详情互动及下载代次。ModelLibraryApplication 管理本地资产身份。",
-        "contract": "下载绑定账号、模型、版本、文件及请求。暂存写入与文件清单提供字节进度，校验后原子登记。同账号续期保留详情，传输用新凭证重试一次，本地登记等待扫描。本人100条分页完整归一化后筛选，来源独立失败。",
+        "state_owner": "LibraryWorkspaceService 管理目录、个人记录、详情互动及下载代次。LibraryPublishSession 管理账号内文件和草稿，ModelLibraryApplication 管理本地资产身份。",
+        "contract": "下载绑定账号、模型、版本、文件及请求。暂存写入与文件清单提供字节进度，校验后原子登记。同账号续期保留详情，传输用新凭证重试一次，本地登记等待扫描。发布绑定服务端草稿和已校验文件，响应中断后核对草稿与作品版本。本人100条分页完整归一化后筛选，来源独立失败。",
         "note": "网站原件仅在内容摘要验证后与账号记录关联；原生格式走既有工程/几何导入。UI立即确认；ModelLibraryDeletion在现有TaskRunner执行依赖扫描和文件事务。删除记录独立于精确凭证，先提交后清理；被引用或不确定资源保留但历史项不重现。删除受理以共享内存投影立即更新，原始选择／最终解析资产共同约束当前工作台；自动检查和拓扑修复延续原选择，精确路径仅识别显示／登记别名，显式保存独立。提交时完整卸载，旧扫描和旧安装不能恢复删除项。隐藏来源仍供修复索引验证，外观载体不注册为历史卡片。",
         "build_boundary": "桌面 C++；主要共同编译进 libslic3r_gui STATIC，并非每个能力一个库或进程。"
       },
@@ -2366,7 +2375,7 @@
         ],
         "state_owner": "HonorSession 确认账号资料，PlatformAccountService 持有共享头像展示状态。",
         "contract": "软件内 WebView 拦截固定桌面回调，再由当前登录代次完成 PKCE 交换。头像经 PATCH 保存和 GET 回读，原生会话约束头像、积分和云文件结果的账号范围。",
-        "note": "后端在成功鉴权请求后统计客户端活跃。积分与云文件服务供未来界面调用。",
+        "note": "后端在成功鉴权请求后统计客户端活跃。HonorServices 提供发布上传的会话、传输及确认。Windows HonorStore 使用当前系统用户的 DPAPI，读取时迁移旧平台凭据。",
         "build_boundary": "HonorAccountSources.cmake 纳入 libslic3r_gui；本地系统凭据存储另有平台实现。"
       },
       {

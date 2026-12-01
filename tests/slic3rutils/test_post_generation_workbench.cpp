@@ -1518,6 +1518,9 @@ TEST_CASE("AI slicing requires a candidate and native slicing requires its expli
     CHECK(workbench_slice_route(true, false, true, true, false) == WorkbenchSliceRoute::Unavailable);
     CHECK(workbench_slice_route(false, false, false, false, false) == WorkbenchSliceRoute::Unavailable);
     CHECK(workbench_slice_route(false, true, true, true, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(true, false, false, true, true, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(false, false, false, true, true, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(false, false, true, true, true, true) == WorkbenchSliceRoute::Unavailable);
 }
 
 TEST_CASE("native background slicing keeps the workbench running through a stale phase", "[SmartSlicing][UiRedesign]")
@@ -4218,7 +4221,7 @@ struct NativeImportFixture {
     nlohmann::json reference, commit, cache_reference, saved_color_contracts;
     std::shared_ptr<PortraitColorBlocks::Result> color_blocks;
 
-    NativeImportFixture()
+    explicit NativeImportFixture(bool original_color_seams = false)
     {
         using namespace Slic3r;
         namespace NP = NativePortrait;
@@ -4243,9 +4246,36 @@ struct NativeImportFixture {
         const auto bounds = NP::native_workbench_bounds(original);
         std::string error, carrier_sha256;
         const std::vector<std::array<float, 4>> colors(original.vertices.size(), {1, 0, 0, 1});
-        REQUIRE(AI::write_model_artifact(source, original, colors, error));
-        REQUIRE(AI::write_model_artifact(appearance, original, colors, error));
-        REQUIRE(NP::write_native_portrait_carrier(carrier, partition, bounds, carrier_sha256, error));
+        if (original_color_seams) {
+            indexed_triangle_set original_with_seams;
+            std::vector<RGBA> original_colors;
+            for (size_t face = 0; face < original.indices.size(); ++face) {
+                const int first = int(original_with_seams.vertices.size());
+                for (int vertex : original.indices[face]) {
+                    original_with_seams.vertices.push_back(original.vertices[vertex]);
+                    original_colors.push_back({float(face) / float(original.indices.size()), 0.f, 1.f, 1.f});
+                }
+                original_with_seams.indices.emplace_back(first, first + 1, first + 2);
+            }
+            REQUIRE(AI::write_model_artifact(source, original_with_seams, original_colors, error));
+            const auto hash = AI::model_artifact_sha256(source);
+            const OriginalAppearanceReference inherited {AI::canonical_model_path(source), hash,
+                AI::SurfaceSelectionPersistence::topology_fingerprint(original_with_seams), AI::canonical_model_path(source), hash};
+            WorkbenchRepairStaging staging(directory.path);
+            indexed_triangle_set palette_mesh;
+            std::vector<RGBA> palette_colors;
+            REQUIRE(NP::native_portrait_color_carrier(partition, palette_mesh, palette_colors, error));
+            const auto mapped = stage_workbench_candidate_appearance(staging, palette_mesh, palette_colors,
+                inherited, appearance, directory.path, carrier_sha256);
+            REQUIRE(palette_mesh.vertices.size() == original_with_seams.vertices.size());
+            staging.publish(staging.appearance(), appearance, mapped.carrier_sha256, {});
+            staging.publish(staging.model(), carrier, carrier_sha256, {});
+            staging.keep_published();
+        } else {
+            REQUIRE(AI::write_model_artifact(source, original, colors, error));
+            REQUIRE(AI::write_model_artifact(appearance, original, colors, error));
+            REQUIRE(NP::write_native_portrait_carrier(carrier, partition, bounds, carrier_sha256, error));
+        }
         ObjInfo obj;
         REQUIRE(AI::load_model_artifact(carrier, carrier_mesh, obj, error));
         REQUIRE(its_num_open_edges(carrier_mesh.its) > 0);
@@ -4681,8 +4711,9 @@ TEST_CASE("Saved native versions reopen and manually reimport with exact topolog
 {
     using namespace Slic3r;
     const bool restored_cache = GENERATE(false, true);
-    CAPTURE(restored_cache);
-    NativeImportFixture fixture;
+    const bool original_color_seams = GENERATE(false, true);
+    CAPTURE(restored_cache, original_color_seams);
+    NativeImportFixture fixture(original_color_seams);
     fixture.save_and_reopen(restored_cache);
     REQUIRE(fixture.commit.at("schema_version") == 4);
     REQUIRE(fixture.commit.at("source") == "local_finishing");

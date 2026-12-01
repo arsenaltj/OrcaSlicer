@@ -57,6 +57,7 @@ public:
     void unmount_assets();
     void set_history_navigation_handler(std::function<void(bool)> handler);
     void set_history_model_open_handler(ModelHistoryOpenHandler handler);
+    void set_history_native_import_handler(std::function<void(const boost::filesystem::path&)> handler);
     void finish_history_model_open(bool accepted, std::function<void()> complete = {});
     ModelGenerationUIState snapshot() const;
     void set_state_listener(ModelGenerationUIStateListener listener);

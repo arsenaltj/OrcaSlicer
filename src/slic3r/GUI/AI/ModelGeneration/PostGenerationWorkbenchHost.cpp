@@ -754,7 +754,8 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
         }
         const auto& match = *prepared_match;
         if (!match.matched) {
-            if (!match.can_show_import_comparison()) {
+            const bool ambiguous = !match.ambiguous_colors.empty();
+            if (!ambiguous && !match.can_show_import_comparison()) {
                 m_workbench_operation_notice = match.error.empty()
                     ? "当前没有可用的打印机耗材配置。" : match.error;
                 refresh_post_generation_workbench();
@@ -772,7 +773,21 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
             };
             prepared(std::nullopt);
             if (!current()) return true;
-            const auto action = show_workbench_import_color_comparison(m_workbench_shell, match.import_comparison);
+            auto action = WorkbenchImportColorAction::Close;
+            if (ambiguous) {
+                RedesignConfirmationOptions options;
+                options.style = 0;
+                options.dismiss_result = wxID_CANCEL;
+                style_workbench_color_confirmation(options);
+                options.actions = {{wxID_YES, _L("映射耗材并去切片"), true},
+                                   {wxID_CANCEL, _L("返回工作台"), false}};
+                if (show_redesign_confirmation(m_workbench_shell,
+                        _L("模型颜色对应多个同色耗材槽位。确认映射后将保存模型版本并进入切片页。"),
+                        _L("确认耗材映射"), options) == wxID_YES)
+                    action = WorkbenchImportColorAction::MapToModel;
+            } else {
+                action = show_workbench_import_color_comparison(m_workbench_shell, match.import_comparison);
+            }
             if (action == WorkbenchImportColorAction::Close) return true;
             if (!current()) {
                 if (weak && !weak->m_shutdown) {
@@ -781,7 +796,8 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
                 }
                 return true;
             }
-            if (action == WorkbenchImportColorAction::MapToModel) apply_workbench_printer_filaments();
+            if (action == WorkbenchImportColorAction::MapToModel)
+                apply_workbench_printer_filaments(/*physical_only=*/false, /*continue_to_slice=*/true);
             else toggle_printer_filament_trial();
             return true;
         }

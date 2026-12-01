@@ -536,32 +536,30 @@ bool ModelGenerationPanel::ensure_native_workbench_partition(
                 retained_preparation->prepared.source_bounds = source_bounds_mm;
 
                 begin_stage(NativePortrait::BuildStage::CarrierPublish,
-                    "Publish native color-boundary carrier.");
+                    "Prepare native color-boundary carrier.");
                 staging.emplace();
                 const auto scratch_model = staging->model();
                 BOOST_LOG_TRIVIAL(info) << "[WorkbenchRepair] temporary OBJ path length="
                     << scratch_model.native().size() + sizeof(".partial") - 1;
-                if (!NativePortrait::write_native_portrait_carrier(
-                        scratch_model, *partition, report->strict_repair.native_repair_compatible
-                            ? carrier_bounds_mm : source_bounds_mm, output_hash, error))
-                    throw std::runtime_error(error.empty() ? "原生人像颜色载体写出失败。" : error);
-                finish_stage(NativePortrait::BuildStageStatus::Succeeded);
-                if (stopped()) throw std::runtime_error("原生人像分区已取消。");
-
-                begin_stage(NativePortrait::BuildStage::AppearancePublish,
-                    "Publish immutable original-appearance carrier.");
                 OriginalAppearanceReference inherited;
-                // The immutable GLB remains the texture/material source for
-                // partitioning. Geometry mapping must start from the verified
-                // appearance carrier, whose topology matches the evidence; a
-                // previous repair may legitimately make it differ from the
-                // origin GLB.
-                if (!prepare_original_appearance_for_candidate(
-                        source_appearance.carrier_model, scratch_model,
-                        source_appearance.carrier_sha256,
-                        source_appearance, appearance_carrier, appearance_root, inherited, error,
-                        stopped, true, &*staging))
-                    throw std::runtime_error(error.empty() ? "原始外观无法映射到原生分区。" : error);
+                const auto native_acceptance = native_repair_receipt(report->strict_repair);
+                {
+                    indexed_triangle_set carrier;
+                    std::vector<RGBA> color_palette;
+                    if (!NativePortrait::native_portrait_color_carrier(*partition, carrier, color_palette, error))
+                        throw std::runtime_error(error);
+                    finish_stage(NativePortrait::BuildStageStatus::Succeeded);
+                    if (stopped()) throw std::runtime_error("原生人像分区已取消。");
+
+                    begin_stage(NativePortrait::BuildStage::AppearancePublish,
+                        "Stage and verify the paired palette and original-appearance carriers.");
+                    inherited = stage_workbench_candidate_appearance(*staging, carrier, color_palette,
+                        source_appearance, appearance_carrier, appearance_root, output_hash, stopped);
+                    if (AI::SurfaceSelectionPersistence::geometry_fingerprint(carrier) != partition->geometry_id ||
+                        (!native_acceptance.is_null() && !native_repair_receipt_matches(native_acceptance, carrier)))
+                        throw std::runtime_error("配色载体的有序面角点与已验证几何不匹配。");
+                }
+                staging->publish(staging->appearance(), appearance_carrier, inherited.carrier_sha256, stopped);
                 staging->publish(scratch_model, destination, output_hash, stopped);
                 const std::optional<OriginalAppearanceReference> appearance_override {inherited};
                 if (!ModelPreview3D::prepare_model(destination, *prepared, error, {}, {}, false,
@@ -602,7 +600,6 @@ bool ModelGenerationPanel::ensure_native_workbench_partition(
                     {"sampled_deviation_ratio", report->strict_repair.sampled_deviation_ratio},
                     {"area_change_ratio", report->strict_repair.area_change_ratio},
                     {"native_repair_compatible", report->strict_repair.native_repair_compatible}};
-                const auto native_acceptance = native_repair_receipt(report->strict_repair);
                 if (!native_acceptance.is_null()) {
                     if (!native_repair_receipt_matches(native_acceptance, prepared->mesh))
                         throw std::runtime_error("原生修复后几何身份变化，未发布兼容凭证。");

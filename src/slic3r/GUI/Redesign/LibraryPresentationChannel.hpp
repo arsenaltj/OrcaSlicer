@@ -35,6 +35,7 @@ public:
         const bool leaving_detail = command == "query" || command == "detail" || command == "back";
         m_pending.erase(std::remove_if(m_pending.begin(),m_pending.end(),[&](const Json& item) {
             const auto type = item.value("type",std::string());
+            if (command == "publication" && type.compare(0, 11, "publication") == 0) return false;
             return type != "account" && (leaving_detail || (type != "downloadState" && type != "fileActions"));
         }),m_pending.end());
         // These snapshots still belong to the same detail. Download progress also
@@ -58,10 +59,10 @@ public:
         const auto type = value.value("type",std::string());
         // A minimized WebView may defer presentation for a long time. Retain
         // only the latest snapshots/progress, never duplicate thumbnail bytes.
-        const bool snapshot = type == "account" || type == "local" || type == "loading" ||
+        const bool snapshot = type == "account" || type == "downloadedVersions" || type == "loading" ||
             type == "downloadState" || type == "fileActions" ||
-            type == "statistics" || type == "taxonomy";
-        if (snapshot || type == "image") {
+            type == "statistics" || type == "taxonomy" || type == "publication";
+        if (snapshot || type == "image" || type == "publicationImage") {
             const auto key = value.value("key",std::string());
             m_pending.erase(std::remove_if(m_pending.begin(),m_pending.end(),[&](const Json& item) {
                 return item.value("type",std::string()) == type &&

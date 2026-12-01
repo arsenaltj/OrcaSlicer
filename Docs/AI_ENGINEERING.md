@@ -32,7 +32,7 @@
 | Provider/任务/质量 | [Gateway](../tools/ai/model_provider_gateway.py)、[任务应用](../tools/ai/model_job_application.py) | `model_job_lifecycle.py`、`model_job_repository.py`及对应能力/供应商模块；HTTP与界面调用应用入口 |
 | 后处理/配色/候选历史 | [BeautyWorkbenchSession](../src/slic3r/GUI/AI/ModelGeneration/BeautyWorkbenchSession.hpp) | TransactionController、`ModelGenerationBeauty*`和预览/文件Ports；候选生命周期与原生工程撤销分别定位 |
 | 账号与本机会话 | [PlatformAccountService](../src/slic3r/GUI/Redesign/PlatformAccountService.hpp)、[HonorSession](../src/slic3r/Utils/HonorAccount/HonorSession.hpp) | 账号页和模型库共享Session；HonorClient/Store保有凭据，HTML只接身份展示投影 |
-| 模型库/资产与历史 | [LibraryWorkspaceService](../src/slic3r/GUI/AI/ModelGeneration/LibraryWorkspaceService.hpp)、[ModelLibraryApplication](../src/slic3r/GUI/AI/ModelGeneration/ModelLibraryApplication.hpp) | 安装HTML→受限桥→C++业务→PlatformLibrary API/原子下载；Repository/Loader→既有工作台或原生导入。网页资源由tools/model-library-web构建，详情文件摘要不替代检查凭证 |
+| 模型库/资产与历史 | [LibraryWorkspaceService](../src/slic3r/GUI/AI/ModelGeneration/LibraryWorkspaceService.hpp)、[ModelLibraryApplication](../src/slic3r/GUI/AI/ModelGeneration/ModelLibraryApplication.hpp) | 安装HTML通过受限桥展示线上目录、本人上传和账号活动。原子下载登记后，Repository/Loader 供 AI 创作和工作台共用的右侧历史读取。可直导的原生格式复用 Orca 导入。详情按模型、版本、文件及摘要匹配已下载原件。 |
 | 导入与颜色保真 | [导入契约](../src/slic3r/AI/Contracts/IModelArtifactConsumer.hpp)、[ColorIntent](../src/slic3r/AI/Contracts/ColorIntent.hpp) | [OrcaWorkspaceAdapter](../src/slic3r/GUI/AI/Orca/OrcaWorkspaceAdapter.cpp)、OBJ/Model/ObjColorUtils；查消费者是否实际使用元数据 |
 | 智能切片 | [SmartSlicingCoordinator](../src/slic3r/AI/SmartSlicing/Application/SmartSlicingCoordinator.cpp) | `AI/SmartSlicing/Domain`、`Ports`、`GUI/AI/SmartSlicing`、`GUI/AI/Orca` |
 | 原生尺寸/底座与 AI 连续流程 | [原生 UX 审查、修改前后与回归表](audits/2026-09-08-native-ai-workflow-ux.md) | `GUI/AI/Orca/OrcaModelPreparation*`；几何计算先于原生快照提交，既有涂色和原件保留；实际 GUI 验收与离线引擎测试分开记录 |
@@ -49,9 +49,17 @@
 | 打包/发布 | [release runbook](../release/README.md)、根 AGENTS 发布条款 | 当前操作涉及的准确产物、授权记录、检查脚本和 CI；导航不是授权来源 |
 | 翻译 | [localization 规则](../localization/AGENTS.md) | 仅加载涉及的子项目资料 |
 
-模型库网页维护：在仓库根目录运行`npm ci --prefix tools/model-library-web`与`npm run build --prefix tools/model-library-web`，将固定依赖打包到`resources/web/model_library/viewer.bundle.js`；其余HTML/CSS/JS直接随安装资源交付，运行时不需要Node或Next.js。展示投影回归运行`node --test tests/web/test_model_library.cjs`；原生下载、账号和本地资产回归使用`./dev.ps1 CppTest -TestSuite slic3rutils_tests -TestLabel 'PlatformLibrary|HonorAccount|ModelLibrary|ModelHistoryOpen'`。网站OpenAPI、迁移039与兼容回归在独立网站仓库交付，客户端构建通过不代表网站已部署或真实账号下载已验收。
+在仓库根目录运行 `npm ci --prefix tools/model-library-web` 和 `npm run build --prefix tools/model-library-web` 更新模型库的 Three.js 查看器及 Markdown 渲染包。生成包与 HTML/CSS/JS 随安装资源交付。网页回归使用 `node --test tests/web/test_model_library.cjs`。模型库、账号和本地资产原生回归使用 `./dev.ps1 CppTest -TestSuite slic3rutils_tests -TestLabel 'PlatformLibrary|HonorAccount|HonorServices|ModelLibrary|ModelHistoryOpen'`。网站 OpenAPI、迁移 039 和线上兼容验证由网站仓库维护。
+
+桌面发布会话管理文件校验、草稿和预览。打开更新时即绑定作品 ID，原文件恢复成功后才能继续。平台鉴权请求返回 401 时由模型库调用共享账号会话刷新，同账号刷新保留表单、草稿和文件回执。提交发布绑定同一个服务端草稿，只有收到当前请求的有效发布回执才进入成功页。响应中断后，查到原草稿可重试同一次提交。草稿无法查到时提示到「我的模型」核对。WebView 接收文件标识、进度及预览数据。[发布会话](../src/slic3r/GUI/AI/ModelGeneration/LibraryPublishSession.hpp) · [发布客户端](../src/slic3r/Utils/PlatformLibrary/LibraryPublication.hpp)
+
+Windows 账号凭据使用当前系统用户的 DPAPI 加密，按配置档案和凭据用途绑定到 `%LOCALAPPDATA%/OrcaSlicer/HonorAccount/v2`。旧版分块凭据在首次读取时迁移，保存和退出只处理对应的旧键。覆盖及退出采用原子替换。旧索引或分块在迁移读取期间失效时，优先读取另一实例已写入的凭据或退出记录。[凭据存储](../src/slic3r/Utils/HonorAccount/HonorStore.cpp)
 
 智能切片画布按当前视图的对象信息卡边界对齐进度浮层，并避让全部通知。布局复用 [CanvasNotificationLayout](../src/slic3r/GUI/CanvasNotificationLayout.hpp)，边界由通知管理器在渲染后发布。模型编辑页负责网格检查修复与导入资格，切片页进入后直接显示切片设置，正式切片由 Orca 原生校验当前盘与配置。
+
+新增模型经 Plater 导入时按摆放朝向测量 XYZ 尺寸。最长边上限为 100 mm，打印范围较小时进一步等比例缩小。当前盘找不到合规空位时，新模型留在盘旁，可移动或删除。打开整份 3MF 工程时恢复工程保存的尺寸和位置。
+
+智能切片、Orca 原生切片和重试共用 [PartPlate](../src/slic3r/GUI/PartPlate.cpp) 的盘归属和越界判定。手动擦料塔交由 Orca 原生处理，工作台的额外位置检查服务于自动找位。预览和通知从当前盘的有效 G-code 结果读取诊断。警告定位在渲染回调结束后重新核对盘和结果，再使用原生选择。预览超时时优先说明已知冲突和越界情况，仍有效且没有诊断的结果可重开预览。
 
 ## 选择验证范围
 

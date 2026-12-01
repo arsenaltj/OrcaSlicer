@@ -107,6 +107,7 @@
 #include "GUI_Colors.hpp"
 #include "Mouse3DController.hpp"
 #include "I18N.hpp"
+#include "SliceDiagnostics.hpp"
 #include "format.hpp"
 #include "NotificationManager.hpp"
 #include "DailyTips.hpp"
@@ -13287,21 +13288,19 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
     const ModelInstance* conflictInst=nullptr;
     switch (warning) {
     case EWarning::GCodeConflict: {
-        static std::string prevConflictText;
-        text  = prevConflictText;
         error = ErrorType::SLICING_SERIOUS_WARNING;
-        if (!m_gcode_viewer.m_conflict_result) { break; }
-        std::string objName1 = m_gcode_viewer.m_conflict_result.value()._objName1;
-        std::string objName2 = m_gcode_viewer.m_conflict_result.value()._objName2;
-        double      height   = m_gcode_viewer.m_conflict_result.value()._height;
-        int         layer    = m_gcode_viewer.m_conflict_result.value().layer;
-        const PrintInstance *inst2 = reinterpret_cast<const PrintInstance *>(m_gcode_viewer.m_conflict_result.value()._obj2);
+        auto* plater = wxGetApp().plater();
+        auto* plate = plater ? plater->get_partplate_list().get_curr_plate() : nullptr;
+        const auto* result = plate && plate->is_slice_result_valid() ? plate->get_slice_result() : nullptr;
+        state = state && result && result->id == m_gcode_viewer.loaded_result_id() && result->conflict_result.has_value();
+        if (!state) break;
 
-        text = (boost::format(_u8L("Conflicts of G-code paths have been found at layer %d, Z = %.2lfmm. Please separate the conflicted objects farther (%s <-> %s).")) % layer %
-                height % objName1 % objName2)
-                   .str();
-        prevConflictText        = text;
-        
+        const auto& conflict = *result->conflict_result;
+        const bool involves_prime_tower = conflict._obj1 == nullptr;
+        plater->get_notification_manager()->close_slicing_serious_warning_notification(
+            SliceDiagnostics::toolpath_conflict(!involves_prime_tower));
+        text = SliceDiagnostics::toolpath_conflict(involves_prime_tower);
+        const auto* inst2 = static_cast<const PrintInstance*>(conflict._obj2);
         if (inst2) {
             if (inst2->model_instance) conflictInst = inst2->model_instance;
             else if (inst2->print_object) conflictObj = inst2->print_object->model_object();
@@ -13569,7 +13568,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
             }
         }
         else
-            notification_manager.close_slicing_serious_warning_notification(text);
+            notification_manager.close_notification_of_type(NotificationType::SlicingSeriousWarning);
         break;
     case SLICING_ERROR:
         if (warning == EWarning::FilamentUnPrintableOnFirstLayer) {

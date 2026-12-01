@@ -330,14 +330,14 @@ bool Plater::adopt_local_print_model(const ModelObject& object, const PresetBund
     size_t& index, std::string& error, bool apply_round_base_preparation,
     const std::optional<AI::ModelBaseBinding>& base_binding)
 {
-    LocalPrintModelImport::PlacementSnapshot placement;
+    ModelImportPlacement::Target placement;
     std::unique_ptr<Model> prepared;
     return capture_local_print_placement(placement, error) &&
-        placement.prepare_model(object, prepared, error, apply_round_base_preparation, base_binding) &&
+        LocalPrintModelImport::prepare_model(object, placement, prepared, error, apply_round_base_preparation, base_binding) &&
         commit_local_print_model(*prepared->objects.front(), staged, index, error);
 }
 
-bool Plater::capture_local_print_placement(LocalPrintModelImport::PlacementSnapshot& snapshot, std::string& error)
+bool Plater::capture_local_print_placement(ModelImportPlacement::Target& snapshot, std::string& error)
 {
     error.clear();
     if (!p->can_begin_project_config_change()) {
@@ -348,42 +348,8 @@ bool Plater::capture_local_print_placement(LocalPrintModelImport::PlacementSnaps
     }
     auto* plate = get_partplate_list().get_curr_plate();
     if (!plate || !wxGetApp().preset_bundle) { error = "The current plate or materials are unavailable."; return false; }
-    const auto& volume = build_volume();
     if (plate->is_locked()) { error = "The current plate is locked."; return false; }
-    const Vec2d center = plate->get_bounding_box().center().head<2>();
-    Vec2d placement = center;
-    if (!plate->empty()) {
-        const auto empty = canvas3D()->get_nearest_empty_cell({center.x(), center.y()});
-        placement = {empty.x(), empty.y()};
-    }
-    auto& bundle = *wxGetApp().preset_bundle;
-    const auto full_config = bundle.full_config();
-    arrangement::ArrangePolygons obstacles;
-    for (size_t oi = 0; oi < model().objects.size(); ++oi) {
-        const auto* existing = model().objects[oi];
-        for (size_t ii = 0; ii < existing->instances.size(); ++ii) {
-            if (!plate->contain_instance(int(oi), int(ii)) && !plate->intersect_instance(int(oi), int(ii))) continue;
-            arrangement::ArrangePolygon polygon;
-            existing->instances[ii]->get_arrange_polygon(&polygon, full_config);
-            polygon.bed_idx = 0;
-            obstacles.push_back(std::move(polygon));
-        }
-    }
-    for (const auto& area : plate->get_exclude_areas()) {
-        arrangement::ArrangePolygon polygon;
-        polygon.poly.contour = Polygon(Points {{scale_(area.min.x()), scale_(area.min.y())},
-            {scale_(area.max.x()), scale_(area.min.y())}, {scale_(area.max.x()), scale_(area.max.y())},
-            {scale_(area.min.x()), scale_(area.max.y())}});
-        polygon.bed_idx = 0;
-        obstacles.push_back(std::move(polygon));
-    }
-    if (auto tower = get_wipe_tower_arrangepoly(*this)) { tower->bed_idx = 0; obstacles.push_back(*tower); }
-    snapshot.placement = placement;
-    snapshot.bed_size = volume.bounding_volume2d().size() - 2. * Vec2d::Ones();
-    snapshot.bed = plate->get_shared_printable_polygon();
-    snapshot.obstacles = std::move(obstacles);
-    snapshot.config = full_config;
-    snapshot.height = plate->get_build_volume(true).max.z();
+    snapshot = p->model_import_target();
     return true;
 }
 

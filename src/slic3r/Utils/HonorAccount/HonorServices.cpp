@@ -5,7 +5,9 @@
 #include <limits>
 #include <regex>
 #include <string_view>
+#include <thread>
 
+#include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 
 namespace Slic3r::HonorAccount {
@@ -104,6 +106,11 @@ FileMetadata read_file(const Json& value, const std::string& expected = {})
     const auto& failure = field(value, "failureReason");
     if (!failure.is_null()) result.failure_reason = string(failure);
     if (value.contains("purpose")) result.purpose = string(value, "purpose");
+    if (const auto metadata = value.find("metadata"); metadata != value.end() && metadata->is_object()) {
+        const auto configuration = metadata->find("configuration");
+        result.print_configuration = configuration != metadata->end() &&
+            ((configuration->is_boolean() && *configuration == true) || configuration->is_object());
+    }
     if (value.contains("spaces")) {
         const auto& spaces = field(value, "spaces");
         if (!spaces.is_array()) invalid();
@@ -111,8 +118,12 @@ FileMetadata read_file(const Json& value, const std::string& expected = {})
     }
     if (value.contains("actions")) {
         const auto& actions = field(value, "actions");
-        result.actions = FileMetadata::Actions{boolean(actions, "downloadOriginal"), boolean(actions, "downloadPreview"),
-                                              boolean(actions, "saveToCloud"), boolean(actions, "shareToLibrary")};
+        if (!actions.is_object()) invalid();
+        // File detail may report only saveToCloud, while the file list
+        // supplies the full set of actions for its cards.
+        const auto available = [&](const char* name) { return actions.contains(name) && boolean(actions, name); };
+        result.actions = FileMetadata::Actions{available("downloadOriginal"), available("downloadPreview"),
+                                              available("saveToCloud"), available("shareToLibrary")};
     }
     if (value.contains("preview")) {
         const auto& preview = field(value, "preview");
@@ -232,7 +243,24 @@ CloudFilePage Services::list_cloud(unsigned offset, Cancellation cancel)
 
 FileMetadata Services::file(const std::string& id, Cancellation cancel)
 {
-    return read_file(json(Method::Get, path_for(id), cancel), id);
+    return upload_status(Method::Get, id, cancel);
+}
+
+FileMetadata Services::upload_status(Method method, const std::string& id, const Cancellation& cancel)
+{
+    const auto path = path_for(id) + (method == Method::Post ? "/complete" : "");
+    for (int attempt = 0;; ++attempt) {
+        try {
+            return read_file(json(method, path, cancel), id);
+        } catch (const Error& error) {
+            if (attempt == 2 || error.kind != Failure::Temporary || error.status == 429) throw;
+            const auto until = Clock::now() + std::chrono::seconds(attempt + 1);
+            while (Clock::now() < until) {
+                check(cancel);
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
+    }
 }
 
 UploadSession Services::create_upload(const UploadInput& input, Cancellation cancel)
@@ -266,7 +294,8 @@ UploadSession Services::create_upload(const UploadInput& input, Cancellation can
     return result;
 }
 
-void Services::put_upload(const UploadSession& session, const std::shared_ptr<const std::string>& bytes, Cancellation cancel)
+void Services::put_upload(const UploadSession& session, const std::shared_ptr<const std::string>& bytes,
+                          Cancellation cancel, std::function<void(std::size_t, std::size_t)> progress)
 {
     check(cancel);
     check_ticket(m_access.lifetime, session.m_lifetime, session.m_expires);
@@ -277,13 +306,91 @@ void Services::put_upload(const UploadSession& session, const std::shared_ptr<co
     request.url = session.m_url;
     request.headers = session.m_headers;
     request.upload = bytes;
+    request.upload_progress = std::move(progress);
     const auto response = transfer(std::move(request), cancel);
     if (response.status < 200 || response.status >= 300) response_error(response.status, response.body);
 }
 
+FileMetadata Services::upload_file(UploadAttempt& attempt, const std::function<UploadInput()>& read,
+                                   const std::function<void(UploadAttempt::Phase, std::size_t)>& progress,
+                                   Cancellation cancel)
+{
+    using Phase = UploadAttempt::Phase;
+    const char* operation = "reconcile";
+    const char* label = "核对已有上传";
+    const auto confirm = [&] {
+        operation = "confirm";
+        label = "确认上传";
+        if (progress) progress(Phase::Confirm, 0);
+        auto result = complete_upload(attempt.id, cancel);
+        attempt.phase = Phase::Verify;
+        return result;
+    };
+    try {
+        check(cancel);
+        if (!attempt.id.empty()) {
+            std::optional<FileMetadata> previous;
+            try {
+                previous = file(attempt.id, cancel);
+            } catch (const Error& error) {
+                if (error.status != 404 || error.code != "FILE_NOT_FOUND") throw;
+            }
+            if (previous && previous->status == "ready") return std::move(*previous);
+            if (previous && previous->status == "pending") {
+                if (attempt.phase == Phase::Verify) return std::move(*previous);
+                if (attempt.phase == Phase::Confirm) return confirm();
+                operation = "cancel-before-retry";
+                label = "结束旧上传";
+                cancel_upload(attempt.id, cancel);
+            }
+            attempt = {};
+        }
+
+        const auto input = read();
+        operation = "create";
+        label = "创建上传会话";
+        const auto ticket = create_upload(input, cancel);
+        attempt.id = ticket.file_id();
+        operation = "transfer";
+        label = "传输文件";
+        const auto size = input.bytes->size();
+        if (progress) progress(Phase::Transfer, 0);
+        std::size_t last_percent = 0;
+        bool sent_all = false;
+        try {
+            put_upload(ticket, input.bytes, cancel, [&](std::size_t sent, std::size_t total) {
+                if (total != size) return;
+                sent = std::min(sent, total);
+                sent_all = sent_all || sent == total;
+                const auto percent = sent * 100 / total;
+                if (percent > last_percent && progress)
+                    progress(Phase::Transfer, sent);
+                last_percent = std::max(last_percent, percent);
+            });
+        } catch (const Error& error) {
+            // A connection failure after sending the body can lose the server's reply.
+            if (sent_all && error.kind == Failure::Temporary && error.status != 429) {
+                attempt.phase = Phase::Confirm;
+                if (progress) progress(Phase::Confirm, 0);
+            }
+            throw;
+        }
+        attempt.phase = Phase::Confirm;
+        return confirm();
+    } catch (const Error& error) {
+        if (error.kind == Failure::Cancelled) throw;
+        BOOST_LOG_TRIVIAL(warning) << "Library upload " << operation << " failed http=" << error.status
+            << " code=" << error.code;
+        auto message = std::string(label) + "失败，" + error.what();
+        if (operation == std::string_view("transfer") && attempt.phase == Phase::Confirm)
+            message += "。文件已发送，重试会先核对原文件。";
+        throw Error(error.kind, message, error.status, error.code);
+    }
+}
+
 FileMetadata Services::complete_upload(const std::string& id, Cancellation cancel)
 {
-    return read_file(json(Method::Post, path_for(id) + "/complete", cancel), id);
+    return upload_status(Method::Post, id, cancel);
 }
 
 void Services::cancel_upload(const std::string& id, Cancellation cancel)

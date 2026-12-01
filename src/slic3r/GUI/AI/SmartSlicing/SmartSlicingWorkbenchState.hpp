@@ -94,9 +94,9 @@ inline bool workbench_slice_running(bool native_background_slicing,
 }
 
 inline WorkbenchSliceRoute workbench_slice_route(bool native_tab, bool running, bool can_retry,
-    bool can_start_ai, bool can_start_native)
+    bool can_start_ai, bool can_start_native, bool placement_blocked = false)
 {
-    if (running) return WorkbenchSliceRoute::Unavailable;
+    if (running || placement_blocked) return WorkbenchSliceRoute::Unavailable;
     if (!native_tab && can_retry) return WorkbenchSliceRoute::AiRetry;
     if (!native_tab && can_start_ai) return WorkbenchSliceRoute::AiCandidate;
     return native_tab && can_start_native ? WorkbenchSliceRoute::Native : WorkbenchSliceRoute::Unavailable;
@@ -365,6 +365,7 @@ struct SmartSlicingWorkbenchState
     // Configuration validation of the original plate may fail even when
     // a reviewed recommendation supplies a legal configuration and tower.
     bool native_workspace_available {false};
+    bool placement_blocked {false};
     bool can_start_native {false};
     std::string native_blocked_reason;
     bool native_execution {false};

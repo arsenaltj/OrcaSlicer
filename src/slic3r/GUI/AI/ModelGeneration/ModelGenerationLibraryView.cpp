@@ -88,7 +88,7 @@ private:
 
 void ModelGenerationPanel::start_library_worker()
 {
-    if (!m_library_load_state) m_library_load_state = make_model_library_loader();
+    if (!m_library_load_state) m_library_load_state = make_model_library_loader(m_role == Role::WorkbenchAssets);
 }
 
 void ModelGenerationPanel::cancel_library_loading()

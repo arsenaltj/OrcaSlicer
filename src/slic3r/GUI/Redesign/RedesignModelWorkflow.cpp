@@ -17,6 +17,7 @@
 #include "RedesignSlicingTools.hpp"
 #include "PrinterWorkspace.hpp"
 #include "OrcaPrinterAdapter.hpp"
+#include "slic3r/GUI/SliceDiagnostics.hpp"
 #include "../AI/ModelGeneration/ModelGenerationFeatureHost.hpp"
 #include "../AI/ModelGeneration/ModelPreview3D.hpp"
 #include "../AI/ModelGeneration/WorkbenchStyle.hpp"
@@ -68,6 +69,14 @@
 namespace Slic3r::GUI {
 namespace {
 using namespace AI::SmartSlicing;
+
+std::optional<SlicePreviewIdentity> current_preview_result(Plater* plater)
+{
+    auto* plate = plater ? plater->get_partplate_list().get_curr_plate() : nullptr;
+    auto* result = plate && plate->is_slice_result_valid() ? plate->get_slice_result() : nullptr;
+    if (!result) return std::nullopt;
+    return SlicePreviewIdentity{plate->id().id, result->id};
+}
 
 bool matching_workbench_result(const PartPlate* plate, bool custom, bool external,
                                const SmartSlicingWorkbenchState& state)
@@ -1096,11 +1105,8 @@ bool RedesignShell::show_model_view(ModelView view)
         restore_smart_model_history();
         m_model_generation_host->present_existing_workbench();
     }
-    if (view == ModelView::Preview) {
-        auto* plate = m_plater->get_partplate_list().get_curr_plate();
-        if (!plate || !plate->is_slice_result_valid() || !plate->get_slice_result())
-            return show_model_view(ModelView::Slicing);
-    }
+    if (view == ModelView::Preview && !current_preview_result(m_plater))
+        return show_model_view(ModelView::Slicing);
 
     // Route changes can arrive synchronously from both the button handler and
     // the model-generation state listener. Keep an already selected view
@@ -1199,8 +1205,8 @@ bool RedesignShell::show_model_view(ModelView view)
 
 bool RedesignShell::prepare_preview_transition()
 {
-    auto* plate = m_plater ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
-    if (!m_preview_transition || !plate || !plate->is_slice_result_valid() || !plate->get_slice_result())
+    const auto result = current_preview_result(m_plater);
+    if (!m_preview_transition || !result)
         return false;
     if (!m_preview_transition_cover) {
         m_preview_transition_cover = new wxFrame(wxGetTopLevelParent(this), wxID_ANY, wxEmptyString,
@@ -1227,7 +1233,7 @@ bool RedesignShell::prepare_preview_transition()
             if (m_preview_transition) check_preview_first_frame(*m_preview_transition);
         }, m_preview_transition_timer.GetId());
     }
-    m_preview_frame_gate.begin(*m_preview_transition, plate->get_slice_result()->id,
+    m_preview_frame_gate.begin(*m_preview_transition, *result,
         std::chrono::steady_clock::now());
     refresh_print_preparation_action();
     if (m_slice_print && m_slice_print->IsShownOnScreen()) m_slice_print->Update();
@@ -1235,7 +1241,7 @@ bool RedesignShell::prepare_preview_transition()
     m_preview_transition_cover->Update();
     m_preview_transition_timer.Start(50);
     BOOST_LOG_TRIVIAL(info) << "[RedesignPreview] staged token=" << *m_preview_transition
-        << " result=" << plate->get_slice_result()->id;
+        << " result=" << result->result_id;
     return true;
 }
 
@@ -1272,11 +1278,16 @@ void RedesignShell::check_preview_first_frame(RedesignPageTransition::Token toke
 {
     if (!m_preview_transition || *m_preview_transition != token || !m_page_coordinator.transition().current(token) || !m_plater)
         return;
+    const auto result = current_preview_result(m_plater);
+    if (!result || !(*result == m_preview_frame_gate.result())) {
+        cancel_preview_presentation();
+        show_model_view(ModelView::Slicing);
+        return;
+    }
     layout_preview_transition_cover();
     auto* owner = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this));
     if (!owner || owner->IsIconized() || !owner->IsShown()) return;
     auto* canvas = m_plater->get_preview_canvas3D();
-    auto* plate = m_plater->get_partplate_list().get_curr_plate();
     const auto size = canvas->get_canvas_size();
     const auto& camera = m_plater->get_camera();
     const auto& viewport = camera.get_viewport();
@@ -1297,8 +1308,7 @@ void RedesignShell::check_preview_first_frame(RedesignPageTransition::Token toke
         request_viewport_frame();
         return;
     }
-    const bool loaded = plate && plate->is_slice_result_valid() && plate->get_slice_result() &&
-        plate->get_slice_result()->id == viewer.loaded_result_id() && m_plater->is_preview_loaded() &&
+    const bool loaded = result->result_id == viewer.loaded_result_id() && m_plater->is_preview_loaded() &&
         viewer.has_data() && viewer.get_paths_bounding_box().defined && !m_preview_auto_fit.pending();
     const auto status = m_preview_frame_gate.observe(token, viewer.loaded_result_id(), loaded, viewport_ready,
         int(size.get_width()), int(size.get_height()), canvas->rendered_frames(), std::chrono::steady_clock::now());
@@ -1317,6 +1327,7 @@ void RedesignShell::check_preview_first_frame(RedesignPageTransition::Token toke
 void RedesignShell::finish_preview_transition(RedesignPageTransition::Token token, bool ready)
 {
     if (!m_preview_transition || *m_preview_transition != token || !m_page_coordinator.transition().current(token)) return;
+    const auto expected = m_preview_frame_gate.result();
     m_preview_transition_timer.Stop();
     m_preview_frame_gate.finish();
     m_preview_transition.reset();
@@ -1337,14 +1348,30 @@ void RedesignShell::finish_preview_transition(RedesignPageTransition::Token toke
     }
     show_model_view(ModelView::Slicing);
     wxWeakRef<RedesignShell> weak(this);
-    CallAfter([weak] {
-        if (!weak) return;
+    const auto navigation_epoch = m_creation_navigation_epoch;
+    CallAfter([weak, expected, navigation_epoch] {
+        if (!weak || weak->m_presentation_stopping || weak->m_creation_navigation_epoch != navigation_epoch ||
+            weak->m_page_coordinator.page() != Page::Model || weak->m_page_coordinator.view() != ModelView::Slicing)
+            return;
+        const auto result = current_preview_result(weak->m_plater);
+        const auto diagnostic = result && *result == expected
+            ? OrcaPrinterAdapter(weak->m_plater).slice_result_diagnostic() : std::string{};
+        const auto action = slice_preview_timeout_action(expected, result, !diagnostic.empty());
+        if (action == SlicePreviewTimeoutAction::Ignore) return;
+
         RedesignConfirmationOptions options;
-        options.actions = {{wxID_YES, _L("重试切片预览"), true}, {wxID_NO, _L("留在切片设置"), false}};
         options.dismiss_result = wxID_NO;
-        if (show_redesign_confirmation(weak.get(), _L("G-code 已保留，但预览尚未完成首帧。可重试预览，无需重新切片。"),
-                _L("切片预览"), options) == wxID_YES && weak)
-            weak->show_model_view(ModelView::Preview);
+        if (action == SlicePreviewTimeoutAction::AdjustSlicing) {
+            options.actions = {{wxID_NO, _L("留在切片设置"), true}};
+            show_redesign_confirmation(weak.get(), wxString::FromUTF8(diagnostic), _L("切片预览"), options);
+        } else {
+            options.actions = {{wxID_YES, _L("重试打开预览"), true}, {wxID_NO, _L("留在切片设置"), false}};
+            if (show_redesign_confirmation(weak.get(), _L("切片已完成，预览加载超时。你可以重新打开预览。"),
+                    _L("切片预览"), options) == wxID_YES && weak &&
+                weak->m_creation_navigation_epoch == navigation_epoch &&
+                current_preview_result(weak->m_plater) == result)
+                weak->show_model_view(ModelView::Preview);
+        }
     });
 }
 
@@ -2741,17 +2768,14 @@ void RedesignShell::apply_slicing_snapshot()
         else detail = wxString::FromUTF8(diagnostic);
         status = (state.official.workspace_mutated ? _L("方案已应用。") : wxString()) + detail;
     }
-    m_preview_toolpath_outside = OrcaPrinterAdapter(m_plater).preview_toolpath_outside();
+    OrcaPrinterAdapter printer(m_plater);
+    m_preview_toolpath_outside = printer.preview_toolpath_outside();
     if (state.official.phase == OfficialSlicePhase::Completed && !background_slicing && plate) {
-        const auto* result = plate->get_slice_result();
-        const bool toolpath_outside = m_preview_toolpath_outside || (result && result->toolpath_outside);
-        if (toolpath_outside) {
-            status = wxString::FromUTF8(OrcaPrinterAdapter(m_plater).preview_toolpath_diagnostic());
-            if (status.empty())
-                status = _L("路径超出热床，请调整模型或擦料塔位置后重新切片。");
-        } else if (!plate->is_slice_result_ready_for_export()) {
+        const auto diagnostic = printer.slice_result_diagnostic();
+        if (!diagnostic.empty())
+            status = wxString::FromUTF8(diagnostic);
+        else if (!plate->is_slice_result_ready_for_export())
             status = _L("切片完成，导出前请处理预览中的错误。");
-        }
     }
     const bool position_changed = !m_native_slicing && !running && state.exact_estimate.status == ExactEstimateStatus::PositionChanged;
     const bool trial_failed = !m_native_slicing && !running && (state.exact_estimate.status == ExactEstimateStatus::Failed ||
@@ -2783,6 +2807,8 @@ void RedesignShell::apply_slicing_snapshot()
         status = _L("备选摆放未达到节料条件，保留当前摆放。");
     else if (!state.orientation_diagnostic.empty())
         status = _L("备选摆放试切未通过，保留当前摆放。");
+    const bool placement_blocked = !running && !external_toolpath && state.placement_blocked;
+    if (placement_blocked) status = wxString::FromUTF8(SliceDiagnostics::object_outside_plate());
     set_control_tooltip(m_slice_status, status);
     layout_changed = m_slice_orientation->Show(!m_native_slicing && !running && state.can_start &&
         state.recommendation_source == SlicingRecommendationSource::Local &&
@@ -2810,7 +2836,7 @@ void RedesignShell::apply_slicing_snapshot()
     const bool official_status = running || state.official.phase == OfficialSlicePhase::Completed ||
         !state.official.diagnostic_code.empty();
     if (m_custom_process_content) m_custom_process_content->Enable(!running);
-    wxString status_label = prior_mode_result && !trial_failed
+    wxString status_label = placement_blocked ? status : prior_mode_result && !trial_failed
         ? (plate->uses_workbench_smart_process() ? _L("当前预览：上一次智能切片") : _L("当前预览：Orca原生切片"))
         : m_native_slicing && !official_status
         ? (plate && plate->is_slice_result_valid()
@@ -2834,7 +2860,8 @@ void RedesignShell::apply_slicing_snapshot()
             status_label += summary;
         }
     }
-    layout_changed = m_slice_status->Show(show_analysis_status || (m_native_slicing && !status_label.empty())) || layout_changed;
+    layout_changed = m_slice_status->Show(placement_blocked || show_analysis_status ||
+        (m_native_slicing && !status_label.empty())) || layout_changed;
     layout_changed = set_wrapped_label(m_slice_status, status_label, FromDIP(316)) || layout_changed;
     layout_changed = m_slice_analyze->Show(workbench_show_reanalyze(state) && !running) || layout_changed;
     m_slice_analyze->SetLabel(_L("重新分析"));
@@ -2843,10 +2870,12 @@ void RedesignShell::apply_slicing_snapshot()
         _L("重新计算当前选中的方案及其原生预估。"));
     layout_changed = m_slice_keep_mesh->Show(state.can_keep_current_mesh && !state.analyzing && !running) || layout_changed;
     const auto route = workbench_slice_route(m_native_slicing, running || m_import_in_progress || m_slice_tools->busy(),
-        state.can_retry, state.can_start, plate && plate->has_printable_instances());
+        state.can_retry, state.can_start, plate && plate->has_printable_instances(), state.placement_blocked);
     m_slice_start->Enable(route != WorkbenchSliceRoute::Unavailable);
     m_slice_start->SetLabel(state.can_retry && !m_native_slicing ? _L("重试切片") : _L("开始切片"));
-    if (route == WorkbenchSliceRoute::Unavailable && !m_native_slicing) {
+    if (placement_blocked) {
+        set_control_tooltip(m_slice_start, status);
+    } else if (route == WorkbenchSliceRoute::Unavailable && !m_native_slicing) {
         set_control_tooltip(m_slice_start, lightweight_ready
             ? _L("当前方案还未选择，或 Orca 原生切片暂时不可启动。")
             : _L("请等待当前方案完成分析后再开始切片。"));
@@ -2942,7 +2971,7 @@ void RedesignShell::start_workbench_slice()
     auto* plate = m_plater->get_partplate_list().get_curr_plate();
     const auto route = workbench_slice_route(m_native_slicing,
         workbench_slice_running(m_plater && m_plater->is_background_process_slicing(), reviewed.official.phase),
-        reviewed.can_retry, reviewed.can_start, plate && plate->has_printable_instances());
+        reviewed.can_retry, reviewed.can_start, plate && plate->has_printable_instances(), reviewed.placement_blocked);
     if (route == WorkbenchSliceRoute::Unavailable) { apply_slicing_state(reviewed); return; }
     if (route == WorkbenchSliceRoute::Native) {
         BOOST_LOG_TRIVIAL(info) << "[WorkbenchSlice] native=" << m_native_slicing << " fallback_reason=" << reviewed.diagnostic;

@@ -41,6 +41,8 @@ TEST_CASE("Honor trust copy names the software without changing dialog actions",
     REQUIRE(script.Contains("if (next !== node.nodeValue)"));
     REQUIRE(script.Contains("queueMicrotask"));
     REQUIRE(script.Contains("pendingRoots"));
+    REQUIRE(script.Contains("/AMW/portal/resetPwd/"));
+    REQUIRE(script.Contains("data-orca-honor-page"));
 
     const auto submit = Slic3r::GUI::honor_account_submit_watchdog_script();
     REQUIRE(submit.Contains("document.addEventListener('submit'"));
@@ -53,6 +55,7 @@ TEST_CASE("Honor trust copy names the software without changing dialog actions",
     REQUIRE_FALSE(submit.Contains("FormData"));
     REQUIRE_FALSE(submit.Contains("fetch("));
     REQUIRE_FALSE(submit.Contains("XMLHttpRequest"));
+    REQUIRE_FALSE(submit.Contains("/AMW/portal/resetPwd/"));
 }
 
 TEST_CASE("Honor browser data follows the platform origin and preserved legacy profile", "[HonorBrowserProfile]")
@@ -200,6 +203,26 @@ TEST_CASE("A cancelled Honor reset completes with its controller hidden before d
     runtime.close(browser);
     browser = runtime.open();
     REQUIRE_FALSE(marker(browser).Contains("cancelled-marker"));
+    runtime.close(browser);
+}
+
+TEST_CASE("A hidden Honor view only reports readiness once the themed controls have layout", "[HonorBrowserProfile]")
+{
+    BrowserRuntime runtime;
+    auto* browser = runtime.open();
+    browser->Hide();
+    const auto probe = Slic3r::GUI::honor_account_first_presentation_probe(true);
+    wxString result;
+    REQUIRE(browser->RunScript(probe, &result));
+    REQUIRE(result.empty());
+    REQUIRE(browser->RunScript(
+        "document.body.innerHTML='<button>Login</button>'; void 0;"));
+    REQUIRE(browser->RunScript(probe, &result));
+    REQUIRE(result.empty());
+    REQUIRE(browser->RunScript(
+        "document.documentElement.style.setProperty('--orca-panel', '#202022'); void 0;"));
+    REQUIRE(browser->RunScript(probe, &result));
+    REQUIRE(result == "honor-page-ready");
     runtime.close(browser);
 }
 #endif

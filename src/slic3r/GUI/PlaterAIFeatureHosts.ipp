@@ -55,7 +55,7 @@ void Plater::enable_smart_slicing()
             if (printer_technology() != ptFFF)
                 return false;
             PartPlate* plate = p->partplate_list.get_curr_plate();
-            if (plate == nullptr || !plate->has_printable_instances())
+            if (plate == nullptr || plate->has_printable_instances_outside() || !plate->has_printable_instances())
                 return false;
             // A committed recommendation can repair a tower configuration
             // that failed the last validation. Revalidate before reslice uses
@@ -70,8 +70,9 @@ void Plater::enable_smart_slicing()
             Model::setExtruderParams(config, wxGetApp().preset_bundle->filament_presets.size());
             Model::setPrintSpeedTable(config, print.config());
             p->m_slice_all = false;
-            const bool workbench = p->smart_slicing_host && p->smart_slicing_host->workbench_active();
-            p->background_process.set_workbench_placement_check(workbench);
+            const bool check_automatic_tower = plate->automatic_wipe_tower_position() &&
+                p->smart_slicing_host && p->smart_slicing_host->workbench_active();
+            p->background_process.set_workbench_placement_check(check_automatic_tower);
             plate->update_slice_result_valid_state(false);
             reslice();
             if (!p->m_is_slicing) p->background_process.set_workbench_placement_check(false);

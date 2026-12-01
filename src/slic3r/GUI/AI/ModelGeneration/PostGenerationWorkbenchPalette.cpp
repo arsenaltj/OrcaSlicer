@@ -1305,7 +1305,7 @@ void ModelGenerationPanel::invalidate_printer_filament_trial_for_model_change()
     m_printer_filament_trial_signature.clear();
 }
 
-void ModelGenerationPanel::apply_workbench_printer_filaments(bool physical_only)
+void ModelGenerationPanel::apply_workbench_printer_filaments(bool physical_only, bool continue_to_slice)
 {
     if (m_shutdown || m_beauty_restore_running || m_apply_filaments_saving || !m_model_preview ||
         !wxGetApp().preset_bundle || !workbench_snapshot().can_apply_printer_filaments) return;
@@ -1319,7 +1319,7 @@ void ModelGenerationPanel::apply_workbench_printer_filaments(bool physical_only)
     const auto signature = PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature;
     const auto revision = m_model_preview->leaf_edit_revision();
     wxWeakRef<ModelGenerationPanel> weak(this);
-    prepare_beauty_restoration(*before, [weak, physical_only, before, signature, revision](auto prepared) {
+    prepare_beauty_restoration(*before, [weak, physical_only, continue_to_slice, before, signature, revision](auto prepared) {
         if (!weak || weak->m_shutdown) return;
         if (!prepared || !prepared->error.empty() ||
             !weak->m_model_preview || weak->m_model_preview->leaf_edit_revision() != revision ||
@@ -1332,11 +1332,11 @@ void ModelGenerationPanel::apply_workbench_printer_filaments(bool physical_only)
             weak->refresh_controls(); weak->publish_workbench_state();
             return;
         }
-        weak->apply_workbench_printer_filaments_prepared(physical_only, before, prepared);
+        weak->apply_workbench_printer_filaments_prepared(physical_only, continue_to_slice, before, prepared);
     });
 }
 
-void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physical_only,
+void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physical_only, bool continue_to_slice,
     const std::shared_ptr<BeautyCandidateSnapshot>& before, const std::shared_ptr<BeautyRestorePreparation>& prepared)
 {
     if (m_shutdown || m_apply_filaments_saving || !m_model_preview || !workbench_snapshot().can_apply_printer_filaments) return;
@@ -1434,7 +1434,7 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             if (!files.current()) { result.matched.reset(); result.error = "模型内容已变化，请重新打开模型后重试。"; }
             return result;
         }, [weak, task, sequence, session, path, geometry, edit_revision, signature,
-            before, staged, trial_was_active, rollback_model](Presentation::TaskResult<BeautyColorGateResult> outcome) {
+            before, staged, trial_was_active, rollback_model, continue_to_slice](Presentation::TaskResult<BeautyColorGateResult> outcome) {
             if (!weak || !weak->m_beauty_restore_scope.owns(task)) return;
             weak->m_beauty_restore_running = false;
             if (weak->m_shutdown || weak->m_sequence != sequence || weak->m_model_generation_session != session ||
@@ -1463,6 +1463,7 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             self->m_apply_filaments_changes.clear();
             self->m_apply_filaments_source_identity = signature;
             self->m_apply_filaments_before_trial_active = trial_was_active;
+            self->m_apply_filaments_continue_to_slice = continue_to_slice;
             self->m_apply_filaments_saving = true;
             self->m_beauty_session->start_draft(before);
             self->m_beauty_manual_color_dirty = true;
@@ -1497,6 +1498,7 @@ bool ModelGenerationPanel::commit_printer_filament_application(std::string& erro
 void ModelGenerationPanel::finish_printer_filament_application(bool success)
 {
     if (!m_apply_filaments_saving) return;
+    const bool continue_to_slice = std::exchange(m_apply_filaments_continue_to_slice, false) && success;
     const bool resume_beauty_entry = success && m_beauty_entry_pending;
     m_save_and_return = false;
     m_model_preview->set_project_configuration_override({});
@@ -1554,6 +1556,18 @@ void ModelGenerationPanel::finish_printer_filament_application(bool success)
     synchronize_workbench_project_palette(false);
     if (resume_beauty_entry) request_beauty_color_gate(true);
     else if (!success) m_beauty_entry_pending = false;
+    if (continue_to_slice) {
+        // Let version acceptance finish publishing the workbench state before starting import.
+        wxWeakRef<ModelGenerationPanel> weak(this);
+        CallAfter([weak, sequence = m_sequence, path = m_applied_filaments_saved_model,
+                   signature = m_applied_filaments_saved_signature] {
+            if (weak && !weak->m_shutdown && weak->m_workbench_presented &&
+                weak->m_sequence == sequence && weak->m_displayed_model_path == path &&
+                wxGetApp().preset_bundle &&
+                PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature == signature)
+                weak->request_workbench_color_matching();
+        });
+    }
 }
 
 void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_preview, bool printer_switched)

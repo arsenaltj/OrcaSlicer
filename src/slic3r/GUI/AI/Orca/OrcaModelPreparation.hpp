@@ -34,11 +34,13 @@ struct WorkbenchRoundBaseLayout
     Transform3d base_transform {Transform3d::Identity()};
     BoundingBoxf3 bounds;
     double radius {0.0};
-    double height {3.0};
+    static constexpr double height_mm = 3.0;
+    double height {height_mm};
 };
 
 std::optional<WorkbenchRoundBaseLayout> workbench_round_base_layout(
     const BoundingBoxf3& body_bounds, std::string* reason = nullptr);
+std::optional<Vec3d> workbench_round_base_body_limit(const Vec3d& total_limit);
 
 // Compute a detached proposal without touching the source or its autosave state.
 ModelPreparation prepare_model(const ModelObject& source, const ModelPreparationOptions& options);

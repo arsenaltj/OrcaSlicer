@@ -285,9 +285,13 @@ TEST_CASE("Resizing back to the same size cannot accept an older preview frame",
 {
     ModelPreviewFrameState state;
     const auto before = state.begin({800, 600}, 2.);
-    state.invalidate();
+    CHECK(state.invalidate_viewport());
     const auto narrow = state.begin({600, 600}, 2.);
-    state.invalidate();
+    CHECK_FALSE(state.current(narrow, {600, 600}, 2., true));
+    CHECK_FALSE(state.invalidate_viewport());
+    CHECK_FALSE(state.invalidate_viewport());
+    CHECK(state.take_viewport_refresh());
+    CHECK_FALSE(state.take_viewport_refresh());
     CHECK_FALSE(state.current(before, {800, 600}, 2., true));
     CHECK_FALSE(state.current(narrow, {800, 600}, 2., true));
     CHECK(state.current(state.begin({800, 600}, 2.), {800, 600}, 2., true));

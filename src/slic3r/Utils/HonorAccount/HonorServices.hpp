@@ -40,6 +40,7 @@ struct FileMetadata {
     };
     std::optional<Actions> actions;
     std::optional<Preview> preview;
+    bool print_configuration {false};
 };
 
 struct CloudFilePage {
@@ -51,6 +52,13 @@ struct UploadInput {
     std::string filename, mime;
     std::shared_ptr<const std::string> bytes;
     std::string purpose {"model"};
+};
+
+// The publication worker retains this between retries for one selected file.
+struct UploadAttempt {
+    enum class Phase { Transfer, Confirm, Verify };
+    std::string id;
+    Phase phase {Phase::Transfer};
 };
 
 struct CloudSave { FileMetadata file; StorageSnapshot storage; };
@@ -89,7 +97,11 @@ public:
     CloudFilePage list_cloud(unsigned offset = 0, Cancellation = {});
     FileMetadata file(const std::string& id, Cancellation = {});
     UploadSession create_upload(const UploadInput&, Cancellation = {});
-    void put_upload(const UploadSession&, const std::shared_ptr<const std::string>& bytes, Cancellation = {});
+    void put_upload(const UploadSession&, const std::shared_ptr<const std::string>& bytes, Cancellation = {},
+                    std::function<void(std::size_t, std::size_t)> progress = {});
+    FileMetadata upload_file(UploadAttempt&, const std::function<UploadInput()>& read,
+                             const std::function<void(UploadAttempt::Phase, std::size_t)>& progress,
+                             Cancellation = {});
     FileMetadata complete_upload(const std::string& id, Cancellation = {});
     void cancel_upload(const std::string& id, Cancellation = {});
     std::string preview_glb(const std::string& id, Cancellation = {});
@@ -101,6 +113,7 @@ public:
 
 private:
     void check(const Cancellation&) const;
+    FileMetadata upload_status(Request::Method, const std::string& id, const Cancellation&);
     nlohmann::json json(Request::Method, const std::string& path, const Cancellation&, const std::string& body = {});
     Response transfer(Request, const Cancellation&);
     SessionAccess m_access;
