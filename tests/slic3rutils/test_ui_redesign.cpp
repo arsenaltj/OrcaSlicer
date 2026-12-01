@@ -956,13 +956,25 @@ TEST_CASE("Slicing completion presents each valid result once after Plater becom
     CHECK_FALSE(state.consume(true, false, true, 42));
 }
 
+TEST_CASE("Preview timeout shows the current problem or offers a retry for the same result",
+          "[UiRedesign][PreviewPresentation]")
+{
+    const SlicePreviewIdentity expected{4, 41};
+    using Action = SlicePreviewTimeoutAction;
+    CHECK(slice_preview_timeout_action(expected, expected, false) == Action::RetryPreview);
+    CHECK(slice_preview_timeout_action(expected, expected, true) == Action::AdjustSlicing);
+    CHECK(slice_preview_timeout_action(expected, SlicePreviewIdentity{5, 41}, true) == Action::Ignore);
+    CHECK(slice_preview_timeout_action(expected, SlicePreviewIdentity{4, 42}, false) == Action::Ignore);
+    CHECK(slice_preview_timeout_action(expected, std::nullopt, false) == Action::Ignore);
+}
+
 TEST_CASE("Preview waits for its loaded result and a new frame at the final viewport size",
           "[UiRedesign][PreviewPresentation]")
 {
     using Status = RedesignPreviewFrameGate::Status;
     RedesignPreviewFrameGate gate;
     const auto now = RedesignPreviewFrameGate::Clock::now();
-    gate.begin(7, 41, now);
+    gate.begin(7, {1, 41}, now);
     CHECK(gate.observe(7, 40, true, true, 800, 600, 9, now) == Status::Waiting);
     CHECK(gate.observe(7, 41, false, true, 800, 600, 10, now) == Status::Waiting);
     CHECK(gate.observe(7, 41, true, false, 800, 600, 11, now) == Status::Waiting);
@@ -984,7 +996,7 @@ TEST_CASE("Preview camera fitting requires a later frame and old route callbacks
     const auto now = RedesignPreviewFrameGate::Clock::now();
     const auto first = page.begin({2, 2}, {2, 3});
     REQUIRE(first);
-    gate.begin(*first, 41, now);
+    gate.begin(*first, {1, 41}, now);
     CHECK(gate.observe(*first, 41, true, true, 800, 600, 14, now) == Status::Waiting);
     gate.invalidate_frame();
     CHECK(gate.observe(*first, 41, true, true, 800, 600, 15, now) == Status::Waiting);
@@ -992,7 +1004,7 @@ TEST_CASE("Preview camera fitting requires a later frame and old route callbacks
     gate.finish();
     const auto second = page.begin({2, 2}, {2, 3});
     REQUIRE(second);
-    gate.begin(*second, 42, now);
+    gate.begin(*second, {1, 42}, now);
     CHECK(gate.observe(*first, 41, true, true, 800, 600, 16, now) == Status::Stale);
     CHECK_FALSE(page.mark_ready(*first));
     CHECK(gate.observe(*second, 41, true, true, 800, 600, 16, now) == Status::Waiting);
@@ -1036,7 +1048,7 @@ TEST_CASE("A stalled preview times out without committing and can retry the same
     const auto now = RedesignPreviewFrameGate::Clock::now();
     const auto first = page.begin({2, 2}, {2, 3});
     REQUIRE(first);
-    gate.begin(*first, 41, now);
+    gate.begin(*first, {1, 41}, now);
     CHECK(gate.observe(*first, 41, true, false, 800, 600, 14,
         now + std::chrono::milliseconds(14999)) == Status::Waiting);
     CHECK(gate.observe(*first, 41, true, false, 800, 600, 14,
@@ -1046,7 +1058,7 @@ TEST_CASE("A stalled preview times out without committing and can retry the same
     gate.finish();
     const auto retry = page.begin({2, 2}, {2, 3});
     REQUIRE(retry);
-    gate.begin(*retry, 41, now + std::chrono::seconds(16));
+    gate.begin(*retry, {1, 41}, now + std::chrono::seconds(16));
     CHECK(gate.observe(*retry, 41, true, true, 800, 600, 14,
         now + std::chrono::seconds(16)) == Status::Waiting);
     CHECK(gate.observe(*retry, 41, true, true, 800, 600, 15,
@@ -2488,7 +2500,7 @@ TEST_CASE("Minimized slice preview pauses its deadline and demands a new restore
 {
     using Status = RedesignPreviewFrameGate::Status;
     RedesignPreviewFrameGate gate; const auto start = RedesignPreviewFrameGate::Clock::now();
-    gate.begin(1,7,start);
+    gate.begin(1, {1, 7}, start);
     CHECK(gate.observe(1,7,true,true,800,600,4,start) == Status::Waiting);
     gate.set_paused(true,start + std::chrono::seconds(1));
     CHECK(gate.observe(1,7,true,true,800,600,5,start + std::chrono::minutes(4)) == Status::Waiting);

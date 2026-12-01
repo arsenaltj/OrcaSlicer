@@ -22,9 +22,12 @@
       cardImages: new Map(),
       recommendationImages: new Map(),
       detailImages: new Set(),
+      descriptionMedia: new Map(),
       accountAvatars: new Map(),
       avatarData: "",
       accountTag: "",
+      accountName: "",
+      publishedKey: "",
       taxonomy: [],
       signedIn: false,
       refreshing: false,
@@ -606,6 +609,7 @@
     state.commentsLoaded = false;
     state.recommendationsLoaded = false;
     state.detailImages.clear();
+    state.descriptionMedia.clear();
     state.moreComments = false;
     state.following = null;
     state.mutation = "";
@@ -621,7 +625,13 @@
     $("detailTags").replaceChildren();
     for (const tag of Array.isArray(value.tags) ? value.tags : [])
       $("detailTags").append(el("span", "tag", tag));
-    $("description").textContent = value.description;
+    renderDescription();
+    if ($("updateModel")) $("updateModel").hidden = !value.owned || state.publishedKey === state.detailKey;
+    if ($("publishedHeader")) {
+      $("publishedHeader").hidden = state.publishedKey !== state.detailKey;
+      $("publishedUpdate").hidden = !value.owned;
+      $("publishedShare").hidden = !value.publicInteraction;
+    }
     $("license").textContent = value.version.licenseName;
     $("licenseDescription").textContent = value.version.licenseDescription;
     $("eligibility").textContent = value.access.allowed
@@ -660,6 +670,25 @@
     updateCommunityButtons();
     detailTab(false);
   }
+  function renderDescription() {
+    const node = $("description"), description = state.detail?.description || "";
+    if (window.libraryDescription) window.libraryDescription.render(node, description, state.descriptionMedia);
+    else node.textContent = description;
+  }
+  const publication = window.libraryPublication?.create({
+    send, el,
+    profile: () => ({ name: state.accountName, avatar: state.avatarData }),
+    entered() {
+      busy(false);
+      hideViewer();
+      $("listing").hidden = $("detail").hidden = true;
+      $("menu").hidden = true;
+    },
+    exited() {
+      $("listing").hidden = !!state.detail;
+      $("detail").hidden = !state.detail;
+    },
+  });
   window.modelLibraryReceive = (message) => {
     if (!message || typeof message !== "object") return;
     if (message.type === "init") {
@@ -671,6 +700,7 @@
         state.accountGeneration = state.requestGeneration = 0;
         state.connected = false;
         state.download = null;
+        publication?.reset();
         updateAccountAvatar("");
       }
       filters();
@@ -692,11 +722,15 @@
         state.accountGeneration = message.accountGeneration;
         state.connected = true;
         state.signedIn = message.signedIn;
+        state.accountName = message.name || "";
         state.refreshing = !!message.refreshing;
         state.loginRequired = !!message.loginRequired;
         state.projectAvailable = message.projectAvailable;
         updateAccountAvatar(message.avatarData);
         if (changed) {
+          publication?.reset();
+          state.publishedKey = "";
+          if ($("publishedToast")) $("publishedToast").hidden = true;
           busy(false);
           state.cloud = [];
           state.hasMore = false;
@@ -728,6 +762,7 @@
         break;
       }
       case "inactive":
+        publication?.reset();
         hideViewer();
         busy(false);
         if (downloadActive()) {
@@ -789,6 +824,36 @@
           b.onclick = () => ($("hero").src = message.data);
           $("gallery").append(b);
           if (!$("hero").src) $("hero").src = message.data;
+        }
+        if (state.detail && message.key === state.detailKey && message.mediaId && window.libraryState.safeImage(message.data)) {
+          state.descriptionMedia.set(message.mediaId, message.data);
+          if (state.detail.description?.includes(message.mediaId)) renderDescription();
+        }
+        break;
+      case "publication":
+      case "publicationImage":
+      case "publicationCloudImage":
+      case "publicationGeometryBegin":
+      case "publicationGeometryChunk":
+      case "publicationGeometryEnd":
+        publication?.receive(message);
+        break;
+      case "publicationComplete":
+        state.publishedKey = message.key;
+        state.scope = "mine";
+        state.filter = "models";
+        state.category = state.format = state.q = "";
+        $("format").value = $("search").value = "";
+        state.sort = $("sort").value = "newest";
+        state.cloud = [];
+        state.hasMore = false;
+        state.listPosition = null;
+        filters();
+        render();
+        if ($("publishedToast")) {
+          $("publishedToast").hidden = false;
+          clearTimeout(toast.publicationTimer);
+          toast.publicationTimer = setTimeout(() => { $("publishedToast").hidden = true; }, 6500);
         }
         break;
       case "statistics":
@@ -967,11 +1032,18 @@
     state.detail = null;
     state.detailKey = "";
     state.download = null;
+    state.publishedKey = "";
+    if ($("publishedHeader")) $("publishedHeader").hidden = $("publishedToast").hidden = true;
     $("detail").hidden = true;
     $("listing").hidden = false;
     restoreListPosition(state.listPosition);
     send("back");
   };
+  if ($("publishedBack")) {
+    $("publishedBack").onclick = $("back").onclick;
+    $("publishedUpdate").onclick = () => send("updateModel");
+    $("publishedShare").onclick = () => send("share");
+  }
   $("cancel").onclick = () => {
     if ($("loading").dataset.importing !== "true") geometryTransfer.reset();
     send("cancel");

@@ -172,6 +172,7 @@ function installedPage() {
       return null;
     }
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); }
+    get options() { return this.children; }
     getBoundingClientRect() { return {right: 240, bottom: 180}; }
     focus() {}
   }
@@ -179,6 +180,7 @@ function installedPage() {
   const html = fs.readFileSync(path.join(directory, "index.html"), "utf8");
   const ids = new Map([...html.matchAll(/id="([^"]+)"/g)].map(x => [x[1], new Element()]));
   ids.get("detail").hidden = true;
+  ids.get("publication").hidden = true;
   const scopes = ["mine", "library"].map(scope => { const node = new Element("button"); node.dataset.scope = scope; return node; });
   const frames = [], timers = [], sent = [];
   const window = { libraryState: require("../../resources/web/model_library/library-state.js"),
@@ -191,11 +193,13 @@ function installedPage() {
   const document = {getElementById: id => { assert.ok(ids.has(id), `installed id ${id}`); return ids.get(id); },
     createElement: tag => new Element(tag), createTextNode: text => ({textContent: text}), addEventListener() {},
     querySelectorAll: selector => selector === "[data-scope]" ? scopes : []};
-  vm.runInNewContext(fs.readFileSync(path.join(directory, "library.js"), "utf8"), {
+  const context = vm.createContext({
     window, document, innerWidth: 1440, innerHeight: 860,
      requestAnimationFrame: window.requestAnimationFrame, atob,
     setTimeout: callback => { timers.push(callback); return timers.length; }, clearTimeout() {},
-  }, {filename: "installed-library.js"});
+  });
+  for (const script of ["publication.js", "library.js"])
+    vm.runInContext(fs.readFileSync(path.join(directory, script), "utf8"), context, {filename: script});
   let doc = 1, account = "anonymous", generation = 0;
   const receive = value => window.modelLibraryReceive({documentGeneration: doc, accountTag: account,
     accountGeneration: generation, requestGeneration: sent.at(-1)?.requestGeneration || 0, ...value});
@@ -214,6 +218,78 @@ function installedPage() {
 
 const scriptCard = {id: "model-one", versionId: "version-one", version: 1,
   title: "真实模型", category: "", author: {displayName: "作者"}};
+
+test("publication advances to review before it can submit, and drops the form on an account switch", () => {
+  const page = installedPage();
+  const get = (id) => page.ids.get(id);
+  page.handshake();
+  page.login();
+  const form = {title: "", tags: [], configurations: []};
+  const file = {key: "1", kind: "model", name: "sample.stl", state: "ready", included: true};
+  const base = {type: "publication", active: true, available: true, session: 7, formRevision: 1, form,
+    capabilities: {maxModelBytes: 104857600, maxMediaBytes: 20971520, maxGalleryImages: 9,
+      modelFormats: {stl: "model/stl"}, imageFormats: {png: "image/png"}, attachmentFormats: {pdf: "application/pdf"}},
+    taxonomy: {categories: [{slug: "general", label: "综合"}]}, files: [file]};
+  page.receive({...base, step: 1});
+  assert.equal(get("publication").hidden, false);
+  assert.equal(get("listing").hidden, true);
+  assert.match(get("publishAttachmentHint").textContent, /\.pdf/);
+  get("publishNext").onclick();
+  assert.equal(page.sent.at(-1).action, "next");
+  page.receive({...base, step: 2});
+  get("publishTitle").value = "测试模型";
+  get("publishTags").value = "桌面, 打印";
+  get("publishNext").onclick();
+  assert.equal(page.sent.at(-1).action, "preview");
+  assert.deepEqual(page.sent.at(-1).form.tags, ["桌面", "打印"]);
+  assert.equal(page.sent.some(command => command.action === "publish"), false);
+  page.receive({...base, step: 3, form: {...form, title: "测试模型"}, previewKey: "1", previewRevision: 2});
+  assert.equal(get("publishReviewTitle").textContent, "测试模型");
+  get("publishNext").onclick();
+  assert.equal(page.sent.at(-1).action, "publish");
+  page.login("new-account", 2);
+  assert.equal(get("publication").hidden, true);
+  assert.equal(get("publishTitle").value, "");
+  assert.equal(get("listing").hidden, false);
+});
+
+test("publication distinguishes retrying confirmation from retransmitting a file", () => {
+  const page = installedPage();
+  page.handshake();
+  page.login();
+  const file = {key: "1", kind: "model", name: "sample.stl", total: 10, retry: true};
+  const base = {type: "publication", active: true, available: true, session: 7, step: 1, form: {}};
+  const rows = page.ids.get("publishModels");
+  page.receive({...base, files: [{...file, state: "failed", sent: 10, retryCheck: true}]});
+  assert.match(rows.textContent, /确认未完成/);
+  rows.querySelector(".publish-file-actions").children.at(-1).onclick();
+  assert.equal(page.sent.at(-1).action, "retryFile");
+  assert.equal(page.sent.at(-1).file, file.key);
+  page.receive({...base, files: [{...file, state: "reconciling", sent: 10, retryCheck: true}]});
+  assert.match(rows.textContent, /正在核对已传文件/);
+  assert.equal(rows.querySelector("progress").value, 1);
+  rows.querySelector("button").onclick();
+  assert.equal(page.sent.at(-1).action, "cancelFile");
+  page.receive({...base, files: [{...file, state: "failed", sent: 4, error: "传输连续 60 秒无进展"}]});
+  assert.match(rows.textContent, /上传失败/);
+  assert.match(rows.textContent, /传输连续 60 秒无进展/);
+  assert.doesNotMatch(rows.textContent, /重试确认/);
+});
+
+test("installed Markdown renders only registered images and escapes raw HTML", () => {
+  const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+  const window = {};
+  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, "../../resources/web/model_library/description.bundle.js"), "utf8"), {window});
+  const container = {classList: {add() {}}};
+  const id = "11111111-1111-4111-8111-111111111111";
+  window.libraryDescription.render(container,
+    "## 说明\n\n<script>alert(1)</script>\n\n![上传图](media://" + id + ")\n\n![远程图](https://example.com/file.png)",
+    new Map([[id, "data:image/png;base64,AAAA"]]));
+  assert.match(container.innerHTML, /<h2>说明<\/h2>/);
+  assert.match(container.innerHTML, /&lt;script&gt;/);
+  assert.equal((container.innerHTML.match(/<img /g) || []).length, 1);
+  assert.doesNotMatch(container.innerHTML, /example\.com/);
+});
 function scriptDetail() {
   return { ...scriptCard, publicInteraction: true, description: "模型说明", author: {displayName: "作者"},
     version: {id: "version-one", version: 1, licenseName: "CC0", licenseDescription: "许可说明"},

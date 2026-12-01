@@ -3,10 +3,11 @@
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "build": "esbuild viewer.js --bundle --minify --target=es2020 --format=iife --outfile=../../resources/web/model_library/viewer.bundle.js"
+    "build": "esbuild viewer.js description.js --bundle --minify --target=es2020 --format=iife --outdir=../../resources/web/model_library --entry-names=[name].bundle"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
+    "markdown-it": "14.1.1",
     "three": "0.186.1"
   }
 }

@@ -49,9 +49,17 @@
 | 打包/发布 | [release runbook](../release/README.md)、根 AGENTS 发布条款 | 当前操作涉及的准确产物、授权记录、检查脚本和 CI；导航不是授权来源 |
 | 翻译 | [localization 规则](../localization/AGENTS.md) | 仅加载涉及的子项目资料 |
 
-模型库网页维护：在仓库根目录运行`npm ci --prefix tools/model-library-web`与`npm run build --prefix tools/model-library-web`，将固定依赖打包到`resources/web/model_library/viewer.bundle.js`；其余HTML/CSS/JS直接随安装资源交付，运行时不需要Node或Next.js。展示投影回归运行`node --test tests/web/test_model_library.cjs`；原生下载、账号和本地资产回归使用`./dev.ps1 CppTest -TestSuite slic3rutils_tests -TestLabel 'PlatformLibrary|HonorAccount|ModelLibrary|ModelHistoryOpen'`。网站OpenAPI、迁移039与兼容回归在独立网站仓库交付，客户端构建通过不代表网站已部署或真实账号下载已验收。
+在仓库根目录运行 `npm ci --prefix tools/model-library-web` 和 `npm run build --prefix tools/model-library-web` 更新模型库的 Three.js 查看器及 Markdown 渲染包。生成包与 HTML/CSS/JS 随安装资源交付。网页回归使用 `node --test tests/web/test_model_library.cjs`。模型库、账号和本地资产原生回归使用 `./dev.ps1 CppTest -TestSuite slic3rutils_tests -TestLabel 'PlatformLibrary|HonorAccount|HonorServices|ModelLibrary|ModelHistoryOpen'`。网站 OpenAPI、迁移 039 和线上兼容验证由网站仓库维护。
+
+桌面发布由 [LibraryPublishSession](../src/slic3r/GUI/AI/ModelGeneration/LibraryPublishSession.hpp) 管理账号、文件校验、草稿和预览，由 [PublicationClient](../src/slic3r/Utils/PlatformLibrary/LibraryPublication.hpp) 复用平台上传、草稿和作品接口。提交发布绑定同一个服务端草稿，断线时用草稿是否存在及已发布版本详情核对结果。WebView 接收文件标识、进度及预览数据。
+
+Windows 账号凭据使用当前系统用户的 DPAPI 加密，按配置档案和凭据用途绑定到 `%LOCALAPPDATA%/OrcaSlicer/HonorAccount/v2`。旧版分块凭据在首次读取时迁移，保存和退出只处理对应的旧键。覆盖及退出采用原子替换，成功退出后读取已撤销状态。[凭据存储](../src/slic3r/Utils/HonorAccount/HonorStore.cpp)
 
 智能切片画布按当前视图的对象信息卡边界对齐进度浮层，并避让全部通知。布局复用 [CanvasNotificationLayout](../src/slic3r/GUI/CanvasNotificationLayout.hpp)，边界由通知管理器在渲染后发布。模型编辑页负责网格检查修复与导入资格，切片页进入后直接显示切片设置，正式切片由 Orca 原生校验当前盘与配置。
+
+新增模型经 Plater 导入时按摆放朝向测量 XYZ 尺寸。最长边上限为 100 mm，打印范围较小时进一步等比例缩小。当前盘找不到合规空位时，新模型留在盘旁，可移动或删除。打开整份 3MF 工程时恢复工程保存的尺寸和位置。
+
+智能切片、Orca 原生切片和重试共用 [PartPlate](../src/slic3r/GUI/PartPlate.cpp) 的盘归属和越界判定。手动擦料塔交由 Orca 原生处理，工作台的额外位置检查服务于自动找位。预览和通知从当前盘的有效 G-code 结果读取诊断。警告定位在渲染回调结束后重新核对盘和结果，再使用原生选择。预览超时时优先说明已知冲突和越界情况，仍有效且没有诊断的结果可重开预览。
 
 ## 选择验证范围
 

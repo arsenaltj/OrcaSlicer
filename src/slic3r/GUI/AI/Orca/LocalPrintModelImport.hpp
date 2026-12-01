@@ -3,8 +3,7 @@
 #include "LocalPrintColorCommit.hpp"
 #include "slic3r/AI/Contracts/ModelBaseBinding.hpp"
 #include "OrcaModelPreparation.hpp"
-#include "libslic3r/Arrange.hpp"
-#include "libslic3r/ClipperUtils.hpp"
+#include "slic3r/GUI/ModelImportPlacement.hpp"
 #include <functional>
 
 namespace Slic3r::GUI::LocalPrintModelImport {
@@ -16,7 +15,8 @@ inline constexpr double workbench_front_yaw = -PI / 2.;
 // file importer. Placement is completed before taking the project's snapshot.
 inline bool prepare(const ModelObject& source, const Vec2d& placement, const Vec2d& bed_size,
     std::unique_ptr<Model>& destination, std::string& error, bool apply_round_base_preparation = false,
-    const std::optional<AI::ModelBaseBinding>& base_binding = {}, double initial_yaw = 0.)
+    const std::optional<AI::ModelBaseBinding>& base_binding = {}, double initial_yaw = 0.,
+    double height = ModelImportPlacement::max_edge_mm)
 {
     auto fail = [&](const char* message) { error = message; return false; };
     error.clear();
@@ -26,7 +26,7 @@ inline bool prepare(const ModelObject& source, const Vec2d& placement, const Vec
         return fail("Color import requires one new model with its preserved source reference.");
     const auto& mesh = source.volumes.front()->mesh().its;
     if (mesh.indices.empty() || mesh.vertices.empty() || !placement.allFinite() ||
-        !bed_size.allFinite() || (bed_size.array() <= 0).any())
+        !bed_size.allFinite() || (bed_size.array() <= 0).any() || !std::isfinite(height) || height <= 0.)
         return fail("The model or build area is empty or invalid.");
     for (const auto& vertex : mesh.vertices) if (!vertex.allFinite()) return fail("The model contains invalid coordinates.");
     for (const auto& face : mesh.indices) for (int c = 0; c < 3; ++c)
@@ -37,12 +37,19 @@ inline bool prepare(const ModelObject& source, const Vec2d& placement, const Vec
     auto* instance = object->add_instance();
     instance->set_rotation(Z, initial_yaw);
     object->invalidate_bounding_box();
-    const auto size = object->instance_bounding_box(0).size();
-    // Scaling after recipe validation invalidates its region and Z evidence.
-    // Ordinary file import retains its existing scale prompt and behavior.
-    if (!size.allFinite() || (size.head<2>().array() / bed_size.array() > 10).any())
-        return fail("Scale this model before matching colors; confirmed color import does not rescale it.");
+    const Vec3d size = object->instance_bounding_box(0, true).size();
+    if (!size.allFinite())
+        return fail("The model has invalid dimensions.");
+    Vec3d limit = ModelImportPlacement::size_limit(bed_size, height);
     if (base_binding && !base_binding->valid()) return fail("底座实体槽绑定无效，未导入模型。");
+    if (apply_round_base_preparation) {
+        const auto body_limit = workbench_round_base_body_limit(limit);
+        if (!body_limit) return fail("当前打印范围无法容纳 3 mm 底座。");
+        limit = *body_limit;
+    }
+    // Scale only the detached instance after source and paint validation. Resizing
+    // the triangles here would invalidate their source and color identities.
+    ModelImportPlacement::scale_instance(*instance, ModelImportPlacement::shrink_factor(size, limit));
     if (apply_round_base_preparation) {
         try {
             const auto proposal = prepare_workbench_round_base(*object);
@@ -57,124 +64,34 @@ inline bool prepare(const ModelObject& source, const Vec2d& placement, const Vec
         }
     }
     object->ensure_on_bed(false);
-    auto offset = instance->get_offset(); offset.x() = placement.x(); offset.y() = placement.y();
+    Vec3d offset = instance->get_offset();
+    offset.head<2>() = placement;
     instance->set_offset(offset);
     instance->set_assemble_transformation(instance->get_transformation());
     destination = std::move(prepared);
     return true;
 }
 
-inline bool place(ModelObject& object, const Polygon& bed, const arrangement::ArrangePolygons& obstacles,
-    const DynamicPrintConfig& config, double height, std::string& error)
+inline bool place(ModelObject& object, const ModelImportPlacement::Target& target, std::string& error)
 {
-    error.clear();
-    if (object.instances.size() != 1 || bed.points.size() < 3 || !std::isfinite(height) || height <= 0.) {
-        error = "The target plate is unavailable for placement."; return false;
+    if (object.instances.size() != 1) {
+        error = "The model requires one new instance for placement.";
+        return false;
     }
-    auto* instance = object.instances.front();
-    if (object.instance_bounding_box(0).max.z() > height) {
-        error = "The new model exceeds the target plate's printable height."; return false;
-    }
-    arrangement::ArrangePolygon polygon;
-    instance->get_arrange_polygon(&polygon, config);
-    // FirstFit skips negative bin IDs as unfit, even for a new moving item.
-    polygon.bed_idx = 0;
-    polygon.height = object.instance_bounding_box(0).size().z();
-    arrangement::ArrangeParams params(scale_(2.));
-    params.allow_rotations = false;
-    params.parallel = false;
-    params.printable_height = float(height);
-    params.progressind = [](unsigned, std::string) {};
-    // Orca's arranger expects the spacing to be applied to the input polygons.
-    polygon.inflation = params.min_obj_distance / 2;
-    auto fixed = obstacles;
-    // Feed the native rectangular packer the actual bed's non-printable corners
-    // as its existing virtual exclusions. All results still require exact-bed validation.
-    const auto bounds = bed.bounding_box();
-    const auto non_printable_corners = diff_ex({ExPolygon(bounds.polygon())}, {ExPolygon(bed)});
-    for (const auto& area : non_printable_corners) {
-        arrangement::ArrangePolygon excluded;
-        excluded.poly = area;
-        excluded.bed_idx = 0;
-        excluded.is_virt_object = true;
-        fixed.push_back(std::move(excluded));
-    }
-    arrangement::update_unselected_items_inflation(fixed, &config, params);
-    auto native_footprint = [](const arrangement::ArrangePolygon& item, double inflation) {
-        // Match libnest2d's libslic3r backend: square joins in local coordinates,
-        // then rotate/translate. Miter joins reject valid native corner contacts.
-        ExPolygon local(item.poly.contour);
-        if (local.contour.is_counter_clockwise()) local.contour.reverse();
-        auto footprint = offset_ex(local, float(inflation), jtSquare);
-        for (auto& area : footprint) {
-            area.rotate(item.rotation);
-            area.translate(item.translation.x(), item.translation.y());
-        }
-        return footprint;
-    };
-    auto fits = [&](const arrangement::ArrangePolygon& candidate) {
-        if (candidate.bed_idx != 0) return false;
-        const auto footprint = native_footprint(candidate, candidate.inflation);
-        if (footprint.empty() || !diff_ex(footprint, {ExPolygon(bed)}).empty()) return false;
-        for (const auto& obstacle : fixed) {
-            // Match Arrange's existing fixed-item numerical tolerance.
-            const auto inflation = double(obstacle.inflation) - scaled(2. * EPSILON);
-            if (obstacle.bed_idx == 0 && !intersection_ex(footprint,
-                native_footprint(obstacle, inflation)).empty()) return false;
-        }
-        return true;
-    };
-    // Preserve Orca's center/nearest-empty-cell position when it is safe. The
-    // arranger is a fallback, using its native final alignment and fixed items.
-    if (fits(polygon)) return true;
-    arrangement::ArrangePolygons moving {polygon};
-    auto arrange_on_plate = [&] {
-        // Integer NFP contact points may overlap an offset contour by a few
-        // units. Ask the native packer for its existing 2*EPSILON extra margin;
-        // validate against the original clearance, never relax that check.
-        moving.front().inflation = polygon.inflation + scaled(2. * EPSILON);
-        arrangement::arrange(moving, fixed, bounds, params);
-        moving.front().inflation = polygon.inflation;
-    };
-    arrange_on_plate();
-    // Final alignment may shift the packed item outside an irregular bed or
-    // into a fixed obstacle. Retain native packing without that optional shift.
-    if (!fits(moving.front())) {
-        params.do_final_align = false;
-        moving = {polygon};
-        arrange_on_plate();
-    }
-    const auto& placed = moving.front();
-    if (placed.bed_idx != 0 || !diff_ex({placed.transformed_poly()}, {ExPolygon(bed)}).empty()) {
-        error = "The model does not fit on the current plate. The working copy has been retained."; return false;
-    }
-    if (!fits(placed)) {
-        error = "The new model cannot be placed with the required plate and obstacle clearance."; return false;
-    }
-    auto offset = instance->get_offset();
-    offset.x() = unscale<double>(placed.translation.x());
-    offset.y() = unscale<double>(placed.translation.y());
-    instance->set_offset(offset);
-    instance->set_assemble_transformation(instance->get_transformation());
+    auto& instance = *object.instances.front();
+    if (!target.place(instance, error)) return false;
+    instance.set_assemble_transformation(instance.get_transformation());
     return true;
 }
 
-struct PlacementSnapshot {
-    Vec2d placement;
-    Vec2d bed_size;
-    Polygon bed;
-    arrangement::ArrangePolygons obstacles;
-    DynamicPrintConfig config;
-    double height {0.};
-
-    bool prepare_model(const ModelObject& source, std::unique_ptr<Model>& model, std::string& error,
-        bool apply_round_base_preparation = false, const std::optional<AI::ModelBaseBinding>& base_binding = {},
-        double initial_yaw = 0.) const
-    {
-        return prepare(source, placement, bed_size, model, error, apply_round_base_preparation, base_binding, initial_yaw) &&
-            place(*model->objects.front(), bed, obstacles, config, height, error);
-    }
-};
+inline bool prepare_model(const ModelObject& source, const ModelImportPlacement::Target& target,
+    std::unique_ptr<Model>& model, std::string& error, bool apply_round_base_preparation = false,
+    const std::optional<AI::ModelBaseBinding>& base_binding = {}, double initial_yaw = 0.)
+{
+    return prepare(source, target.preferred_position, target.available_xy(), model, error,
+        apply_round_base_preparation, base_binding, initial_yaw, target.height) &&
+        place(*model->objects.front(), target, error);
+}
 
 // The optional finalizer runs under the caller's snapshot suppression before
 // registration. A failed refresh restores only this attempt's model and config.

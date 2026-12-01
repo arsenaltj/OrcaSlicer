@@ -39917,6 +39917,38 @@ msgstr "首页加载时间较长。\n您可以重试，或进入准备页面继�
 msgid "The home page could not be loaded.\nYou can retry or continue to Prepare."
 msgstr "首页加载失败。\n您可以重试，或进入准备页面继续操作。"
 
+# AI Translated
+msgid "An object is outside the printable volume of the current plate. Move it fully onto or off the plate, or adjust its height."
+msgstr "有模型超出当前打印盘的可打印范围。请将模型完整移入或移出打印盘，或调整模型高度。"
+
+# AI Translated
+msgid "Toolpaths from two model instances overlap. Move the instances farther apart or remove an extra instance, then slice again."
+msgstr "两个模型实例的切片路径发生重叠。请增大它们的间距，或删除多余的模型，再重新切片。"
+
+# AI Translated
+msgid "Toolpaths from a model and the prime tower overlap. Move the model or prime tower apart, then slice again."
+msgstr "模型和擦料塔的切片路径发生重叠。请移动模型或擦料塔以拉开间距，再重新切片。"
+
+# AI Translated
+msgid "Locate the conflicting object"
+msgstr "定位冲突对象"
+
+# AI Translated
+msgid "Toolpaths are outside the print bed. Adjust the model or prime tower position and slice again."
+msgstr "切片路径超出打印盘边界。请调整模型或擦料塔的位置，再重新切片。"
+
+# AI Translated
+msgid "Toolpaths exceed the maximum print height. Reduce the model height or change its orientation, then slice again."
+msgstr "切片路径超出最大打印高度。请降低模型高度或调整摆放方向，再重新切片。"
+
+# AI Translated
+msgid "Toolpaths exceed the printable range of the assigned nozzle. Check the filament mapping and model placement, then slice again."
+msgstr "切片路径超出所用喷嘴的可打印范围。请检查耗材映射和模型摆放，再重新切片。"
+
+# AI Translated
+msgid "A filament cannot be printed on the current plate surface. Check the plate and filament settings, then slice again."
+msgstr "当前打印盘表面不适用所选耗材。请检查打印盘和耗材设置，再重新切片。"
+
 #~ msgid ""
 #~ "Layer height is too small.\n"
 #~ "It will set to min_layer_height\n"

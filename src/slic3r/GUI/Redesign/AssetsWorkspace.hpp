@@ -31,6 +31,7 @@ private:
     wxWindow* m_fallback {nullptr};
     std::function<void(bool)> m_detail_layout;
     bool m_detail_active {false};
+    bool m_publication_success {false};
     bool m_loaded {false}, m_project {false}, m_presented {false};
 };
 }

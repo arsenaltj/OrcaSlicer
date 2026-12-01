@@ -14,6 +14,8 @@ set(ORCA_REDESIGN_WORKFLOW_SOURCES
     Utils/PlatformLibrary/LibraryClient.cpp
     Utils/PlatformLibrary/LibraryClient.hpp
     Utils/PlatformLibrary/LibraryCatalog.cpp
+    Utils/PlatformLibrary/LibraryPublication.cpp
+    Utils/PlatformLibrary/LibraryPublication.hpp
     Utils/PlatformLibrary/LibraryWorker.hpp
     Utils/ZipArchive.cpp
     Utils/ZipArchive.hpp
@@ -23,6 +25,8 @@ set(ORCA_REDESIGN_WORKFLOW_SOURCES
     GUI/DiagnosticLogExport.hpp
     GUI/AI/ModelGeneration/LibraryWorkspaceService.cpp
     GUI/AI/ModelGeneration/LibraryWorkspaceService.hpp
+    GUI/AI/ModelGeneration/LibraryPublishSession.cpp
+    GUI/AI/ModelGeneration/LibraryPublishSession.hpp
     GUI/View3DNavigator.cpp
     GUI/View3DNavigator.hpp
     GUI/AI/ModelGeneration/ModelGenerationAssetsView.cpp

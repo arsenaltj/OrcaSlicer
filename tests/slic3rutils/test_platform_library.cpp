@@ -1,4 +1,5 @@
 #include "slic3r/Utils/PlatformLibrary/LibraryClient.hpp"
+#include "slic3r/Utils/PlatformLibrary/LibraryPublication.hpp"
 #include "slic3r/Utils/PlatformLibrary/DownloadIdleTimeout.hpp"
 #include "slic3r/Utils/PlatformLibrary/LibraryWorker.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/LibraryDownloadRequest.hpp"
@@ -24,6 +25,56 @@
 #include <wx/init.h>
 
 using namespace Slic3r::PlatformLibrary;
+
+TEST_CASE("Missing personal history routes present an empty list without swallowing other failures", "[PlatformLibrary]")
+{
+    const auto missing = GENERATE("likes", "downloads", "views");
+    const auto client = [&](unsigned status, const char* code) {
+        return Client({"https://api.cutelion.top", "token", "owner", 1},
+            [=](const auto&, const auto&, const auto&, const auto&, auto, auto, auto, auto) -> Binary {
+                throw Error(status, "request failed", code);
+            });
+    };
+    CHECK(client(404, "HTTP_404").activity(missing, Json::object(), {}).at("items").empty());
+    CHECK_THROWS_AS(client(404, "MODEL_NOT_FOUND").activity(missing, Json::object(), {}), Error);
+    CHECK_THROWS_AS(client(401, "AUTH_REQUIRED").activity(missing, Json::object(), {}), Error);
+    CHECK_THROWS_AS(client(404, "HTTP_404").activity("favorites", Json::object(), {}), Error);
+}
+
+TEST_CASE("An interrupted publication reconciles an exact saved draft and never resubmits a consumed draft", "[PlatformLibrary]")
+{
+    namespace HA = Slic3r::HonorAccount;
+    const std::string draft = "11111111-1111-4111-8111-111111111111";
+    const std::string model = "22222222-2222-4222-8222-222222222222";
+    const std::string version = "33333333-3333-4333-8333-333333333333";
+    const std::string file = "44444444-4444-4444-8444-444444444444";
+    bool committed = false;
+    int submits = 0;
+    const auto respond = [](Json value, unsigned status = 200) { return HA::Response{status, value.dump()}; };
+    PublicationClient api({"https://api.cutelion.top", "token", "owner", 1, std::make_shared<std::atomic_bool>(false)},
+        [&](const HA::Request& request, auto) -> HA::Response {
+            REQUIRE(request.bearer == "token");
+            if (request.url.find("/v1/me/models?") != std::string::npos)
+                return respond(committed ? Json::array({{{"id", model}, {"version", 1}, {"status", "published"}, {"title", "Fixture"}}}) : Json::array());
+            if (request.url.find("/v1/library/drafts") != std::string::npos) {
+                if (request.method == HA::Request::Method::Post) return respond({{"id", draft}}, 201);
+                return respond(committed ? Json::array() : Json::array({{{"id", draft}}}));
+            }
+            if (request.method == HA::Request::Method::Post) {
+                CHECK(Json::parse(request.json).at("draftId") == draft);
+                if (++submits == 2) committed = true;
+                throw HA::Error(HA::Failure::Temporary, "response lost");
+            }
+            return respond({{"id", model}, {"category", "general"}, {"visibility", "private"},
+                {"version", {{"id", version}, {"version", 1}}}, {"files", Json::array({{{"id", file}}})}});
+        });
+    PublicationAttempt attempt;
+    attempt.payload = {{"title", "Fixture"}, {"category", "general"}, {"visibility", "private"}, {"fileIds", Json::array({file})}};
+    REQUIRE(api.publish(attempt, {}).at("state") == "retry");
+    REQUIRE(api.publish(attempt, {}).at("versionId") == version);
+    REQUIRE(api.publish(attempt, {}).at("versionId") == version);
+    CHECK(submits == 2);
+}
 
 // Explicit local QA only. Read the existing access token without refreshing,
 // saving or erasing the user's session; never log credentials or account data.

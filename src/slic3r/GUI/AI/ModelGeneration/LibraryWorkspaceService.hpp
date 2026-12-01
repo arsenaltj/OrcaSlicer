@@ -1,5 +1,6 @@
 #pragma once
 #include "LibraryDownloadRequest.hpp"
+#include "LibraryPublishSession.hpp"
 #include "ModelLibraryApplication.hpp"
 #include "ModelLibraryLoader.hpp"
 #include "slic3r/Utils/PlatformLibrary/LibraryWorker.hpp"
@@ -18,16 +19,15 @@ public:
     struct Ports {
         std::function<void()> login, storage, save_project;
         std::function<bool(const boost::filesystem::path&, const std::function<bool(int)>&)> native_import;
-        std::function<bool()> upload;
         std::function<bool(const std::string&)> share;
         std::function<void()> history_changed;
     };
     LibraryWorkspaceService(std::shared_ptr<PlatformAccountService>, std::shared_ptr<ModelLibraryApplication>, Ports);
     ~LibraryWorkspaceService() override;
     void subscribe(std::function<void(const Json&)> callback) {m_emit=std::move(callback);}
+    void set_publication_picker(LibraryPublishSession::Picker picker) { m_publication.set_picker(std::move(picker)); }
     void visible(bool);
     void ready(bool value=true);
-    void activated();
     void command(const Json&);
     void refresh_local();
     void set_project_available(bool value) {m_project=value;publish_account();}
@@ -62,12 +62,14 @@ private:
     void request_geometry(bool interactive);
     void run_native_import();
     void geometry_chunks();
+    void publication_complete(const Json&);
     bool require_login();
     static std::string key(const Json&);
     std::shared_ptr<PlatformAccountService> m_account;
     std::shared_ptr<ModelLibraryApplication> m_local;
     Ports m_ports;
     PlatformLibrary::Worker m_worker;
+    LibraryPublishSession m_publication;
     std::unique_ptr<ModelLibraryLoader> m_loader;
     std::function<void(const Json&)> m_emit;
     wxTimer m_timer;
@@ -88,7 +90,7 @@ private:
     bool m_visible {false},m_ready {false},m_project {false},m_mutating {false},m_resume_detail {false};
     bool m_geometry_pending {false};
     bool m_account_refreshing {false},m_resume_geometry {false};
-    bool m_upload_pending {false};
+    bool m_catalog_after_publication {false};
     bool m_import_running {false},m_import_cancelled {false},m_import_publishing {false};
 };
 }

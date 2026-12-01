@@ -68,6 +68,7 @@ private:
              m_active_kind=job.kind;m_active_key=job.key;}
             Result result{job.epoch,job.kind,job.key,{}};
             try {result.value=job.work(job.cancel);} catch(const Error& e) {result.status=e.status;result.error=e.what();}
+            catch(const HonorAccount::Error& e) {result.status=e.status;result.error=e.what();}
             catch(...) {result.error="无法完成模型库操作，请重试";}
             {std::unique_lock<std::mutex> lock(m_mutex);
              m_ready.wait(lock,[&]{return m_stopped || *job.cancel || m_results.size()<16;});

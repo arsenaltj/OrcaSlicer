@@ -1,0 +1,13 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="&#229;&#138;&#160;&#232;&#189;&#189;/&#231;&#153;&#189;&#232;&#137;&#178;">
+<mask id="stroke0_0_80" fill="white">
+<path d="M16 8C16 12.4183 12.4183 16 8 16C3.58172 16 0 12.4183 0 8C0 3.58172 3.58172 0 8 0C12.4183 0 16 3.58172 16 8Z"/>
+</mask>
+<mask id="stroke1_0_80">
+<ellipse cx="8" cy="8" rx="8" ry="8" stroke-width="3" stroke="white" mask="url(#stroke0_0_80)"/>
+</mask>
+<g clip-path="url(#paint0_angular_0_80_clip_path)" data-figma-skip-parse="true" mask="url(#stroke1_0_80)"><g transform="matrix(0.008 0 0 0.008 8 8)"><foreignObject x="-1937.5" y="-1937.5" width="3875" height="3875"><div xmlns="http://www.w3.org/1999/xhtml" style="background:conic-gradient(from 90deg,rgba(255, 255, 255, 0.0001) 0deg,rgba(255, 255, 255, 1) 360deg);height:100%;width:100%;opacity:1"></div></foreignObject></g></g><ellipse cx="8" cy="8" rx="8" ry="8" stroke-width="3" stroke="black" stroke-opacity="0" data-figma-gradient-stroke="{&#34;type&#34;:&#34;GRADIENT_ANGULAR&#34;,&#34;stops&#34;:[{&#34;color&#34;:{&#34;r&#34;:1.0,&#34;g&#34;:1.0,&#34;b&#34;:1.0,&#34;a&#34;:9.9999997473787516e-05},&#34;position&#34;:0.0},{&#34;color&#34;:{&#34;r&#34;:1.0,&#34;g&#34;:1.0,&#34;b&#34;:1.0,&#34;a&#34;:1.0},&#34;position&#34;:1.0}],&#34;transform&#34;:{&#34;m00&#34;:15.999999046325684,&#34;m01&#34;:0.0,&#34;m02&#34;:0.0,&#34;m10&#34;:0.0,&#34;m11&#34;:16.0,&#34;m12&#34;:0.0},&#34;opacity&#34;:1.0,&#34;blendMode&#34;:&#34;NORMAL&#34;,&#34;stopsVar&#34;:[],&#34;visible&#34;:true}" mask="url(#stroke0_0_80)"/>
+</g>
+<defs>
+<clipPath id="paint0_angular_0_80_clip_path"><rect x="-7.5" y="-7.5" width="31" height="31"/></clipPath></defs>
+</svg>

@@ -4,11 +4,14 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src blob:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
     <title>模型库</title>
     <link rel="stylesheet" href="library.css" />
+    <link rel="stylesheet" href="publication.css" />
     <script defer src="viewer.bundle.js"></script>
     <script defer src="library-state.js"></script>
+    <script defer src="description.bundle.js"></script>
+    <script defer src="publication.js"></script>
     <script defer src="library.js"></script>
   </head>
   <body>
@@ -60,6 +63,15 @@
       </section>
 
       <section id="detail" hidden>
+        <div id="publishedHeader" class="publish-header" hidden>
+          <button id="publishedBack">‹ 模型发布成功</button>
+          <button id="publishedUpdate" class="primary">更新模型</button>
+        </div>
+        <div id="publishedToast" class="publish-success" role="status" hidden>
+          <img src="publication-assets/success.png" alt="" />
+          <div><strong>模型发布成功啦！快去看看吧～</strong><span>分享给好友，让创意被看见</span></div>
+          <button id="publishedShare" hidden>分享</button>
+        </div>
         <div id="detailContent" class="detail-grid">
           <section id="media" class="media" aria-label="模型预览">
             <img id="hero" alt="" />
@@ -92,6 +104,7 @@
               <span id="detailAvatar" class="avatar"></span>
               <span id="author"></span>
               <button id="follow" class="follow" hidden>＋ 关注</button>
+              <button id="updateModel" data-command="updateModel" hidden>更新模型</button>
               <button id="closeDetail" aria-label="关闭详情" title="关闭详情">×</button>
             </div>
             <h1 id="title"></h1>
@@ -100,7 +113,7 @@
               <span id="detailCounts"></span>
               <button id="favorite" aria-label="收藏"></button>
             </div>
-            <p id="description"></p>
+            <div id="description"></div>
             <div class="engagement">
               <button id="like"></button>
               <button id="share">分享</button>
@@ -146,6 +159,127 @@
             </section>
           </article>
         </div>
+      </section>
+
+      <section id="publication" aria-label="发布模型" hidden>
+        <div class="publish-header">
+          <button id="publishBack"></button>
+          <div class="publish-header-actions">
+            <button id="publishDrafts">继续草稿</button>
+            <button id="publishSave">保存草稿</button>
+          </div>
+        </div>
+        <div id="publishBody" class="publish-body">
+          <p id="publishNotice" role="status" hidden></p>
+          <button id="publishLogin" hidden>登录账号</button>
+          <button id="publishRetrySettings" hidden>重新加载</button>
+          <ol id="publishSteps" class="publish-steps" aria-label="发布步骤">
+            <li><span>1</span>上传模型文件</li>
+            <li><span>2</span>填写资料与配置</li>
+            <li><span>3</span>发布并预览</li>
+          </ol>
+          <div id="publishUploads" class="publish-column">
+            <section class="publish-card">
+              <h2>上传文件</h2>
+              <p id="publishModelHint"></p>
+              <div class="publish-buttons">
+                <button id="publishAddModel" class="primary publish-pill"><img src="publication-assets/add.svg" alt="" />上传文件</button>
+                <button id="publishOpenCloud" class="publish-pill"><img src="publication-assets/add.svg" alt="" />上传云文件</button>
+              </div>
+              <div id="publishModels" class="publish-file-list"></div>
+            </section>
+            <section class="publish-card">
+              <h2>上传图片</h2>
+              <p id="publishImageHint"></p>
+              <div class="publish-images">
+                <div id="publishImages" class="publish-images"></div>
+                <button id="publishAddImage" class="publish-image-add"><img src="publication-assets/add-blue.svg" alt="" />上传图片</button>
+              </div>
+            </section>
+            <section class="publish-card">
+              <h2>上传附件</h2>
+              <p id="publishAttachmentHint"></p>
+              <button id="publishAddAttachment" class="primary publish-pill"><img src="publication-assets/add.svg" alt="" />上传文件</button>
+              <div id="publishAttachments" class="publish-file-list"></div>
+            </section>
+          </div>
+          <div id="publishFields" class="publish-column" hidden>
+            <section class="publish-card">
+              <h2>填写模型资料</h2>
+              <div class="publish-fields">
+                <label>模型名称 <em>*</em><input id="publishTitle" maxlength="120" placeholder="请输入模型名称" /></label>
+                <label>模型来源 <em>*</em><select id="publishSource">
+                  <option value="original">原创模型</option><option value="remix">二创模型</option><option value="shared">转载模型</option>
+                </select></label>
+                <label>分类 <em>*</em><select id="publishCategory"></select></label>
+              </div>
+              <label>标签 <em>*</em><input id="publishTags" maxlength="820" placeholder="用逗号分隔多个标签，最多20个" /></label>
+              <label>说明<textarea id="publishDescription" rows="3" maxlength="500" placeholder="请填写作品说明"></textarea></label>
+              <div class="publish-description-tools">
+                <span>支持 Markdown，可从图片区插入制作步骤图</span>
+                <select id="publishInsertImage" aria-label="插入图库图片"></select>
+                <span id="publishDescriptionCount"></span>
+              </div>
+            </section>
+            <section class="publish-card">
+              <h2>发布设置</h2>
+              <div class="publish-fields">
+                <label>可见性 <em>*</em><select id="publishVisibility">
+                  <option value="public">公开</option><option value="private">私有</option>
+                </select></label>
+                <label>原件下载资格 <em>*</em><select id="publishAccess">
+                  <option value="free">免费</option><option value="member">会员</option><option value="purchase">购买</option>
+                </select></label>
+                <label>使用许可 <em>*</em><select id="publishLicense">
+                  <option value="personal">仅限个人使用</option><option value="cc0">CC0 公共领域贡献</option>
+                </select></label>
+              </div>
+            </section>
+            <section class="publish-card">
+              <h2>打印配置（可选）</h2>
+              <p>包含切片参数的 3MF 可作为打印配置。参数来自文件解析或作者填写。</p>
+              <button id="publishAddConfig" class="publish-pill"><img src="publication-assets/add.svg" alt="" />添加打印配置</button>
+              <div id="publishConfigs" class="publish-configs"></div>
+            </section>
+          </div>
+          <div id="publishReview" class="publish-review" hidden>
+            <section class="media publish-media" aria-label="模型预览">
+              <img id="publishPoster" alt="" hidden />
+              <div id="publishViewer" hidden></div>
+              <div class="preview-toolbar">
+                <select id="publishPreviewFile" aria-label="预览模型文件"></select>
+                <div id="publishViewTools" class="view-tools" hidden></div>
+              </div>
+              <div class="publish-preview-status">
+                <p id="publishPreviewText" role="status"></p>
+                <button id="publishRetryPreview" hidden>重试 3D 预览</button>
+              </div>
+            </section>
+            <article class="publish-review-info" aria-label="模型资料">
+              <div id="publishAuthor" class="detail-author"></div>
+              <h1 id="publishReviewTitle"></h1>
+              <div id="publishReviewTags" class="detail-tags"></div>
+              <div id="publishReviewDescription"></div>
+              <div id="publishReviewConfigurations"></div>
+            </article>
+          </div>
+        </div>
+        <div class="publish-footer">
+          <button id="publishPrevious"></button>
+          <button id="publishNext" class="primary"></button>
+        </div>
+        <div id="publishScrim" class="publish-scrim" hidden></div>
+        <aside id="publishDrawer" class="publish-drawer" role="dialog" aria-modal="true" aria-labelledby="publishDrawerTitle" hidden>
+          <div class="publish-drawer-heading">
+            <h2 id="publishDrawerTitle"></h2>
+            <button id="publishDrawerClose" aria-label="关闭"><img src="publication-assets/close.svg" alt="" /></button>
+          </div>
+          <div id="publishDrawerContent" class="publish-drawer-content"></div>
+          <div class="publish-footer">
+            <button id="publishDrawerCancel">取消</button>
+            <button id="publishDrawerConfirm" class="primary">确定</button>
+          </div>
+        </aside>
       </section>
     </main>
 

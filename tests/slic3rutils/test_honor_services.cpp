@@ -1,8 +1,10 @@
 #include "slic3r/Utils/HonorAccount/HonorServices.hpp"
+#include "slic3r/Utils/HonorAccount/UploadIdleTimeout.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
+#include <string_view>
 
 using namespace Slic3r::HonorAccount;
 
@@ -165,6 +167,160 @@ TEST_CASE("Cloud tickets cannot redirect credentials or change the intended file
         "//objects.example.test/", "/v1/files/wrong/upload?ticket=invalid");
     Services service(lease(), [&](const Request&, Cancellation) { return upload_response(target); });
     REQUIRE_THROWS_AS(service.create_upload({"model.stl", "model/stl", std::make_shared<const std::string>(payload)}), Error);
+}
+
+TEST_CASE("Upload confirmation accepts file status with the detail endpoint's partial actions", "[HonorServices]")
+{
+    auto detail = file_response();
+    detail["actions"] = {{"saveToCloud", true}};
+    Services service(lease(), [&](const Request& request, Cancellation) {
+        if (request.url == origin + file_path + "/complete")
+            return Response{201, file_response("pending").dump()};
+        REQUIRE(request.method == Method::Get);
+        REQUIRE(request.url == origin + file_path);
+        return Response{200, detail.dump()};
+    });
+    REQUIRE(service.complete_upload(id).status == "pending");
+    const auto ready = service.file(id);
+    REQUIRE(ready.id == id);
+    REQUIRE(ready.status == "ready");
+    REQUIRE(ready.actions.has_value());
+    CHECK(ready.actions->save_to_cloud);
+    CHECK_FALSE(ready.actions->download_original);
+    CHECK_FALSE(ready.actions->download_preview);
+    CHECK_FALSE(ready.actions->share_to_library);
+
+    detail["actions"]["saveToCloud"] = "true";
+    REQUIRE_THROWS_AS(service.file(id), Error);
+    detail["actions"] = Json::array();
+    REQUIRE_THROWS_AS(service.file(id), Error);
+}
+
+TEST_CASE("Upload inactivity stops a stalled transfer while a progressing transfer can exceed three minutes",
+          "[HonorServices]")
+{
+    using namespace std::chrono_literals;
+    const UploadIdleTimeout::Clock::time_point start{};
+    UploadIdleTimeout timeout(start);
+    for (int sent = 1; sent <= 4; ++sent)
+        CHECK_FALSE(timeout.expired(sent, 0, start + sent * 59s));
+
+    const auto last_byte = start + 236s;
+    CHECK_FALSE(timeout.expired(4, 0, last_byte + 59s));
+    CHECK_FALSE(timeout.expired(4, 1, last_byte + 59s));
+    CHECK_FALSE(timeout.expired(4, 1, last_byte + 118s));
+    CHECK(timeout.expired(4, 1, last_byte + 119s));
+}
+
+TEST_CASE("A lost upload reply and transient status errors keep the same cloud file", "[HonorServices]")
+{
+    using Phase = UploadAttempt::Phase;
+    UploadAttempt attempt;
+    unsigned reads = 0, created = 0, sent = 0, confirmed = 0, queried = 0;
+    bool ready = false;
+    const auto read = [&] {
+        ++reads;
+        return UploadInput{"model.stl", "model/stl", std::make_shared<const std::string>(payload)};
+    };
+    Services service(lease(), [&](const Request& request, Cancellation) {
+        if (request.url == origin + "/v1/files/upload-sessions") {
+            ++created;
+            return upload_response(file_path + "/upload" + ticket_query);
+        }
+        if (request.method == Method::Put) {
+            ++sent;
+            REQUIRE(request.url == origin + file_path + "/upload" + ticket_query);
+            request.upload_progress(payload.size(), payload.size());
+            throw Error(Failure::Temporary, "reply lost");
+        }
+        if (request.url == origin + file_path + "/complete") {
+            REQUIRE(request.method == Method::Post);
+            if (++confirmed == 1) return Response{503, {}};
+            return Response{201, file_response("pending").dump()};
+        }
+        REQUIRE(request.url == origin + file_path);
+        REQUIRE(request.method == Method::Get);
+        if (++queried == 2) throw Error(Failure::Temporary, "query interrupted");
+        return Response{200, file_response(ready ? "ready" : "pending").dump()};
+    });
+
+    REQUIRE_THROWS_AS(service.upload_file(attempt, read, {}), Error);
+    REQUIRE(attempt.id == id);
+    REQUIRE(attempt.phase == Phase::Confirm);
+    REQUIRE(service.upload_file(attempt, read, {}).status == "pending");
+    REQUIRE(attempt.phase == Phase::Verify);
+    ready = true;
+    REQUIRE(service.upload_file(attempt, read, {}).status == "ready");
+    CHECK(reads == 1);
+    CHECK(created == 1);
+    CHECK(sent == 1);
+    CHECK(confirmed == 2);
+    CHECK(queried == 3);
+}
+
+TEST_CASE("A partial upload waits for its old session to close before transferring again", "[HonorServices]")
+{
+    UploadAttempt attempt;
+    const std::string next_id = "33333333-3333-4333-8333-333333333333";
+    const auto next_path = "/v1/files/" + next_id;
+    unsigned created = 0, sent = 0, cancelled = 0;
+    const auto read = [&] {
+        return UploadInput{"model.stl", "model/stl", std::make_shared<const std::string>(payload)};
+    };
+    Services service(lease(), [&](const Request& request, Cancellation) {
+        if (request.url == origin + "/v1/files/upload-sessions") {
+            if (++created == 1) return upload_response(file_path + "/upload" + ticket_query);
+            auto reply = upload_response(next_path + "/upload" + ticket_query);
+            auto body = Json::parse(reply.body);
+            body["id"] = next_id;
+            return Response{201, body.dump()};
+        }
+        if (request.method == Method::Put) {
+            if (++sent == 1) {
+                request.upload_progress(payload.size() / 2, payload.size());
+                throw Error(Failure::Temporary, "connection lost");
+            }
+            REQUIRE(request.url == origin + next_path + "/upload" + ticket_query);
+            REQUIRE(*request.upload == payload);
+            return Response{200, {}};
+        }
+        if (request.url == origin + file_path + "/cancel-upload") {
+            if (++cancelled == 1) return Response{503, {}};
+            return Response{201, R"({"ok":true})"};
+        }
+        if (request.url == origin + next_path + "/complete") {
+            auto body = file_response();
+            body["id"] = next_id;
+            return Response{201, body.dump()};
+        }
+        REQUIRE(request.url == origin + file_path);
+        return Response{200, file_response("pending").dump()};
+    });
+    REQUIRE_THROWS_AS(service.upload_file(attempt, read, {}), Error);
+    REQUIRE_THROWS_AS(service.upload_file(attempt, read, {}), Error);
+    REQUIRE(attempt.id == id);
+    REQUIRE(created == 1);
+    REQUIRE(sent == 1);
+    REQUIRE(service.upload_file(attempt, read, {}).id == next_id);
+    CHECK(created == 2);
+    CHECK(sent == 2);
+}
+
+TEST_CASE("Confirmation retries stop on cancellation, an account switch, or a rate limit", "[HonorServices]")
+{
+    const auto outcome = GENERATE("cancel", "switch", "limit");
+    const auto access = lease();
+    const auto cancel = std::make_shared<std::atomic_bool>(false);
+    unsigned called = 0;
+    Services service(access, [&](const Request&, Cancellation) {
+        ++called;
+        if (std::string_view(outcome) == "limit") return Response{429, {}};
+        if (std::string_view(outcome) == "switch") access.lifetime->store(true);
+        else cancel->store(true);
+        throw Error(Failure::Temporary, "reply lost");
+    });
+    REQUIRE_THROWS_AS(service.complete_upload(id, cancel), Error);
+    CHECK(called == 1);
 }
 
 TEST_CASE("Original downloads expose bytes only after validating the ticket and file integrity", "[HonorServices]")

@@ -1518,6 +1518,9 @@ TEST_CASE("AI slicing requires a candidate and native slicing requires its expli
     CHECK(workbench_slice_route(true, false, true, true, false) == WorkbenchSliceRoute::Unavailable);
     CHECK(workbench_slice_route(false, false, false, false, false) == WorkbenchSliceRoute::Unavailable);
     CHECK(workbench_slice_route(false, true, true, true, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(true, false, false, true, true, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(false, false, false, true, true, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(false, false, true, true, true, true) == WorkbenchSliceRoute::Unavailable);
 }
 
 TEST_CASE("native background slicing keeps the workbench running through a stale phase", "[SmartSlicing][UiRedesign]")

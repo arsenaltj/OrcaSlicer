@@ -19,6 +19,11 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#include "slic3r/Utils/HonorAccount/HonorStoreWindows.hpp"
+#include "../test_utils.hpp"
+#endif
+
 using namespace Slic3r::HonorAccount;
 
 namespace {
@@ -1095,8 +1100,37 @@ TEST_CASE("Windows protected storage atomically rotates long UTF8 platform sessi
     REQUIRE(store->load("long") == value);
     REQUIRE(store->save("long", value + "-rotated"));
     REQUIRE(store->load("long") == value + "-rotated");
+    REQUIRE_FALSE(store->save("long", std::string(128 * 1024, 'x')));
+    REQUIRE(store->load("long") == value + "-rotated");
     REQUIRE(store->erase("long"));
     REQUIRE_FALSE(store->load("long").has_value());
+}
+
+TEST_CASE("Windows protected storage reopens a legacy credential and does not restore it after sign-out",
+          "[HonorAccount]")
+{
+    const auto profile = "offline-platform-migration-test-" + random_value();
+    const auto generation = random_value();
+    const auto ascii_target = "OrcaSlicer/HONOR/" + digest(profile) + "/legacy";
+    const auto index = std::wstring(ascii_target.begin(), ascii_target.end());
+    const auto chunk = index + L"/" + std::wstring(generation.begin(), generation.end()) + L"/0";
+    const auto record = Json{{"chunks", 1}, {"generation", generation}}.dump();
+    std::map<std::wstring, std::string> legacy{{index, record}, {chunk, "legacy session"}};
+    ScopedTemporaryDir scratch{"honor-credential-migration"};
+    const auto reopen = [&] {
+        return detail::windows_store(profile, scratch.path(),
+            [&](const std::wstring& target) -> std::optional<std::string> {
+                const auto value = legacy.find(target);
+                return value == legacy.end() ? std::nullopt : std::optional<std::string>(value->second);
+            }, [&](const std::wstring& target) { return legacy.erase(target) != 0; });
+    };
+    REQUIRE(reopen()->load("legacy") == "legacy session");
+    // A fresh store reads the protected file even when the old chunk is gone.
+    legacy.erase(chunk);
+    REQUIRE(reopen()->load("legacy") == "legacy session");
+    REQUIRE(reopen()->erase("legacy"));
+    legacy = {{index, record}, {chunk, "old session"}};
+    REQUIRE_FALSE(reopen()->load("legacy").has_value());
 }
 #endif
 

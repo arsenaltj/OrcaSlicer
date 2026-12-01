@@ -87,6 +87,8 @@
 #include "libslic3r/LifecycleEvents.hpp"
 
 #include "I18N.hpp"
+#include "SliceDiagnostics.hpp"
+#include "NotificationManager.hpp"
 #include "GUI_App.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -4987,6 +4989,36 @@ int PartPlate::printable_instance_size()
     return size;
 }
 
+bool PartPlate::has_printable_instances_outside() const
+{
+    for (const auto& [object_idx, instance_idx] : obj_to_instance_set) {
+        if (!valid_instance(object_idx, instance_idx))
+            continue;
+        const auto* object = m_model->objects[object_idx];
+        const auto* instance = object->instances[instance_idx];
+        if (object->printable && instance->printable &&
+            (instance_outside_set.count({object_idx, instance_idx}) > 0 ||
+             instance->print_volume_state == ModelInstancePVS_Partly_Outside))
+            return true;
+    }
+    return false;
+}
+
+std::string PartPlate::slice_placement_error()
+{
+    switch (imex_placement_violation()) {
+    case ImexPlacementViolation::Object:
+        return _u8L("Cannot slice: an object overlaps an area reserved for IDEX/IQEX parallel printing "
+                    "(a secondary zone, or a carriage clearance strip inside the primary zone).");
+    case ImexPlacementViolation::PrimeTower:
+        return _u8L("Cannot slice: the prime tower overlaps an area reserved for IDEX/IQEX parallel printing "
+                    "(a secondary zone, or a carriage clearance strip inside the primary zone).");
+    case ImexPlacementViolation::None:
+        return has_printable_instances_outside() ? SliceDiagnostics::object_outside_plate() : std::string{};
+    }
+    return {};
+}
+
 //whether it is has printable instances
 bool PartPlate::has_printable_instances()
 {
@@ -7027,6 +7059,9 @@ int PartPlateList::select_plate(int index)
 		target.head<2>() = m_plate_list[index]->get_bounding_box().center().head<2>();
 		camera.set_target(target);
 	}
+
+    if (previous_index != index && m_intialized && m_plater != nullptr)
+        m_plater->get_notification_manager()->close_notification_of_type(NotificationType::SlicingSeriousWarning);
 
     if (previous_index != index && m_intialized && m_plater != nullptr && !m_plater->is_loading_project()) {
         LifecycleEventContext ctx;

@@ -150,7 +150,7 @@ DFX 按用户确认定义为**诊断、日志、故障定位、性能与可靠�
 | 原生导入/应用 | `AI/Contracts/IModelArtifactConsumer.hpp`、`GUI/AI/Orca`、`PlaterWorkbenchImport*.ipp`、`PlaterAITransaction.ipp` | Plater/Model/Config 保有工程真值；明确应用和撤销；侧车不直接修改原生工程 |
 | 智能切片 | `AI/SmartSlicing/{Domain,Application,Ports}`、`GUI/AI/SmartSlicing` | 按工程 revision 绑定几何分析、原生试切证据和正式应用。应用及恢复由 Plater 的快照事务维护 |
 | 账号 | `Redesign/PlatformAccountService*`、AccountWorkspace、`Utils/HonorAccount/{HonorSession,HonorClient,HonorStore,HonorServices}*` | 共享会话为账号页、模型库和原生账户接口提供同一身份。桌面端校验角色列表格式并保留平台返回的角色值，业务权限由平台判定。凭据保留在原生安全存储，异步结果遵循账号范围与取消状态 |
-| 模型库/资产 | `resources/web/model_library`、AssetsWorkspace、LibraryWorkspaceService、`Utils/PlatformLibrary`、ModelLibraryApplication、Repository/Loader | HTML只展示；C++管理查询、个人记录与下载，登记资产仍由本地库消费；用户目录保留原件与独立编辑成果 |
+| 模型库/资产 | `resources/web/model_library`、AssetsWorkspace、LibraryWorkspaceService、LibraryPublishSession、`Utils/PlatformLibrary`、ModelLibraryApplication、Repository/Loader | WebView 投影与编辑表单由 C++ 提供目录、个人记录、下载及发布会话。登记资产由本地库消费，用户目录保留原件与独立编辑成果 |
 | 打印/设备 | 原生 Print/GCode、PrinterWorkspace/OrcaPrinterAdapter、DeviceManager、SendJob/PrintJob、Honor Forge/Moonraker agent、`orca_mobile_device_sdk` | Honor Forge 使用独立 agent ID，mDNS/受控子网候选通过 Moonraker 探测后进入既有 DeviceManager；UI 只选择导出、仅上传或上传并打印，传输继续由既有 Job 和 agent 执行，raw G-code 与 3MF 能力按 agent 显式声明 |
 | 打印机配置 | Redesign 设置窗口、`PrinterSettingsService`、`PresetBundle`、`AppConfig`、`Plater` | 由主窗口齿轮进入「设置 → 打印机」。设置持有候选，原生持有当前预设和工程。应用前按盘验证实体、叠色及已用引用，成功后刷新工作台并使旧切片失效。工作台会话持有模型和配色，耗材区展示容量。 |
 | 设置语言 | Redesign 设置窗口、`AppConfig`、`GUI_App` | 设置只保存 `language_on_next_start`。当前会话继续使用已加载的语言。正常启动在创建主窗口前验证并加载所选语言，不可用时沿用上次语言。创作、工作台与工程继续沿用各自的会话和退出流程。 |
@@ -212,6 +212,8 @@ LibraryClient直接使用平台`/v1/library`契约，图片只取已登记的相
 网站独立仓库以迁移039追加账号浏览记录，并补齐`me/likes`、`me/downloads`、`me/views`及详情文件摘要；匿名统计口径、原收藏接口和网页兼容性保留。迁移和API在网站正式发布前，桌面个人记录端到端仍待真实环境验收。客户端不上传本机模型，不包含网站Next.js运行时；下载、导入及切片均不计为打印。
 
 本人作品复用 `GET /v1/me/models?offset=N` 读取当前账号的线上上传作品，包含未发布版本。LibraryCatalog 归一化模型和版本状态后执行搜索、排序及分页。LibraryWorkspaceService 按账号代次缓存成功来源，换账号及注销时清除。个人页「全部」汇总上传和线上活动，点赞、收藏、下载及浏览历史各走对应的线上接口。模型库依据摘要确认的模型和版本标记「已下载」，详情文件操作继续核对具体原件。
+
+「上传模型」在桌面进入文件、资料及发布预览三步。LibraryPublishSession 持有本地路径、已校验文件、预览与草稿状态，HonorServices 管理文件上传会话和确认，PublicationClient 提交草稿与作品版本。WebView 通过受限桥交换表单、文件标识、进度和预览数据。确认页显式发布，产生的作品版本回到详情和个人目录。切换账号时清理发布会话。上传确认重试优先核对原文件 ID，发布响应中断后核对同一草稿和线上版本。
 
 本地生成、导入、编辑成果及已登记的下载进入 AI 创作与工作台共用的右侧历史。本地 GLB 和 OBJ 打开工作台。可直导的 STL、3MF 和 STEP 进入 Orca 切片准备，沿用原生导入的取消及撤销。线上页面打开失败时提供重试入口。
 

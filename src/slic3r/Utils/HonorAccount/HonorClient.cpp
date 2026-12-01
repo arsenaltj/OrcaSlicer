@@ -1,9 +1,11 @@
 #include "HonorClient.hpp"
+#include "UploadIdleTimeout.hpp"
 #include "../Http.hpp"
 #include "libslic3r_version.h"
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <regex>
 
 #include <curl/curl.h>
@@ -23,6 +25,9 @@ struct Transfer {
     Cancellation cancel;
     Cancellation account_lifetime;
     size_t limit;
+    const std::function<void(std::size_t, std::size_t)>& upload_progress;
+    std::optional<UploadIdleTimeout> upload_idle;
+    bool upload_stalled {false};
 
     bool cancelled() const
     {
@@ -40,9 +45,51 @@ size_t receive(char* data, size_t size, size_t count, void* context)
     return bytes;
 }
 
-int progress(void* context, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+int progress(void* context, curl_off_t, curl_off_t received, curl_off_t total, curl_off_t sent)
 {
-    return static_cast<Transfer*>(context)->cancelled() ? 1 : 0;
+    auto& transfer = *static_cast<Transfer*>(context);
+    if (transfer.cancelled()) return 1;
+    if (transfer.upload_idle && transfer.upload_idle->expired(std::size_t(std::max<curl_off_t>(0, sent)),
+            std::size_t(std::max<curl_off_t>(0, received)), UploadIdleTimeout::Clock::now())) {
+        transfer.upload_stalled = true;
+        return 1;
+    }
+    try {
+        if (transfer.upload_progress && total > 0 && sent >= 0)
+            transfer.upload_progress(std::size_t(sent), std::size_t(total));
+    } catch (...) {
+        return 1;
+    }
+    return 0;
+}
+
+[[noreturn]] void transport_error(CURLcode result, const Transfer& transfer)
+{
+    const auto code = "CURL_" + std::to_string(int(result));
+    if (transfer.upload_stalled) throw Error(Failure::Temporary, "传输连续 60 秒无进展", 0, "UPLOAD_STALLED");
+    switch (result) {
+    case CURLE_OPERATION_TIMEDOUT:
+        throw Error(Failure::Temporary, "连接或等待平台响应超时", 0, code);
+    case CURLE_COULDNT_RESOLVE_HOST:
+    case CURLE_COULDNT_RESOLVE_PROXY:
+        throw Error(Failure::Temporary, "无法解析平台或代理地址", 0, code);
+    case CURLE_COULDNT_CONNECT:
+        throw Error(Failure::Temporary, "无法连接平台或代理", 0, code);
+    case CURLE_PEER_FAILED_VERIFICATION:
+    case CURLE_SSL_CACERT_BADFILE:
+        // A temporary trust failure during account validation must preserve the saved session.
+        if (!transfer.upload_idle) throw Error(Failure::Temporary, "平台安全证书校验失败", 0, code);
+        throw Error(Failure::Protocol, "平台安全证书校验失败", 0, code);
+    case CURLE_SSL_CONNECT_ERROR:
+        throw Error(Failure::Temporary, "与平台建立加密连接失败", 0, code);
+    case CURLE_SEND_ERROR:
+    case CURLE_RECV_ERROR:
+    case CURLE_GOT_NOTHING:
+    case CURLE_PARTIAL_FILE:
+        throw Error(Failure::Temporary, "与平台的连接在传输中断开", 0, code);
+    default:
+        throw Error(Failure::Temporary, "平台账号服务暂时无法连接，请检查网络后重试", 0, code);
+    }
 }
 
 std::string error_code(const std::string& body)
@@ -127,7 +174,8 @@ void response_error(unsigned status, const std::string& body)
 
 Response https_request(const Request& request, Cancellation cancel)
 {
-    Transfer transfer{{}, cancel, request.account_lifetime, request.response_limit};
+    Transfer transfer{{}, cancel, request.account_lifetime, request.response_limit, request.upload_progress};
+    if (request.upload) transfer.upload_idle.emplace();
     if (transfer.cancelled()) throw Error(Failure::Cancelled, "请求已取消");
     Http::tls_global_init();
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl(curl_easy_init(), curl_easy_cleanup);
@@ -141,10 +189,12 @@ Response https_request(const Request& request, Cancellation cancel)
 #endif
     curl_easy_setopt(curl.get(), CURLOPT_PROTOCOLS, CURLPROTO_HTTPS);
     curl_easy_setopt(curl.get(), CURLOPT_FOLLOWLOCATION, 0L);
-    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, 8L);
-    curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, request.upload || request.response_limit > 4 * 1024 * 1024 ? 180L : 20L);
-    curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 64L);
-    curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_TIME, 20L);
+    curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT, request.upload ? 15L : 8L);
+    if (!request.upload) {
+        curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT, request.response_limit > 4 * 1024 * 1024 ? 180L : 20L);
+        curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_LIMIT, 64L);
+        curl_easy_setopt(curl.get(), CURLOPT_LOW_SPEED_TIME, 20L);
+    }
     curl_easy_setopt(curl.get(), CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEFUNCTION, receive);
     curl_easy_setopt(curl.get(), CURLOPT_WRITEDATA, &transfer);
@@ -185,8 +235,7 @@ Response https_request(const Request& request, Cancellation cancel)
 
     const auto result = curl_easy_perform(curl.get());
     if (transfer.cancelled()) throw Error(Failure::Cancelled, "请求已取消");
-    if (result != CURLE_OK)
-        throw Error(Failure::Temporary, "平台账号服务暂时无法连接，请检查网络后重试");
+    if (result != CURLE_OK) transport_error(result, transfer);
     long status = 0;
     curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &status);
     return {unsigned(status), std::move(transfer.body)};

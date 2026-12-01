@@ -2721,6 +2721,30 @@ void NotificationManager::upload_job_notification_show_error(int id, const std::
 	}
 }
 
+namespace {
+std::function<bool(wxEvtHandler*)> defer_slice_warning_location(std::function<void()> locate)
+{
+    auto* plater = wxGetApp().plater();
+    auto* plate = plater ? plater->get_partplate_list().get_curr_plate() : nullptr;
+    const auto* result = plate && plate->is_slice_result_valid() ? plate->get_slice_result() : nullptr;
+    if (!result) return {};
+
+    return [locate = std::move(locate), plate_id = plate->id(), result_id = result->id](wxEvtHandler*) {
+        // Switching canvases can render another ImGui frame. Defer navigation until the warning's frame has ended.
+        wxGetApp().CallAfter([locate, plate_id, result_id] {
+            auto& app = wxGetApp();
+            if (app.is_closing() || !app.plater() || !app.mainframe || !app.obj_list()) return;
+            auto* current_plate = app.plater()->get_partplate_list().get_curr_plate();
+            const auto* current_result = current_plate && current_plate->is_slice_result_valid()
+                ? current_plate->get_slice_result() : nullptr;
+            if (current_result && current_plate->id() == plate_id && current_result->id == result_id)
+                locate();
+        });
+        return false;
+    };
+}
+} // namespace
+
 void NotificationManager::push_slicing_serious_warning_notification(const std::string &text, std::vector<ModelObject const *> objs)
 {
     std::vector<ObjectID> ids;
@@ -2729,7 +2753,7 @@ void NotificationManager::push_slicing_serious_warning_notification(const std::s
     }
 	std::function<bool(wxEvtHandler*)> callback;
 	if (!objs.empty()) {
-		callback = [ids](wxEvtHandler*) {
+		callback = defer_slice_warning_location([ids] {
 			auto& objects = wxGetApp().model().objects;
 			std::vector<ObjectVolumeID> ovs;
 			for (auto id : ids) {
@@ -2741,24 +2765,9 @@ void NotificationManager::push_slicing_serious_warning_notification(const std::s
 				wxGetApp().obj_list()->select_items(ovs);
 				wxGetApp().obj_list()->update_selections_on_canvas();
 			}
-			return false;
-		};
+		});
 	}
-    auto link     = callback ? _u8L("Jump to") : "";
-    std::vector<std::string> names;
-    for (auto optr : objs) {
-        if (optr) {
-            names.push_back(optr->name);
-        }
-    }
-    if (!names.empty()) {
-        link += " [";
-        for (size_t i = 0; i < names.size(); ++i) {
-            if (i > 0) link += ", ";
-            link += names[i];
-        }
-        link += "] ";
-    }
+    auto link = callback ? _u8L("Locate the conflicting object") : "";
     set_all_slicing_warnings_gray(false);
     push_notification_data({NotificationType::SlicingSeriousWarning, NotificationLevel::SeriousWarningNotificationLevel, 0, _u8L("Serious warning:") + "\n" + text, link,
                             callback},
@@ -2776,14 +2785,13 @@ void NotificationManager::push_slicing_serious_warning_notification(const std::s
     }
     std::function<bool(wxEvtHandler*)> callback;
     if (!insts.empty()) {
-        callback = [ids](wxEvtHandler*) {
+        callback = defer_slice_warning_location([ids] {
             auto& objects = wxGetApp().model().objects;
             wxDataViewItemArray sel_items;
             std::vector<ObjectVolumeID> fallback_ovs;
             auto* obj_list = wxGetApp().obj_list();
-            if (!obj_list) return false;
             auto* model = obj_list->GetModel();
-            if (!model) return false;
+            if (!model) return;
 
             for (const auto& pair : ids) {
                 ObjectID obj_id = pair.first;
@@ -2831,24 +2839,9 @@ void NotificationManager::push_slicing_serious_warning_notification(const std::s
                 obj_list->update_selections_on_canvas();
             }
             
-            return false;
-        };
+        });
     }
-    auto link     = callback ? _u8L("Jump to") : "";
-    std::vector<std::string> names;
-    for (auto iptr : insts) {
-        if (iptr && iptr->get_object()) {
-            names.push_back(iptr->get_object()->name);
-        }
-    }
-    if (!names.empty()) {
-        link += " [";
-        for (size_t i = 0; i < names.size(); ++i) {
-            if (i > 0) link += ", ";
-            link += names[i];
-        }
-        link += "] ";
-    }
+    auto link = callback ? _u8L("Locate the conflicting object") : "";
     set_all_slicing_warnings_gray(false);
     push_notification_data({NotificationType::SlicingSeriousWarning, NotificationLevel::SeriousWarningNotificationLevel, 0, _u8L("Serious warning:") + "\n" + text, link,
                             callback},

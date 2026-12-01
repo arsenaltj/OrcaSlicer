@@ -4,9 +4,11 @@
 #include "../AI/ModelGeneration/LibraryWorkspaceService.hpp"
 #include "../Widgets/WebView.hpp"
 #include "../GUI.hpp"
+#include "../I18N.hpp"
 #include "slic3r/Utils/HonorAccount/HonorOAuth.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/filename.h>
+#include <wx/filedlg.h>
 #include <wx/filesys.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -38,13 +40,6 @@ AssetsWorkspace::AssetsWorkspace(wxWindow* parent)
         if(event.GetEventObject()==this) set_presented(event.IsShown());
         event.Skip();
     });
-    if (auto* frame = wxGetTopLevelParent(this)) {
-        wxWeakRef<AssetsWorkspace> weak(this);
-        frame->Bind(wxEVT_ACTIVATE, [weak](wxActivateEvent& event) {
-            if (event.GetActive() && weak && weak->m_service) weak->m_service->activated();
-            event.Skip();
-        });
-    }
 }
 AssetsWorkspace::~AssetsWorkspace() {
     m_messages.stop();
@@ -54,6 +49,19 @@ void AssetsWorkspace::attach(std::shared_ptr<LibraryWorkspaceService> service,
                              std::function<void(bool)> detail_layout) {
     m_service=std::move(service);
     m_detail_layout=std::move(detail_layout);
+    wxWeakRef<AssetsWorkspace> weak(this);
+    m_service->set_publication_picker([weak](const std::string& pattern) {
+        std::vector<boost::filesystem::path> paths;
+        if (!weak || !weak->IsShownOnScreen()) return paths;
+        wxFileDialog dialog(weak.get(), _L("选择发布文件"), wxEmptyString, wxEmptyString,
+            _L("支持的文件") + wxS("|") + wxString::FromUTF8(pattern), wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+        if (dialog.ShowModal() == wxID_OK) {
+            wxArrayString files;
+            dialog.GetPaths(files);
+            for (const auto& file : files) paths.emplace_back(file.ToStdWstring());
+        }
+        return paths;
+    });
     m_service->subscribe([this](const nlohmann::json& value){send(value);});
     m_service->set_project_available(m_project);
     if(IsShownOnScreen()) set_presented(true);
@@ -85,10 +93,17 @@ void AssetsWorkspace::send(const nlohmann::json& value) {
     Presentation::assert_gui_thread();
     if(!m_web || !m_loaded || !installed_document(m_web->GetCurrentURL())) return;
     const auto type = value.value("type", "");
-    if (type == "detail" && !m_detail_active) {
+    if (type == "publicationComplete") m_publication_success = true;
+    if (type == "account" && !value.value("hasDetail", false)) m_publication_success = false;
+    if (type == "publicationComplete" && m_detail_active) {
+        m_detail_active = false;
+        update_detail_layout();
+    } else if ((type == "detail" || (type == "publication" && !value.value("active", false) &&
+                  value.value("hasDetail", false))) && !m_detail_active && !m_publication_success) {
         m_detail_active=true;
         update_detail_layout();
-    } else if (type == "account" && m_detail_active && !value.value("hasDetail",false)) {
+    } else if ((type == "account" && m_detail_active && !value.value("hasDetail",false)) ||
+               (type == "publication" && value.value("active", false) && m_detail_active)) {
         m_detail_active=false;
         update_detail_layout();
     }
@@ -177,7 +192,13 @@ void AssetsWorkspace::load() {
     m_web->Bind(wxEVT_WEBVIEW_NAVIGATING,[](wxWebViewEvent& event) {
         if(!installed_document(event.GetURL()) && event.GetURL()!="about:blank") event.Veto();
     });
-    m_web->Bind(wxEVT_WEBVIEW_NEWWINDOW,[](wxWebViewEvent& event){event.Veto();});
+    m_web->Bind(wxEVT_WEBVIEW_NEWWINDOW,[this](wxWebViewEvent& event) {
+        event.Veto();
+        const wxURI link(event.GetURL());
+        if (m_loaded && m_presented && m_web && installed_document(m_web->GetCurrentURL()) &&
+            link.GetScheme() == "https" && !link.GetServer().empty() && link.GetUserInfo().empty())
+            wxLaunchDefaultBrowser(event.GetURL());
+    });
     m_web->Bind(wxEVT_WEBVIEW_ERROR,[this](wxWebViewEvent& event) {
         if (event.GetEventObject()==m_web) show_unavailable();
     });
@@ -191,22 +212,27 @@ void AssetsWorkspace::load() {
     });
     m_web->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED,[this](wxWebViewEvent& event) {
         if(event.GetEventObject()!=m_web || !m_loaded || !installed_document(m_web->GetCurrentURL())) return;
-        const auto text=std::string(event.GetString().utf8_string());if(text.size()>8192) return;
+        const auto text=std::string(event.GetString().utf8_string());if(text.size()>131072) return;
         auto value=nlohmann::json::parse(text,nullptr,false);
         if(!value.is_object()) return;
+        const bool publication = value.contains("command") && value.at("command") == "publication";
+        if (!publication && text.size() > 8192) return;
         // Commands carry opaque registered identities; the service never accepts a URL or local path.
         for(const auto& field:value.items())
             if(field.key()!="nonce" && field.key()!="command" && field.key()!="scope" && field.key()!="filter" &&
                field.key()!="query" && field.key()!="key" && field.key()!="action" &&
                field.key()!="file" && field.key()!="kind" && field.key()!="active" && field.key()!="comment" &&
                field.key()!="documentGeneration" && field.key()!="accountTag" &&
-               field.key()!="accountGeneration" && field.key()!="requestGeneration" && field.key()!="downloadRequest") return;
+               field.key()!="accountGeneration" && field.key()!="requestGeneration" && field.key()!="downloadRequest" &&
+               !(publication && (field.key()=="publicationSession" || field.key()=="form" ||
+                                 field.key()=="selection" || field.key()=="offset"))) return;
         try {
             const auto accepted=m_channel.accept(value);
             if(accepted==LibraryPresentationChannel::Acceptance::Ready) {
                 m_web->Show();Layout();m_service->ready();m_messages.resume();
             } else if(accepted==LibraryPresentationChannel::Acceptance::Command && m_presented && IsShownOnScreen()) {
                 const auto command=value.value("command","");
+                if (command == "back" || command == "query" || command == "detail") m_publication_success = false;
                 if (m_detail_active && (command=="back" || command=="query")) {
                     m_detail_active=false;update_detail_layout();
                 }

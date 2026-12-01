@@ -1344,8 +1344,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", before load_model_objects, count %1%")%model.objects.size();
+            const bool new_import = !is_project_file && !load_old_project && !(strategy & LoadStrategy::Restore);
             auto loaded_idxs = load_model_objects(model.objects, is_project_file, false, true,
-                stage_geometry ? &import_display_options : nullptr);
+                stage_geometry ? &import_display_options : nullptr, new_import);
             if (is_project_file && load_config) partplate_list.restore_workbench_layer_object_ids(model.objects, loaded_idxs);
             obj_idxs.insert(obj_idxs.end(), loaded_idxs.begin(), loaded_idxs.end());
 
@@ -1430,7 +1431,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         // - add icon in object list, similar to fuzzy painting, etc.
 
         auto loaded_idxs = load_model_objects(new_model->objects, false, false, new_model_auto_drop,
-            stage_geometry ? &import_display_options : nullptr);
+            stage_geometry ? &import_display_options : nullptr, !(strategy & LoadStrategy::Restore));
         obj_idxs.insert(obj_idxs.end(), loaded_idxs.begin(), loaded_idxs.end());
 
         if (single_object_answer == wxID_NO && new_model_auto_drop == false) {
@@ -1643,4 +1644,154 @@ bool Plater::import_library_model(const fs::path& path, const std::function<bool
     };
     return !p->load_files({path}, LoadStrategy::LoadModel | LoadStrategy::Silence, false,
         ObjImportColorFn{}, nullptr, nullptr, nullptr, nullptr, before_publish, progress).empty();
+}
+
+ModelImportPlacement::Target Plater::priv::model_import_target()
+{
+    auto* plate = partplate_list.get_curr_plate();
+    ModelImportPlacement::Target target;
+    target.bed = plate->get_shared_printable_polygon();
+    target.height = plate->get_build_volume(true).max.z();
+    target.config = wxGetApp().preset_bundle->full_config();
+    target.plate_bounds = ModelImportPlacement::xy_bounds(plate->get_plate_box());
+    target.preferred_position = target.plate_bounds.center();
+    if (!plate->empty()) {
+        const auto empty = view3D->get_canvas3d()->get_nearest_empty_cell(target.preferred_position.cast<float>());
+        target.preferred_position = empty.cast<double>();
+    }
+
+    for (auto* printable : partplate_list.get_plate_list())
+        target.occupied.push_back(ModelImportPlacement::xy_bounds(printable->get_plate_box()));
+    for (const auto* existing : model.objects)
+        for (const auto* instance : existing->instances)
+            target.include(*instance);
+
+    for (const auto& area : plate->get_exclude_areas()) {
+        arrangement::ArrangePolygon polygon;
+        polygon.poly.contour = Polygon(Points {{scale_(area.min.x()), scale_(area.min.y())},
+            {scale_(area.max.x()), scale_(area.min.y())}, {scale_(area.max.x()), scale_(area.max.y())},
+            {scale_(area.min.x()), scale_(area.max.y())}});
+        polygon.bed_idx = 0;
+        target.obstacles.push_back(std::move(polygon));
+    }
+    if (auto tower = get_wipe_tower_arrangepoly(*q)) {
+        tower->bed_idx = 0;
+        target.obstacles.push_back(std::move(*tower));
+    }
+    return target;
+}
+
+std::vector<size_t> Plater::priv::load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z, bool split_object,
+    bool auto_drop, const std::map<ObjectID, bool>* import_display_options, bool new_import)
+{
+    std::optional<ModelImportPlacement::Target> target;
+    Vec3d import_limit = Vec3d::Constant(ModelImportPlacement::max_edge_mm);
+    if (new_import) {
+        target = model_import_target();
+        const Vec3d limit = ModelImportPlacement::size_limit(target->available_xy(), target->height);
+        if (limit.allFinite() && (limit.array() > 0.).all())
+            import_limit = limit;
+    }
+    std::vector<size_t> obj_idxs;
+    unsigned int obj_count = model.objects.size();
+    ModelInstancePtrs new_instances;
+    for (ModelObject *model_object : model_objects) {
+        auto *object = model.add_object(*model_object);
+        if (import_display_options != nullptr) {
+            const auto display = import_display_options->find(model_object->id());
+            if (display != import_display_options->end())
+                // The final clone has fresh IDs but still has the source volume order here.
+                set_import_volume_order(*object, display->second);
+        }
+        object->sort_volumes(true);
+        std::string object_name = object->name.empty() ? fs::path(object->input_file).filename().string() : object->name;
+        obj_idxs.push_back(obj_count++);
+
+        if (model_object->instances.empty()) {
+            object->center_around_origin();
+            new_instances.emplace_back(object->add_instance());
+        }
+
+        if (new_import) {
+            for (auto* instance : object->instances) {
+                const Vec3d size = object->instance_bounding_box(*instance, true).size();
+                if (size.allFinite())
+                    ModelImportPlacement::scale_instance(*instance, ModelImportPlacement::shrink_factor(size, import_limit));
+            }
+            object->invalidate_bounding_box();
+        }
+
+        if (!auto_drop) {
+            object->auto_drop = false;
+
+            // if under the bed, move over the bed
+            double dist_to_bed = std::min(object->min_z(), double(0));
+            object->translate_instances(Vec3d(0, 0, -dist_to_bed));
+        }
+        else {
+            object->ensure_on_bed(allow_negative_z);
+        }
+
+        if (!split_object) {
+            //BBS initial assemble transformation
+            for (ModelObject* model_object : model.objects) {
+                //BBS initialize assemble transformation
+                for (int i = 0; i < model_object->instances.size(); i++) {
+                    if (!model_object->instances[i]->is_assemble_initialized()) {
+                        model_object->instances[i]->set_assemble_transformation(model_object->instances[i]->get_transformation());
+                    }
+                }
+            }
+            // An object that came without a position would otherwise sit at the origin of the assembly view, on top of the others.
+            if (model_object->instances.empty())
+                model.set_assembly_pos(object);
+        }
+    }
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", loaded objects, begin to auto placement");
+    for (auto* instance : new_instances) {
+        Vec2d position = this->bed.build_volume().bed_center();
+        if (target)
+            position = target->preferred_position;
+        else if (!partplate_list.get_curr_plate()->empty())
+            position = view3D->get_canvas3d()->get_nearest_empty_cell(position.cast<float>()).cast<double>();
+        Vec3d offset = instance->get_offset();
+        offset.head<2>() = position;
+        instance->set_offset(offset);
+    }
+    if (target) {
+        for (const size_t index : obj_idxs) {
+            for (auto* instance : model.objects[index]->instances) {
+                std::string error;
+                if (!target->place(*instance, error))
+                    BOOST_LOG_TRIVIAL(warning) << "Model import placement: " << error;
+                target->include(*instance);
+            }
+        }
+    }
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", finished auto placement, before add_objects_to_list");
+    notification_manager->close_notification_of_type(NotificationType::UpdatedItemsInfo);
+
+    if (obj_idxs.size() > 1) {
+        std::vector<size_t> obj_idxs_1 (obj_idxs.begin(), obj_idxs.end() - 1);
+
+        wxGetApp().obj_list()->add_objects_to_list(obj_idxs_1, false);
+        wxGetApp().obj_list()->add_object_to_list(obj_idxs[obj_idxs.size() - 1]);
+    }
+    else
+        wxGetApp().obj_list()->add_objects_to_list(obj_idxs);
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", after add_objects_to_list");
+    update();
+    // Update InfoItems in ObjectList after update() to use of a correct value of the GLCanvas3D::is_sinking(),
+    // which is updated after a view3D->reload_scene(false, flags & (unsigned int)UpdateParams::FORCE_FULL_SCREEN_REFRESH) call
+    for (const size_t idx : obj_idxs)
+        wxGetApp().obj_list()->update_info_items(idx);
+
+    object_list_changed();
+
+    this->schedule_background_process();
+
+    return obj_idxs;
 }

@@ -23,6 +23,7 @@
 
 using namespace Slic3r;
 namespace Application = GUI::LocalPrintColorApplication;
+namespace Placement = GUI::ModelImportPlacement;
 
 TEST_CASE("Workbench placement faces the model toward the plate handle", "[LocalPrintModelImport][WorkbenchImport]")
 {
@@ -35,15 +36,14 @@ TEST_CASE("Workbench placement faces the model toward the plate handle", "[Local
     volume->source.input_file = object->input_file;
     const auto vertices = volume->mesh().its.vertices;
     const auto triangles = volume->mesh().its.indices;
-    const PlacementSnapshot plate {
-        Vec2d(50, 50), Vec2d(100, 100),
+    const Placement::Target plate {
         Polygon::new_scale({{0, 0}, {100, 0}, {100, 100}, {0, 100}}),
-        {}, fixture.bundle.full_config(), 100.
+        {}, fixture.bundle.full_config(), 100., Vec2d(50, 50)
     };
 
     std::unique_ptr<Model> prepared;
     std::string error;
-    REQUIRE(plate.prepare_model(*object, prepared, error, false, {}, workbench_front_yaw));
+    REQUIRE(prepare_model(*object, plate, prepared, error, false, {}, workbench_front_yaw));
     const auto* placed = prepared->objects.front();
     const auto* instance = placed->instances.front();
     const auto matrix = instance->get_matrix();
@@ -84,8 +84,8 @@ TEST_CASE("safe working copy placement retains the native center or nearest empt
         fixed.poly = ExPolygon(Polygon::new_scale({{30, 30}, {60, 30}, {60, 70}, {30, 70}}));
         fixed.bed_idx = 0; obstacles.push_back(fixed);
     }
-    REQUIRE(GUI::LocalPrintModelImport::place(*prepared->objects.front(), bed, obstacles,
-        fixture.bundle.full_config(), 100., error));
+    REQUIRE(GUI::LocalPrintModelImport::place(*prepared->objects.front(),
+        {bed, obstacles, fixture.bundle.full_config(), 100.}, error));
     CHECK(error.empty());
     CHECK(instance->get_matrix().matrix() == matrix.matrix());
     CHECK(instance->get_assemble_transformation().get_matrix().matrix() == assembly.matrix());
@@ -108,16 +108,20 @@ TEST_CASE("Workbench placement checks the combined footprint and height with a b
 
     const bool height_limit = GENERATE(true, false);
     const double width = height_limit ? 100.0 : 43.0;
-    const PlacementSnapshot plate {
-        Vec2d(width / 2, 50), Vec2d(width, 100),
+    const Placement::Target plate {
         Polygon::new_scale({{0, 0}, {width, 0}, {width, 100}, {0, 100}}),
-        {}, fixture.bundle.full_config(), height_limit ? 42.0 : 100.0
+        {}, fixture.bundle.full_config(), height_limit ? 42.0 : 100.0, Vec2d(width / 2, 50)
     };
     std::unique_ptr<Model> prepared;
     std::string error;
-    REQUIRE(plate.prepare_model(*object, prepared, error, false, {}, workbench_front_yaw));
-    CHECK_FALSE(plate.prepare_model(*object, prepared, error, true, {}, workbench_front_yaw));
-    CHECK_FALSE(error.empty());
+    REQUIRE(prepare_model(*object, plate, prepared, error, false, {}, workbench_front_yaw));
+    REQUIRE(prepare_model(*object, plate, prepared, error, true, {}, workbench_front_yaw));
+    const auto* fitted = prepared->objects.front();
+    const Vec3d size = fitted->instance_bounding_box(0).size();
+    REQUIRE(fitted->volumes.size() == 2);
+    CHECK_THAT(size[height_limit ? 2 : 0], Catch::Matchers::WithinAbs(height_limit ? 42.0 : width - 2.0, 1e-5));
+    CHECK_THAT(fitted->volumes.back()->mesh().bounding_box().size().z(), Catch::Matchers::WithinAbs(3., 1e-6));
+    CHECK(error.empty());
     CHECK(object->instances.empty());
     REQUIRE(object->volumes.size() == 1);
     CHECK(object->volumes.front() == body);
@@ -140,8 +144,8 @@ TEST_CASE("working copy placement uses available plate space without moving fixe
     fixed.bed_idx = 0;
     arrangement::ArrangePolygons obstacles {fixed};
     const auto before = fixed.transformed_poly();
-    const bool placed_ok = GUI::LocalPrintModelImport::place(*prepared->objects.front(), bed, obstacles,
-        fixture.bundle.full_config(), 100., error);
+    const bool placed_ok = GUI::LocalPrintModelImport::place(*prepared->objects.front(),
+        {bed, obstacles, fixture.bundle.full_config(), 100.}, error);
     INFO(error);
     REQUIRE(placed_ok);
     arrangement::ArrangePolygon placed;
@@ -169,8 +173,8 @@ TEST_CASE("working copy placement accepts native spacing between curved model si
     const auto before = instance->get_matrix();
     const auto mesh = prepared->objects.front()->volumes.front()->mesh().its.vertices;
     const Polygon bed = Polygon::new_scale({{0, 0}, {350, 0}, {350, 350}, {0, 350}});
-    const bool placed = GUI::LocalPrintModelImport::place(*prepared->objects.front(), bed, {fixed},
-        fixture.bundle.full_config(), 350., error);
+    const bool placed = GUI::LocalPrintModelImport::place(*prepared->objects.front(),
+        {bed, {fixed}, fixture.bundle.full_config(), 350.}, error);
     INFO(error);
     REQUIRE(placed);
     arrangement::ArrangePolygon result;
@@ -200,8 +204,8 @@ TEST_CASE("working copy placement keeps clearance from objects excluded regions 
     fixed.poly = ExPolygon(Polygon::new_scale({{58.5, 30}, {80, 30}, {80, 70}, {58.5, 70}}));
     fixed.bed_idx = 0; fixed.is_virt_object = obstacle_kind == 1; fixed.is_wipe_tower = obstacle_kind == 2;
     arrangement::ArrangePolygons obstacles {fixed};
-    REQUIRE(GUI::LocalPrintModelImport::place(*prepared->objects.front(), bed, obstacles,
-        fixture.bundle.full_config(), 100., error));
+    REQUIRE(GUI::LocalPrintModelImport::place(*prepared->objects.front(),
+        {bed, obstacles, fixture.bundle.full_config(), 100.}, error));
     arrangement::ArrangePolygon placed;
     prepared->objects.front()->instances.front()->get_arrange_polygon(&placed, fixture.bundle.full_config());
     CHECK(intersection_ex(offset_ex(placed.transformed_poly(), scale_(.99)),
@@ -229,7 +233,8 @@ TEST_CASE("working copy placement falls back within a nonrectangular or translat
         : Polygon::new_scale({{50, 0}, {100, 50}, {50, 100}, {0, 50}});
     bed.translate(scale_(origin.x()), scale_(origin.y()));
     const auto before = prepared->objects.front()->instances.front()->get_offset();
-    const bool placed_ok = GUI::LocalPrintModelImport::place(*prepared->objects.front(), bed, {}, fixture.bundle.full_config(), 100., error);
+    const bool placed_ok = GUI::LocalPrintModelImport::place(*prepared->objects.front(),
+        {bed, {}, fixture.bundle.full_config(), 100.}, error);
     INFO(error);
     CAPTURE(translated, concave);
     REQUIRE(placed_ok);
@@ -241,23 +246,85 @@ TEST_CASE("working copy placement falls back within a nonrectangular or translat
     CHECK(instance->get_assemble_transformation().get_matrix().matrix() == instance->get_matrix().matrix());
 }
 
-TEST_CASE("a full plate or excessive model height retains the working copy and rejects import", "[LocalPrintModelImport]")
+TEST_CASE("oversize working copies scale uniformly in millimetres while smaller copies keep their size", "[LocalPrintModelImport]")
+{
+    const int axis = GENERATE(0, 1, 2);
+    const double largest = GENERATE(80., 100., 400.);
+    Vec3d size(20., 30., 40.);
+    size[axis] = largest;
+    Model source;
+    auto* object = source.add_object();
+    object->input_file = "working.glb";
+    auto* volume = object->add_volume(TriangleMesh(its_make_cube(size.x(), size.y(), size.z())));
+    volume->source.input_file = object->input_file;
+    const auto& vertices = volume->mesh().its.vertices;
+    std::unique_ptr<Model> prepared;
+    std::string error;
+    REQUIRE(GUI::LocalPrintModelImport::prepare(*object, {100, 100}, {250, 250}, prepared, error));
+    const auto* imported = prepared->objects.front();
+    const auto bounds = imported->instance_bounding_box(0);
+    CHECK(bounds.size().isApprox(size * (std::min(100., largest) / largest), 1e-8));
+    CHECK_THAT(bounds.min.z(), Catch::Matchers::WithinAbs(0., 1e-8));
+    CHECK(imported->volumes.front()->mesh().its.vertices == vertices);
+    CHECK(object->instances.empty());
+}
+
+TEST_CASE("a full working plate parks successive imports outside neighbouring plates", "[LocalPrintModelImport]")
 {
     Test::RecipeApplicationFixture fixture(2);
-    const bool full_plate = GENERATE(false, true);
-    Model model; auto* object = model.add_object(); object->input_file = "working.glb";
+    const Polygon bed = Polygon::new_scale({{220, -140}, {320, -140}, {320, -40}, {220, -40}});
+    arrangement::ArrangePolygon fixed;
+    fixed.poly = ExPolygon(bed);
+    fixed.bed_idx = 0;
+    const BoundingBoxf current({220, -140}, {320, -40});
+    const BoundingBoxf neighbour({330, -140}, {430, -40});
+    Placement::Target target {bed, {fixed}, fixture.bundle.full_config(), 100.,
+        current.center(), current, {current, neighbour}};
+
+    Model source;
+    auto* object = source.add_object();
+    object->input_file = "working.glb";
     auto* volume = object->add_volume(TriangleMesh(its_make_cube(15, 15, 15)));
     volume->source.input_file = object->input_file;
-    std::unique_ptr<Model> prepared; std::string error;
+    for (int i = 0; i < 5; ++i) {
+        std::unique_ptr<Model> prepared;
+        std::string error;
+        REQUIRE(GUI::LocalPrintModelImport::prepare_model(*object, target, prepared, error));
+        CHECK(error.empty());
+        const auto* imported = prepared->objects.front();
+        const auto bounds = imported->instance_bounding_box(0);
+        for (const auto& occupied : target.occupied)
+            CHECK_FALSE(occupied.overlap(Placement::xy_bounds(bounds)));
+        CHECK(bounds.size().isApprox(Vec3d(15., 15., 15.)));
+        CHECK_THAT(bounds.min.z(), Catch::Matchers::WithinAbs(0., 1e-8));
+        const auto* instance = imported->instances.front();
+        CHECK(instance->get_assemble_transformation().get_matrix().isApprox(instance->get_matrix()));
+        target.include(*instance);
+    }
+    CHECK(target.obstacles.size() == 1);
+    CHECK(target.obstacles.front().poly == fixed.poly);
+    CHECK(object->instances.empty());
+}
+
+TEST_CASE("an invalid or too tall prepared model retains its existing position on placement failure", "[LocalPrintModelImport]")
+{
+    Test::RecipeApplicationFixture fixture(2);
+    Model source;
+    auto* object = source.add_object();
+    object->input_file = "working.glb";
+    auto* volume = object->add_volume(TriangleMesh(its_make_cube(15, 15, 15)));
+    volume->source.input_file = object->input_file;
+    std::unique_ptr<Model> prepared;
+    std::string error;
     REQUIRE(GUI::LocalPrintModelImport::prepare(*object, {50, 50}, {100, 100}, prepared, error));
     const Polygon bed = Polygon::new_scale({{0, 0}, {100, 0}, {100, 100}, {0, 100}});
-    arrangement::ArrangePolygons obstacles;
-    if (full_plate) { arrangement::ArrangePolygon fixed; fixed.poly = ExPolygon(bed); fixed.bed_idx = 0; obstacles.push_back(fixed); }
-    const auto transform = prepared->objects.front()->instances.front()->get_matrix();
-    CHECK_FALSE(GUI::LocalPrintModelImport::place(*prepared->objects.front(), bed, obstacles,
-        fixture.bundle.full_config(), full_plate ? 100. : 10., error));
+    auto& imported = *prepared->objects.front();
+    const auto transform = imported.instances.front()->get_matrix();
+    const bool invalid_bed = GENERATE(false, true);
+    CHECK_FALSE(GUI::LocalPrintModelImport::place(imported,
+        {invalid_bed ? Polygon{} : bed, {}, fixture.bundle.full_config(), invalid_bed ? 100. : 10.}, error));
     CHECK_FALSE(error.empty());
-    CHECK(prepared->objects.front()->instances.front()->get_matrix().matrix() == transform.matrix());
+    CHECK(imported.instances.front()->get_matrix().isApprox(transform));
     CHECK(object->instances.empty());
 }
 
@@ -503,7 +570,7 @@ TEST_CASE("invalid color import placement is rejected before preparing a live mo
     if (fault == 0) bed.x() = 0;
     if (fault == 1) incoming->add_instance();
     if (fault == 2) incoming->input_file.clear();
-    if (fault == 3) bed = Vec2d(.1, .1);
+    if (fault == 3) placement.x() = std::numeric_limits<double>::infinity();
     std::unique_ptr<Model> prepared; std::string error;
     CHECK_FALSE(GUI::LocalPrintModelImport::prepare(*incoming, placement, bed, prepared, error));
     CHECK_FALSE(prepared); CHECK_FALSE(error.empty());

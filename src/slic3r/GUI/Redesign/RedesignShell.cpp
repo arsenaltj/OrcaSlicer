@@ -2404,7 +2404,6 @@ void RedesignShell::connect_model_generation_host()
             [this](const boost::filesystem::path& path, const std::function<bool(int)>& progress) {
                 return import_library_model(path, progress);
             },
-            [] {return wxLaunchDefaultBrowser("https://forge.cutelion.top/files");},
             [](const std::string& model) {
                 wxClipboardLocker lock;
                 if (!lock) return false;
