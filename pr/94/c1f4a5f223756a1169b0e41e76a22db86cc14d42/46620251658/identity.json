@@ -1,0 +1,27 @@
+{
+  "pr": 94,
+  "run": 46620251658,
+  "head": "c1f4a5f223756a1169b0e41e76a22db86cc14d42",
+  "base": "da6920948857b16381f23611efc221b11d61ea09",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "模型库内发布、登录体验及工作台切片修复",
+  "path": "pr/94/c1f4a5f223756a1169b0e41e76a22db86cc14d42/46620251658",
+  "created": "2026-12-01T09:52:52+00:00",
+  "files": {
+    "index.html": "92b8820c7981da44b642836d7ed7b601b70a681e17984349e1eb10eddd2f4a9c",
+    "details.html": "dfe206b633af1471d2b414c3e96fba8d6dd500203228c4359bd4ac502bd272b0",
+    "report.json": "224d203191d4f883851fbb362f4429e40299260f34106d8e60da365a86bbe2de",
+    "summary.md": "fd9577781cb7e13ba5935e5867b93f3505083a891c7567c3e2eef6adbb9f6800",
+    "archify-receipts.json": "ec69855aeb7dad0d8372f4ee9239a10e4581505e1ac302677f0cd83af4fda8a0",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "50922b3b681d521fb0b53dca1635fccc97466ce57646b3229ff7c38e8229bed5",
+    "l1-modules.json": "8996370821c360ce4a9482500cdc956b18efb7675dd0419d59ad5fc533985a3c",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}

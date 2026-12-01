@@ -1,5 +1,15 @@
 [
   {
+    "pr": 94,
+    "run": 46620251658,
+    "head": "c1f4a5f223756a1169b0e41e76a22db86cc14d42",
+    "base": "da6920948857b16381f23611efc221b11d61ea09",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "模型库内发布、登录体验及工作台切片修复",
+    "path": "pr/94/c1f4a5f223756a1169b0e41e76a22db86cc14d42/46620251658",
+    "created": "2026-12-01T09:52:52+00:00"
+  },
+  {
     "pr": 93,
     "run": 46254692627,
     "head": "a79832396664b3513cf0eef2a6e3be0d589085cb",
