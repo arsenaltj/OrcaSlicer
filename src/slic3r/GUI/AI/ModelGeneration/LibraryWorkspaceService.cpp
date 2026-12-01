@@ -126,7 +126,7 @@ void LibraryWorkspaceService::account_changed(bool publish) {
 
     m_resume_geometry = m_resume_geometry || m_geometry_pending || bool(m_geometry);
     invalidate_remote();
-    m_publication.credentials_changed(bool(lease));
+    m_publication.credentials_changed(lease, refreshing);
     if (m_download) m_download->credentials_changed(bool(lease) || refreshing);
     if (lease && m_download && m_download->login_required) {
         m_download->login_required = false;
@@ -146,6 +146,12 @@ void LibraryWorkspaceService::account_changed(bool publish) {
         if (m_resume_geometry) request_geometry(false);
         m_resume_geometry = false;
     }
+}
+bool LibraryWorkspaceService::refresh_access(std::uint64_t generation)
+{
+    const bool started = m_account->session().refresh_access(generation);
+    account_changed();
+    return started;
 }
 void LibraryWorkspaceService::publish_account() {
     const auto& snapshot=m_account->session().snapshot();
@@ -349,8 +355,7 @@ void LibraryWorkspaceService::download_result(PL::Worker::Result& result)
     auto& download = *m_download;
     if (!result.error.empty()) {
         if (result.status == 401 && !download.retried) {
-            auto& session = m_account->session();
-            if (session.refresh_access(session.generation())) {account_changed();return;}
+            if (refresh_access(m_account->session().generation())) return;
         }
         download.fail(result.error, result.status == 401);
         publish_download();
@@ -708,7 +713,8 @@ void LibraryWorkspaceService::poll() {
         publish_local_downloads();
     }
     if(m_visible && !m_local_scan_running && m_local_rescan_pending) {m_local_rescan_pending=false;refresh_local();}
-    if (m_visible && m_ready) m_publication.poll();
+    if (m_visible && m_ready)
+        if (const auto generation = m_publication.poll()) refresh_access(*generation);
     for(auto& result:m_worker.take()) {
         if(result.epoch!=m_epoch || !m_visible) continue;
         if (result.kind == "download") {download_result(result);continue;}
@@ -722,9 +728,7 @@ void LibraryWorkspaceService::poll() {
             if(result.kind=="geometry") m_geometry_pending=false;
             emit({{"type","loading"},{"active",false}});
             if(result.status==401 && m_access_lifetime) {
-                auto& session = m_account->session();
-                session.refresh_access(session.generation());
-                account_changed();
+                refresh_access(m_account->session().generation());
             }
             emit({{"type","error"},{"message",result.error},{"loginRequired",result.status==401}});continue;
         }
@@ -734,9 +738,7 @@ void LibraryWorkspaceService::poll() {
             for(const auto& item:result.value.json.at("items")) m_models[key(item)]=item;
             auto payload=result.value.json;payload["type"]="catalog";payload["replace"]=m_query.value("offset","0")=="0";emit(payload);images(payload.at("items"));
             if(result.value.json.value("reauthRequired",false) && m_access_lifetime) {
-                auto& session = m_account->session();
-                session.refresh_access(session.generation());
-                account_changed();
+                refresh_access(m_account->session().generation());
                 if (result.epoch != m_epoch) continue;
             }
             if(m_resume_detail && !m_detail_key.empty()) {

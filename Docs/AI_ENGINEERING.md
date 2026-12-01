@@ -51,9 +51,9 @@
 
 在仓库根目录运行 `npm ci --prefix tools/model-library-web` 和 `npm run build --prefix tools/model-library-web` 更新模型库的 Three.js 查看器及 Markdown 渲染包。生成包与 HTML/CSS/JS 随安装资源交付。网页回归使用 `node --test tests/web/test_model_library.cjs`。模型库、账号和本地资产原生回归使用 `./dev.ps1 CppTest -TestSuite slic3rutils_tests -TestLabel 'PlatformLibrary|HonorAccount|HonorServices|ModelLibrary|ModelHistoryOpen'`。网站 OpenAPI、迁移 039 和线上兼容验证由网站仓库维护。
 
-桌面发布由 [LibraryPublishSession](../src/slic3r/GUI/AI/ModelGeneration/LibraryPublishSession.hpp) 管理账号、文件校验、草稿和预览，由 [PublicationClient](../src/slic3r/Utils/PlatformLibrary/LibraryPublication.hpp) 复用平台上传、草稿和作品接口。提交发布绑定同一个服务端草稿，断线时用草稿是否存在及已发布版本详情核对结果。WebView 接收文件标识、进度及预览数据。
+桌面发布会话管理文件校验、草稿和预览。打开更新时即绑定作品 ID，原文件恢复成功后才能继续。平台鉴权请求返回 401 时由模型库调用共享账号会话刷新，同账号刷新保留表单、草稿和文件回执。提交发布绑定同一个服务端草稿，只有收到当前请求的有效发布回执才进入成功页。响应中断后，查到原草稿可重试同一次提交。草稿无法查到时提示到「我的模型」核对。WebView 接收文件标识、进度及预览数据。[发布会话](../src/slic3r/GUI/AI/ModelGeneration/LibraryPublishSession.hpp) · [发布客户端](../src/slic3r/Utils/PlatformLibrary/LibraryPublication.hpp)
 
-Windows 账号凭据使用当前系统用户的 DPAPI 加密，按配置档案和凭据用途绑定到 `%LOCALAPPDATA%/OrcaSlicer/HonorAccount/v2`。旧版分块凭据在首次读取时迁移，保存和退出只处理对应的旧键。覆盖及退出采用原子替换，成功退出后读取已撤销状态。[凭据存储](../src/slic3r/Utils/HonorAccount/HonorStore.cpp)
+Windows 账号凭据使用当前系统用户的 DPAPI 加密，按配置档案和凭据用途绑定到 `%LOCALAPPDATA%/OrcaSlicer/HonorAccount/v2`。旧版分块凭据在首次读取时迁移，保存和退出只处理对应的旧键。覆盖及退出采用原子替换。旧索引或分块在迁移读取期间失效时，优先读取另一实例已写入的凭据或退出记录。[凭据存储](../src/slic3r/Utils/HonorAccount/HonorStore.cpp)
 
 智能切片画布按当前视图的对象信息卡边界对齐进度浮层，并避让全部通知。布局复用 [CanvasNotificationLayout](../src/slic3r/GUI/CanvasNotificationLayout.hpp)，边界由通知管理器在渲染后发布。模型编辑页负责网格检查修复与导入资格，切片页进入后直接显示切片设置，正式切片由 Orca 原生校验当前盘与配置。
 

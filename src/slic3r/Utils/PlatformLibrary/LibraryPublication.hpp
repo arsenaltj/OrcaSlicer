@@ -1,7 +1,6 @@
 #pragma once
 
 #include "LibraryClient.hpp"
-#include <map>
 
 namespace Slic3r::PlatformLibrary {
 
@@ -10,7 +9,6 @@ namespace Slic3r::PlatformLibrary {
 struct PublicationAttempt {
     Json payload;
     std::string draft_id;
-    std::map<std::string, int> previous_versions;
     bool dispatched {false};
 };
 
@@ -27,7 +25,6 @@ public:
 
 private:
     Json request(HonorAccount::Request::Method, const std::string& path, Cancellation, const Json& body = nullptr) const;
-    Json owned(Cancellation) const;
     Json reconcile(const PublicationAttempt&, Cancellation) const;
 
     HonorAccount::SessionAccess m_access;

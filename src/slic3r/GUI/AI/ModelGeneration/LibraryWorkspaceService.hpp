@@ -38,6 +38,7 @@ private:
     void emit(Json);
     void publish_account();
     void account_changed(bool publish = false);
+    bool refresh_access(std::uint64_t generation);
     void invalidate_remote();
     void invalidate();
     Client client() const;

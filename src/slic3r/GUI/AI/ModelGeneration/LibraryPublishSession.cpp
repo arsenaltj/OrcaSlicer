@@ -114,24 +114,44 @@ Json from_detail(const Json& detail, const std::string& subject)
 }
 
 LibraryPublishSession::LibraryPublishSession(std::function<std::optional<HA::SessionAccess>()> access,
-    std::function<void(Json)> emit, std::function<void(const Json&)> published)
-    : m_access(std::move(access)), m_emit(std::move(emit)), m_published(std::move(published))
+    std::function<void(Json)> emit, std::function<void(const Json&)> published, HA::Transport transport)
+    : m_access(std::move(access)), m_emit(std::move(emit)), m_published(std::move(published)),
+      m_transport(std::move(transport))
 {}
 
 bool LibraryPublishSession::submit(const std::string& kind, const std::string& key, Work work)
 {
     const auto access = m_access();
-    if (!access || access->subject != m_owner || access->api_url != m_api || !m_worker) return false;
-    return m_worker->submit(m_session, kind, key, [access, work = std::move(work)](PL::Cancellation cancel) {
-        return work(*access, std::move(cancel));
-    });
+    if (!access || !access->lifetime || access->subject != m_owner || access->api_url != m_api || !m_worker) return false;
+    if (!m_requests || m_requests->access.lifetime != access->lifetime)
+        m_requests = std::make_shared<Requests>(*access);
+    if (access_rejected()) return false;
+    return m_worker->submit(m_session, kind, key,
+        [requests = m_requests, transport = m_transport, work = std::move(work)](PL::Cancellation cancel) {
+            const auto ensure_access = [&] {
+                if (requests->rejected.load() || requests->access.lifetime->load())
+                    throw PL::Error(0, "登录状态已变化，请重试。");
+            };
+            ensure_access();
+            const HA::Transport request_with_access = [&](const HA::Request& request, PL::Cancellation request_cancel) {
+                ensure_access();
+                auto response = transport(request, std::move(request_cancel));
+                if (response.status == 401 && !request.bearer.empty())
+                    requests->rejected.store(true);
+                return response;
+            };
+            return work(requests->access, request_with_access, std::move(cancel));
+        });
 }
 
 void LibraryPublishSession::open(const Json& detail)
 {
     const auto access = m_access();
     if (!access || m_active) return;
+    if (!detail.is_null() && !PL::uuid(detail.value("id", "")))
+        throw PL::Error(0, "要更新的模型记录无效");
     m_initial = detail.is_null() ? Json() : from_detail(detail, access->subject);
+    m_target = m_initial.is_object() ? m_initial.at("modelId").get<std::string>() : std::string();
     m_owner = access->subject;
     m_api = access->api_url;
     if (!m_worker) m_worker = std::make_unique<Worker>();
@@ -165,9 +185,11 @@ void LibraryPublishSession::close(bool notify)
     m_busy.clear();
     m_draft.clear();
     m_target.clear();
+    m_requests.reset();
     m_owner.clear();
     m_api.clear();
     m_step = 1;
+    m_refreshing = false;
     m_cloud_busy = m_drafts_busy = m_preview_busy = m_publish_unresolved = false;
     if (notify) show();
 }
@@ -178,18 +200,20 @@ std::thread LibraryPublishSession::begin_shutdown()
     return m_worker ? m_worker->begin_shutdown() : std::thread();
 }
 
-void LibraryPublishSession::credentials_changed(bool available)
+void LibraryPublishSession::credentials_changed(const std::optional<HA::SessionAccess>& access, bool refreshing)
 {
-    if (!m_active || m_available == available) return;
-    m_available = available;
-    if (available && m_capabilities.is_null() && m_busy.empty()) load();
+    if (!m_active) return;
+    if (m_requests && (!access || m_requests->access.lifetime != access->lifetime))
+        m_requests.reset();
+    m_available = bool(access);
+    m_refreshing = refreshing;
     show();
 }
 
 void LibraryPublishSession::load()
 {
-    if (submit("init", "", [](const auto& access, auto cancel) {
-        const PL::PublicationClient api(access);
+    if (submit("init", "", [](const auto& access, const auto& transport, auto cancel) {
+        const PL::PublicationClient api(access, transport);
         return Worker::Value{{{"capabilities", api.capabilities(cancel)}, {"taxonomy", api.taxonomy(cancel)}}};
     })) m_busy = "load";
     else fail("加载发布设置失败，请重试。");
@@ -198,8 +222,8 @@ void LibraryPublishSession::load()
 void LibraryPublishSession::list_cloud(unsigned offset)
 {
     if (m_cloud_busy) return;
-    m_cloud_busy = submit("cloud", std::to_string(offset), [offset](const auto& access, auto cancel) {
-        const auto page = HA::Services(access).list_cloud(offset, cancel);
+    m_cloud_busy = submit("cloud", std::to_string(offset), [offset](const auto& access, const auto& transport, auto cancel) {
+        const auto page = HA::Services(access, transport).list_cloud(offset, cancel);
         Json items = Json::array();
         for (const auto& file : page.files)
             if (ready_model(file)) items.push_back(project(file));
@@ -212,8 +236,8 @@ void LibraryPublishSession::list_cloud(unsigned offset)
 void LibraryPublishSession::list_drafts()
 {
     if (m_drafts_busy) return;
-    m_drafts_busy = submit("drafts", "", [](const auto& access, auto cancel) {
-        return Worker::Value{PL::PublicationClient(access).drafts(cancel)};
+    m_drafts_busy = submit("drafts", "", [](const auto& access, const auto& transport, auto cancel) {
+        return Worker::Value{PL::PublicationClient(access, transport).drafts(cancel)};
     });
     if (!m_drafts_busy) fail("读取草稿失败，请重试。");
 }
@@ -222,8 +246,10 @@ void LibraryPublishSession::restore(Json form, std::string draft)
 {
     const auto model = form.value("modelId", "");
     if (!model.empty() && !PL::uuid(model)) throw PL::Error(0, "草稿的模型记录无效");
-    if (submit("restore", "", [form = std::move(form), draft = std::move(draft)](const auto& access, auto cancel) {
-        HA::Services files(access);
+    if (!m_target.empty() && model != m_target) throw PL::Error(0, "草稿不属于当前要更新的模型");
+    if (submit("restore", "", [form = std::move(form), draft = std::move(draft)](
+            const auto& access, const auto& transport, auto cancel) {
+        HA::Services files(access, transport);
         Json rows = Json::array();
         std::set<std::string> seen;
         const auto add = [&](const Json& id_value, const char* kind, bool included = true) {
@@ -326,8 +352,8 @@ void LibraryPublishSession::queue_upload(Row& row)
     row.error.clear();
     row.checks = 0;
     const bool queued = submit("upload", key, [worker, session, key, type, path = row.path, name = row.name,
-        kind = row.kind, size = row.total, attempt = row.upload](const auto& access, auto cancel) {
-        HA::Services api(access);
+        kind = row.kind, size = row.total, attempt = row.upload](const auto& access, const auto& transport, auto cancel) {
+        HA::Services api(access, transport);
         const auto read = [&] {
             boost::filesystem::ifstream in(path, std::ios::binary);
             auto bytes = std::make_shared<std::string>(size, '\0');
@@ -353,9 +379,9 @@ void LibraryPublishSession::cancel_upload(Row& row)
     m_worker->cancel("uploadProgress", row.key);
     m_worker->cancel("check", row.key);
     if (row.upload) {
-        submit("cancelUpload", row.key, [receipt = row.upload](const auto& access, auto cancel) {
+        submit("cancelUpload", row.key, [receipt = row.upload](const auto& access, const auto& transport, auto cancel) {
             if (!receipt->id.empty()) {
-                HA::Services api(access);
+                HA::Services api(access, transport);
                 if (api.file(receipt->id, cancel).status == "pending") api.cancel_upload(receipt->id, cancel);
                 *receipt = {};
             }
@@ -369,7 +395,7 @@ void LibraryPublishSession::cancel_upload(Row& row)
 void LibraryPublishSession::check_uploads()
 {
     const auto now = std::chrono::steady_clock::now();
-    if (!m_available || now < m_next_check) return;
+    if (!m_available || access_rejected() || now < m_next_check) return;
     m_next_check = now + std::chrono::seconds(2);
     for (auto& row : m_files) {
         if (row.state != "checking" || row.checking) continue;
@@ -380,9 +406,9 @@ void LibraryPublishSession::check_uploads()
             show();
             continue;
         }
-        row.checking = submit("check", row.key, [id = row.file.id](const auto& access, auto cancel) {
+        row.checking = submit("check", row.key, [id = row.file.id](const auto& access, const auto& transport, auto cancel) {
             return Worker::Value{project(upload_step("verify", "查询校验状态", [&] {
-                return HA::Services(access).file(id, cancel);
+                return HA::Services(access, transport).file(id, cancel);
             }))};
         });
     }
@@ -408,7 +434,7 @@ void LibraryPublishSession::set_file(Row& row, const Json& item)
 void LibraryPublishSession::send_image(const Row& row)
 {
     if (!PL::uuid(row.file.id)) return;
-    submit("image", row.key, [id = row.file.id](const auto& access, auto cancel) {
+    submit("image", row.key, [id = row.file.id](const auto& access, const auto&, auto cancel) {
         PL::Client api({access.api_url, access.access_token, access.subject, access.generation});
         return Worker::Value{api.image("/v1/library/media/" + id, cancel)};
     });
@@ -425,8 +451,8 @@ void LibraryPublishSession::preview(const std::string& key)
     m_geometry_offset = 0;
     m_preview_key = row->key;
     ++m_preview_revision;
-    m_preview_busy = submit("preview", m_preview_key, [id = row->file.id](const auto& access, auto cancel) {
-        auto glb = HA::Services(access).preview_glb(id, cancel);
+    m_preview_busy = submit("preview", m_preview_key, [id = row->file.id](const auto& access, const auto& transport, auto cancel) {
+        auto glb = HA::Services(access, transport).preview_glb(id, cancel);
         if (glb.size() < 20 || glb.size() > 64 * 1024 * 1024)
             throw PL::Error(0, "3D 预览超出可用大小");
         return Worker::Value{Json(), {}, std::make_shared<const std::string>(std::move(glb))};
@@ -539,8 +565,8 @@ void LibraryPublishSession::save(const Json& form)
     if (std::any_of(m_files.begin(), m_files.end(), [](const Row& row) { return active_upload(row.state); }))
         throw PL::Error(0, "请等待正在上传的文件校验完成或取消上传");
     const auto value = payload(form, false);
-    if (submit("save", "", [value, draft = m_draft](const auto& access, auto cancel) {
-        const auto id = PL::PublicationClient(access).save(value, draft, cancel);
+    if (submit("save", "", [value, draft = m_draft](const auto& access, const auto& transport, auto cancel) {
+        const auto id = PL::PublicationClient(access, transport).save(value, draft, cancel);
         return Worker::Value{{{"id", id}}};
     })) m_busy = "save";
     else fail("保存草稿失败，请重试。");
@@ -554,8 +580,8 @@ void LibraryPublishSession::publish()
         m_attempt->payload = payload(m_form, true);
         m_attempt->draft_id = m_draft;
     }
-    if (submit("publish", "", [attempt = m_attempt](const auto& access, auto cancel) {
-        return Worker::Value{PL::PublicationClient(access).publish(*attempt, cancel)};
+    if (submit("publish", "", [attempt = m_attempt](const auto& access, const auto& transport, auto cancel) {
+        return Worker::Value{PL::PublicationClient(access, transport).publish(*attempt, cancel)};
     })) m_busy = "publish";
     else fail("无法提交发布，请重试。");
 }
@@ -569,9 +595,14 @@ void LibraryPublishSession::command(const Json& value)
     m_message.clear();
     try {
         if (action == "close") { close(); return; }
+        if (m_refreshing || access_rejected()) throw PL::Error(0, "正在恢复登录，请稍候。");
         if (!m_available || !m_access()) throw PL::Error(401, "登录已失效，请重新登录");
         if (m_publish_unresolved && action != "publish" && action != "previewFile") return;
-        if (action == "load") load();
+        if (action == "load") {
+            if (m_capabilities.is_null()) load();
+            else if (!m_initial.is_null()) restore(m_initial, "");
+        }
+        else if (!m_initial.is_null()) throw PL::Error(0, "请先恢复要更新的模型");
         else if (!m_capabilities.is_object()) throw PL::Error(0, "请先加载发布设置");
         else if (action == "choose" && m_step == 1) choose(value.value("kind", ""));
         else if (action == "cloud" && m_step == 1) list_cloud(value.value("offset", 0u));
@@ -582,7 +613,11 @@ void LibraryPublishSession::command(const Json& value)
                 const auto id = draft.value("id", "");
                 if (!PL::uuid(id) || id != value.value("file", "")) continue;
                 auto form = draft.at("payload");
-                if (draft.contains("model_id") && draft.at("model_id").is_string()) form["modelId"] = draft.at("model_id");
+                if (const auto model = draft.find("model_id"); model != draft.end()) {
+                    const auto id = model->is_null() ? std::string() : model->get<std::string>();
+                    if (form.value("modelId", id) != id) throw PL::Error(0, "草稿的模型记录不一致");
+                    if (!id.empty()) form["modelId"] = id;
+                }
                 restore(std::move(form), id);
                 break;
             }
@@ -657,18 +692,20 @@ void LibraryPublishSession::show()
         drafts.push_back({{"id", draft.value("id", "")}, {"title", draft.at("payload").value("title", "")},
             {"updatedAt", draft.value("updated_at", "")}});
     }
-    m_emit({{"type", "publication"}, {"active", true}, {"available", m_available}, {"session", m_session},
+    const bool refreshing = m_refreshing || access_rejected();
+    m_emit({{"type", "publication"}, {"active", true}, {"available", m_available && !refreshing},
+        {"refreshing", refreshing}, {"session", m_session}, {"restorePending", !m_initial.is_null()},
         {"step", m_step}, {"busy", m_busy}, {"files", std::move(files)}, {"form", m_form},
         {"formRevision", m_form_revision}, {"capabilities", m_capabilities}, {"taxonomy", m_taxonomy},
         {"cloud", m_cloud_page}, {"cloudBusy", m_cloud_busy}, {"drafts", std::move(drafts)}, {"draftsBusy", m_drafts_busy},
         {"previewBusy", m_preview_busy}, {"previewKey", m_preview_key}, {"previewRevision", m_preview_revision},
-        {"updating", !m_target.empty() || !m_initial.is_null()}, {"unresolved", m_publish_unresolved},
+        {"updating", !m_target.empty()}, {"unresolved", m_publish_unresolved},
         {"error", m_error}, {"message", m_message}});
 }
 
-void LibraryPublishSession::poll()
+std::optional<std::uint64_t> LibraryPublishSession::poll()
 {
-    if (!m_worker) return;
+    if (!m_worker) return {};
     for (auto& result : m_worker->take(8)) {
         if (!m_active || result.epoch != m_session) continue;
         try {
@@ -683,6 +720,10 @@ void LibraryPublishSession::poll()
         check_uploads();
         send_geometry();
     }
+    const auto access = access_rejected() ? m_access() : std::nullopt;
+    if (m_active && access && access->lifetime == m_requests->access.lifetime)
+        return access->generation;
+    return {};
 }
 
 void LibraryPublishSession::receive(Worker::Result& result)
@@ -695,7 +736,8 @@ void LibraryPublishSession::receive(Worker::Result& result)
             m_emit({{"type", "publicationCloudImage"}, {"session", m_session}, {"key", result.key}, {"data", value}});
         return;
     }
-    if (result.status == 401) m_available = false;
+    if (result.status == 401 && access_rejected())
+        result.error = "请求未完成，登录恢复后请重试。";
     if (contains(kind, {"upload", "check", "uploadProgress", "image"})) {
         const auto row = std::find_if(m_files.begin(), m_files.end(),
             [&](const Row& item) { return item.key == result.key; });
@@ -762,7 +804,7 @@ void LibraryPublishSession::receive(Worker::Result& result)
             const auto id = row.file.id;
             m_cloud[id] = std::move(row.file);
             if (images++ < 12 && PL::uuid(id)) {
-                submit("cloudImage", id, [id](const auto& access, auto cancel) {
+                submit("cloudImage", id, [id](const auto& access, const auto&, auto cancel) {
                     PL::Client api({access.api_url, access.access_token, access.subject, access.generation});
                     return Worker::Value{api.image("/v1/files/" + id + "/preview", cancel)};
                 });

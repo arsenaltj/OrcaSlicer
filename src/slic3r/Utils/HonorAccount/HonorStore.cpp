@@ -96,23 +96,19 @@ public:
     std::optional<std::string> load(const std::string& key) override
     {
         if (const auto current = read(key)) return unpack(*current);
-        const auto target = legacy_target(key);
-        const auto index = m_read_legacy(target);
-        if (!index) return {};
-        const auto record = legacy_index(*index);
-        if (!record.count) return {};
-        std::string value;
-        for (unsigned i = 0; i < record.count; ++i) {
-            const auto part = m_read_legacy(chunk_target(target, record, i));
-            if (!part || part->size() > 1800)
-                throw Error(Failure::Protocol, "本机旧版安全凭据不完整");
-            value += *part;
+        std::optional<std::string> legacy;
+        try {
+            legacy = load_legacy(key);
+        } catch (const std::exception&) {
+            // Another instance can remove the legacy chunks after saving a
+            // replacement or signing out. Read that record before reporting corruption.
+            if (const auto current = read(key)) return unpack(*current);
+            throw;
         }
         // Concurrent saves or sign-outs win over a migration.
-        if (!write(key, value, false)) {
-            if (const auto current = read(key)) return unpack(*current);
-        }
-        return value;
+        if (legacy && write(key, *legacy, false)) return legacy;
+        if (const auto current = read(key)) return unpack(*current);
+        return legacy;
     }
 
     bool save(const std::string& key, const std::string& value) override
@@ -131,6 +127,23 @@ public:
     }
 
 private:
+    std::optional<std::string> load_legacy(const std::string& key) const
+    {
+        const auto target = legacy_target(key);
+        const auto index = m_read_legacy(target);
+        if (!index) return {};
+        const auto record = legacy_index(*index);
+        if (!record.count) return {};
+        std::string value;
+        for (unsigned i = 0; i < record.count; ++i) {
+            const auto part = m_read_legacy(chunk_target(target, record, i));
+            if (!part || part->size() > 1800)
+                throw Error(Failure::Protocol, "本机旧版安全凭据不完整");
+            value += *part;
+        }
+        return value;
+    }
+
     std::wstring legacy_target(const std::string& key) const
     {
         return wxString::FromUTF8("OrcaSlicer/HONOR/" + m_profile + "/" + key).ToStdWstring();

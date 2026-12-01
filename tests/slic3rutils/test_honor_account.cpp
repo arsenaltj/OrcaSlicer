@@ -2,6 +2,7 @@
 #include "libslic3r_version.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <nlohmann/json.hpp>
 
 #include <atomic>
@@ -1131,6 +1132,39 @@ TEST_CASE("Windows protected storage reopens a legacy credential and does not re
     REQUIRE(reopen()->erase("legacy"));
     legacy = {{index, record}, {chunk, "old session"}};
     REQUIRE_FALSE(reopen()->load("legacy").has_value());
+}
+
+TEST_CASE("Windows credential migration reads the concurrent protected replacement or sign-out", "[HonorAccount]")
+{
+    const bool sign_out = GENERATE(false, true);
+    const std::string interrupted_read = GENERATE("index", "chunk", "failed chunk");
+    const auto profile = "offline-concurrent-migration-" + random_value();
+    const auto generation = random_value();
+    const auto ascii_target = "OrcaSlicer/HONOR/" + digest(profile) + "/legacy";
+    const auto index = std::wstring(ascii_target.begin(), ascii_target.end());
+    const auto chunk = index + L"/" + std::wstring(generation.begin(), generation.end()) + L"/0";
+    const auto record = Json{{"chunks", 1}, {"generation", generation}}.dump();
+    std::map<std::wstring, std::string> legacy{{index, record}, {chunk, "legacy session"}};
+    ScopedTemporaryDir scratch{"honor-concurrent-migration"};
+    const auto read = [&](const std::wstring& target) -> std::optional<std::string> {
+        const auto value = legacy.find(target);
+        return value == legacy.end() ? std::nullopt : std::optional<std::string>(value->second);
+    };
+    const auto erase = [&](const std::wstring& target) { return legacy.erase(target) != 0; };
+    auto writer = detail::windows_store(profile, scratch.path(), read, erase);
+    auto reader = detail::windows_store(profile, scratch.path(), [&](const std::wstring& target) {
+        if (target == (interrupted_read == "index" ? index : chunk)) {
+            const bool saved = sign_out ? writer->erase("legacy") : writer->save("legacy", "new session");
+            REQUIRE(saved);
+            if (interrupted_read == "failed chunk")
+                throw Error(Failure::Protocol, "legacy chunk read failed");
+        }
+        return read(target);
+    }, erase);
+    const auto expected = sign_out ? std::nullopt : std::optional<std::string>("new session");
+    CHECK(reader->load("legacy") == expected);
+    CHECK(writer->load("legacy") == expected);
+    CHECK(legacy.empty());
 }
 #endif
 

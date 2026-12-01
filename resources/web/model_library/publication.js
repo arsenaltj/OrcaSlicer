@@ -287,8 +287,9 @@
 
     function render(previous) {
       const step = state.step, busy = !!state.busy, unavailable = !state.available;
-      $("publishBack").textContent = "‹ " + steps[step - 1];
-      $("publishBack").disabled = busy || (step > 1 && state.unresolved);
+      const blocked = busy || unavailable || state.restorePending || !state.capabilities;
+      $("publishBack").textContent = "‹ " + (state.unresolved ? "退出发布" : steps[step - 1]);
+      $("publishBack").disabled = busy;
       $("publishSteps").hidden = step === 3;
       [...$("publishSteps").children].forEach((item, index) => {
         if (index === step - 1) item.setAttribute("aria-current", "step");
@@ -300,15 +301,17 @@
       $("publishReview").hidden = step !== 3;
       $("publishFields").inert = busy || unavailable;
       $("publishDrafts").hidden = step !== 1 || state.updating;
-      $("publishDrafts").disabled = busy || unavailable || !state.capabilities;
-      $("publishSave").disabled = busy || unavailable || state.unresolved || !state.capabilities || state.files.some(activeFile);
-      $("publishNotice").textContent = state.error || state.message || (busy ? {
-        load: "正在读取发布设置…", restore: "正在恢复草稿…", save: "正在保存草稿…", publish: "正在确认发布…"
+      $("publishDrafts").disabled = blocked;
+      $("publishSave").disabled = blocked || state.unresolved || state.files.some(activeFile);
+      $("publishNotice").textContent = state.refreshing ? "正在恢复登录，请稍候…" : state.error || state.message || (busy ? {
+        load: "正在读取发布设置…", restore: state.restorePending ? "正在恢复要更新的模型…" : "正在恢复草稿…",
+        save: "正在保存草稿…", publish: "正在确认发布…"
       }[state.busy] : "");
       $("publishNotice").hidden = !$("publishNotice").textContent;
-      $("publishNotice").dataset.error = String(!!state.error);
-      $("publishLogin").hidden = !unavailable;
-      $("publishRetrySettings").hidden = unavailable || busy || !!state.capabilities;
+      $("publishNotice").dataset.error = String(!state.refreshing && !!state.error);
+      $("publishLogin").hidden = !unavailable || !!state.refreshing;
+      $("publishRetrySettings").hidden = unavailable || busy || (!!state.capabilities && !state.restorePending);
+      $("publishRetrySettings").textContent = state.capabilities && state.restorePending ? "重试恢复模型" : "重新加载";
       const cap = state.capabilities || {};
       const formats = (values) => Object.keys(values || {}).map((ext) => "." + ext).join("、");
       if (state.capabilities) {
@@ -318,11 +321,11 @@
       }
       for (const [id, kind, limit] of [["publishAddModel", "model", 20], ["publishOpenCloud", "model", 20],
         ["publishAddImage", "image", cap.maxGalleryImages], ["publishAddAttachment", "attachment", 10]])
-        $(id).disabled = busy || unavailable || !state.capabilities || state.files.filter((file) => file.kind === kind).length >= limit;
+        $(id).disabled = blocked || state.files.filter((file) => file.kind === kind).length >= limit;
       $("publishPrevious").textContent = step === 1 ? "取消" : "上一步";
       $("publishPrevious").disabled = busy || state.unresolved;
       $("publishNext").textContent = step === 1 ? "下一步" : step === 2 ? "发布并预览" : state.unresolved ? "核对发布结果" : "发布模型";
-      $("publishNext").disabled = busy || unavailable || !state.capabilities ||
+      $("publishNext").disabled = blocked ||
         (step === 1 && (!ready("model").some((file) => file.included) || state.files.some(activeFile)));
       if (!previous || previous.step !== step) $("publishBody").scrollTop = 0;
       if (step === 1) renderFiles();
@@ -418,7 +421,7 @@
     }
 
     $("publishViewTools").replaceChildren(...[...$("viewTools").children].map((control) => control.cloneNode(true)));
-    $("publishBack").onclick = $("publishPrevious").onclick = () => command(state.step === 1 ? "close" : "back");
+    $("publishBack").onclick = $("publishPrevious").onclick = () => command(state.step === 1 || state.unresolved ? "close" : "back");
     $("publishSave").onclick = () => command("save", { form: readForm() });
     $("publishNext").onclick = () => {
       if (state.step === 1) command("next");

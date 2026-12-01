@@ -1,3 +1,17 @@
+# MAINLINE-BUGFIX-001｜PR #94 审查修复（2026-12-01）
+
+**主线**　`task/mainline-bugfix` 接续 PR #94，目标为 `codex/team/integration`。
+
+**本轮**　处理更新目标、登录续期、Windows 凭据迁移和发布回执四项 P2。323 项原生与 26 项网页回归通过，两项符号链接用例跳过。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-pr94-review-20261201)
+
+**未结**　首次保存草稿的回执丢失待平台支持，真实断网和发布更新待实窗复测。
+
+**下一步**　按团队流程复核最新 PR 候选。
+
+**计划变更**　发布结果以当前请求的有效回执确认。原草稿可查时重试，响应无法确认时可退出向导核对个人作品。
+
+---
+
 # MAINLINE-BUGFIX-001｜历史模型去切片耗材确认（2026-12-01）
 
 **主线**　`task/mainline-bugfix` 沿用固定 Windows Release。

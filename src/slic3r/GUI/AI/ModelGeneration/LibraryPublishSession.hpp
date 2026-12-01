@@ -3,6 +3,7 @@
 #include "slic3r/Utils/HonorAccount/HonorServices.hpp"
 #include "slic3r/Utils/PlatformLibrary/LibraryPublication.hpp"
 #include "slic3r/Utils/PlatformLibrary/LibraryWorker.hpp"
+#include <map>
 
 namespace Slic3r::GUI {
 
@@ -14,20 +15,27 @@ public:
     using Picker = std::function<std::vector<boost::filesystem::path>(const std::string&)>;
 
     LibraryPublishSession(std::function<std::optional<HonorAccount::SessionAccess>()> access,
-        std::function<void(Json)> emit, std::function<void(const Json&)> published);
+        std::function<void(Json)> emit, std::function<void(const Json&)> published,
+        HonorAccount::Transport transport = HonorAccount::https_request);
     void set_picker(Picker picker) { m_picker = std::move(picker); }
     void open(const Json& detail = nullptr);
     void close(bool notify = true);
-    void poll();
+    std::optional<std::uint64_t> poll(); // Generation of the lease that needs a refresh.
     void command(const Json&);
-    void credentials_changed(bool available);
+    void credentials_changed(const std::optional<HonorAccount::SessionAccess>&, bool refreshing);
     std::thread begin_shutdown();
     bool active() const { return m_active; }
 
 private:
     using File = HonorAccount::FileMetadata;
     using Worker = PlatformLibrary::Worker;
-    using Work = std::function<Worker::Value(const HonorAccount::SessionAccess&, PlatformLibrary::Cancellation)>;
+    using Work = std::function<Worker::Value(const HonorAccount::SessionAccess&,
+        const HonorAccount::Transport&, PlatformLibrary::Cancellation)>;
+    struct Requests {
+        explicit Requests(HonorAccount::SessionAccess access) : access(std::move(access)) {}
+        HonorAccount::SessionAccess access;
+        std::atomic_bool rejected {false};
+    };
     struct Row {
         std::string key, kind, name, state, error;
         boost::filesystem::path path;
@@ -39,6 +47,7 @@ private:
     };
 
     bool submit(const std::string&, const std::string&, Work);
+    bool access_rejected() const { return m_requests && m_requests->rejected.load(); }
     void load();
     void list_cloud(unsigned offset);
     void list_drafts();
@@ -62,8 +71,10 @@ private:
     std::function<std::optional<HonorAccount::SessionAccess>()> m_access;
     std::function<void(Json)> m_emit;
     std::function<void(const Json&)> m_published;
+    HonorAccount::Transport m_transport;
     Picker m_picker;
     std::unique_ptr<Worker> m_worker;
+    std::shared_ptr<Requests> m_requests;
     std::vector<Row> m_files;
     std::map<std::string, File> m_cloud;
     std::shared_ptr<PlatformLibrary::PublicationAttempt> m_attempt;
@@ -75,7 +86,8 @@ private:
     std::string m_owner, m_api;
     std::uint64_t m_session {0}, m_file_sequence {0}, m_form_revision {0}, m_preview_revision {0};
     int m_step {1};
-    bool m_active {false}, m_available {false}, m_cloud_busy {false}, m_drafts_busy {false};
+    bool m_active {false}, m_available {false}, m_refreshing {false};
+    bool m_cloud_busy {false}, m_drafts_busy {false};
     bool m_preview_busy {false}, m_publish_unresolved {false};
 };
 

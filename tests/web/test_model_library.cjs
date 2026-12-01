@@ -239,6 +239,16 @@ test("publication advances to review before it can submit, and drops the form on
   page.receive({...base, step: 2});
   get("publishTitle").value = "测试模型";
   get("publishTags").value = "桌面, 打印";
+  page.receive({type: "account", signedIn: false, refreshing: true, projectAvailable: true});
+  page.receive({...base, step: 2, available: false, refreshing: true, error: "请求未完成"});
+  assert.equal(get("publishLogin").hidden, true);
+  assert.match(get("publishNotice").textContent, /正在恢复登录/);
+  assert.equal(get("publishNext").disabled, true);
+  page.login();
+  page.receive({...base, step: 2});
+  assert.equal(get("publication").hidden, false);
+  assert.equal(get("publishTitle").value, "测试模型");
+  assert.equal(get("publishNext").disabled, false);
   get("publishNext").onclick();
   assert.equal(page.sent.at(-1).action, "preview");
   assert.deepEqual(page.sent.at(-1).form.tags, ["桌面", "打印"]);
@@ -247,10 +257,34 @@ test("publication advances to review before it can submit, and drops the form on
   assert.equal(get("publishReviewTitle").textContent, "测试模型");
   get("publishNext").onclick();
   assert.equal(page.sent.at(-1).action, "publish");
+  page.receive({...base, step: 3, unresolved: true, previewKey: "1", previewRevision: 2});
+  assert.equal(get("publishSave").disabled, true);
+  assert.equal(get("publishNext").textContent, "核对发布结果");
+  assert.equal(get("publishBack").disabled, false);
+  get("publishBack").onclick();
+  assert.equal(page.sent.at(-1).action, "close");
   page.login("new-account", 2);
   assert.equal(get("publication").hidden, true);
   assert.equal(get("publishTitle").value, "");
   assert.equal(get("listing").hidden, false);
+});
+
+test("publication can retry a failed model update before file or draft actions become available", () => {
+  const page = installedPage();
+  const get = (id) => page.ids.get(id);
+  page.handshake();
+  page.login();
+  page.receive({type: "publication", active: true, available: true, updating: true, session: 7,
+    step: 1, error: "恢复失败", restorePending: true, form: {}, formRevision: 1,
+    capabilities: {maxGalleryImages: 9}, files: [{key: "1", kind: "model", state: "ready", included: true}]});
+  assert.equal(get("publishRetrySettings").hidden, false);
+  assert.equal(get("publishRetrySettings").textContent, "重试恢复模型");
+  assert.equal(get("publishAddModel").disabled, true);
+  assert.equal(get("publishOpenCloud").disabled, true);
+  assert.equal(get("publishSave").disabled, true);
+  assert.equal(get("publishNext").disabled, true);
+  get("publishRetrySettings").onclick();
+  assert.equal(page.sent.at(-1).action, "load");
 });
 
 test("publication distinguishes retrying confirmation from retransmitting a file", () => {
