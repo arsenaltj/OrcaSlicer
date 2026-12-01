@@ -1584,7 +1584,7 @@ public:
                    std::function<void(const std::string&)> open,
                    std::function<void(const std::string&, std::uint64_t, std::string)> rename,
                    std::function<void(const std::string&, wxPoint)> context_menu)
-        : wxPanel(parent), m_preview(std::move(preview)), m_open_timer(this), m_selected(selected),
+        : wxPanel(parent), m_preview(std::move(preview)), m_front_image(this), m_open_timer(this), m_selected(selected),
           m_open(std::move(open)), m_rename(std::move(rename)), m_context_menu(std::move(context_menu))
     {
         SetName(t("advanced-history-group-") + t(m_preview.id.c_str()));
@@ -1599,13 +1599,12 @@ public:
         m_editor->SetBackgroundColour(control_colour());
         style_text(m_editor, primary_text_colour(), 10);
         m_editor->Hide();
-        for (auto& image:m_images) image=std::make_unique<Presentation::AsyncPreviewImage>(this);
         const wxString details = m_preview.caption + t("\n") +
             wxString::Format(t("%llu/4 个视角"), static_cast<unsigned long long>(m_preview.available));
         SetToolTip(details);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) { paint(); });
         Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
-            prepare_images();
+            prepare_front_image();
             layout_editor();
             event.Skip();
         });
@@ -1661,14 +1660,20 @@ public:
     ~HistorySetCard() override { m_open_timer.Stop(); }
 
 private:
-    wxRect title_rect() const
+    wxRect preview_rect() const
     {
         const auto size = GetClientSize();
         const int margin = FromDIP(8);
-        const int gap = FromDIP(4);
-        const int mosaic_edge = std::max(0, std::min(size.x - margin * 2, size.y - FromDIP(54)));
-        const int text_y = margin + mosaic_edge + FromDIP(7);
-        return {margin, text_y, std::max(0, size.x - margin * 2), FromDIP(20)};
+        const int edge = std::max(0, std::min(size.x - margin * 2, size.y - FromDIP(54)));
+        return {std::max(0, (size.x - edge) / 2), margin, edge, edge};
+    }
+
+    wxRect title_rect() const
+    {
+        const auto preview = preview_rect();
+        const int margin = FromDIP(8);
+        return {margin, preview.y + preview.height + FromDIP(7),
+                std::max(0, GetClientSize().x - margin * 2), FromDIP(20)};
     }
 
     void layout_editor()
@@ -1703,13 +1708,17 @@ private:
     }
 
 public:
-    void set_active(bool active) { for (auto& image:m_images) image->set_active(active); if (active) prepare_images(); }
+    void set_active(bool active)
+    {
+        m_front_image.set_active(active);
+        if (active) prepare_front_image();
+    }
+
 private:
-    void prepare_images() {
-        const auto size=GetClientSize();
-        const int edge=std::max(0,(std::min(size.x-FromDIP(16),size.y-FromDIP(54))-FromDIP(4))/2);
-        for (size_t i=0;i<m_images.size();++i)
-            m_images[i]->request({m_preview.images[i], m_preview.images[i], {edge,edge}, int(std::lround(96*GetDPIScaleFactor()))});
+    void prepare_front_image()
+    {
+        const auto& path = m_preview.images[index(ViewId::Front)];
+        m_front_image.request({path, path, preview_rect().GetSize(), int(std::lround(96 * GetDPIScaleFactor()))});
     }
 
     void paint()
@@ -1727,45 +1736,35 @@ private:
         gc->SetPen(wxPen(border, FromDIP(m_selected ? 2 : 1)));
         gc->DrawRoundedRectangle(FromDIP(1), FromDIP(1), size.x - FromDIP(2), size.y - FromDIP(2), FromDIP(8));
 
-        const int margin = FromDIP(8);
-        const int gap = FromDIP(4);
-        const int mosaic_edge = std::max(0, std::min(size.x - margin * 2, size.y - FromDIP(54)));
-        const int mosaic_x = std::max(0, (size.x - mosaic_edge) / 2);
-        const int cell_edge = std::max(0, (mosaic_edge - gap) / 2);
-        static const std::array<const char*, 4> placeholders {"主", "左", "后", "右"};
-        for (std::size_t i = 0; i < 4; ++i) {
-            const int col = static_cast<int>(i % 2), row = static_cast<int>(i / 2);
-            const wxRect cell(mosaic_x + col * (cell_edge + gap), margin + row * (cell_edge + gap),
-                              cell_edge, cell_edge);
-            gc->SetBrush(wxBrush(wxColour(22, 22, 25)));
-            gc->SetPen(*wxTRANSPARENT_PEN);
-            gc->DrawRoundedRectangle(cell.x, cell.y, cell.width, cell.height, FromDIP(4));
-            const auto& bitmap=m_images[i]->bitmap();
-            if (bitmap.IsOk()) {
-                const auto fitted=contain_image({cell.x,cell.y,cell.width,cell.height},bitmap.GetWidth(),bitmap.GetHeight());
-                gc->DrawBitmap(bitmap,fitted.x,fitted.y,fitted.width,fitted.height);
-            } else {
-                dc.SetFont(GetFont());
-                dc.SetTextForeground(secondary_text_colour());
-                dc.DrawLabel(t(placeholders[i]), cell, wxALIGN_CENTER);
-            }
+        const auto preview = preview_rect();
+        gc->SetBrush(wxBrush(wxColour(22, 22, 25)));
+        gc->SetPen(*wxTRANSPARENT_PEN);
+        gc->DrawRoundedRectangle(preview.x, preview.y, preview.width, preview.height, FromDIP(4));
+        const auto& bitmap = m_front_image.bitmap();
+        if (bitmap.IsOk()) {
+            const auto fitted = contain_image({preview.x, preview.y, preview.width, preview.height},
+                                              bitmap.GetWidth(), bitmap.GetHeight());
+            gc->DrawBitmap(bitmap, fitted.x, fitted.y, fitted.width, fitted.height);
+        } else {
+            dc.SetFont(GetFont());
+            dc.SetTextForeground(secondary_text_colour());
+            dc.DrawLabel(t("主"), preview, wxALIGN_CENTER);
         }
 
         dc.SetFont(GetFont());
         dc.SetTextForeground(primary_text_colour());
-        const int text_y = margin + mosaic_edge + FromDIP(7);
+        const auto title = title_rect();
         if (!m_editing)
-            dc.DrawText(wxControl::Ellipsize(m_preview.caption, dc, wxELLIPSIZE_END,
-                        std::max(0, size.x - margin * 2)), margin, text_y);
+            dc.DrawText(wxControl::Ellipsize(m_preview.caption, dc, wxELLIPSIZE_END, title.width), title.x, title.y);
         dc.SetTextForeground(m_selected ? accent_colour() : secondary_text_colour());
         const wxString state = m_selected
             ? t("当前套图")
             : wxString::Format(t("%llu/4 个视角"), static_cast<unsigned long long>(m_preview.available));
-        dc.DrawText(state, margin, text_y + FromDIP(20));
+        dc.DrawText(state, title.x, title.y + title.height);
     }
 
     HistorySetPreview m_preview;
-    std::array<std::unique_ptr<Presentation::AsyncPreviewImage>, 4> m_images;
+    Presentation::AsyncPreviewImage m_front_image;
     wxTimer m_open_timer;
     wxTextCtrl* m_editor {nullptr};
     bool m_selected {false};
