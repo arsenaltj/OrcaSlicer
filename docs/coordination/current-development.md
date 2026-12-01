@@ -11,6 +11,8 @@
 
 **跨屏补查**　新版智能、高级创作的顶部错误提示已修复，Windows 1.0.5 运行树 `6e64ddd46e16` 的 8 条用例通过。耗材色号仍待新版工作台复验。返回 Windows 实窗回归试点。[实窗报告](../../.tmp/dev/evidence/toast-dpi-fix-20261130/index.html)
 
+**完整预览**　已恢复高级单图外框与原控件布局，四格和单图在卡内等比完整显示。同图对照和选图实窗通过，100%／200%跨屏待双屏条件。[实施与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-complete-design-preview-20261201)
+
 ---
 
 # Latest desktop7c7298 + skirt repair2 source combination (2026-11-27)

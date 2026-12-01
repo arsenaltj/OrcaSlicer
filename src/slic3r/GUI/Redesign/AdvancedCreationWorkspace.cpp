@@ -1286,11 +1286,27 @@ private:
         m_thumbnails[i]->display(data.path, data.revision, m_controls.thumbnails[i].GetSize(),
                                  GetDPI().x, FromDIP(8));
     }
+    wxRect design_picture_area() const
+    {
+        const auto size = GetClientSize();
+        const int inset = std::min(FromDIP(12), size.x / 4);
+        const int gap = FromDIP(4);
+        const int top = m_controls.title.GetBottom() + 1 + gap;
+        int bottom = std::min(m_controls.regenerate.y, size.y - FromDIP(12) - FromDIP(24) - gap);
+        if (m_thumbnail_action) {
+            // Leave room for the existing thumbnail tooltip above the strip.
+            const int tooltip_top = m_controls.thumbnails.front().y - FromDIP(2) - FromDIP(5) - FromDIP(28);
+            bottom = std::min(bottom, tooltip_top);
+        }
+        bottom -= gap;
+        if (bottom <= top) return {inset, 0, size.x - 2 * inset, size.y};
+        return {inset, top, size.x - 2 * inset, bottom - top};
+    }
     void prepare_image()
     {
         const auto size = GetClientSize();
         if (m_design_preview) {
-            m_preview.request({m_path, m_revision, size, GetDPI().x, FromDIP(16), true, Presentation::PreviewCropAlignment::Center});
+            m_preview.request({m_path, m_revision, design_picture_area().GetSize(), GetDPI().x});
         } else {
             m_preview.request({m_path, m_revision, {std::max(0, size.x - FromDIP(20)), std::max(0, size.y - FromDIP(47))},
                 int(std::lround(96 * GetDPIScaleFactor()))});
@@ -1412,9 +1428,12 @@ private:
         const wxRect whole(wxPoint(0, 0), size);
         const int radius = std::min({FromDIP(16), size.x / 2, size.y / 2});
         draw_chip(gc, whole, radius, panel_colour());
-        const auto& bitmap = m_preview.bitmap_for(m_path, m_revision, Presentation::PreviewCropAlignment::Center);
+        const auto& bitmap = m_preview.bitmap_for(m_path, m_revision, Presentation::PreviewCropAlignment::Upper);
         if (bitmap.IsOk()) {
-            gc.DrawBitmap(bitmap, 0, 0, size.x, size.y);
+            const auto area = design_picture_area();
+            const auto fitted = contain_image({area.x, area.y, area.width, area.height}, bitmap.GetWidth(), bitmap.GetHeight());
+            if (fitted.width > 0 && fitted.height > 0)
+                gc.DrawBitmap(bitmap, fitted.x, fitted.y, fitted.width, fitted.height);
             if (m_hover && !m_model_input_preview) {
                 wxGraphicsGradientStops stops(wxColour(0, 0, 0, 153), wxColour(0, 0, 0, 153));
                 stops.Add(wxColour(42, 42, 42, 85), 0.076923);
