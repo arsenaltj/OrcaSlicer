@@ -123,12 +123,27 @@ inline ExactEstimateView slicing_display_estimate(const SmartSlicingWorkbenchSta
     return estimate;
 }
 
+inline long long estimated_print_minutes(double seconds)
+{
+    return std::llround(std::max(0.0, seconds) / 60.0);
+}
+
 inline wxString format_estimated_time(double seconds)
 {
-    const auto minutes = static_cast<long long>(std::llround(std::max(0.0, seconds) / 60.0));
+    const auto minutes = estimated_print_minutes(seconds);
     if (minutes >= 60)
         return wxString::Format(_L("%lld 小时 %lld 分钟"), minutes / 60, minutes % 60);
     return wxString::Format(_L("%lld 分钟"), minutes);
+}
+
+inline wxString format_ai_estimated_time(double seconds)
+{
+    if (!std::isfinite(seconds) || seconds <= 0.0)
+        return {};
+    const auto minutes = estimated_print_minutes(seconds);
+    if (minutes >= 60)
+        return wxString::Format(_L("%lld小时%lld分钟（AI估算）"), minutes / 60, minutes % 60);
+    return wxString::Format(_L("%lld分钟（AI估算）"), minutes);
 }
 
 inline std::vector<SliceDetailRow> exact_estimate_detail_rows(
@@ -153,13 +168,12 @@ inline std::vector<SliceDetailRow> exact_estimate_detail_rows(
         rows.push_back({_L("预计打印时间"), _L("待更新"), _L("原生模拟结果")});
         rows.push_back({_L("预计耗材"), _L("待更新"), _L("原生模拟结果")});
     } else if (official.empty()) {
-        rows.push_back({_L("预计打印时间"), estimate.status == ExactEstimateStatus::Failed ?
-            _L("暂无准确时间") : slicing ? _L("等待切片结果") : _L("计算中..."), _L("原生模拟结果")});
-        if (estimate.status == ExactEstimateStatus::Failed)
-            rows.push_back({_L("AI快速参考"),
-                wxString::Format(_L("约 %.0f 分钟（可能存在较大偏差）"), recommendation.estimated_time_seconds / 60.0),
-                _L("辅助参考")});
-        rows.push_back({_L("预计耗材"), estimate.status == ExactEstimateStatus::Failed ?
+        const bool trial_failed = estimate.status == ExactEstimateStatus::Failed;
+        const auto ai_time = trial_failed ? format_ai_estimated_time(recommendation.estimated_time_seconds) : wxString{};
+        rows.push_back({_L("预计打印时间"), !ai_time.empty() ? ai_time :
+            trial_failed ? _L("暂无准确时间") : slicing ? _L("等待切片结果") : _L("计算中..."),
+            ai_time.empty() ? _L("原生模拟结果") : _L("辅助参考")});
+        rows.push_back({_L("预计耗材"), trial_failed ?
             wxString::Format(_L("%.1f g（AI估算）"), recommendation.estimated_material_grams) :
             slicing ? _L("等待切片结果") : _L("计算中..."), _L("辅助参考")});
     }

@@ -1316,6 +1316,14 @@ TG-39新旧输入文件SHA一致，style／custom_style／user_prompt一致；�
 
 ---
 
+<a id="smart-slicing-ai-time-20261202"></a>
+
+### 2026-12-02 智能切片预计打印时间单行展示（已实施）
+
+沿 `MAINLINE-BUGFIX-001` 与切片工作台 REQ-04／REQ-05。本会话在 `codex/team/integration`（`8114d94192`）核对截图并按用户确认实施。智能切片会话提供推荐值及试切状态，左栏显示层在试切失败时把有效估算换算为小时和分钟，在「预计打印时间」同一行标注「AI估算」。原生试切与正式统计按各自来源呈现。修改范围为 `RedesignSlicingDetails.hpp`、切片详情定向测试和 [工作台需求](2026-11-20-workbench-slicing-requirements.md#req-04-智能三档切换与试切)。
+
+Windows V1.0.5 本地运行树 `1d46d4c385b4` 构建及启动检查通过，`SliceDetails` 8/8 通过。200% 缩放、约 1140 逻辑像素宽的实窗打开抽纸盒 3MF 副本，综合档为 14小时10分钟（AI估算），耗材 262.9 g。换速度档为 8小时38分钟（AI估算），再切回综合档恢复。英文语言设置下同一中文左栏的两列完整。可切片的双材料 3MF 原生试切和正式切片均显示 28 分钟，正式数据行显示「打印时间／实际耗材」。Windows 当前仅检测到一块 200% 显示器，100% 与跨屏待补。返回 Windows 实窗回归试点。[实窗与定向测试证据](../../.tmp/dev/evidence/smart-slicing-ai-time-20261202/acceptance.html)
+
 <a id="mainline-bugfix-workbench-manual-retain-startup-20261125"></a>
 
 # MAINLINE-BUGFIX-001｜手动试色保留与启动首帧（2026-11-25）
