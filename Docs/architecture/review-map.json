@@ -30,7 +30,10 @@
     "src/orca_model_sdk",
     "src/slic3r/Utils/PlatformLibrary",
     "src/slic3r/GUI/Presentation",
-    "tools/virtual_printer"
+    "tools/virtual_printer",
+    "src/libslic3r/Model.cpp",
+    "src/libslic3r/ModelPreparation.cpp",
+    "src/libslic3r/ModelPreparation.hpp"
   ],
   "modules": [
     {
@@ -40,7 +43,7 @@
       "paths": [
         "src/orca_mobile_slicing_sdk"
       ],
-      "purpose": "无 GUI 的共享 Core 与 SmartSlicing 消费边界；保持已有 Device/Slicing ABI，声明工程、材料与平台支持范围"
+      "purpose": "无 GUI 构建依赖的共享 Core 消费边界；C ABI execute v2 参数覆盖和独立几何候选，采用结果由调用方权威日志 CAS。源码能力声明与完整平台/制造验收分列。"
     },
     {
       "id": "model_sdk",
@@ -990,6 +993,30 @@
       "path": "tools/virtual_printer/hf_virtual_printer/launcher.py",
       "needle": "class Application:",
       "detail": "Per-user instance lock, loopback default, port fallback, runtime declaration, optional LAN advertisement and tray."
+    },
+    {
+      "id": "sdk_parameter_edit",
+      "path": "src/orca_mobile_slicing_sdk/project_support.cpp",
+      "needle": "void apply_parameter_patch(",
+      "detail": "共享严格编辑边界；原始 profile 导入保留其原生路径。"
+    },
+    {
+      "id": "sdk_geometry_candidate",
+      "path": "src/orca_mobile_slicing_sdk/geometry_tools_support.cpp",
+      "needle": "Json geometry_candidate(",
+      "detail": "独立候选、完整 receipt/输入闭包，未执行调用方采用。"
+    },
+    {
+      "id": "shared_core_preparation",
+      "path": "src/libslic3r/ModelPreparation.hpp",
+      "needle": "ModelPreparation prepare_model(",
+      "detail": "原算法归入共享 Core；历史命名空间与桌面兼容 include 保持。"
+    },
+    {
+      "id": "shared_core_piece_identity",
+      "path": "src/libslic3r/Model.cpp",
+      "needle": "ModelVolume* ModelObject::add_volume(const ModelVolume &other, TriangleMesh &&mesh, bool",
+      "detail": "新 mesh 的独立原生身份；可保留 volume-local 坐标与变换。"
     }
   ],
   "journeys": [
@@ -1765,6 +1792,24 @@
         "virtual_printer",
         "desktop",
         "core"
+      ],
+      "impact_scope": "evidence"
+    },
+    {
+      "id": "native_geometry_candidates",
+      "label": "Native SDK 参数与几何候选",
+      "detail": "Core 维护模型/参数/几何；SDK 准备候选及完整身份，移动日志拥有采用/撤销的权威状态。",
+      "boundary": "C ABI 保持兼容；候选 prepared 不等于采用，语法/声明不等于平台制造通过；原 hold 与运行环境限制保留。",
+      "group": "原生 SDK 基础",
+      "evidence": [
+        "sdk_parameter_edit",
+        "sdk_geometry_candidate",
+        "shared_core_preparation",
+        "shared_core_piece_identity"
+      ],
+      "modules": [
+        "core",
+        "slicing_sdk"
       ],
       "impact_scope": "evidence"
     }

@@ -1,6 +1,10 @@
 #include "orca_mobile_slicing_sdk/geometry_tools_support.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <stdexcept>
+#include <filesystem>
+#include <fstream>
+#include "test_utils.hpp"
 
 using namespace orca::mobile::slicing;
 namespace {
@@ -95,8 +99,11 @@ TEST_CASE("Every native face family and UV requires loss consent and clears on s
         auto command=tool("split");command["acceptTopologyChange"]=true;
         CHECK_THROWS(apply_geometry_tool(p,command,[]{}));
         CHECK(volume->mesh_ptr()==sourceMesh);CHECK(volume->id()==sourceId);
-        CHECK((volume->is_any_painted() || !volume->texture_uv.empty() || volume->cut_info.is_connector ||
-               volume->text_configuration.has_value() || volume->emboss_shape.has_value()));
+        if(kind<=12) CHECK(volume->is_any_painted());
+        else if(kind==13) CHECK_FALSE(volume->texture_uv.empty());
+        else if(kind==14) CHECK(volume->cut_info.is_connector);
+        else if(kind==15) CHECK(volume->text_configuration.has_value());
+        else CHECK(volume->emboss_shape.has_value());
         REQUIRE(p.model.objects[0]->volumes.size()==1);
         command["acceptAppearanceLoss"]=true;
         apply_project_commands(p,Json::array({command}));
@@ -140,6 +147,72 @@ TEST_CASE("Unmodified repair keeps annotations and UV in candidate and legacy pa
         if(legacy) {command["type"]="repairMesh";apply_project_commands(p,Json::array({command}));CHECK_FALSE(p.metadata.at("repairReports")[0].at("modified").get<bool>());}
         else {apply_geometry_tool(p,command,[]{});CHECK_FALSE(p.metadata.at("geometryToolReport").at("modified").get<bool>());}
         CHECK(volume->mesh_ptr()==mesh);CHECK(volume->seam_facets.get_triangle_as_string(0)==paint);CHECK(volume->texture_uv==uv);
+    }
+}
+#endif
+
+namespace {
+std::vector<Slic3r::ObjectID> identities(const Slic3r::ModelVolume& v)
+{
+    std::vector<Slic3r::ObjectID> result={v.id(),v.config.id(),v.supported_facets.id(),v.seam_facets.id(),
+        v.mmu_segmentation_facets.id(),v.fuzzy_skin_facets.id(),v.painted_modifier_facets.id()};
+    for(int i=0;i<int(Slic3r::TEXTURE_DISPLACEMENT_MAX_LAYERS);++i)result.push_back(v.texture_displacement_facet(i).id());
+    return result;
+}
+}
+
+TEST_CASE("Split and cut create new identities without moving parts or source host links", "[OrcaGeometryCandidate]")
+{
+    for(const std::string operation:{"split","cut"}) {
+#ifndef ORCA_MOBILE_REAL_TRIANGULATION
+        if(operation=="cut")continue;
+#endif
+        auto p=geometry_fixture(operation=="split");auto* object=p.model.objects[0];auto* source=object->volumes[0];
+        source->set_rotation(Slic3r::Vec3d(.2,.4,.1));source->set_scaling_factor(Slic3r::Vec3d(1.2,.8,2.));
+        source->set_offset(Slic3r::Vec3d(12.,-8.,7.));object->instances[0]->set_offset(Slic3r::Vec3d(100.,200.,0.));
+        source->config.set("wall_loops",3);const auto config=config_json(source->config.get());
+        auto* dependent=object->add_painted_modifier(*source);paint_one(*dependent,dependent->painted_modifier_facets);
+        const auto originalIds=identities(*source);const auto transform=source->get_matrix();
+        object->invalidate_bounding_box();const auto before=object->bounding_box_exact();
+        auto command=tool(operation.c_str());command["acceptTopologyChange"]=true;command["acceptAppearanceLoss"]=true;
+        if(operation=="cut") {command["coordinateSpace"]="volume-local";command["units"]="mm";command["normal"]={0,0,1};command["offsetMm"]=5.;}
+        apply_project_commands(p,Json::array({command}));
+        REQUIRE(object->volumes.size()==3);auto* piece=object->volumes.back();
+        CHECK(identities(*source)==originalIds);
+        for(const auto& id:identities(*piece))for(const auto& original:originalIds)CHECK(id!=original);
+        CHECK(source->get_matrix().isApprox(transform,1e-12));CHECK(piece->get_matrix().isApprox(transform,1e-12));
+        CHECK(config_json(piece->config.get())==config);
+        CHECK(dependent->painted_modifier_host==source->id());CHECK(object->painted_modifier_host(*dependent)==source);
+        CHECK_FALSE(object->sync_painted_modifiers());
+        const auto after=object->bounding_box_exact();
+        for(int axis=0;axis<3;++axis) {
+            CHECK_THAT(after.min[axis],Catch::Matchers::WithinAbs(before.min[axis],1e-5));
+            CHECK_THAT(after.max[axis],Catch::Matchers::WithinAbs(before.max[axis],1e-5));
+        }
+    }
+}
+
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+TEST_CASE("Repair candidate envelope reports actual geometry outcome and seals code identity", "[OrcaGeometryCandidate]")
+{
+    for(bool modified:{false,true}) {
+        ScopedTemporaryDir temporary("orca-geometry-outcome");
+        auto p=geometry_fixture();auto* volume=p.model.objects[0]->volumes[0];
+        if(modified) {auto mesh=volume->mesh();mesh.its.indices.pop_back();volume->set_mesh(std::move(mesh));}
+        p.inputPath=(std::filesystem::u8path(temporary.string())/"source.stl").u8string();
+        REQUIRE(Slic3r::its_write_stl_binary(p.inputPath.c_str(),"geometry fixture",volume->mesh().its));
+        p.inputSha256=file_sha256(p.inputPath);const auto inputSha=p.inputSha256;
+        p.metadata["revision"]=1;p.metadata["projectId"]="p";
+        auto command=tool("repair");command["acceptTopologyChange"]=true;
+        Json request{{"operation","geometryCandidate"},{"projectId","p"},{"requestId","repair"},{"expectedRevision",1},
+            {"expectedGeometryRevision",0},{"geometryRevision",0},{"inputPath",p.inputPath},{"inputSha256",p.inputSha256},{"command",command}};
+        const auto result=geometry_candidate(p,request,temporary.string(),[]{});
+        CHECK(result.at("topologyChanged")==modified);CHECK(result.at("project").at("geometryRevision")==int(modified));
+        CHECK(result.at("project").at("revision")==2);CHECK_FALSE(result.at("committed").get<bool>());
+        CHECK(file_sha256(p.inputPath)==inputSha);
+        std::ifstream stream(std::filesystem::u8path(result.at("integrity").at("manifestPath").get<std::string>()));Json manifest;stream>>manifest;
+        CHECK(manifest.at("inputIdentity").at("sourceCommit")==result.at("sourceCommit"));
+        CHECK(manifest.at("inputIdentity").at("geometryAlgorithmVersion")==2);
     }
 }
 #endif

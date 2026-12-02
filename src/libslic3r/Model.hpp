@@ -451,6 +451,9 @@ public:
     ModelVolume*            add_volume(TriangleMesh &&mesh, ModelVolumeType type = ModelVolumeType::MODEL_PART, bool modify_to_center_geometry = true);
     ModelVolume*            add_volume(const ModelVolume &volume, ModelVolumeType type = ModelVolumeType::INVALID);
     ModelVolume*            add_volume(const ModelVolume &volume, TriangleMesh &&mesh);
+    // New native identities from a replacement mesh. Disabling centering keeps
+    // the source volume-local frame and transformation exactly unchanged.
+    ModelVolume*            add_volume(const ModelVolume &volume, TriangleMesh &&mesh, bool modify_to_center_geometry);
     ModelVolume*            add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type = ModelVolumeType::MODEL_PART);
     // Adds an empty painted modifier sharing the mesh and the transformation of a model part.
     ModelVolume*            add_painted_modifier(const ModelVolume &host);

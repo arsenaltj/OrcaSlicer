@@ -7,6 +7,9 @@
 #include <fstream>
 #include <cmath>
 #include <map>
+#ifndef ORCA_MOBILE_SLICING_SOURCE_COMMIT
+#define ORCA_MOBILE_SLICING_SOURCE_COMMIT "unknown"
+#endif
 
 namespace orca::mobile::slicing {
 namespace F=std::filesystem;
@@ -47,6 +50,15 @@ void invalidate_geometry_topology_data(LoadedProject& p,Slic3r::ModelVolume& vol
     p.metadata["appearanceInvalidatedByTopologyChange"]=true;
 }
 namespace {
+Slic3r::ModelVolume* append_piece(Slic3r::ModelObject& object,const Slic3r::ModelVolume& source,Slic3r::TriangleMesh&& mesh)
+{
+    // The copy-only overload preserves IDs. The new-mesh constructor creates
+    // fresh volume/config/facet IDs without migrating the source's host links.
+    auto* piece=object.add_volume(source,std::move(mesh),false);
+    piece->texture_displacement_layers=source.texture_displacement_layers;
+    piece->texture_displacement_options=source.texture_displacement_options;
+    return piece;
+}
 size_t index(const Json& j,const char* key,size_t count) {
     if(!j.contains(key)||!j.at(key).is_number_integer()||
        (!j.at(key).is_number_unsigned()&&j.at(key).get<int64_t>()<0))throw std::runtime_error("INVALID_TOOL_SELECTION");
@@ -199,16 +211,15 @@ void apply_geometry_tool(LoadedProject& p,const Json& c,const std::function<void
         if(upper.indices.empty()||lower.indices.empty())throw std::runtime_error("CUT_DOES_NOT_INTERSECT");
         TriangleMesh top(std::move(upper)),bottom(std::move(lower));
         top.transform(rotation.inverse().toRotationMatrix());bottom.transform(rotation.inverse().toRotationMatrix());
-        // add_volume assigns a new native identity and retains placement/config.
-        auto* additional=object.add_volume(*volume);additional->name=volume->name+" (lower)";
-        additional->set_mesh(std::move(bottom));volume->set_mesh(std::move(top));invalidate(p,*volume);invalidate(p,*additional);
+        auto* additional=append_piece(object,*volume,std::move(bottom));additional->name=volume->name+" (lower)";
+        volume->set_mesh(std::move(top));invalidate(p,*volume);invalidate(p,*additional);
 #else
         throw std::runtime_error("NATIVE_CUT_UNAVAILABLE");
 #endif
     } else if(tool=="split") {
         topology_permission(*volume,c);auto components=volume->mesh().split();check();
         if(components.size()<2)throw std::runtime_error("MESH_ALREADY_CONNECTED");
-        for(size_t i=1;i<components.size();++i){check();auto* piece=object.add_volume(*volume);piece->set_mesh(std::move(components[i]));invalidate(p,*piece);}
+        for(size_t i=1;i<components.size();++i){check();auto* piece=append_piece(object,*volume,std::move(components[i]));invalidate(p,*piece);}
         volume->set_mesh(std::move(components[0]));invalidate(p,*volume);
     } else throw std::runtime_error("UNKNOWN_GEOMETRY_TOOL");
     object.invalidate_bounding_box();check();
@@ -229,7 +240,8 @@ Json geometry_candidate(LoadedProject& p,const Json& r,const std::string& worksp
     const auto body_hash=json_sha256(r);
     Json command=r.at("command");command["type"]="geometryTool";if(command.at("tool")=="support"&&!command.contains("supportScope"))command["supportScope"]="object";
     const Json inputReferences{{"request",r},{"project",describe_project(p)}};
-    const Json inputIdentity{{"requestSha256",body_hash},{"sourceDescriptorSha256",json_sha256(inputReferences.at("project"))},
+    const Json inputIdentity{{"requestSha256",body_hash},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},{"geometryAlgorithmVersion",2},
+        {"sourceDescriptorSha256",json_sha256(inputReferences.at("project"))},
         {"dependencies",path_closure(inputReferences)},{"command",command}};
     const auto root=F::weakly_canonical(F::u8path(workspace));const auto parent=F::weakly_canonical(root/"geometry-candidates");
     auto relative=parent.lexically_relative(root);if(relative.empty()||relative.is_absolute()||*relative.begin()=="..")throw std::runtime_error("TOOL_WORKSPACE_ESCAPE");
@@ -260,15 +272,17 @@ Json geometry_candidate(LoadedProject& p,const Json& r,const std::string& worksp
         check();return sealed_result(result,receipt,target);
     }
     apply_geometry_tool(p,command,check);if(file_sha256(p.inputPath)!=source)throw std::runtime_error("TOOL_SOURCE_CHANGED");
+    const bool topologyChanged=command.at("tool")=="repair"?
+        p.metadata.at("geometryToolReport").at("modified").get<bool>():command.at("tool")!="support";
     F::create_directories(parent);F::create_directories(receipts);
     if(!F::create_directory(stage))throw std::runtime_error("TOOL_STAGING_BUSY");
     bool receiptOwned=false;
     try {
         p.metadata["revision"]=r["expectedRevision"].get<int64_t>()+1;
-        p.metadata["geometryRevision"]=r["expectedGeometryRevision"].get<int64_t>()+(command["tool"]!="support"?1:0);
+        p.metadata["geometryRevision"]=r["expectedGeometryRevision"].get<int64_t>()+(topologyChanged?1:0);
         const auto info=write_scene(p,(stage/"preview.scene").u8string());check();auto description=describe_project(p);description.update(info);
         description["revision"]=r["expectedRevision"].get<int64_t>()+1;
-        description["geometryRevision"]=r["expectedGeometryRevision"].get<int64_t>()+(command["tool"]!="support"?1:0);
+        description["geometryRevision"]=r["expectedGeometryRevision"].get<int64_t>()+(topologyChanged?1:0);
         auto commands=p.metadata.value("projectCommands",Json::array());commands.push_back(command);description["projectCommands"]=commands;
         description["scenePath"]=(target/"preview.scene").u8string();
         description["sceneSha256"]=file_sha256((stage/"preview.scene").u8string());
@@ -284,7 +298,8 @@ Json geometry_candidate(LoadedProject& p,const Json& r,const std::string& worksp
             {"jobId",r.value("jobId",Json())},{"attemptId",r.value("attemptId",Json())},
             {"projectId",r["projectId"]},{"sourceRevision",r["expectedRevision"]},{"sourceGeometryRevision",r["expectedGeometryRevision"]},
             {"inputSha256",source},{"command",command},{"project",description},{"committed",false},
-            {"requiresJournalCAS",true},{"topologyChanged",command["tool"]!="support"},
+            {"requiresJournalCAS",true},{"topologyChanged",topologyChanged},
+            {"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},{"geometryAlgorithmVersion",2},
             {"artifacts",std::move(artifacts)}};
         write_json(stage/"candidate.json",result);
         const Json manifest{{"schemaVersion",1},{"inputIdentity",inputIdentity},{"candidateId",id},

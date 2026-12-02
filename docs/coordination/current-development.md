@@ -1,3 +1,17 @@
+# SDK-DESKTOP-PARITY-001｜桌面切片 SDK 基础（2026-12-03）
+
+**主线**　独立 task-20261203-sdk-desktop-slicing-parity，分支 task/task-20261203-sdk-desktop-slicing-parity；不接管历史主线或旧 producer 恢复。
+
+**本轮**　逐项能力族/契约、作用域参数编辑、共享 Core 模型准备与几何候选接缝；独立检视反馈持续修复。只有词法与源码子集有有限结论，完整 Native/Core/平台未验。
+
+**未结**　新制品、租约、完整参数/多盘/3MF/制造/移动组合及允许的运行环境。旧保存/GLB hold 不因本任务解除。
+
+**下一步**　按控制面保存的固定代码版本继续串行 dev→review→第三 QA，先推进独立项；正式构建保内存与磁盘守卫。
+
+**计划变更**　用户明确新增独立目标。实际状态唯一源为 [task.json](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)；本页只作工程入口，完整范围和证据见主计划新任务段。
+
+---
+
 # MAINLINE-BUGFIX-001｜PR #94 审查修复（2026-12-01）
 
 **主线**　`task/mainline-bugfix` 接续 PR #94，目标为 `codex/team/integration`。
