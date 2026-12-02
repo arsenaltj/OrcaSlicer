@@ -575,7 +575,9 @@ Json common_parameter_metadata(bool full=false)
         case coFloat:return "coFloat";case coFloats:return "coFloats";case coInt:return "coInt";case coInts:return "coInts";
         case coPercent:return "coPercent";case coPercents:return "coPercents";case coBool:return "coBool";case coBools:return "coBools";
         case coString:return "coString";case coStrings:return "coStrings";case coEnum:return "coEnum";case coEnums:return "coEnums";
-        case coFloatOrPercent:return "coFloatOrPercent";case coFloatsOrPercents:return "coFloatsOrPercents";default:return "nativeSerialized";
+        case coFloatOrPercent:return "coFloatOrPercent";case coFloatsOrPercents:return "coFloatsOrPercents";
+        case coPoint:return "coPoint";case coPoints:return "coPoints";case coPoint3:return "coPoint3";
+        case coPointsGroups:return "coPointsGroups";default:return "nativeSerialized";
         }
     };
     DynamicPrintConfig schema; // Definition lookup only, no full-config clone or worker state.
@@ -583,13 +585,32 @@ Json common_parameter_metadata(bool full=false)
         "support_type","support_threshold_angle","nozzle_diameter","nozzle_temperature","nozzle_temperature_initial_layer",
         "filament_density","filament_flow_ratio","inner_wall_acceleration","machine_max_acceleration_extruding","outer_wall_acceleration"};
     if(full) { keys.clear();for(const auto& definition:print_config_def.options) keys.push_back(definition.first); }
+    static const auto objectKeys=PrintObjectConfig().keys(),partKeys=PrintRegionConfig().keys();
     for(const auto& key:keys) {
         const auto* definition=print_config_def.get(key);if(!definition) continue;
         const char* type=type_name(definition->type);if(!type) continue;
         Json item{{"key",key},{"type",type},{"typeId",int(definition->type)},{"nullable",definition->nullable},
             {"vector",!definition->is_scalar()},{"readonly",definition->readonly},{"sidetext",definition->sidetext},
             {"mode",int(definition->mode)},{"isCode",definition->is_code},
-            {"editable",!definition->readonly&&!definition->is_code},{"nativeValidationRequired",true}};
+            {"editable",!definition->readonly},{"nativeValidationRequired",true},
+            {"category",definition->category},{"tooltip",definition->tooltip},
+            {"serialization","native"},{"multiline",definition->multiline||definition->is_code},
+            {"dependencies",definition->ratio_over.empty()?Json::array():Json::array({definition->ratio_over})},
+            {"dependencyCoverage","ratio_over_only"}};
+        item["scopes"]=Json::array({"project"});
+        if(std::find(objectKeys.begin(),objectKeys.end(),key)!=objectKeys.end() ||
+           std::find(partKeys.begin(),partKeys.end(),key)!=partKeys.end()) item["scopes"].push_back("object");
+        if(std::find(partKeys.begin(),partKeys.end(),key)!=partKeys.end()) item["scopes"].push_back("part");
+        item["sdkWriteScopes"]=definition->readonly?Json::array():item["scopes"];
+        if(std::set<std::string>{"curr_bed_type","print_sequence","first_layer_print_sequence","other_layers_print_sequence",
+            "other_layers_print_sequence_nums","spiral_mode","imex_parallel_mode","imex_head_filament_map",
+            "filament_map_mode","filament_map","filament_volume_map"}.count(key)) item["scopes"].push_back("plate");
+        if(definition->is_code) item["validationPhase"]="native-slice";
+        if(std::set<std::string>{"post_process","plugins","slicing_pipeline_plugin","print_plugin_config_overrides",
+            "printer_plugin_config_overrides","filament_plugin_config_overrides"}.count(key)) {
+            item["platformWritePolicy"]="clear-only";
+            item["platformRestriction"]="PORTABLE_EXTERNAL_PROCESSING_UNAVAILABLE";
+        }
         if(!definition->label.empty()) item["label"]=definition->label;
         if(!definition->sidetext.empty()) item["unit"]=definition->sidetext;
         // FLT_MAX is the schema's unset-limit sentinel, not an invented edit limit.
@@ -822,11 +843,11 @@ Json describe_project(const LoadedProject& project)
         const auto* object = project.model.objects[oi];
         Json item{{"objectId", "object-" + std::to_string(oi)}, {"objectIndex", oi},
                   {"name", object->name}, {"bounds", bounds_json(object->bounding_box_exact())},
-                  {"parts", Json::array()}, {"instances", Json::array()}};
+                  {"parts", Json::array()}, {"instances", Json::array()}, {"config",config_json(object->config.get())}};
         for (size_t vi = 0; vi < object->volumes.size(); ++vi) {
             const auto* volume = object->volumes[vi];
             item["parts"].push_back(Json{{"volumeIndex", vi}, {"name", volume->name},
-                {"material", volume->extruder_id()}, {"isModelPart", volume->is_model_part()},
+                {"material", volume->extruder_id()}, {"isModelPart", volume->is_model_part()}, {"config",config_json(volume->config.get())},
                 {"painted", !volume->mmu_segmentation_facets.empty()},
                 {"bounds", bounds_json(volume->mesh().transformed_bounding_box(volume->get_matrix()))},{"boundsSpace","object"}});
         }
@@ -1136,6 +1157,68 @@ void apply_project_commands(LoadedProject& project, const Json& commands)
         const Json cmd = raw.is_string() ? Json{{"type",raw}} : raw;
         if (!cmd.is_object()) throw std::invalid_argument("INVALID_PROJECT_COMMAND");
         const std::string type = cmd.value("type", std::string());
+        if(type=="setParameters" || type=="resetParameters") {
+            const auto scope=cmd.value("scope",std::string("project"));
+            // Validate against the actual Core catalog. Do not synthesize defaults
+            // into sparse object/part configs: absence carries inheritance.
+            const auto metadata=common_parameter_metadata(true).at("parameters");
+            const bool reset=type=="resetParameters";
+            if(reset && scope=="project") throw std::invalid_argument("PARAMETER_RESET_REQUIRES_OVERRIDE_SCOPE");
+            if(scope!="project" && scope!="object" && scope!="part") throw std::invalid_argument("PARAMETER_SCOPE_INVALID");
+            Json values=Json::object();
+            if(reset) {
+                const auto& keys=cmd.at("keys");
+                if(!keys.is_array() || keys.empty()) throw std::invalid_argument("EMPTY_PARAMETER_PATCH");
+                for(const auto& key:keys) {
+                    if(!key.is_string()) throw std::invalid_argument("PARAMETER_KEY_INVALID");
+                    values[key.get<std::string>()]="";
+                }
+            } else {
+                values=cmd.at("values");
+                if(!values.is_object() || values.empty()) throw std::invalid_argument("EMPTY_PARAMETER_PATCH");
+            }
+            for(auto i=values.begin();i!=values.end();++i) {
+                if(!metadata.contains(i.key())) throw std::invalid_argument("UNKNOWN_CONFIG:"+i.key());
+                const auto& item=metadata.at(i.key());
+                if(item.at("readonly").get<bool>()) throw std::invalid_argument("PARAMETER_READ_ONLY:"+i.key());
+                const auto& scopes=item.at("sdkWriteScopes");
+                if(std::find(scopes.begin(),scopes.end(),scope)==scopes.end()) throw std::invalid_argument("PARAMETER_SCOPE_INVALID:"+i.key());
+                if(!reset && item.value("platformWritePolicy",std::string())=="clear-only" && detail::ThreeMfScan::active(i.value()))
+                    throw std::invalid_argument("PORTABLE_EXTERNAL_PROCESSING_UNAVAILABLE:"+i.key());
+            }
+            const auto index=[](const Json& value,size_t count,const char* error)->size_t {
+                if(!value.is_number_integer()) throw std::invalid_argument(error);
+                if(value.is_number_unsigned()) {
+                    const auto n=value.get<uint64_t>();if(n>=count) throw std::out_of_range(error);return size_t(n);
+                }
+                const auto n=value.get<int64_t>();if(n<0 || uint64_t(n)>=count) throw std::out_of_range(error);return size_t(n);
+            };
+            Slic3r::ModelConfig* target=nullptr;
+            if(scope!="project") {
+                auto* object=project.model.objects[index(cmd.at("objectIndex"),project.model.objects.size(),"COMMAND_OBJECT_NOT_FOUND")];
+                target=scope=="object"?&object->config:&object->volumes[index(cmd.at("volumeIndex"),object->volumes.size(),"COMMAND_VOLUME_NOT_FOUND")]->config;
+            }
+            DynamicPrintConfig candidate=target?target->get():project.config;
+            if(reset) for(auto i=values.begin();i!=values.end();++i) candidate.erase(i.key());
+            else {
+                apply_config_overrides(candidate,values);
+                for(auto i=values.begin();i!=values.end();++i) {
+                    const auto& item=metadata.at(i.key());
+                    const auto check=[&](double value) {
+                        if(std::isnan(value) && item.value("nullable",false)) return;
+                        if(!std::isfinite(value) || (item.contains("min") && value<item["min"].get<double>()) ||
+                           (item.contains("max") && value>item["max"].get<double>())) throw std::invalid_argument("PARAMETER_RANGE_INVALID:"+i.key());
+                    };
+                    const auto* option=candidate.option(i.key());
+                    if(const auto* n=dynamic_cast<const ConfigOptionSingle<double>*>(option)) check(n->value);
+                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<int>*>(option)) check(n->value);
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<double>*>(option)) for(const auto value:n->values) check(value);
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<int>*>(option)) for(const auto value:n->values) check(value);
+                }
+            }
+            if(target) target->assign_config(candidate);else project.config=std::move(candidate);
+            continue;
+        }
         if (type == "arrange") { arrange_project(project,cmd.value("gapMm",5.0)); continue; }
         if (type == "singleMaterial") {
             const int filament=cmd.value("filamentIndex",-1);

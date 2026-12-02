@@ -68,6 +68,7 @@ def main():
     units = [source / 'src/orca_mobile_slicing_sdk' / name for name in
              ('project_support.cpp', 'engine.cpp', 'recommendation_support.cpp', 'c_api.cpp')]
     tests = [source / 'tests/slic3rutils/test_orca_slicing_support.cpp',
+             source / 'tests/slic3rutils/test_orca_scoped_parameters.cpp',
              source / 'tests/fff_print/test_orca_slicing_preview.cpp']
     results = json.loads((output / "checks.json").read_text(encoding="utf-8")) if options.relink_only and (output / "checks.json").exists() else []
 
