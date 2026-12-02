@@ -1,5 +1,15 @@
 [
   {
+    "pr": 96,
+    "run": 46854061614,
+    "head": "c291532d68488ab9addb68821b8b001006354ffc",
+    "base": "5c40eb50baced959dc843497d4dfebdc7e2236c6",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "完善 Codex 会话内 PR 自动专家审查与双端交付",
+    "path": "pr/96/c291532d68488ab9addb68821b8b001006354ffc/46854061614",
+    "created": "2026-12-02T09:47:40+00:00"
+  },
+  {
     "pr": 95,
     "run": 46820520985,
     "head": "535d393a07c29c0e0348ddf7a6466651c618479e",

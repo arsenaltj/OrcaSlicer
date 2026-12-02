@@ -1,0 +1,27 @@
+{
+  "pr": 96,
+  "run": 46854061614,
+  "head": "c291532d68488ab9addb68821b8b001006354ffc",
+  "base": "5c40eb50baced959dc843497d4dfebdc7e2236c6",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "完善 Codex 会话内 PR 自动专家审查与双端交付",
+  "path": "pr/96/c291532d68488ab9addb68821b8b001006354ffc/46854061614",
+  "created": "2026-12-02T09:47:40+00:00",
+  "files": {
+    "index.html": "87d80c4d9b3fac3c8c5ae25fb8a1b4c189430c1da33a96fd3050e31e66fa6892",
+    "details.html": "c042ddb2e250a69cb00c2c73c1ebd0aaa6e51ceaae8b71ae0db3d0dd564c828f",
+    "report.json": "a2b616c9867381ad4bfb71db3e43ca707fbec6fbc286fc6c278db4ba897d2d58",
+    "summary.md": "8f94c94c3076e82eb08bd97d1fe4d6f5869fea43cde01b8528457f985f96cfc8",
+    "archify-receipts.json": "be3a2e5a25c1ea803fe4dfc558462eea4d759430617f9ca836ba9fb9bf57e2b1",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "ae38155d54a7ba27dac51935e87fe07991abd832e870bbb6a889705052b2ac9d",
+    "l1-modules.json": "6225744d50aced540985dc1a788436081355236d0cf7f3434748e0afece24d9a",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}
