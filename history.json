@@ -1,5 +1,15 @@
 [
   {
+    "pr": 97,
+    "run": 46927468759,
+    "head": "7007e0bc5e6bf540d53311fc739dc8cd3eadb3a5",
+    "base": "6dfdf873a6ba2621dfe3877537c3b793163eabd2",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "新增 AI 提交的聊天需求与代码变更核对",
+    "path": "pr/97/7007e0bc5e6bf540d53311fc739dc8cd3eadb3a5/46927468759",
+    "created": "2026-12-02T16:47:54+00:00"
+  },
+  {
     "pr": 96,
     "run": 46854061614,
     "head": "c291532d68488ab9addb68821b8b001006354ffc",

@@ -1,0 +1,27 @@
+{
+  "pr": 97,
+  "run": 46927468759,
+  "head": "7007e0bc5e6bf540d53311fc739dc8cd3eadb3a5",
+  "base": "6dfdf873a6ba2621dfe3877537c3b793163eabd2",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "新增 AI 提交的聊天需求与代码变更核对",
+  "path": "pr/97/7007e0bc5e6bf540d53311fc739dc8cd3eadb3a5/46927468759",
+  "created": "2026-12-02T16:47:54+00:00",
+  "files": {
+    "index.html": "1bda6c908b0458faae5ac6494fec83f6512fd9bd4c30ff9d0f603e7009de4277",
+    "details.html": "e7b76727c269c67c6f0e129887122b5609affc5c18f0cdbb12d91b5399e30ede",
+    "report.json": "03a7bffbf08566342d71c59898debe465e788dda7312f211fa413bc6cf0c76a9",
+    "summary.md": "94fefd9107e590e36d3cd45039bed0b296c9b805b96b2f073e6e285e74f50835",
+    "archify-receipts.json": "8b0f34c09501b38cb644bc7f3ed765305aa84d60263664ed8d3413bd33940b9e",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "879d922023f46a4892a4b36539e73fb11606af7ef94cbdd9da700743cde44bc1",
+    "l1-modules.json": "662b8e5b13a1b2ed002bda3f30b1f5ad87f15a1398a694e6860f5a8add014b31",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}
