@@ -7,12 +7,11 @@ commit=$(git rev-parse --verify HEAD) || exit 0
 marker=$(git show -s --format='%(trailers:key=AI-Assisted,valueonly)' "$commit" --) || exit 0
 printf '%s\n' "$marker" | grep -iqx 'yes' || exit 0
 
+python_command=python3
 if [ "$OS" = "Windows_NT" ]; then
-    python "$script" post-commit --commit "$commit"
-else
-    python3 "$script" post-commit --commit "$commit"
+    python_command=python
 fi
-if [ "$?" -ne 0 ]; then
+if ! "$python_command" "$script" post-commit --commit "$commit"; then
     printf '%s\n' "AI commit report: use Python to run $script render --commit $commit" >&2
 fi
 exit 0
