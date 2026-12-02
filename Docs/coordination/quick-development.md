@@ -51,6 +51,7 @@ C++ 逻辑修改增量构建对应 `<suite>_tests`，再按 CTest 标签或名�
 项目级 Skill 随 Git 一起同步：
 
 - [code](../../.agents/skills/code/SKILL.md)：日常实现和相关验证。
+- 聊到代码修改和提交 AI 辅助代码时，用仓库技能留存原话并核对实际改动。[ai-commit-report](../../.agents/skills/ai-commit-report/SKILL.md) · [本机启用与补核对](../../.agents/skills/ai-commit-report/references/workflow.md)
 - [planning-with-files-zh](../../.agents/skills/planning-with-files-zh/SKILL.md)：跨阶段、需恢复上下文的复杂任务；小改不触发。
 - [model-generation-evaluation](../../.agents/skills/model-generation-evaluation/SKILL.md)：已有模型或冻结批次的质量评估。
 
