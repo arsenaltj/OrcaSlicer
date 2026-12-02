@@ -55,6 +55,16 @@ inline wxString font_family()
            wxString();
 }
 
+// Design sizes are logical pixels at 96 DPI. wxWidgets scales points for the target DPI.
+inline wxFont logical_font(int design_pixels, wxFontWeight weight = wxFONTWEIGHT_NORMAL)
+{
+    wxFontInfo info(design_pixels * 72.0 / 96.0);
+    info.Family(wxFONTFAMILY_SWISS).Weight(weight);
+    const auto family = font_family();
+    if (!family.empty()) info.FaceName(family);
+    return wxFont(info);
+}
+
 inline void style_text(wxWindow* window, const wxColour& colour, int point_size, bool bold = false)
 {
     window->SetForegroundColour(colour);

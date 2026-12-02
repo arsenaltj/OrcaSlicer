@@ -2,6 +2,7 @@
 #include "../Presentation/UiRuntime.hpp"
 #include "StartupSetupService.hpp"
 #include "RedesignShell.hpp"
+#include "RedesignTheme.hpp"
 #include "../FilamentColourPalette.hpp"
 #include "../GUI_App.hpp"
 #include "../MainFrame.hpp"
@@ -39,17 +40,6 @@ namespace {
 
 wxColour setup_face() { return wxColour(32, 32, 34); }
 wxColour row_face() { return wxColour(50, 50, 52); }
-
-wxFont setup_font(wxWindow* window, int pixels, wxFontWeight weight = wxFONTWEIGHT_NORMAL)
-{
-    wxFontInfo info(pixels * 0.75);
-    info.Family(wxFONTFAMILY_SWISS).Weight(weight);
-    const wxString family = RedesignTheme::font_family();
-    if (!family.empty()) info.FaceName(family);
-    wxFont font(info);
-    font.SetPixelSize(wxSize(0, window->FromDIP(pixels)));
-    return font;
-}
 
 wxBitmap setup_image(wxWindow* window, const std::string& path, wxSize slot)
 {
@@ -122,7 +112,7 @@ public:
 
     int GetSelection() const { return m_rows->GetSelection(); }
     void SetFocus() override { m_rows->SetFocus(); }
-    void rescale() { m_rows->SetFont(setup_font(m_rows, 14)); arrange(); m_rows->RefreshAll(); }
+    void rescale() { m_rows->SetFont(RedesignTheme::logical_font(14)); arrange(); m_rows->RefreshAll(); }
 
 private:
     // wxVListBox keeps native keyboard, wheel and virtual-row behavior. Only the
@@ -135,7 +125,7 @@ private:
         {
             SetBackgroundColour(setup_face());
             SetForegroundColour(wxColour(220, 220, 221));
-            SetFont(setup_font(this, 14));
+            SetFont(RedesignTheme::logical_font(14));
             Bind(wxEVT_LISTBOX, [this](wxCommandEvent& event) { m_owner->m_choose(size_t(event.GetInt())); });
             Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
                 const int index = VirtualHitTest(event.GetY());
@@ -331,12 +321,12 @@ private:
         gc->SetBrush(wxBrush(row_face()));
         gc->DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(12));
         gc.reset();
-        dc.SetFont(setup_font(this, 16));
+        dc.SetFont(RedesignTheme::logical_font(16));
         dc.SetTextForeground(wxColour(155, 155, 156));
         const auto label = _L("当前地区");
         dc.DrawText(label, FromDIP(12), (size.y - dc.GetTextExtent(label).y) / 2);
         const auto value = region_label(m_region);
-        dc.SetFont(setup_font(this, 16, wxFONTWEIGHT_MEDIUM));
+        dc.SetFont(RedesignTheme::logical_font(16, wxFONTWEIGHT_MEDIUM));
         dc.SetTextForeground(*wxWHITE);
         dc.DrawText(value, size.x - FromDIP(36) - dc.GetTextExtent(value).x,
                     (size.y - dc.GetTextExtent(value).y) / 2);
@@ -396,7 +386,7 @@ private:
         if (m_image.IsOk())
             dc.DrawBitmap(m_image, (size.x - m_image.GetWidth()) / 2,
                            FromDIP(19) + (FromDIP(139) - m_image.GetHeight()) / 2, true);
-        dc.SetFont(setup_font(this, 20, wxFONTWEIGHT_SEMIBOLD));
+        dc.SetFont(RedesignTheme::logical_font(20, wxFONTWEIGHT_SEMIBOLD));
         dc.SetTextForeground(*wxWHITE);
         const auto label = wxControl::Ellipsize(m_label, dc, wxELLIPSIZE_END, size.x - FromDIP(12));
         dc.DrawText(label, (size.x - dc.GetTextExtent(label).x) / 2, FromDIP(174));
@@ -444,13 +434,13 @@ public:
         Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
             m_region->rescale();
             for (auto* list : {m_heads, m_filaments, m_colours}) list->rescale();
-            m_title->SetFont(setup_font(m_title, 32));
-            m_welcome->SetFont(setup_font(m_welcome, 20));
-            m_error->SetFont(setup_font(m_error, 16));
+            m_title->SetFont(RedesignTheme::logical_font(32));
+            m_welcome->SetFont(RedesignTheme::logical_font(20));
+            m_error->SetFont(RedesignTheme::logical_font(16));
             for (auto* header : m_header->GetChildren())
-                header->SetFont(setup_font(header, 16, wxFONTWEIGHT_MEDIUM));
-            m_next->SetFont(setup_font(m_next, 19, wxFONTWEIGHT_MEDIUM));
-            m_previous->SetFont(setup_font(m_previous, 19, wxFONTWEIGHT_MEDIUM));
+                header->SetFont(RedesignTheme::logical_font(16, wxFONTWEIGHT_MEDIUM));
+            m_next->SetFont(RedesignTheme::logical_font(19, wxFONTWEIGHT_MEDIUM));
+            m_previous->SetFont(RedesignTheme::logical_font(19, wxFONTWEIGHT_MEDIUM));
             for (auto* button : {m_next, m_previous}) button->SetCornerRadius(FromDIP(12));
             m_warning->Rescale();
             m_globe->SetBitmap(ScalableBitmap(m_panel, "redesign_startup_globe", 102).bmp());
@@ -572,7 +562,7 @@ private:
                                          wxALIGN_CENTER_HORIZONTAL | wxST_NO_AUTORESIZE);
         control->SetForegroundColour(colour);
         control->SetBackgroundColour(setup_face());
-        control->SetFont(setup_font(control, pixels));
+        control->SetFont(RedesignTheme::logical_font(pixels));
         return control;
     }
 
@@ -583,7 +573,7 @@ private:
         control->SetCornerRadius(FromDIP(12));
         control->SetBorderWidth(0);
         control->SetPaddingSize(wxSize(0, 0));
-        control->SetFont(setup_font(control, pixels, wxFONTWEIGHT_MEDIUM));
+        control->SetFont(RedesignTheme::logical_font(pixels, wxFONTWEIGHT_MEDIUM));
         control->SetTextColor(StateColor(
             std::make_pair(primary ? *wxBLACK : *wxWHITE, int(StateColor::Normal))));
         const wxColour normal = primary ? RedesignTheme::accent_colour() : wxColour(77, 77, 78);
@@ -623,7 +613,7 @@ private:
         auto* headers = new wxBoxSizer(wxHORIZONTAL);
         for (const auto& text : {_L("喷头"), _L("耗材类型"), _L("颜色")}) {
             auto* header = new wxStaticText(m_header, wxID_ANY, text);
-            header->SetFont(setup_font(header, 16, wxFONTWEIGHT_MEDIUM));
+            header->SetFont(RedesignTheme::logical_font(16, wxFONTWEIGHT_MEDIUM));
             header->SetForegroundColour(*wxWHITE);
             headers->Add(header, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(16));
         }
@@ -863,16 +853,19 @@ private:
     {
         if (!m_content || !m_panel || !m_frame) return;
         const auto bounds = m_frame->GetClientSize();
-        const auto panel_size = FromDIP(wxSize(692, 500));
-        const int top = FromDIP(40);
+        // The popup can still report its old monitor's DPI while being positioned.
+        const auto panel_size = m_frame->FromDIP(wxSize(692, 500));
+        const int top = m_frame->FromDIP(40);
         const wxSize viewport(std::min(bounds.x, panel_size.x),
                               std::min(std::max(1, bounds.y - top), panel_size.y));
         // An owned popup keeps the card above the workspace's native child
         // surfaces when startup/resize repaints them, without another backdrop.
         const auto origin = m_frame->ClientToScreen(wxPoint((bounds.x - viewport.x) / 2,
             std::max(top, (bounds.y - viewport.y) / 2)));
-        SetSize(origin.x, origin.y, viewport.x, viewport.y);
-        m_content->SetSize(GetClientRect());
+        const wxRect popup_bounds(origin, viewport);
+        if (GetScreenRect() != popup_bounds)
+            SetSize(popup_bounds);
+        m_content->SetSize(wxRect(wxPoint(0, 0), viewport));
         m_content->SetVirtualSize(panel_size);
         m_panel->SetSize(0, 0, panel_size.x, panel_size.y);
         arrange_panel();

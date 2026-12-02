@@ -1813,6 +1813,10 @@ void RedesignShell::build_image_workspace()
     m_image_settings_scroll = new wxScrolledWindow(settings_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                                     wxVSCROLL | wxBORDER_NONE);
     auto* settings_scroll = m_image_settings_scroll;
+#ifdef __WXMSW__
+    // Composite the card child windows together within this sidebar.
+    settings_scroll->SetDoubleBuffered(true);
+#endif
     settings_scroll->SetBackgroundColour(panel_colour());
     settings_scroll->SetScrollRate(0, FromDIP(12));
     settings_scroll->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_NEVER);
@@ -2851,6 +2855,14 @@ void RedesignShell::update_generation_style_controls()
     const auto display = std::make_tuple(m_smart_creation, m_style_filter, m_selected_style_id,
                                         generation_input_editable());
     if (m_applied_style_controls == display) return;
+
+    wxWindowUpdateLocker style_updates;
+    if (m_smart_creation && m_applied_style_controls &&
+        std::get<1>(*m_applied_style_controls) != m_style_filter &&
+        m_image_settings_scroll && m_image_settings_scroll->IsShownOnScreen()) {
+        // Keep card visibility and the scroll layout in the same repaint.
+        style_updates.Lock(m_image_settings_scroll);
+    }
     m_applied_style_controls = display;
     if (m_smart_styles) {
         m_smart_styles->Show(m_smart_creation);

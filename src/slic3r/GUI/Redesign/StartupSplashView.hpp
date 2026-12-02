@@ -17,16 +17,6 @@ inline wxSize logical_size()
     return wxSize(590, 590);
 }
 
-inline wxFont font(wxWindow* window, int design_pixels)
-{
-    wxFont result(wxFontInfo(design_pixels * 0.75).Family(wxFONTFAMILY_SWISS));
-    const wxString family = RedesignTheme::font_family();
-    if (!family.empty())
-        result.SetFaceName(family);
-    result.SetPixelSize(wxSize(0, window->FromDIP(design_pixels)));
-    return result;
-}
-
 inline void paint(wxWindow* window, wxDC& dc, const wxString& version,
                   const wxString& message, int progress, const wxBitmap& logo)
 {
@@ -53,9 +43,9 @@ inline void paint(wxWindow* window, wxDC& dc, const wxString& version,
 
     const auto draw_label = [&](const wxString& label, int pixels, int top, const wxColour& colour) {
         int fitted_pixels = pixels;
-        dc.SetFont(font(window, fitted_pixels));
+        dc.SetFont(RedesignTheme::logical_font(fitted_pixels));
         while (dc.GetTextExtent(label).x > bounds.x - window->FromDIP(48) && fitted_pixels > 16)
-            dc.SetFont(font(window, --fitted_pixels));
+            dc.SetFont(RedesignTheme::logical_font(--fitted_pixels));
         dc.SetTextForeground(colour);
         const wxString fitted = wxControl::Ellipsize(label, dc, wxELLIPSIZE_END,
                                                      std::max(1, bounds.x - window->FromDIP(48)));

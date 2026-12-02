@@ -31,6 +31,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstdlib>
+#include <limits>
 #include <string>
 
 using namespace Slic3r::GUI;
@@ -567,9 +568,57 @@ TEST_CASE("A tower moved during an unfinished trial keeps its latest coordinates
     CHECK_FALSE(exact_estimate_can_apply(estimate));
 }
 
+TEST_CASE("A failed native trial shows hour and minute estimates in the existing time row", "[UiRedesign][SliceDetails]")
+{
+    Slic3r::AI::SmartSlicing::SliceRecommendation plan;
+    plan.estimated_material_grams = 262.9;
+    ExactEstimateView estimate;
+    estimate.status = ExactEstimateStatus::Failed;
+    const std::array examples {
+        std::pair{51000.0, "14小时10分钟（AI估算）"},
+        std::pair{2700.0, "45分钟（AI估算）"},
+        std::pair{3599.0, "1小时0分钟（AI估算）"},
+    };
+    for (const auto& [seconds, expected] : examples) {
+        plan.estimated_time_seconds = seconds;
+        const auto rows = exact_estimate_detail_rows(plan, estimate);
+        REQUIRE(rows.size() == 12);
+        CHECK(rows[0].label == _L("预计打印时间"));
+        CHECK(rows[0].value == wxString::FromUTF8(expected));
+        CHECK(rows[0].section == _L("辅助参考"));
+        CHECK(rows[1].label == _L("预计耗材"));
+        CHECK(rows[1].value == _L("262.9 g（AI估算）"));
+        CHECK(rows[2].label == _L("表面质量"));
+    }
+}
+
+TEST_CASE("The time row keeps native progress and results without an AI estimate label", "[UiRedesign][SliceDetails]")
+{
+    Slic3r::AI::SmartSlicing::SliceRecommendation plan;
+    ExactEstimateView estimate;
+    estimate.status = ExactEstimateStatus::Failed;
+    for (const double seconds : {0.0, -60.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        plan.estimated_time_seconds = seconds;
+        const auto rows = exact_estimate_detail_rows(plan, estimate);
+        REQUIRE(rows.size() == 12);
+        CHECK(rows[0].value == _L("暂无准确时间"));
+        CHECK(rows[1].label == _L("预计耗材"));
+    }
+
+    plan.estimated_time_seconds = 51000.0;
+    estimate.status = ExactEstimateStatus::Running;
+    CHECK(exact_estimate_detail_rows(plan, estimate).front().value == _L("计算中..."));
+    estimate.status = ExactEstimateStatus::PositionChanged;
+    CHECK(exact_estimate_detail_rows(plan, estimate).front().value == _L("待更新"));
+    estimate.status = ExactEstimateStatus::Ready;
+    estimate.estimated_time_seconds = 7200.0;
+    CHECK(exact_estimate_detail_rows(plan, estimate).front().value == _L("2 小时 0 分钟"));
+}
+
 TEST_CASE("Formal statistics update the metrics while every recommendation detail remains visible", "[UiRedesign][SliceDetails]")
 {
     Slic3r::AI::SmartSlicing::SliceRecommendation plan;
+    plan.estimated_time_seconds = 51000.0;
     plan.layer_height_mm = 0.26;
     plan.wall_loops = 2;
     plan.sparse_infill_density_percent = 10;

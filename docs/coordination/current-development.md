@@ -142,6 +142,17 @@
 **未结**　PR 候选验证、非作者评审与维护者合入。成员机器试用、飞书正式 API 实测及持续画面采样仍待验证。
 **下一步**　在 `codex/task/windows-gui-regression-20261129` 验证提交候选，提交 PR。
 **计划变更**　团队成员优先通过分享链接取快照。既有快照实窗 3/3、8 步通过。[本机实窗 HTML](../../.tmp/dev/evidence/windows-gui-feishu-20261129-live-01/index.html)
+**返回点**　2026-11-30 智能和高级模式风格分类闪烁已修复并通过 Windows 1.0.5 开发运行树复测。两种模式合计 32 次切换的采样均无混合帧，已有高级套图可从只读恢复编辑。返回 Windows 实窗回归试点。[诊断和证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-creation-style-filter-flicker-20261130)
+**跨屏诊断**　高级创作自绘字号在 96→192→96 DPI 往返中出现 13→52→13 像素的重复缩放。[定位证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-creation-mixed-dpi-20261130)
+**双屏修复**　启动空指针和重复字号缩放已修复。Windows 1.0.5 的原崩溃位置启动、双屏字号、向导、设置页及高级创作验收通过。返回 Windows 实窗回归试点。[日志定位](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#settings-startup-dpi-crash-20261130)
+
+**跨屏补查**　新版智能、高级创作的顶部错误提示已修复，Windows 1.0.5 运行树 `6e64ddd46e16` 的 8 条用例通过。耗材色号仍待新版工作台复验。返回 Windows 实窗回归试点。[实窗报告](../../.tmp/dev/evidence/toast-dpi-fix-20261130/index.html)
+
+**完整预览**　已恢复高级单图外框与原控件布局，四格和单图在卡内等比完整显示。同图对照和选图实窗通过，100%／200%跨屏待双屏条件。[实施与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-complete-design-preview-20261201)
+
+**智能切片预计时间**　AI 估算已合入时间行。200% 实窗和定向测试通过，100% 与跨屏待补。返回 Windows 实窗回归试点。[验收记录](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-ai-time-20261202)
+
+**首次切到高级模式**　已延后高级左栏合成。同机首切中位数 2.32→0.69 秒，候选 9/10 在 1 秒内。两种模式分类回归通过，双屏待接入第二块显示器。返回 Windows 实窗回归试点。[验收记录](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-first-advanced-fix-20261201)
 
 ---
 

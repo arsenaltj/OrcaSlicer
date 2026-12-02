@@ -15,7 +15,7 @@
 
 - 修改需求或修复 Bug 前，简述状态所有者与依赖方向、受影响的消费者、最小改动落点和对应回归。业务规则在既有 Application/Session/领域模块中维护，UI、HTTP 和组合入口负责适配，避免第二份业务状态。[平台维护入口](Docs/architecture/PLATFORM_ARCHITECTURE.md#开发时怎样用)
 - 高风险 PR 在现有复核中试点独立只读 Agent 审查，按行为影响判断风险。
-- 创建、更新或审查 PR 时，主会话和独立审查会话都以读取当前候选、核对既有证据并交付意见为审查范围。新发现交由开发者处置，代修或本机构建及测试按开发者明确指定的条目和操作执行。提交与推送沿现有授权。非作者评审人按既有标准确认合入阻塞。[独立 PR 审查试点](Docs/coordination/architecture-review.md#独立-pr-审查试点)
+- 创建、更新或审查 PR 时，主会话和独立审查会话只读核对候选与既有证据。主会话先在开发者当前的 Codex 会话逐条报告问题、证据、影响和修改建议，再按现有授权同步到原 PR。开发者逐条选择本次修、先验证、延期或反证关闭。Codex 收到明确的条目和操作后才代修或执行本机构建及测试。已有候选按原授权提交和推送。非作者评审人按既有标准确认合入阻塞。[独立 PR 审查试点](Docs/coordination/architecture-review.md#独立-pr-审查试点)
 - 沿已有Contracts/Ports/Adapter接缝渐进修改；不新增内核到GUI/供应商的反向依赖或跨模块循环。共享状态、持久化、撤销和异步结果的变更覆盖相关消费者及失败/取消/过期/恢复路径。文件拆分或图表分层本身不算完成解耦。
 - 改架构边界、契约或runtime时用`scripts/verify_ai_integration.py --json`，不弱化检查；业务阶段、能力、状态所有者、模块锚点改变时维护`Docs/architecture/review-map.json`，用`scripts/architecture_review.py --readme update`同步生成区。重大长期取舍记入既有ADR体系，普通Bug不另建架构报告。
 - 文档随相关代码在同一PR同步。每个PR填写[文档同步声明](Docs/coordination/documentation-sync.md)，列出实际更新的维护文档；无需更新时解释原因。提交PR前可用`python scripts/check_documentation_sync.py --base HEAD --worktree`定位候选文档；该模式只提示范围，PR检查还需声明。进度记录、时间戳或复制历史不能代替维护文档的内容更新。

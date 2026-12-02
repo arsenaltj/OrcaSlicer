@@ -10,14 +10,9 @@ namespace Slic3r::GUI {
 inline constexpr std::array<const char*, 9> smart_creation_styles {
     "sculpture", "realistic", "portrait_sketch", "relief", "ink_relief", "diorama", "cartoon", "low_poly", "custom"};
 
-// Figma uses logical pixels at 96 DPI. Point sizes already scale with wx's DPI.
 inline wxFont smart_creation_font(int pixels, wxFontWeight weight = wxFONTWEIGHT_NORMAL)
 {
-    wxFontInfo info(pixels * 72.0 / 96.0);
-    info.Family(wxFONTFAMILY_SWISS).Weight(weight);
-    const auto family = RedesignTheme::font_family();
-    if (!family.empty()) info.FaceName(family);
-    return wxFont(info);
+    return RedesignTheme::logical_font(pixels, weight);
 }
 
 inline wxColour smart_creation_opaque_colour(const wxColour& colour, const wxColour& background)
