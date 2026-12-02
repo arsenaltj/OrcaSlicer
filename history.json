@@ -1,5 +1,15 @@
 [
   {
+    "pr": 95,
+    "run": 46820520985,
+    "head": "535d393a07c29c0e0348ddf7a6466651c618479e",
+    "base": "317ef83891b21e8331fe6ec4651fbd7ee4afcdaf",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "修复 Windows 创作工作区、跨屏 DPI 与智能切片预计时间",
+    "path": "pr/95/535d393a07c29c0e0348ddf7a6466651c618479e/46820520985",
+    "created": "2026-12-02T05:58:04+00:00"
+  },
+  {
     "pr": 94,
     "run": 46628133398,
     "head": "4c7485cd4777c93b11e4c530239f2e4ec589e665",
