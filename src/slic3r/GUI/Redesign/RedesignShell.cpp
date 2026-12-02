@@ -64,6 +64,7 @@
 #include <wx/msgdlg.h>
 #include <wx/panel.h>
 #include <wx/popupwin.h>
+#include <wx/progdlg.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/statbmp.h>
@@ -2355,6 +2356,32 @@ void RedesignShell::build_image_workspace()
     navigate_to(Page::Image);
 }
 
+bool RedesignShell::import_library_model(const boost::filesystem::path& path,
+                                        const std::function<bool(int)>& progress)
+{
+    if (!m_plater || m_presentation_stopping) return false;
+    // The native loader can select Prepare before returning.
+    const bool was_fitted = m_slice_camera_fitted;
+    request_initial_slicing_camera();
+    auto next_yield = std::chrono::steady_clock::time_point{};
+    wxEventBlocker block_close(wxGetTopLevelParent(this), wxEVT_CLOSE_WINDOW);
+    if (!m_plater->import_library_model(path, [&](int percent) {
+        const auto now = std::chrono::steady_clock::now();
+        if (percent >= 99 || now >= next_yield) {
+            if (auto* loop = wxEventLoopBase::GetActive(); loop && !loop->IsYielding())
+                loop->YieldFor(wxEVT_CATEGORY_UI | wxEVT_CATEGORY_USER_INPUT);
+            next_yield = now + std::chrono::milliseconds(25);
+        }
+        return progress(percent);
+    })) {
+        request_initial_slicing_camera();
+        m_slice_camera_fitted = was_fitted;
+        refresh_workflow_layout();
+        return false;
+    }
+    return show_model_view(ModelView::Slicing);
+}
+
 void RedesignShell::connect_model_generation_host()
 {
     if (m_model_generation_host == nullptr) {
@@ -2379,37 +2406,34 @@ void RedesignShell::connect_model_generation_host()
             },
             [this] {save_print_project();},
             [this](const boost::filesystem::path& path, const std::function<bool(int)>& progress) {
-                if (!m_plater || m_presentation_stopping) return false;
-                // The native loader can select Prepare before returning.
-                const bool was_fitted = m_slice_camera_fitted;
-                request_initial_slicing_camera();
-                auto next_yield = std::chrono::steady_clock::time_point{};
-                // WebView receives its Cancel click while the reader is running. Keep the frame
-                // alive until the native import leaves the loader.
-                wxEventBlocker block_close(wxGetTopLevelParent(this), wxEVT_CLOSE_WINDOW);
-                if (!m_plater->import_library_model(path, [&](int percent) {
-                    const auto now = std::chrono::steady_clock::now();
-                    if (percent >= 99 || now >= next_yield) {
-                        if (auto* loop = wxEventLoopBase::GetActive(); loop && !loop->IsYielding())
-                            loop->YieldFor(wxEVT_CATEGORY_UI | wxEVT_CATEGORY_USER_INPUT);
-                        next_yield = now + std::chrono::milliseconds(25);
-                    }
-                    return progress(percent);
-                })) {
-                    request_initial_slicing_camera();
-                    m_slice_camera_fitted = was_fitted;
-                    refresh_workflow_layout();
-                    return false;
-                }
-                return show_model_view(ModelView::Slicing);
+                return import_library_model(path, progress);
             },
-            [] {return wxLaunchDefaultBrowser("https://forge.cutelion.top/files");},
             [](const std::string& model) {
                 wxClipboardLocker lock;
                 if (!lock) return false;
                 return wxTheClipboard->SetData(new wxTextDataObject("https://forge.cutelion.top/models/" + wxString::FromUTF8(model)));
+            },
+            [weak] {
+                if (weak && weak->m_model_generation_host) weak->m_model_generation_host->request_refresh_history();
             }});
-    m_assets_workspace->attach(m_asset_service,library,[weak](bool detail) {
+    m_model_generation_host->set_history_native_import_handler([weak](const boost::filesystem::path& path) {
+        if (!weak || weak->m_presentation_stopping) return;
+        bool cancelled = false;
+        auto* parent = wxGetTopLevelParent(weak.get());
+        bool imported;
+        {
+            wxProgressDialog progress(_L("导入模型"), _L("正在导入切片…"), 100, parent,
+                wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_AUTO_HIDE);
+            imported = weak->import_library_model(path, [&](int percent) {
+                cancelled = !progress.Update(std::min(99, percent));
+                return !cancelled;
+            });
+        }
+        if (weak && !imported && !cancelled)
+            wxMessageBox(_L("无法导入这个模型，请检查文件后重试。"), _L("导入未完成"),
+                wxOK | wxICON_ERROR, parent);
+    });
+    m_assets_workspace->attach(m_asset_service,[weak](bool detail) {
         if (weak && weak->m_navigation_rail && weak->m_navigation_rail->Show(!detail)) weak->Layout();
     });
     m_model_generation_host->set_smart_creation_presentation(m_smart_creation);

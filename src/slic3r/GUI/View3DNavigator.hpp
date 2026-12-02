@@ -86,7 +86,8 @@ public:
     void render();
     void reset();
     void attach_surface(wxWindow* parent, wxWindow* bottom_anchor,
-        std::function<Transform3d()> rotation, std::function<void(const Transform3d&)> changed);
+        std::function<Transform3d()> rotation, std::function<void(const Transform3d&)> changed,
+        std::function<bool()> can_present);
     bool has_surface() const;
     void set_preview_frame(unsigned int texture, wxWindow* preview);
     void show_surface(bool visible);

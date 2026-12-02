@@ -7,7 +7,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
         !get_ui_job_worker().is_idle() || is_background_process_slicing()) return false;
     struct PreparedImport {
         AI::ModelImportResult result;
-        LocalPrintModelImport::PlacementSnapshot placement;
+        ModelImportPlacement::Target placement;
         std::unique_ptr<Model> model;
         std::unique_ptr<PresetBundle> bundle;
         std::vector<TextureFilamentEntry> filaments;
@@ -23,7 +23,11 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
     }
     prepared->bundle = std::make_unique<PresetBundle>(*wxGetApp().preset_bundle);
     prepared->filaments = workbench_texture_filaments(*prepared->bundle);
-    auto workspace_current = OrcaWorkspaceAdapter(this, {}).capture_import_guard();
+    // The placement snapshot also contains other plates and parked models.
+    const auto undo_time = p->undo_redo_stack_main().active_snapshot_time();
+    auto workspace_current = [this, undo_time, current = OrcaWorkspaceAdapter(this, {}).capture_import_guard()] {
+        return p->undo_redo_stack_main().active_snapshot_time() == undo_time && current();
+    };
     auto options = model_import_color_options(request);
     options.workbench_review = true;
     configure_workbench_filament_capacity(options, prepared->bundle->printers.get_edited_preset().config);
@@ -237,14 +241,14 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                 if (!notify(WorkbenchImportPhase::Placement)) return;
                 bool created = false;
                 ui([&] {
-                    created = LocalPrintModelImport::prepare(object, prepared->placement.placement,
-                        prepared->placement.bed_size, prepared->model, prepared->result.error,
+                    created = LocalPrintModelImport::prepare(object, prepared->placement.preferred_position,
+                        prepared->placement.available_xy(), prepared->model, prepared->result.error,
                         request.apply_round_base_preparation, request.base_binding,
-                        LocalPrintModelImport::workbench_front_yaw);
+                        LocalPrintModelImport::workbench_front_yaw, prepared->placement.height);
                 });
                 if (!created || stopped()) return;
-                if (!LocalPrintModelImport::place(*prepared->model->objects.front(), prepared->placement.bed,
-                    prepared->placement.obstacles, prepared->placement.config, prepared->placement.height, prepared->result.error)) return;
+                if (!LocalPrintModelImport::place(*prepared->model->objects.front(),
+                    prepared->placement, prepared->result.error)) return;
                 prepared->source_unchanged = source_hash == AI::model_artifact_sha256(path);
                 if (!prepared->source_unchanged) fail("The working model changed during import.", AI::ModelImportOutcome::InvalidArtifact);
             } catch (const std::exception& e) { fail(e.what()); }

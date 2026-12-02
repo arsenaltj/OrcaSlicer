@@ -113,11 +113,11 @@ AI::ModelImportResult Plater::import_workbench_model(const AI::ModelImportReques
         detached.texture_mesh.reset();
         if (source_hash != AI::model_artifact_sha256(path) || !workspace_unchanged())
             return fail("The model, materials or project changed during confirmation. Reopen color matching.");
-        LocalPrintModelImport::PlacementSnapshot placement;
+        ModelImportPlacement::Target placement;
         std::unique_ptr<Model> prepared;
         size_t index = 0;
         if (!capture_local_print_placement(placement, result.error) ||
-            !placement.prepare_model(object, prepared, result.error, request.apply_round_base_preparation,
+            !LocalPrintModelImport::prepare_model(object, placement, prepared, result.error, request.apply_round_base_preparation,
                 request.base_binding, LocalPrintModelImport::workbench_front_yaw) ||
             !commit_local_print_model(*prepared->objects.front(), staged.get(), index, result.error))
             return fail(result.error);

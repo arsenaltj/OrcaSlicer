@@ -138,6 +138,7 @@ private:
     AssetsWorkspace* m_assets_workspace {nullptr};
     wxWindow* m_navigation_rail {nullptr};
     void connect_model_generation_host();
+    bool import_library_model(const boost::filesystem::path& path, const std::function<bool(int)>& progress);
     void apply_advanced_model_state(const ModelGenerationUIState& state, bool new_generation = false);
     void on_advanced_model_job(const AdvancedCreation::ModelJobEvent& event);
     std::optional<AdvancedCreation::ModelJobEvent> m_inline_model_request;

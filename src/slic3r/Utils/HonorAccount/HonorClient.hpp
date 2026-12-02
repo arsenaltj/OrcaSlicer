@@ -31,6 +31,7 @@ struct Request {
     std::string accept {"application/json"};
     std::shared_ptr<const std::string> upload;
     Cancellation account_lifetime;
+    std::function<void(std::size_t, std::size_t)> upload_progress;
 };
 
 struct Response {

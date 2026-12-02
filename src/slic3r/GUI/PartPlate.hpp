@@ -608,6 +608,8 @@ public:
 
     //whether it is has printable instances
     bool has_printable_instances();
+    bool has_printable_instances_outside() const;
+    std::string slice_placement_error();
     bool is_all_instances_unprintable();
 
     //move instances to left or right PartPlate

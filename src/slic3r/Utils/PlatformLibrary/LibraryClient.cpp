@@ -132,7 +132,7 @@ std::string escaped(const std::string& value) {
         else {out+='%';out+=h[c>>4];out+=h[c&15];} return out;
 }
 bool preview_path(const std::string& value) {
-    static const std::regex pattern(R"(^/v1/library/(media/[0-9a-fA-F-]{36}|models/[0-9a-fA-F-]{36}/preview\?version=[0-9]{1,8})$)");
+    static const std::regex pattern(R"(^/v1/(library/(media/[0-9a-fA-F-]{36}|models/[0-9a-fA-F-]{36}/preview\?version=[0-9]{1,8})|files/[0-9a-fA-F-]{36}/preview)$)");
     return std::regex_match(value,pattern);
 }
 Binary transfer(const Identity& identity,const std::string& path,const std::string& method,
@@ -177,7 +177,15 @@ Binary transfer(const Identity& identity,const std::string& path,const std::stri
     long status=0; curl_easy_getinfo(curl.get(),CURLINFO_RESPONSE_CODE,&status);
     r.value.status=unsigned(status); char* mime=nullptr;curl_easy_getinfo(curl.get(),CURLINFO_CONTENT_TYPE,&mime);
     if(mime) r.value.mime=mime;
-    if((code==CURLE_OK && status<200) || status>=300) throw Error(unsigned(status),status==401?"登录已失效，请重新登录":status==403?"当前账号没有此操作资格":status==404?"模型或文件已不可用":"平台暂时无法完成请求");
+    if ((code == CURLE_OK && status < 200) || status >= 300) {
+        try {
+            HonorAccount::response_error(unsigned(status), r.value.bytes);
+        } catch (const HonorAccount::Error& error) {
+            throw Error(unsigned(status), status == 401 ? "登录已失效，请重新登录" :
+                status == 403 ? "当前账号没有此操作资格" :
+                status == 404 ? "模型或文件已不可用" : "平台暂时无法完成请求", error.code);
+        }
+    }
     if(code!=CURLE_OK) {
         BOOST_LOG_TRIVIAL(warning) << "PlatformLibrary transfer failed: curl=" << int(code) << ", status=" << status
             << ", received=" << r.received << ", write_failed=" << r.write_failed << ", limit_exceeded=" << r.limit_exceeded
@@ -202,7 +210,13 @@ Json Client::list(const Json& q,Cancellation c) const {return query("/v1/library
 Json Client::activity(const std::string& kind,const Json& q,Cancellation c) const {
     if(kind!="likes" && kind!="favorites" && kind!="downloads" && kind!="views") throw Error(0,"个人筛选无效");
     if(m_identity.bearer.empty()) throw Error(401,"请先登录");
-    return query("/v1/library/me/"+kind+filters(q),c);
+    try {
+        return query("/v1/library/me/"+kind+filters(q),c);
+    } catch (const Error& error) {
+        if (kind != "favorites" && error.status == 404 && error.code == "HTTP_404")
+            return {{"items", Json::array()}, {"total", 0}, {"hasMore", false}};
+        throw;
+    }
 }
 Json Client::detail(const std::string& id,int version,Cancellation c) const {
     if(!uuid(id) || version<1) throw Error(0,"模型版本无效");

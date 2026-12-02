@@ -1,12 +1,9 @@
 #include "LibraryWorkspaceService.hpp"
 #include "ModelLibraryLoaderFactory.hpp"
-#include "ModelLibraryThumbnail.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 #include "slic3r/GUI/Redesign/PlatformAccountService.hpp"
 #include "slic3r/Utils/HonorAccount/HonorOAuth.hpp"
 #include <wx/base64.h>
-#include <wx/image.h>
-#include <wx/mstream.h>
 #include <algorithm>
 #include <set>
 
@@ -29,14 +26,6 @@ const char* phase_name(DownloadPhase phase)
     return "";
 }
 std::string utf8(const wxString& text) {return std::string(text.utf8_string());}
-std::string thumbnail_data(const ModelLibraryLoader::Thumbnail& thumbnail) {
-    if(thumbnail.width<=0 || thumbnail.height<=0 || thumbnail.rgb.empty()) return {};
-    wxImage image(thumbnail.width,thumbnail.height);std::copy(thumbnail.rgb.begin(),thumbnail.rgb.end(),image.GetData());
-    if(!thumbnail.alpha.empty()) {image.InitAlpha();std::copy(thumbnail.alpha.begin(),thumbnail.alpha.end(),image.GetAlpha());}
-    wxMemoryOutputStream stream;if(!image.SaveFile(stream,wxBITMAP_TYPE_PNG)) return {};
-    const auto size=stream.GetSize();std::vector<char> data(size);stream.CopyTo(data.data(),size);
-    return "data:image/png;base64,"+utf8(wxBase64Encode(data.data(),size));
-}
 bool one_of(const std::string& value,std::initializer_list<const char*> values) {
     return std::any_of(values.begin(),values.end(),[&](const char* allowed){return value==allowed;});
 }
@@ -44,6 +33,13 @@ bool one_of(const std::string& value,std::initializer_list<const char*> values) 
 LibraryWorkspaceService::LibraryWorkspaceService(std::shared_ptr<PlatformAccountService> account,
     std::shared_ptr<ModelLibraryApplication> local,Ports ports)
     :m_account(std::move(account)),m_local(std::move(local)),m_ports(std::move(ports)),
+     m_publication([this] { return m_account->session().access(); },
+        [this](Json value) {
+            if (value.value("type", "") == "publication" && !value.value("active", false))
+                value["hasDetail"] = m_detail.is_object();
+            emit(std::move(value));
+        },
+        [this](const Json& value) { publication_complete(value); }),
      m_loader(make_model_library_loader(true)),m_timer(this)
 {
     // Visitor identity has no account credential and is scoped to this application session.
@@ -56,8 +52,10 @@ LibraryWorkspaceService::LibraryWorkspaceService(std::shared_ptr<PlatformAccount
     Presentation::background_tasks().on_shutdown(this, [this] {
         m_timer.Stop(); m_emit={}; m_account->unsubscribe(this); invalidate();
         auto remote = m_worker.begin_shutdown();
+        auto publication = m_publication.begin_shutdown();
         auto local = m_loader->begin_shutdown();
         Presentation::background_tasks().retire(remote);
+        Presentation::background_tasks().retire(publication);
         Presentation::background_tasks().retire(local);
     });
 }
@@ -100,6 +98,8 @@ void LibraryWorkspaceService::account_changed(bool publish) {
     m_access_lifetime = lifetime;
     m_account_refreshing = refreshing;
     if (identity_changed) {
+        m_publication.close(false);
+        m_catalog_after_publication = false;
         // Keep guest selections when signing in for the first time. An account
         // switch or explicit logout drops all selections belonging to that account.
         m_resume_detail = m_subject.empty() && logout == m_logout_revision && m_api == session.config().api_url &&
@@ -126,6 +126,7 @@ void LibraryWorkspaceService::account_changed(bool publish) {
 
     m_resume_geometry = m_resume_geometry || m_geometry_pending || bool(m_geometry);
     invalidate_remote();
+    m_publication.credentials_changed(lease, refreshing);
     if (m_download) m_download->credentials_changed(bool(lease) || refreshing);
     if (lease && m_download && m_download->login_required) {
         m_download->login_required = false;
@@ -133,6 +134,7 @@ void LibraryWorkspaceService::account_changed(bool publish) {
     }
     publish_account();
     if (!m_visible || !m_ready) return;
+    if (m_publication.active()) return;
     if (lease && m_download && m_download->resume()) queue_download();
     else publish_download();
     if (m_detail_key.empty() || m_resume_detail) {
@@ -144,6 +146,12 @@ void LibraryWorkspaceService::account_changed(bool publish) {
         if (m_resume_geometry) request_geometry(false);
         m_resume_geometry = false;
     }
+}
+bool LibraryWorkspaceService::refresh_access(std::uint64_t generation)
+{
+    const bool started = m_account->session().refresh_access(generation);
+    account_changed();
+    return started;
 }
 void LibraryWorkspaceService::publish_account() {
     const auto& snapshot=m_account->session().snapshot();
@@ -159,12 +167,12 @@ void LibraryWorkspaceService::visible(bool value) {
     if(!value) emit({{"type","inactive"}});
     m_visible=value;
     if(!value) {
+        m_publication.close(false);
         auto terminal_download = !download_active() ? std::move(m_download) : std::optional<LibraryDownloadRequest>{};
         invalidate();m_download = std::move(terminal_download);
         ++m_scan;m_loader->cancel();m_local_scan_running=m_local_rescan_pending=false;return;
     }
-    if (m_upload_pending) m_query["offset"]="0";
-    m_upload_pending=false;m_personal=Json::object();m_resume_detail=!m_detail_key.empty();m_account->start();publish_account();refresh_local();
+    m_personal=Json::object();m_resume_detail=!m_detail_key.empty();m_account->start();publish_account();refresh_local();
     if (!m_ready) return;
     if (m_resume_detail && m_detail.is_object()) {
         // The same document survives an open into the workbench. Reuse its
@@ -176,18 +184,23 @@ void LibraryWorkspaceService::visible(bool value) {
     } else list();
 }
 void LibraryWorkspaceService::ready(bool value) {
-    if(!value) {m_ready=false;invalidate();++m_scan;m_loader->cancel();m_local_scan_running=m_local_rescan_pending=false;return;}
+    if(!value) {m_ready=false;m_publication.close(false);invalidate();++m_scan;m_loader->cancel();m_local_scan_running=m_local_rescan_pending=false;return;}
     if(m_ready) return;
     m_resume_detail = !m_detail_key.empty();
     m_ready=true;publish_account();if(m_visible) {refresh_local();list();}
 }
-void LibraryWorkspaceService::activated()
+void LibraryWorkspaceService::publication_complete(const Json& receipt)
 {
-    if (!m_visible || !m_ready || !m_upload_pending || !m_detail_key.empty()) return;
-    m_upload_pending = false;
     m_personal = Json::object();
-    m_query["offset"] = "0";
-    list();
+    m_catalog_after_publication = true;
+    m_scope = "mine";
+    m_filter = "models";
+    m_query = Json::object();
+    const Json entry = {{"id", receipt.at("id")}, {"versionId", receipt.at("versionId")}, {"version", receipt.at("version")}};
+    const auto item_key = key(entry);
+    m_models[item_key] = entry;
+    show_detail(item_key);
+    emit({{"type", "publicationComplete"}, {"key", item_key}});
 }
 bool LibraryWorkspaceService::require_login() {
     if(m_account->session().access()) return true;
@@ -213,19 +226,15 @@ void LibraryWorkspaceService::refresh_local() {
         if (!registering) emit({{"type","error"},{"message","本地模型读取队列暂不可用，已有模型已保留，请重试。"}});
     }
 }
-void LibraryWorkspaceService::local_cards() {
+void LibraryWorkspaceService::publish_local_downloads() {
     if(!m_local) return;
     m_seen_local_revision=m_local->revision();
-    Json cards=Json::array();
+    std::set<std::string> downloaded;
     for(const auto& e:m_local->entries()) {
-        cards.push_back({{"key",e.job_id},{"title",utf8(e.title)},{"details",utf8(e.details)},
-            {"local",true},{"designOnly",e.design_only},{"canDirectImport",m_ports.native_import && e.can_direct_import},
-            {"generatedAt",e.generated_at},
-            {"printFeedback",e.print_feedback},{"imported",e.imported_at>0},
-            {"modelId",e.website_model_id},{"versionId",e.website_version_id},{"sha256",e.website_sha256},
-            {"sourceVerified",e.website_original_verified},{"extension",e.model_path.extension().string()}});
+        if(e.website_original_verified)
+            downloaded.insert(e.website_model_id+":"+e.website_version_id);
     }
-    emit({{"type","local"},{"revision",m_local->revision()},{"items",cards}});
+    emit({{"type","downloadedVersions"},{"keys",downloaded}});
     publish_file_actions();
 }
 void LibraryWorkspaceService::list() {
@@ -233,11 +242,10 @@ void LibraryWorkspaceService::list() {
     invalidate();if(m_query.value("offset","0")=="0") m_models.clear();
     emit({{"type","loading"},{"active",true},{"stage","正在查询模型…"}});
     const auto c=client();const auto filters=m_query;const auto scope=m_scope,filter=m_filter;
-    if(scope=="mine" && filter=="prints") {
-        local_cards();emit({{"type","catalog"},{"items",Json::array()},{"hasMore",false},{"replace",true}});return;
-    }
-    if(scope=="mine" && filter!="all" && filter!="models" && c.identity().bearer.empty()) {
-        emit({{"type","catalog"},{"items",Json::array()},{"hasMore",false},{"replace",true},{"loginRequired",true}});return;
+    publish_local_downloads();
+    if(scope=="mine" && c.identity().bearer.empty()) {
+        emit({{"type","catalog"},{"items",Json::array()},{"hasMore",false},{"replace",true},
+            {"loginRequired",!m_account_refreshing}});return;
     }
     const auto personal=m_personal;
     const auto epoch=m_epoch;
@@ -254,7 +262,6 @@ void LibraryWorkspaceService::list() {
     else m_worker.submit(epoch,"taxonomy","",[c](PL::Cancellation cancel) {
         return Value{c.query("/v1/library/taxonomy",cancel),{}};
     });
-    local_cards();
 }
 void LibraryWorkspaceService::images(const Json& items) {
     const auto c=client();
@@ -348,8 +355,7 @@ void LibraryWorkspaceService::download_result(PL::Worker::Result& result)
     auto& download = *m_download;
     if (!result.error.empty()) {
         if (result.status == 401 && !download.retried) {
-            auto& session = m_account->session();
-            if (session.refresh_access(session.generation())) {account_changed();return;}
+            if (refresh_access(m_account->session().generation())) return;
         }
         download.fail(result.error, result.status == 401);
         publish_download();
@@ -429,8 +435,10 @@ LibraryWorkspaceService::Json LibraryWorkspaceService::file_actions(const ModelL
 void LibraryWorkspaceService::finish_registration(bool scanned)
 {
     if (!m_download || m_download->phase != DownloadPhase::Registering) return;
-    if (scanned && registered_file(m_download->file)) m_download->phase = DownloadPhase::Complete;
-    else m_download->fail("文件已保存，但本地登记尚未完成。请重试登记。");
+    if (scanned && registered_file(m_download->file)) {
+        m_download->phase = DownloadPhase::Complete;
+        if (m_ports.history_changed) m_ports.history_changed();
+    } else m_download->fail("文件已保存，但本地登记尚未完成。请重试登记。");
     publish_download();
 }
 
@@ -445,37 +453,17 @@ void LibraryWorkspaceService::detail_action(const Json& command)
         emit({{"type","error"},{"message","本地模型文件不可用，请重新读取或下载。"},{"downloadError",true}});
         return;
     }
-    const bool workbench = AI::is_model_artifact(entry->model_path);
-    if (workbench || (action == "import" && entry->can_direct_import && m_ports.native_import))
-        local_action({{"key",entry->job_id},{"revision",m_local->revision()},{"action",action}});
-}
-
-void LibraryWorkspaceService::local_action(const Json& command) {
-    if(!m_local) return;
-    const auto id=command.value("key","");const auto revision=command.value("revision",std::uint64_t(0));
-    const ModelLibraryActionToken token{revision,id};const auto* entry=m_local->find(token);
-    if(!entry) {local_cards();emit({{"type","error"},{"message","本地模型记录已更新，请重试。"}});return;}
-    const auto action=command.value("action","");auto copy=*entry;
-    const bool native_model = !copy.design_only && AI::model_artifact_format(copy.model_path).empty();
-    if((action=="open" || action=="import") && native_model) {
-        if (!copy.can_direct_import || !m_ports.native_import)
-            emit({{"type","error"},{"message","当前模型暂不能导入切片。"}});
-        else {
-            m_native_import = token;
-            emit({{"type","loading"},{"active",true},{"stage","正在导入切片…"},{"importPercent",0},{"cancelable",true}});
-        }
+    const ModelLibraryActionToken token{m_local->revision(), entry->job_id};
+    if (!AI::is_model_artifact(entry->model_path)) {
+        if (action != "import" || !entry->can_direct_import || !m_ports.native_import) return;
+        m_native_import = token;
+        emit({{"type","loading"},{"active",true},{"stage","正在导入切片…"},{"importPercent",0},{"cancelable",true}});
         return;
     }
-    static const std::map<std::string,ModelLibraryCommand> actions={
-        {"open",ModelLibraryCommand::OpenModel},{"image",ModelLibraryCommand::OpenImage},
-        {"import",ModelLibraryCommand::Import},{"retexture",ModelLibraryCommand::Retexture},
-        {"remove",ModelLibraryCommand::Remove},{"colors",ModelLibraryCommand::MatchColors},
-        {"export",ModelLibraryCommand::Export},{"print",ModelLibraryCommand::RecordPrintResult}};
-    const auto found=actions.find(action);if(found==actions.end()) return;
-    if(native_model && (action=="colors" || action=="retexture")) return;
-    if(!m_local->execute(copy.design_only && action=="open"?ModelLibraryCommand::OpenImage:found->second,token))
+    const auto operation=action=="open"?ModelLibraryCommand::OpenModel:ModelLibraryCommand::Import;
+    if(!m_local->execute(operation,token))
         emit({{"type","error"},{"message","当前模型正在处理或此操作暂不可用"}});
-    if(found->second==ModelLibraryCommand::Remove) local_cards();else refresh_local();
+    refresh_local();
 }
 
 void LibraryWorkspaceService::run_native_import()
@@ -598,9 +586,13 @@ void LibraryWorkspaceService::request_detail_content(bool recovery)
     auto media = m_detail.value("media", Json::array());
     media.insert(media.begin(), Json{{"url",m_detail.value("previewUrl","")}});
     for (const auto& image : media) {
+        if (image.value("role", "") == "attachment") continue;
         const auto path = image.value("url", "");
+        const auto id = image.value("id", "");
         if (PL::preview_path(path) && m_image_requests.insert(path).second)
-            m_worker.submit(m_epoch,"detailImage",m_detail_key,[c,path](PL::Cancellation cancel){return Value{c.image(path,cancel),{}};});
+            m_worker.submit(m_epoch,"detailImage",m_detail_key,[c,path,id](PL::Cancellation cancel) {
+                return Value{{{"data", c.image(path, cancel)}, {"mediaId", id}}, {}};
+            });
     }
     request_community("comments",0,recovery);
     request_community("author");
@@ -613,6 +605,11 @@ void LibraryWorkspaceService::command(const Json& message) {
         account_changed();
         if (message.value("accountGeneration",std::uint64_t(0)) != m_account_generation) return;
         const auto cmd=message.value("command","");
+        if (cmd == "publication") {
+            m_publication.command(message);
+            return;
+        }
+        if (m_publication.active() && cmd != "login") return;
         if (m_native_import || m_import_running) {
             if (cmd == "cancel" && !m_import_publishing) {
                 m_import_cancelled = true;
@@ -626,22 +623,29 @@ void LibraryWorkspaceService::command(const Json& message) {
         }
         if(cmd=="query") {
             const auto scope=message.value("scope","library"),filter=message.value("filter","all");
-            if(!one_of(scope,{"library","mine"}) || !one_of(filter,{"all","models","likes","favorites","downloads","prints","views"})) return;
+            if(!one_of(scope,{"library","mine"}) || !one_of(filter,{"all","models","likes","favorites","downloads","views"})) return;
             if(m_scope!=scope && scope=="mine") m_personal=Json::object();
             m_scope=scope;m_filter=filter;m_query=message.value("query",Json::object());m_detail_key.clear();m_detail=Json();m_detail_selection=Json();m_resume_detail=false;list();
         } else if(cmd=="detail") show_detail(message.value("key",""));
         else if(cmd=="back") {
             m_detail_key.clear();m_detail=Json();
-            m_detail_selection=Json();m_resume_detail=false;invalidate();local_cards();
+            m_detail_selection=Json();m_resume_detail=false;invalidate();publish_local_downloads();
             Json cards=Json::array();for(const auto& item:m_models) cards.push_back(item.second);images(cards);
+            if (m_catalog_after_publication) {
+                m_catalog_after_publication = false;
+                list();
+            }
         }
         else if(cmd=="login") {if (!m_account_refreshing && m_ports.login) m_ports.login();}
         else if(cmd=="refresh") {m_personal=Json::object();refresh_local();if (m_detail_key.empty()) list();}
-        else if(cmd=="local") local_action(message);
         else if(cmd=="fileAction" && !download_active()) detail_action(message);
-        else if(cmd=="upload") {
-            if (m_ports.upload && m_ports.upload()) m_upload_pending = true;
-            else emit({{"type","error"},{"message","无法打开模型上传页，请重试。"}});
+        else if(cmd=="upload" || cmd=="updateModel") {
+            if (download_active() || m_mutating) return;
+            if (cmd == "updateModel" && (!m_detail.is_object() || !m_detail.value("owned", false))) return;
+            if (require_login()) {
+                invalidate_remote();
+                m_publication.open(cmd == "updateModel" ? m_detail : Json());
+            }
         } else if(cmd=="share" && m_detail.is_object() && m_detail.value("publicInteraction",false)) {
             const auto model=m_detail.value("id","");
             if(PL::uuid(model) && m_ports.share && m_ports.share(model))
@@ -687,9 +691,9 @@ void LibraryWorkspaceService::poll() {
         m_local_scan_running=m_local_rescan_pending=false;
         if(m_visible && !m_local->removal_active()) refresh_local();
     }
-    if(m_visible && m_local && m_seen_local_revision!=m_local->revision()) {local_cards();refresh_local();}
+    if(m_visible && m_local && m_seen_local_revision!=m_local->revision()) {publish_local_downloads();refresh_local();}
     std::optional<ModelLibraryLoader::Snapshot> snapshot;std::vector<ModelLibraryLoader::Thumbnail> thumbnails;
-    m_loader->take(snapshot,thumbnails,4);
+    m_loader->take(snapshot,thumbnails,0);
     if(snapshot && snapshot->revision==m_scan) {
         m_local_scan_running=false;
         m_local_scan_completed=true;
@@ -706,16 +710,11 @@ void LibraryWorkspaceService::poll() {
             snapshot->revision >= m_download->registration_scan &&
             m_scan_removal_revision == m_local->removal_revision() && !m_local->removal_active())
             finish_registration(true);
-        local_cards();
-        auto request=std::make_shared<ModelLibraryLoader::Request>();request->revision=m_scan;request->root=m_local->root();
-        request->entries=m_local->entries();request->edge=420;
-        m_thumbnail_local_revision=m_local->revision();m_loader->submit(std::move(request));
-    }
-    for(const auto& thumbnail:thumbnails) if(m_visible && thumbnail.revision==m_scan && m_local &&
-        m_thumbnail_local_revision==m_local->revision() && thumbnail.index<m_local->entries().size()) {
-        emit({{"type","image"},{"key",m_local->entries()[thumbnail.index].job_id},{"data",thumbnail_data(thumbnail)}});
+        publish_local_downloads();
     }
     if(m_visible && !m_local_scan_running && m_local_rescan_pending) {m_local_rescan_pending=false;refresh_local();}
+    if (m_visible && m_ready)
+        if (const auto generation = m_publication.poll()) refresh_access(*generation);
     for(auto& result:m_worker.take()) {
         if(result.epoch!=m_epoch || !m_visible) continue;
         if (result.kind == "download") {download_result(result);continue;}
@@ -729,9 +728,7 @@ void LibraryWorkspaceService::poll() {
             if(result.kind=="geometry") m_geometry_pending=false;
             emit({{"type","loading"},{"active",false}});
             if(result.status==401 && m_access_lifetime) {
-                auto& session = m_account->session();
-                session.refresh_access(session.generation());
-                account_changed();
+                refresh_access(m_account->session().generation());
             }
             emit({{"type","error"},{"message",result.error},{"loginRequired",result.status==401}});continue;
         }
@@ -741,9 +738,7 @@ void LibraryWorkspaceService::poll() {
             for(const auto& item:result.value.json.at("items")) m_models[key(item)]=item;
             auto payload=result.value.json;payload["type"]="catalog";payload["replace"]=m_query.value("offset","0")=="0";emit(payload);images(payload.at("items"));
             if(result.value.json.value("reauthRequired",false) && m_access_lifetime) {
-                auto& session = m_account->session();
-                session.refresh_access(session.generation());
-                account_changed();
+                refresh_access(m_account->session().generation());
                 if (result.epoch != m_epoch) continue;
             }
             if(m_resume_detail && !m_detail_key.empty()) {
@@ -766,8 +761,14 @@ void LibraryWorkspaceService::poll() {
             m_geometry_pending=false;
             m_geometry=std::move(result.value.geometry);m_geometry_offset=0;
             if(m_geometry) emit({{"type","geometryBegin"},{"key",m_detail_key},{"epoch",m_epoch},{"total",m_geometry->size()}});
-        } else if(result.kind=="image" || result.kind=="detailImage")
+        } else if(result.kind=="image")
             emit({{"type",result.kind},{"key",result.key},{"data",result.value.json}});
+        else if(result.kind=="detailImage") {
+            auto message = std::move(result.value.json);
+            message["type"] = result.kind;
+            message["key"] = result.key;
+            emit(std::move(message));
+        }
         else if(result.kind=="toggle") {m_mutating=false;if(result.key==m_detail_key) emit({{"type","statistics"},{"value",result.value.json}});}
         else if (one_of(result.kind,{"comments","recommendations","author","follow","postComment"})) {
             if (result.key != m_detail_key) continue;

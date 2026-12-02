@@ -33,16 +33,24 @@ public:
     };
 
     void invalidate() { ++m_generation; }
+    bool invalidate_viewport() {
+        invalidate();
+        return !std::exchange(m_viewport_refresh_pending, true);
+    }
+    bool viewport_refresh_pending() const { return m_viewport_refresh_pending; }
+    bool take_viewport_refresh() { return std::exchange(m_viewport_refresh_pending, false); }
     Frame begin(const wxSize& size, double dpi_scale) const {
         return {size, dpi_scale, m_generation};
     }
     bool current(const Frame& frame, const wxSize& size, double dpi_scale, bool shown) const {
-        return shown && size.x > 0 && size.y > 0 && frame.generation == m_generation &&
+        return !m_viewport_refresh_pending && shown && size.x > 0 && size.y > 0 &&
+            frame.generation == m_generation &&
             frame.size == size && frame.dpi_scale == dpi_scale;
     }
 
 private:
     std::uint64_t m_generation {0};
+    bool m_viewport_refresh_pending {false};
 };
 
 // A leaf overlay waits independently from model-install and portrait observers.

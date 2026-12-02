@@ -7,6 +7,7 @@
 #include "OpenGLManager.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/Utils.hpp"
 #include <wx/event.h>
 #include <wx/dcclient.h>
 #include <wx/glcanvas.h>
@@ -101,8 +102,10 @@ struct WorkbenchViewNavigator::Impl {
     wxGLContext* gl_context {nullptr};
     std::function<Transform3d()> rotation;
     std::function<void(const Transform3d&)> changed;
+    std::function<bool()> can_present;
     bool input_enabled {false}, visible {false}, layout_suppressed {false};
     bool presentation_failed {false};
+    bool presenting {false};
 
     Impl() {
         ImGuiContextScope restore(ImGui::GetCurrentContext());
@@ -192,13 +195,15 @@ void WorkbenchViewNavigator::reset()
 }
 
 void WorkbenchViewNavigator::attach_surface(wxWindow* parent, wxWindow* bottom_anchor,
-    std::function<Transform3d()> rotation, std::function<void(const Transform3d&)> changed)
+    std::function<Transform3d()> rotation, std::function<void(const Transform3d&)> changed,
+    std::function<bool()> can_present)
 {
     auto& self = *m_impl;
     if (self.surface || !parent || !bottom_anchor) return;
     self.bottom_anchor = bottom_anchor;
     self.rotation = std::move(rotation);
     self.changed = std::move(changed);
+    self.can_present = std::move(can_present);
     self.surface = OpenGLManager::create_wxglcanvas(*parent);
     self.surface->SetName("workbench-view-navigator");
     self.gl_context = wxGetApp().init_glcontext(*self.surface);
@@ -270,13 +275,16 @@ void WorkbenchViewNavigator::show_surface(bool visible)
 bool WorkbenchViewNavigator::present_surface(bool visible, bool enabled)
 {
     auto& self = *m_impl;
-    self.presentation_failed = false;
     if (!self.surface) return true;
+    if (self.presenting || !self.can_present()) return false;
+    self.presentation_failed = false;
+    self.presenting = true;
+    const Slic3r::ScopeGuard paint_guard([&self] { self.presenting = false; });
     self.input_enabled = enabled;
     show_surface(visible);
     if (!visible || self.layout_suppressed) return true;
     if (!self.surface->IsShownOnScreen() && self.preview) self.preview->Refresh(false);
-    if (!self.surface->IsShownOnScreen()) return false;
+    if (!self.surface->IsShownOnScreen() || !self.can_present()) return false;
     if (!self.gl_context || !self.rotation) { self.presentation_failed = true; return false; }
     const auto size = self.surface->GetClientSize();
     if (size.x <= 0 || size.y <= 0) return false;

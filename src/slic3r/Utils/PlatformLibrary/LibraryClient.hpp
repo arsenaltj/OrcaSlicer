@@ -13,7 +13,9 @@ using Cancellation = HonorAccount::Cancellation;
 struct Identity { std::string api, bearer, subject; std::uint64_t generation {0}; };
 struct Error : std::runtime_error {
     unsigned status;
-    Error(unsigned value, const std::string& message) : std::runtime_error(message), status(value) {}
+    std::string code;
+    Error(unsigned value, const std::string& message, std::string error_code = {})
+        : std::runtime_error(message), status(value), code(std::move(error_code)) {}
 };
 bool uuid(const std::string&);
 bool supported_format(const std::string&);

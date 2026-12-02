@@ -696,11 +696,11 @@ WorkbenchImportColorAction show_workbench_import_color_comparison(
     table->SetSizer(table_sizer);
     root->Add(table, 1, wxEXPAND | wxBOTTOM);
 
-    const wxString next_step = _L("处理配色后，再点击「去切片」。");
+    const wxString next_step = _L("映射耗材后将保存模型版本并进入切片页。");
     auto* next_step_label = label(wxEmptyString, false, wxST_NO_AUTORESIZE);
     root->Add(next_step_label, 0, wxEXPAND | wxBOTTOM);
     auto* actions = new wxBoxSizer(wxHORIZONTAL);
-    auto* map_to_model = workbench_button(&dialog, _L("将耗材色映射到模型"));
+    auto* map_to_model = workbench_button(&dialog, _L("映射耗材并去切片"));
     map_to_model->SetBackgroundColor(StateColor(
         std::pair<wxColour, int>(wxColour(255, 208, 80), StateColor::Hovered),
         std::pair<wxColour, int>(wxColour(255, 194, 39), StateColor::Normal)));

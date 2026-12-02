@@ -208,6 +208,7 @@ private:
     const Role m_role;
     std::unique_ptr<WorkbenchInstanceLease> m_workbench_instance;
     std::function<bool(WorkbenchOpenRequest)> m_asset_open;
+    std::function<void(const boost::filesystem::path&)> m_history_native_import;
     std::function<bool()> m_asset_replace_guard;
     using NativeWorkbenchPartitionConsumer = WorkbenchArtifacts::NativeWorkbenchPartitionConsumer;
     using NativeWorkbenchPartitionConsumers = WorkbenchArtifacts::NativeWorkbenchPartitionConsumers;
@@ -395,7 +396,7 @@ private:
     WorkbenchButton* m_workbench_configure_filaments {nullptr};
     WorkbenchButton* m_workbench_add_filament {nullptr};
     WorkbenchButton* m_workbench_sync_filaments {nullptr};
-    void apply_workbench_printer_filaments(bool physical_only = false);
+    void apply_workbench_printer_filaments(bool physical_only = false, bool continue_to_slice = false);
     bool request_beauty_color_gate(bool enter_after_success);
     bool request_workbench_filament_match(std::function<void(BeautyColorGateResult)> complete,
         std::function<void()> discard = {}, std::shared_ptr<WorkbenchImportSession> import = {});
@@ -412,7 +413,7 @@ private:
     void apply_model_palette_to_filaments(std::function<void(bool)> complete = {});
     bool apply_model_palette_to_filaments_prepared(const BeautyCandidateSnapshot& entry,
         const std::shared_ptr<BeautyRestorePreparation>& prepared);
-    void apply_workbench_printer_filaments_prepared(bool physical_only,
+    void apply_workbench_printer_filaments_prepared(bool physical_only, bool continue_to_slice,
         const std::shared_ptr<BeautyCandidateSnapshot>& before, const std::shared_ptr<BeautyRestorePreparation>& prepared);
     std::shared_ptr<BeautyCandidateSnapshot> m_honor_suite_before;
     std::string m_honor_suite_source_signature;
@@ -425,6 +426,7 @@ private:
     bool m_save_and_return {false};
     std::string m_workbench_operation_notice;
     bool m_apply_filaments_saving {false};
+    bool m_apply_filaments_continue_to_slice {false};
     std::shared_ptr<BeautyCandidateSnapshot> m_apply_filaments_before;
     std::shared_ptr<PresetBundle> m_apply_filaments_staged;
     std::vector<PrinterFilamentSlotRemap::Change> m_apply_filaments_changes;

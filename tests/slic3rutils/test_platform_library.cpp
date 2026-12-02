@@ -1,7 +1,9 @@
 #include "slic3r/Utils/PlatformLibrary/LibraryClient.hpp"
+#include "slic3r/Utils/PlatformLibrary/LibraryPublication.hpp"
 #include "slic3r/Utils/PlatformLibrary/DownloadIdleTimeout.hpp"
 #include "slic3r/Utils/PlatformLibrary/LibraryWorker.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/LibraryDownloadRequest.hpp"
+#include "slic3r/GUI/AI/ModelGeneration/LibraryPublishSession.hpp"
 #include "slic3r/GUI/Redesign/LibraryPresentationChannel.hpp"
 #include "slic3r/Utils/HonorAccount/HonorOAuth.hpp"
 #include "slic3r/Utils/HonorAccount/HonorSession.hpp"
@@ -24,6 +26,234 @@
 #include <wx/init.h>
 
 using namespace Slic3r::PlatformLibrary;
+
+TEST_CASE("Missing personal history routes present an empty list without swallowing other failures", "[PlatformLibrary]")
+{
+    const auto missing = GENERATE("likes", "downloads", "views");
+    const auto client = [&](unsigned status, const char* code) {
+        return Client({"https://api.cutelion.top", "token", "owner", 1},
+            [=](const auto&, const auto&, const auto&, const auto&, auto, auto, auto, auto) -> Binary {
+                throw Error(status, "request failed", code);
+            });
+    };
+    CHECK(client(404, "HTTP_404").activity(missing, Json::object(), {}).at("items").empty());
+    CHECK_THROWS_AS(client(404, "MODEL_NOT_FOUND").activity(missing, Json::object(), {}), Error);
+    CHECK_THROWS_AS(client(401, "AUTH_REQUIRED").activity(missing, Json::object(), {}), Error);
+    CHECK_THROWS_AS(client(404, "HTTP_404").activity("favorites", Json::object(), {}), Error);
+}
+
+TEST_CASE("An interrupted publication retries the same draft and requires a receipt for success", "[PlatformLibrary]")
+{
+    namespace HA = Slic3r::HonorAccount;
+    const std::string draft = "11111111-1111-4111-8111-111111111111";
+    const std::string model = "22222222-2222-4222-8222-222222222222";
+    const std::string version = "33333333-3333-4333-8333-333333333333";
+    const std::string file = "44444444-4444-4444-8444-444444444444";
+    const bool receive_receipt = GENERATE(true, false);
+    bool committed = false;
+    int submits = 0;
+    int draft_creates = 0;
+    const auto respond = [](Json value, unsigned status = 200) { return HA::Response{status, value.dump()}; };
+    PublicationClient api({"https://api.cutelion.top", "token", "owner", 1, std::make_shared<std::atomic_bool>(false)},
+        [&](const HA::Request& request, auto) -> HA::Response {
+            REQUIRE(request.bearer == "token");
+            if (request.url.find("/v1/library/drafts") != std::string::npos) {
+                if (request.method == HA::Request::Method::Post) {
+                    ++draft_creates;
+                    return respond({{"id", draft}}, 201);
+                }
+                return respond(committed ? Json::array() : Json::array({{{"id", draft}}}));
+            }
+            REQUIRE(request.method == HA::Request::Method::Post);
+            const auto body = Json::parse(request.json);
+            CHECK(body.at("draftId") == draft);
+            CHECK(body.at("modelId") == model);
+            committed = ++submits == 2;
+            if (committed && receive_receipt) return respond({{"id", model}, {"versionId", version}, {"version", 2}}, 201);
+            throw HA::Error(HA::Failure::Temporary, "response lost");
+        });
+    PublicationAttempt attempt;
+    attempt.payload = {{"modelId", model}, {"title", "Fixture"}, {"category", "general"},
+        {"visibility", "private"}, {"fileIds", Json::array({file})}};
+    REQUIRE(api.publish(attempt, {}).at("state") == "retry");
+    const auto result = api.publish(attempt, {});
+    if (receive_receipt) {
+        REQUIRE(result.at("state") == "published");
+        REQUIRE(result.at("versionId") == version);
+    } else {
+        REQUIRE(result.at("state") == "uncertain");
+        CHECK_FALSE(result.contains("versionId"));
+        REQUIRE(api.publish(attempt, {}).at("state") == "uncertain");
+    }
+    CHECK(submits == 2);
+    CHECK(draft_creates == 1);
+}
+
+namespace {
+namespace HA = Slic3r::HonorAccount;
+using Method = HA::Request::Method;
+constexpr auto publish_model = "22222222-2222-4222-8222-222222222222";
+constexpr auto publish_file = "44444444-4444-4444-8444-444444444444";
+constexpr auto publish_draft = "11111111-1111-4111-8111-111111111111";
+
+HA::Response publication_response(Json value)
+{
+    return {200, value.dump()};
+}
+
+HA::Response publication_file()
+{
+    return publication_response({{"id", publish_file}, {"filename", "mesh.stl"}, {"mime", "model/stl"},
+        {"size", 50}, {"sha256", std::string(64, 'a')}, {"status", "ready"},
+        {"createdAt", "2026-11-20T00:00:00Z"}, {"purpose", "model"}, {"failureReason", nullptr}});
+}
+
+std::optional<HA::Response> publication_settings(const HA::Request& request)
+{
+    if (request.url.find("/v1/library/capabilities") != std::string::npos)
+        return publication_response({{"modelFormats", {{"stl", "model/stl"}}}, {"imageFormats", {{"png", "image/png"}}},
+            {"attachmentFormats", {{"pdf", "application/pdf"}}}, {"maxModelBytes", 100},
+            {"maxMediaBytes", 100}, {"maxGalleryImages", 9}});
+    if (request.url.find("/v1/library/taxonomy") != std::string::npos)
+        return publication_response({{"categories", Json::array({{{"slug", "general"}, {"label", "General"}}})}});
+    return {};
+}
+
+struct PublishFixture {
+    explicit PublishFixture(HA::Transport transport)
+        : session([this] { return access; }, [this](Json message) {
+            if (message.value("type", "") == "publication") view = std::move(message);
+        }, [](const Json&) {}, std::move(transport))
+    {}
+
+    void command(const char* action, Json fields = Json::object())
+    {
+        fields["publicationSession"] = view.at("session");
+        fields["action"] = action;
+        session.command(fields);
+    }
+
+    template <typename Predicate>
+    std::optional<std::uint64_t> wait(Predicate ready)
+    {
+        const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        do {
+            const auto generation = session.poll();
+            if (ready(view)) return generation;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (std::chrono::steady_clock::now() < timeout);
+        FAIL("Publication state did not settle");
+        return {};
+    }
+
+    std::optional<HA::SessionAccess> access {HA::SessionAccess{
+        "https://platform.example.test", "old-token", "owner", 3, std::make_shared<std::atomic_bool>(false)}};
+    Json view;
+    Slic3r::GUI::LibraryPublishSession session;
+};
+}
+
+TEST_CASE("A model update waits for file restoration and keeps its original target", "[PlatformLibrary]")
+{
+    unsigned file_reads = 0;
+    Json saved;
+    const auto other_model = "55555555-5555-4555-8555-555555555555";
+    PublishFixture wizard([&](const HA::Request& request, auto) -> HA::Response {
+        if (const auto settings = publication_settings(request)) return *settings;
+        if (request.url.find("/v1/files/") != std::string::npos)
+            return ++file_reads <= 3 ? HA::Response{503, "{}"} : publication_file();
+        if (request.method == Method::Get)
+            return publication_response(Json::array({{{"id", publish_draft}, {"model_id", other_model},
+                {"payload", {{"modelId", other_model}}}}}));
+        saved = Json::parse(request.json);
+        return publication_response({{"id", publish_draft}});
+    });
+    unsigned picker_calls = 0;
+    wizard.session.set_picker([&](const auto&) { ++picker_calls; return std::vector<boost::filesystem::path>{}; });
+    wizard.session.open({{"id", publish_model}, {"title", "Original"},
+        {"version", {{"licenseId", "personal"}, {"access", "free"}}},
+        {"files", Json::array({{{"id", publish_file}}})}});
+    wizard.wait([](const Json& view) { return view.at("busy") == ""; });
+    REQUIRE(wizard.view.at("restorePending") == true);
+    CHECK(wizard.view.at("updating") == true);
+    wizard.command("choose", {{"kind", "model"}});
+    wizard.command("save");
+    CHECK(picker_calls == 0);
+    CHECK(wizard.view.at("busy") == "");
+
+    wizard.command("load");
+    wizard.wait([](const Json& view) { return view.at("restorePending") == false; });
+    REQUIRE(wizard.view.at("files").size() == 1);
+    REQUIRE(wizard.view.at("form").at("modelId") == publish_model);
+    wizard.command("drafts");
+    wizard.wait([](const Json& view) { return view.at("drafts").size() == 1; });
+    wizard.command("restore", {{"file", publish_draft}});
+    CHECK(wizard.view.at("error") == "草稿不属于当前要更新的模型");
+    CHECK(wizard.view.at("form").at("modelId") == publish_model);
+    CHECK(wizard.view.at("files").at(0).at("id") == publish_file);
+
+    wizard.command("save", {{"form", wizard.view.at("form")}});
+    wizard.wait([](const Json& view) { return view.at("message") == "草稿已保存"; });
+    CHECK(saved.at("modelId") == publish_model);
+    CHECK(saved.at("payload").at("modelId") == publish_model);
+}
+
+TEST_CASE("Publication retains the draft and files during access refresh and skips queued work with a rejected token",
+    "[PlatformLibrary][HonorAccount]")
+{
+    std::promise<void> allow_unauthorized_response;
+    auto released = allow_unauthorized_response.get_future();
+    const Json form = {{"title", "Saved draft"}, {"fileIds", Json::array({publish_file})}};
+    std::vector<std::pair<std::string, Json>> writes;
+    PublishFixture wizard([&](const HA::Request& request, auto) -> HA::Response {
+        if (const auto settings = publication_settings(request)) return *settings;
+        if (request.url.find("/v1/files?") != std::string::npos) {
+            released.wait_for(std::chrono::seconds(5));
+            return {401, "{}"};
+        }
+        if (request.url.find("/v1/files/") != std::string::npos) return publication_file();
+        if (request.method == Method::Get)
+            return publication_response(Json::array({{{"id", publish_draft}, {"model_id", nullptr}, {"payload", form}}}));
+        writes.emplace_back(request.bearer, Json::parse(request.json));
+        return publication_response({{"id", publish_draft}});
+    });
+    wizard.session.open();
+    wizard.wait([](const Json& view) { return view.at("capabilities").is_object(); });
+    wizard.command("drafts");
+    wizard.wait([](const Json& view) { return view.at("drafts").size() == 1; });
+    wizard.command("restore", {{"file", publish_draft}});
+    wizard.wait([](const Json& view) { return view.at("files").size() == 1; });
+    const auto revision = wizard.view.at("formRevision");
+    wizard.command("cloud");
+    wizard.command("save", {{"form", form}});
+    allow_unauthorized_response.set_value();
+    const auto refresh = wizard.wait([](const Json& view) {
+        return view.at("refreshing") == true && view.at("busy") == "";
+    });
+    REQUIRE(refresh == wizard.access->generation);
+    CHECK(writes.empty());
+
+    auto replacement = *wizard.access;
+    replacement.lifetime->store(true);
+    wizard.access.reset();
+    wizard.session.credentials_changed(wizard.access, true);
+    CHECK(wizard.view.at("available") == false);
+    replacement.lifetime = std::make_shared<std::atomic_bool>(false);
+    replacement.access_token = "new-token";
+    wizard.access = replacement;
+    wizard.session.credentials_changed(wizard.access, false);
+    CHECK_FALSE(wizard.session.poll().has_value());
+    REQUIRE(wizard.view.at("available") == true);
+    CHECK(wizard.view.at("formRevision") == revision);
+    CHECK(wizard.view.at("form") == form);
+    CHECK(wizard.view.at("files").at(0).at("id") == publish_file);
+    wizard.command("save", {{"form", form}});
+    wizard.wait([](const Json& view) { return view.at("message") == "草稿已保存"; });
+    REQUIRE(writes.size() == 1);
+    CHECK(writes.front().first == "new-token");
+    CHECK(writes.front().second.at("id") == publish_draft);
+    CHECK(writes.front().second.at("payload").at("fileIds") == form.at("fileIds"));
+}
 
 // Explicit local QA only. Read the existing access token without refreshing,
 // saving or erasing the user's session; never log credentials or account data.

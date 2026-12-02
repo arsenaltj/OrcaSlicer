@@ -12,6 +12,7 @@
 #include "../Plater.hpp"
 #include "../PartPlate.hpp"
 #include "../GLCanvas3D.hpp"
+#include "../SliceDiagnostics.hpp"
 #include "../ImGuiWrapper.hpp"
 #include "../../Utils/NetworkAgent.hpp"
 #include "libslic3r/BuildVolume.hpp"
@@ -239,6 +240,28 @@ PrinterWorkspaceSnapshot OrcaPrinterAdapter::snapshot() const
     return state;
 }
 
+std::string OrcaPrinterAdapter::slice_result_diagnostic() const
+{
+    auto* plate = m_plater ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
+    auto* result = plate ? plate->get_slice_result() : nullptr;
+    if (!result || !plate->is_slice_result_valid()) return {};
+
+    const int error = result->gcode_check_result.error_code;
+    if (error & (1 << 3))
+        return _u8L("Toolpaths exceed the maximum print height. Reduce the model height or change its orientation, then slice again.");
+    if (result->toolpath_outside || preview_toolpath_outside() || (error & (1 << 2))) {
+        auto detail = preview_toolpath_diagnostic();
+        return detail.empty() ? _u8L("Toolpaths are outside the print bed. Adjust the model or prime tower position and slice again.") : detail;
+    }
+    if (error & 3)
+        return _u8L("Toolpaths exceed the printable range of the assigned nozzle. Check the filament mapping and model placement, then slice again.");
+    if (result->filament_printable_reuslt.has_value())
+        return _u8L("A filament cannot be printed on the current plate surface. Check the plate and filament settings, then slice again.");
+    if (result->conflict_result)
+        return SliceDiagnostics::toolpath_conflict(result->conflict_result->_obj1 == nullptr);
+    return {};
+}
+
 bool OrcaPrinterAdapter::preview_toolpath_outside() const
 {
     auto* plate = m_plater ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
@@ -261,7 +284,7 @@ std::string OrcaPrinterAdapter::preview_toolpath_diagnostic() const
     if (!preview.has_data() || preview.loaded_result_id() != result->id || preview.is_contained_in_bed()) return {};
 
     const auto* parsed = preview.get_gcode_result();
-    if (!parsed || !m_plater) return _u8L("路径超出热床边界，请检查模型摆放或擦料塔位置。");
+    if (!parsed) return {};
 
     // Reuse BuildVolume::all_paths_inside(), the same native predicate used by
     // GCodeViewer, but run it per extrusion role group so the UI can identify

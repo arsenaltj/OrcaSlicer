@@ -102,7 +102,7 @@ namespace GUI {
 namespace PrinterFilamentSlotRemap { struct Change; }
 class SmartSlicingFeatureHost;
 namespace LocalPrintColorCommit { struct Prepared; }
-namespace LocalPrintModelImport { struct PlacementSnapshot; }
+namespace ModelImportPlacement { struct Target; }
 struct ModelColorImportResult;
 struct TextureImportOptions;
 enum class LoadType : unsigned char;

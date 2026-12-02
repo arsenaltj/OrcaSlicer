@@ -16,6 +16,7 @@
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/SliceDiagnostics.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Notebook.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
@@ -2213,12 +2214,15 @@ struct SmartSlicingFeatureHost::Impl
         state.can_retry = workbench_official.can_retry_slice;
         state.native_execution = native_session.has_result();
         auto* plate = plater.get_partplate_list().get_curr_plate();
+        state.placement_blocked = plate && plate->has_printable_instances_outside();
         if (native_session.pending() || workbench_official.phase == OfficialSlicePhase::Slicing || plater.is_background_process_slicing())
             state.native_blocked_reason = "正在切片，请等待当前任务完成。";
         else if (!plater.get_ui_job_worker().is_idle() || plater.get_view3D_canvas3D()->get_gizmos_manager().is_running())
             state.native_blocked_reason = "请先完成当前模型处理或编辑操作。";
         else if (plater.printer_technology() != ptFFF || plater.only_gcode_mode() || plater.using_exported_file())
             state.native_blocked_reason = "当前工程模式不支持模型切片。";
+        else if (state.placement_blocked)
+            state.native_blocked_reason = SliceDiagnostics::object_outside_plate();
         else if (!plate || plate->is_locked() || !plate->has_printable_instances())
             state.native_blocked_reason = "当前打印板没有可切片模型，或打印板已锁定。";
         else {
@@ -2727,6 +2731,9 @@ AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_s
     const std::vector<AI::SmartSlicing::RiskConfirmationKind>& confirmations)
 {
     using namespace AI::SmartSlicing;
+    auto* plate = m_impl->plater.get_partplate_list().get_curr_plate();
+    if (plate && plate->has_printable_instances_outside())
+        return {OfficialSlicePhase::Rejected, SliceDiagnostics::object_outside_plate()};
     if (m_impl->versioned_apply_workflow->active_transaction()) {
         const auto current = workbench_snapshot();
         if (!current.can_retry) return {OfficialSlicePhase::Rejected, "slice_retry_not_allowed"};
@@ -2862,7 +2869,8 @@ bool SmartSlicingFeatureHost::start_custom_slice()
 {
     using namespace AI::SmartSlicing;
     auto* plate = m_impl->plater.get_partplate_list().get_curr_plate();
-    if (!plate || !plate->has_printable_instances() || m_impl->native_session.pending() ||
+    if (!plate || plate->has_printable_instances_outside() || !plate->has_printable_instances() ||
+        m_impl->native_session.pending() ||
         m_impl->plater.is_background_process_slicing() || m_impl->plater.inside_snapshot_capture())
         return false;
 
@@ -2891,7 +2899,7 @@ bool SmartSlicingFeatureHost::start_native_slice()
     const auto state = workbench_snapshot();
     const bool verified_apply = state.native_workspace_available && m_impl->quick_apply &&
         m_impl->quick_apply->applied_revision == m_impl->current_native_revision();
-    if (!state.can_start_native && !verified_apply) {
+    if (state.placement_blocked || (!state.can_start_native && !verified_apply)) {
         if (!m_impl->native_session.pending() && state.official.phase != AI::SmartSlicing::OfficialSlicePhase::Slicing) {
             m_impl->workbench_official = {AI::SmartSlicing::OfficialSlicePhase::Rejected, state.native_blocked_reason};
             m_impl->publish_workbench();

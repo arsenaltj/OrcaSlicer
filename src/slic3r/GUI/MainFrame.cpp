@@ -2256,78 +2256,6 @@ void MainFrame::update_side_button_style()
     m_slice_btn->GetParent()->SetBackgroundColour(bg);
     m_print_btn->GetParent()->SetBackgroundColour(bg);
 }
-void MainFrame::on_dpi_changed(const wxRect& suggested_rect)
-{
-    wxGetApp().update_fonts(this);
-    this->SetFont(this->normal_font());
-    if (m_ai_feature_host) refresh_ai_appearance(m_ai_feature_host->model_generation_panel());
-
-#ifdef _MSW_DARK_MODE
-    // update common mode sizer
-    if (!wxGetApp().tabs_as_menu())
-        dynamic_cast<Notebook*>(m_tabpanel)->Rescale();
-#endif
-
-#ifndef __APPLE__
-    // BBS
-    m_topbar->Rescale();
-#endif
-
-    m_tabpanel->Rescale();
-
-    update_side_button_style();
-
-    m_slice_btn->Rescale();
-    m_print_btn->Rescale();
-    m_slice_option_btn->Rescale();
-    m_print_option_btn->Rescale();
-
-    // update Plater
-    wxGetApp().plater()->msw_rescale();
-
-    // update Tabs
-    //BBS GUI refactor: remove unused layout new/dlg
-    //if (m_layout != ESettingsLayout::Dlg) // Do not update tabs if the Settings are in the separated dialog
-    m_param_panel->msw_rescale();
-    // A panel mid-build gets the pass once it is complete.
-    ProjectPanel::when_built([](ProjectPanel& project) { project.msw_rescale(); });
-    MonitorPanel::when_built([](MonitorPanel& monitor) { monitor.msw_rescale(); });
-    MultiMachinePage::when_built([](MultiMachinePage& multi_machine) { multi_machine.msw_rescale(); });
-    CalibrationPanel::when_built([](CalibrationPanel& calibration) { calibration.msw_rescale(); });
-#ifdef SLIC3R_CAD
-    DesignPanel::when_built([](DesignPanel& design) { design.msw_rescale(); });
-#endif
-
-    // BBS
-#if 0
-    for (size_t id = 0; id < m_menubar->GetMenuCount(); id++)
-        msw_rescale_menu(m_menubar->GetMenu(id));
-#endif
-
-    // Workarounds for correct Window rendering after rescale
-
-    /* Even if Window is maximized during moving,
-     * first of all we should imitate Window resizing. So:
-     * 1. cancel maximization, if it was set
-     * 2. imitate resizing
-     * 3. set maximization, if it was set
-     */
-    const bool is_maximized = this->IsMaximized();
-    if (is_maximized)
-        this->Maximize(false);
-
-    /* To correct window rendering (especially redraw of a status bar)
-     * we should imitate window resizing.
-     */
-    const wxSize& sz = this->GetSize();
-    this->SetSize(sz.x + 1, sz.y + 1);
-    this->SetSize(sz);
-
-    this->Maximize(is_maximized);
-
-    fit_tab_labels(); // ORCA
-}
-
 void MainFrame::on_sys_color_changed()
 {
     wxBusyCursor wait;
@@ -4375,7 +4303,6 @@ void SettingsDialog::on_dpi_changed(const wxRect& suggested_rect)
     const int& em = em_unit();
     const wxSize& size = wxSize(85 * em, 50 * em);
 
-    // Restoring the dialog position can change DPI before a notebook is attached.
     if (m_tabpanel)
         m_tabpanel->Rescale();
 

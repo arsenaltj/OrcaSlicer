@@ -73,6 +73,7 @@ enum class AuthorizationPage {
     CasPortal,
     OAuthLogin,
     OAuthAuthorize,
+    PasswordReset,
     Callback,
     OtherHttps,
     Blocked

@@ -396,6 +396,43 @@ inline wxString honor_account_theme_script()
 }
 )CSS";
     using namespace RedesignTheme;
+    css += R"CSS(
+:root[data-orca-honor-page="reset"] :is(#root, #root > div, .hnid-root, .forget, .reset,
+    .wap-page-wrap, .hnid-form-card, .form-edit-area, .input-area, .checkOldVerifyInfoV3, .pcActionbar) {
+    background: var(--orca-panel) !important;
+    color: var(--orca-text) !important;
+}
+:root[data-orca-honor-page="reset"] :is(label, h1, h2, .form-edit-area .text, .line-right,
+    .forget-title, .reset-title, .inputdetail, .hnui-form-item, .checkOldVerifyInfoV3 .contentSection) {
+    color: var(--orca-text) !important;
+}
+:root[data-orca-honor-page="reset"] :is(.dialog, .poptips, .poptips_left, .ddrop, .dpmenu,
+    .dropdownInput-box, #phoneInputDiv, .dinput, .dinput-UI5, .borderCss, .hnui-input-wrap,
+    input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="button"], [type="submit"]),
+    select, textarea) {
+    background-color: var(--orca-control) !important;
+    border-color: var(--orca-divider) !important;
+    color: var(--orca-text) !important;
+}
+:root[data-orca-honor-page="reset"] :is(input, textarea)::placeholder {
+    color: var(--orca-secondary) !important;
+}
+:root[data-orca-honor-page="reset"] :is(a, .hnid-link, .hnid-button-link) {
+    color: var(--orca-accent) !important;
+}
+:root[data-orca-honor-page="reset"] :is(.button-next, .btn-next, .dbtn1, .reset-pwd-form .right-btn,
+    button[type="submit"], input[type="submit"]):not(:disabled, .disabled, .hnr-button--disabled, [aria-disabled="true"]) {
+    background-color: var(--orca-accent) !important;
+    border-color: var(--orca-accent) !important;
+    color: #171717 !important;
+}
+:root[data-orca-honor-page="reset"] :is(.button-next, .btn-next, .dbtn1, .reset-pwd-form .right-btn,
+    button[type="submit"], input[type="submit"]):is(:disabled, .disabled, .hnr-button--disabled, [aria-disabled="true"]) {
+    background-color: var(--orca-control) !important;
+    border-color: var(--orca-divider) !important;
+    color: var(--orca-secondary) !important;
+}
+)CSS";
     css.Replace("@PANEL@", panel_colour().GetAsString(wxC2S_CSS_SYNTAX));
     css.Replace("@CONTROL@", control_colour().GetAsString(wxC2S_CSS_SYNTAX));
     css.Replace("@TEXT@", primary_text_colour().GetAsString(wxC2S_CSS_SYNTAX));
@@ -409,11 +446,13 @@ inline wxString honor_account_theme_script()
     'use strict';
     if (window !== window.top || location.protocol !== 'https:' ||
         (location.port && location.port !== '443')) return;
-    const cas = location.hostname === 'hnid-test-drcn.cloud.honor.com' &&
-        location.pathname.startsWith('/CAS/portal/');
+    const portal = ['hnid-test-drcn.cloud.honor.com', 'hnid-drcn.cloud.honor.com', 'hnid.cloud.honor.com']
+        .includes(location.hostname);
+    const cas = portal && location.pathname.startsWith('/CAS/portal/');
+    const reset = portal && location.pathname.startsWith('/AMW/portal/resetPwd/');
     const oauth = ['hnoauth-login-test-drcn.cloud.honor.com', 'hnoauth-login.cloud.honor.com']
         .includes(location.hostname) && /^\/oauth2\/v3\/(authorize|login)$/.test(location.pathname);
-    if (!cas && !oauth) return;
+    if (!cas && !oauth && !reset) return;
     if (window.__orcaHonorPresentationRefresh) {
         window.__orcaHonorPresentationRefresh();
         return;
@@ -479,13 +518,14 @@ inline wxString honor_account_theme_script()
         const documentRoot = document.documentElement;
         if (!documentRoot) return false;
         documentRoot.setAttribute('data-orca-honor-theme', '1');
+        if (reset) documentRoot.setAttribute('data-orca-honor-page', 'reset');
         if (!document.getElementById('orca-honor-theme')) {
             const style = document.createElement('style');
             style.id = 'orca-honor-theme';
             style.textContent = css;
             documentRoot.appendChild(style);
         }
-        rewriteTrustCopy(target || document);
+        if (!reset) rewriteTrustCopy(target || document);
         return true;
     };
     let scheduled = false;
@@ -504,6 +544,9 @@ inline wxString honor_account_theme_script()
     };
     window.__orcaHonorPresentationRefresh = function () { install(document); };
     const observer = new MutationObserver(function (records) {
+        // WebView2 can run the document-start script before <html> exists.
+        if (!document.getElementById('orca-honor-theme')) install(document);
+        if (reset) return;
         for (const record of records) {
             if (record.type === 'characterData') {
                 const marker = record.target.parentElement && record.target.parentElement.closest(trustDialogSelector);
@@ -524,6 +567,25 @@ inline wxString honor_account_theme_script()
     return wxString::FromUTF8(script);
 }
 
+inline wxString honor_account_first_presentation_probe(bool requires_theme)
+{
+    const wxString theme_check = requires_theme
+        ? "getComputedStyle(document.documentElement).getPropertyValue('--orca-panel').trim()"
+        : "true";
+    return "(function () { if (document.readyState === 'loading' || !document.body || !(" +
+        theme_check + R"JS()) return '';
+        const content = document.querySelectorAll(
+            'input:not([type="hidden"]), button, [role="button"], a[href], .qrcode-box, #acc-app-authorize');
+        for (const element of content) {
+            if (element.closest('.customer-header, .customer-footer, #pageHuaweiFooter, .cookie-banner-box')) continue;
+            const bounds = element.getBoundingClientRect();
+            if (bounds.width > 0 && bounds.height > 0 && getComputedStyle(element).visibility === 'visible')
+                return 'honor-page-ready';
+        }
+        return '';
+    })();)JS";
+}
+
 inline wxString honor_account_submit_watchdog_script()
 {
     // This bridge reports only that the owning page submitted a form. It does
@@ -532,7 +594,8 @@ inline wxString honor_account_submit_watchdog_script()
     'use strict';
     if (window !== window.top || location.protocol !== 'https:' ||
         (location.port && location.port !== '443') || window.__orcaHonorSubmitWatchdog) return;
-    const cas = location.hostname === 'hnid-test-drcn.cloud.honor.com' &&
+    const cas = ['hnid-test-drcn.cloud.honor.com', 'hnid-drcn.cloud.honor.com', 'hnid.cloud.honor.com']
+        .includes(location.hostname) &&
         location.pathname.startsWith('/CAS/portal/');
     const oauth = ['hnoauth-login-test-drcn.cloud.honor.com', 'hnoauth-login.cloud.honor.com']
         .includes(location.hostname) && /^\/oauth2\/v3\/(authorize|login)$/.test(location.pathname);
