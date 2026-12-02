@@ -1,3 +1,13 @@
+# 2026-12-02 当前 · PR 自动审查机制复查
+
+**主线**　`ARCH-20261102` 对照自动触发、专家 Agent 审查、会话及 PR 逐条交付三项要求复核。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#independent-pr-review-handoff-20261202)
+**本轮**　已实施 Codex 会话内 PR 自动专家调度规则、六模块业务／UX清单、双端交付校验及离线 CI 回归。26 项交付与 25 项文档回归通过；实际专家完成 #95 固定版本历史回放，零具体发现，已在当前会话报告范围和缺口。
+**未结**　新 PR 的实际自动触发、完整会话回执及 GitHub 评论发布／回读待本轮真实验收；合入仍需当前候选检查、非作者复核及维护者处理。#95 回放不补记为创建时已审核。
+**下一步**　用户已明确授权提交审查相关改动、创建 PR 并推进远端合入。沿现有分支同步集成 `5c40eb50baced959dc843497d4dfebdc7e2236c6`，只提交本次范围；创建 PR 后自动委派专家并完成先会话后 PR 的全文交付。
+**计划变更**　提交／推送／PR 的边界改为已授权，审查发现仍须开发者逐条决定，不能据此自动代修或补测。网页／独立 CLI 事件入口保持范围外。原 Windows 实窗和跨屏未结保留在[回归试点](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-gui-regression-pilot-20261129)，云端客户端草稿及其他协调差异保持原状态。
+
+---
+
 # MAINLINE-BUGFIX-001｜PR #94 审查修复（2026-12-01）
 
 **主线**　`task/mainline-bugfix` 接续 PR #94，目标为 `codex/team/integration`。

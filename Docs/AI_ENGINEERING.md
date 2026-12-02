@@ -46,6 +46,7 @@
 | DFX诊断/定位/性能/可靠性 | [AI诊断](../tools/ai/ai_diagnostics.py)、[日志导出](../src/slic3r/Utils/DiagnosticLogs.hpp)、[侧车客户端](../src/slic3r/GUI/AISidecarClient.cpp) | 设置→开发者→日志级别下方“导出日志…”；仅当前log目录后台脱敏快照、清单及原子ZIP，复用故障排查写入器；回归DiagnosticLogs。按request/job/产物定位日志和版本 |
 | 已有模型质量复评 | [model-generation-evaluation Skill](../.agents/skills/model-generation-evaluation/SKILL.md) | 按 SOP 读取已有模型、报告和对应测试 |
 | 模型生成团队协作 | [团队 SOP](coordination/team-integration-sop.md) | 只在明确请求团队提交或集成时加载 |
+| Codex 会话内 PR 自动专家审查 | [审查技能](../.agents/skills/independent-pr-review/SKILL.md)、[交付流程](coordination/architecture-review.md#独立-pr-审查试点) | 创建／更新 PR 后自动委派一个只读专家，先当前会话逐条报告，再同步原 PR 并回读；模块规则按仓库共享，审查不自动代修／补测 |
 | 打包/发布 | [release runbook](../release/README.md)、根 AGENTS 发布条款 | 当前操作涉及的准确产物、授权记录、检查脚本和 CI；导航不是授权来源 |
 | 翻译 | [localization 规则](../localization/AGENTS.md) | 仅加载涉及的子项目资料 |
 
