@@ -14,7 +14,7 @@
 ## 日常架构与文档维护
 
 - 修改需求或修复 Bug 前，简述状态所有者与依赖方向、受影响的消费者、最小改动落点和对应回归。业务规则在既有 Application/Session/领域模块中维护，UI、HTTP 和组合入口负责适配，避免第二份业务状态。[平台维护入口](Docs/architecture/PLATFORM_ARCHITECTURE.md#开发时怎样用)
-- 高风险 PR 在现有复核中试点独立只读 Agent 审查，按行为影响判断风险。
+- 在 Codex 当前会话中创建或更新 PR（包括向已有 PR 推送候选）时，自动执行仓库 [independent-pr-review](.agents/skills/independent-pr-review/SKILL.md) 的主会话流程，无需用户再次请求审查。固定 PR 的 base/head，创建并等待一个独立只读专家；先在当前会话交付逐条结果，再同步原 PR 并回读确认。零发现也须报告；专家不可用、同步失败或版本过期时明确报告未完成，不能以作者自审或架构图替代。相同候选和规则版本复用已核实的结果，避免重复评论；网页／独立 CLI 创建 PR 不在本自动流程范围内。高风险方案仍可提前独立预审。
 - 创建、更新或审查 PR 时，主会话和独立审查会话只读核对候选与既有证据。主会话先在开发者当前的 Codex 会话逐条报告问题、证据、影响和修改建议，再按现有授权同步到原 PR。开发者逐条选择本次修、先验证、延期或反证关闭。Codex 收到明确的条目和操作后才代修或执行本机构建及测试。已有候选按原授权提交和推送。非作者评审人按既有标准确认合入阻塞。[独立 PR 审查试点](Docs/coordination/architecture-review.md#独立-pr-审查试点)
 - 沿已有Contracts/Ports/Adapter接缝渐进修改；不新增内核到GUI/供应商的反向依赖或跨模块循环。共享状态、持久化、撤销和异步结果的变更覆盖相关消费者及失败/取消/过期/恢复路径。文件拆分或图表分层本身不算完成解耦。
 - 改架构边界、契约或runtime时用`scripts/verify_ai_integration.py --json`，不弱化检查；业务阶段、能力、状态所有者、模块锚点改变时维护`Docs/architecture/review-map.json`，用`scripts/architecture_review.py --readme update`同步生成区。重大长期取舍记入既有ADR体系，普通Bug不另建架构报告。
