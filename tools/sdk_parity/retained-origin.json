@@ -65,6 +65,14 @@
       "sha256": "8196e0f2b9b9549ba99dd8e3b757b9101083f3fff79542c4f09a703d55bc59d8",
       "originalSha256": "1af3fb59a807982c770c59dbcf5433ec31bdfed1b73db5a53e6b8f61935a01f0",
       "transform": "LF normalization and dependency import adapter.require -> policy.need; ELF algorithms unchanged"
+    },
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\suspended_root.py",
+      "originalSha256": "c9b2202a950b7fc31c0239671c10335c1905a44f7418cc5a8509692b784ce2de",
+      "path": "tools/sdk_parity/retention.py",
+      "bytes": 1130,
+      "sha256": "aeeb146bfa900bf63aaa009bbcef6653fab1624705592ab9b6e555871c0e0450",
+      "transform": "Only mature hold_creator behavior reused; Event preallocated before Native and diagnostics/interrupt guarded in loop; outer finally independent from persist"
     }
   ]
 }

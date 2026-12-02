@@ -2,7 +2,7 @@
 
 This entry belongs only to task-20261203-sdk-desktop-slicing-parity and its fixed worktree. It never accepts an old GO or calls the old execution/packaging dispatchers. The eight unchanged files under retained/ are copied tooling sources; retained-origin.json records their original paths and SHA256. The imported surface is retained Job ownership, input inventories and checksummed command journals. Legacy helper functions in those unchanged sources are not execution entry points here.
 
-The retained KernelDomain requires the actual PID/birth, Job membership, retained handles, every individual process wait and two consistent zero-active checks before closure. Any unresolved cleanup keeps the actual creator alive with the handles; it must be resolved before releasing the lease. There is no PID-based taskkill or foreign process mutation. The added controller checks explicit current task/thread lease ownership, cancellation, absolute deadline, two >=8.5GiB admission samples, runtime memory strictly >3GiB, entry disk >=15GiB and runtime disk strictly >8GiB. Full source/dependency traversals add checks between files/blobs.
+The retained KernelDomain requires the actual PID/birth, Job membership, retained handles, every individual process wait and two consistent zero-active checks before closure. An outer finally independent of terminal persistence handles unresolved cleanup; the mature hold loop catches diagnostic failures and every BaseException while retaining the actual creator/handles; it must be resolved before releasing the lease. There is no PID-based taskkill or foreign process mutation. The added controller checks explicit current task/thread lease ownership, cancellation, absolute deadline, two >=8.5GiB admission samples, runtime memory strictly >3GiB, entry disk >=15GiB and runtime disk strictly >8GiB. Full source/dependency traversals add checks between files/blobs.
 
 Run the small tests without compiling/loading an SDK:
 
@@ -10,6 +10,7 @@ Run the small tests without compiling/loading an SDK:
 python -B tools/sdk_parity/test_policy.py
 python -B tools/sdk_parity/test_controls.py
 python -B tools/sdk_parity/test_package.py
+python -B tools/sdk_parity/test_retention.py
 ```
 
 After committing the controller/source, `native_build.py prepare --plan <absolute-new-plan.json> --revision 1` freezes the current commit/tree, the authorized shared source reference, its exact original inventories, tools/images/TBB, copied utility bytes, resource policy and ten exact configure/build/observation commands. Preparation reads declarations and executable pins; it does not run a full dependency inventory, CMake or Native binary. Independent review and a different QA Agent must then issue gate files against that exact codeCommit/planSha256. An edited plan or changed source needs new gates. Gate schema is `sdk-parity-build-gate-v1`, task ID, role review/qa, outcome pass, planSha256, codeCommit, and agent `/root/native_review` or `/root/native_qa` respectively. These gates qualify the controller/plan only.

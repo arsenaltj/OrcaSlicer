@@ -260,7 +260,7 @@ def execute(path, expected_sha, review_path, review_sha, qa_path, qa_sha):
         exec(compile(raw,str(source),'exec'),module.__dict__)
     owner = sys.modules['v13_build_owner']
     profile = sys.modules['v13_profile']
-    for name in ('elf_identity','package_sdk'):
+    for name in ('elf_identity','package_sdk','retention'):
         source=HERE/(name+'.py');expected=next(row for row in plan['utilities'] if row['path'] == str(source.resolve()))
         raw=source.read_bytes();need(len(raw) == expected['bytes'] and digest(raw) == expected['sha256'],'Packaging utility source drift')
         spec=importlib.util.spec_from_file_location(name,source);module=importlib.util.module_from_spec(spec)
@@ -293,106 +293,103 @@ def execute(path, expected_sha, review_path, review_sha, qa_path, qa_sha):
     runner=GuardedRunner(HERE/'retained',plan['images'],output/'CANCEL',evidence,
         (deadline-datetime.now(timezone.utc)).total_seconds())
     state['commands']=runner.records
-    try:
-        state['admission']=runner.admit();persist()
-        last_pulse=[0.0]
-        def pulse():
-            if time.monotonic()-last_pulse[0] >= 1:
-                row=runner.checkpoint();last_pulse[0]=time.monotonic()
-                state['latestResourceSample']=dict(utc=row['utc'],freeKiB=row['freeKiB'],freeDiskBytes=shutil.disk_usage(output.anchor).free)
-        # Preserve the inherited inventory algorithms and add resource checks
-        # between every file/blob; no unmonitored multi-minute hash traversal.
-        old_file_pin,old_inventory_pin,old_blob_reader=profile.file_pin,profile._inventory_pin,profile.blob_reader
-        def inventory_file(*args):
-            pulse();result=old_file_pin(*args);pulse();return result
-        def dependency_file(*args):
-            pulse();result=old_inventory_pin(*args);pulse();return result
-        @contextmanager
-        def monitored_blobs(root):
-            with old_blob_reader(root) as read:
-                def monitored(oid):
-                    pulse();result=read(oid);pulse();return result
-                yield monitored
-        profile.file_pin,profile._inventory_pin,profile.blob_reader=inventory_file,dependency_file,monitored_blobs
-        def verify_inputs(label):
-            runner.checkpoint()
-            state['operation']='full-input-verification-'+label;persist()
-            for control in (plan_pin,review_pin,qa_pin):checked(control)
-            need(plan['source']['commit'] == git('rev-parse','HEAD') and plan['source']['tree'] == git('rev-parse','HEAD^{tree}'),
-                 'Committed source identity changed')
-            need(not git('ls-files','--others','--exclude-standard'), 'Untracked source files appeared')
-            source_files=profile.source_inventory(ROOT)
-            runner.checkpoint()
-            for name,dependency in original['dependencies'].items():
-                need(profile.directory_inventory(dependency['root']) == dependency['files'], 'Dependency bytes changed: '+name)
+    with sys.modules['retention'].retain_creator_on_exit(owner):
+        try:
+            state['admission']=runner.admit();persist()
+            last_pulse=[0.0]
+            def pulse():
+                if time.monotonic()-last_pulse[0] >= 1:
+                    row=runner.checkpoint();last_pulse[0]=time.monotonic()
+                    state['latestResourceSample']=dict(utc=row['utc'],freeKiB=row['freeKiB'],freeDiskBytes=shutil.disk_usage(output.anchor).free)
+            # Preserve the inherited inventory algorithms and add resource checks
+            # between every file/blob; no unmonitored multi-minute hash traversal.
+            old_file_pin,old_inventory_pin,old_blob_reader=profile.file_pin,profile._inventory_pin,profile.blob_reader
+            def inventory_file(*args):
+                pulse();result=old_file_pin(*args);pulse();return result
+            def dependency_file(*args):
+                pulse();result=old_inventory_pin(*args);pulse();return result
+            @contextmanager
+            def monitored_blobs(root):
+                with old_blob_reader(root) as read:
+                    def monitored(oid):
+                        pulse();result=read(oid);pulse();return result
+                    yield monitored
+            profile.file_pin,profile._inventory_pin,profile.blob_reader=inventory_file,dependency_file,monitored_blobs
+            def verify_inputs(label):
                 runner.checkpoint()
-            for item in [*plan['tools'].values(),*plan['images'],plan['tbbRuntime'],*plan['utilities']]:
-                checked(item,pulse);runner.checkpoint()
-            record=dict(sourceFiles=source_files,dependencyInventory=plan['originalInventory'],
-                dependencyDigests={name:digest(canonical(dep['files'])) for name,dep in original['dependencies'].items()})
-            target=evidence/('inputs-'+label+'.json');target.write_text(json.dumps(record,indent=2))
-            state['inputs-'+label]=pin(target);persist()
-            return digest(canonical(source_files)),source_files
-        before,source_files=verify_inputs('before')
-        for command in plan['commands']:
-            runner.run(command['argv'],command['cwd'],command['label'],timeout=plan['commandTimeoutSeconds'])
+                state['operation']='full-input-verification-'+label;persist()
+                for control in (plan_pin,review_pin,qa_pin):checked(control)
+                need(plan['source']['commit'] == git('rev-parse','HEAD') and plan['source']['tree'] == git('rev-parse','HEAD^{tree}'),
+                     'Committed source identity changed')
+                need(not git('ls-files','--others','--exclude-standard'), 'Untracked source files appeared')
+                source_files=profile.source_inventory(ROOT)
+                runner.checkpoint()
+                for name,dependency in original['dependencies'].items():
+                    need(profile.directory_inventory(dependency['root']) == dependency['files'], 'Dependency bytes changed: '+name)
+                    runner.checkpoint()
+                for item in [*plan['tools'].values(),*plan['images'],plan['tbbRuntime'],*plan['utilities']]:
+                    checked(item,pulse);runner.checkpoint()
+                record=dict(sourceFiles=source_files,dependencyInventory=plan['originalInventory'],
+                    dependencyDigests={name:digest(canonical(dep['files'])) for name,dep in original['dependencies'].items()})
+                target=evidence/('inputs-'+label+'.json');target.write_text(json.dumps(record,indent=2))
+                state['inputs-'+label]=pin(target);persist()
+                return digest(canonical(source_files)),source_files
+            before,source_files=verify_inputs('before')
+            for command in plan['commands']:
+                runner.run(command['argv'],command['cwd'],command['label'],timeout=plan['commandTimeoutSeconds'])
+                persist()
+            compiler_inputs=[]
+            allowed=[ROOT.resolve(),*(Path(dep['root']).resolve() for dep in original['dependencies'].values()),output]
+            required={'model':{'src/orca_model_sdk/model_sdk.cpp'},'slicing':{
+                'src/orca_mobile_slicing_sdk/engine.cpp','src/orca_mobile_slicing_sdk/project_support.cpp',
+                'src/orca_mobile_slicing_sdk/geometry_tools_support.cpp','src/libslic3r/ModelPreparation.cpp',
+                'src/libslic3r/Print.cpp','src/libslic3r/PrintApply.cpp'}}
+            for stage in ('model','slicing'):
+                build=output/(stage+'-android')
+                cache=(build/'CMakeCache.txt').read_text()
+                home=re.search(r'^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$',cache,re.M)
+                expected_home=ROOT/('mobile-slicing' if stage == 'slicing' else 'src/orca_model_sdk')
+                need(home and Path(home[1]).resolve() == expected_home.resolve(),'Wrong CMake source home')
+                rows=load(build/'compile_commands.json');need(type(rows) is list and rows,'Missing compiler inputs')
+                found=set()
+                for row in rows:
+                    pulse()
+                    directory=Path(row['directory']).resolve();need(directory.is_relative_to(build),'Foreign compiler directory')
+                    file=Path(row['file']);file=(file if file.is_absolute() else directory/file).resolve()
+                    need(any(file.is_relative_to(root) for root in allowed),'Compiler input outside approved source closure')
+                    argv=row.get('arguments') or [part.strip('"') for part in shlex.split(row['command'],posix=False)]
+                    need(Path(argv[0]).resolve() in image_paths(plan['tools']),'Unpinned compiler image')
+                    need('--target=aarch64-none-linux-android24' in argv,'Unexpected compiler target')
+                    if file.is_relative_to(ROOT):
+                        relative=file.relative_to(ROOT).as_posix()
+                        if relative in required[stage]:
+                            index=argv.index('-o');object_path=directory/argv[index+1]
+                            need(object_path.is_file() and object_path.stat().st_size > 0,'Required current-source object not built')
+                            found.add(relative)
+                    compiler_inputs.append(dict(stage=stage,file=str(file),argv=argv))
+                need(found == required[stage],'Required current Native/Core translation unit absent')
+                state[stage+'-buildMetadata']=[pin(build/name,pulse) for name in
+                    ('compile_commands.json','CMakeCache.txt','build.ninja','CMakeFiles/rules.ninja')]
+            target=evidence/'compiler-inputs.json';target.write_text(json.dumps(compiler_inputs,indent=2))
+            state['compilerInputs']=pin(target,pulse);persist()
+            after,_=verify_inputs('after')
+            need(before == after,'Source bytes drifted during build')
+            products=[]
+            for stage,name in [('model','liborca_model_sdk_c.so'),('slicing','liborca_mobile_slicing_sdk_c.so')]:
+                products.append(pin(output/(stage+'-android')/name,pulse))
+            state.update(state='BUILT_UNQUALIFIED',products=products,sourceBytesUnchanged=True);persist()
+            state['operation']='shipping-ELF-source-package';persist()
+            def packaging_verify(label):
+                current,_=verify_inputs(label);need(current == before,'Source drift after package copy')
+            bundle=sys.modules['package_sdk'].assemble(plan,original,source_files,runner,pulse,pin,packaging_verify,controls)
+            state.update(state='STATIC_CANDIDATE_PENDING_ARTIFACT_GATES',bundle=bundle,
+                remaining='Independent actual artifact review/third QA; all Native runtime/platform/integration QA and complete desktop parity')
             persist()
-        compiler_inputs=[]
-        allowed=[ROOT.resolve(),*(Path(dep['root']).resolve() for dep in original['dependencies'].values()),output]
-        required={'model':{'src/orca_model_sdk/model_sdk.cpp'},'slicing':{
-            'src/orca_mobile_slicing_sdk/engine.cpp','src/orca_mobile_slicing_sdk/project_support.cpp',
-            'src/orca_mobile_slicing_sdk/geometry_tools_support.cpp','src/libslic3r/ModelPreparation.cpp',
-            'src/libslic3r/Print.cpp','src/libslic3r/PrintApply.cpp'}}
-        for stage in ('model','slicing'):
-            build=output/(stage+'-android')
-            cache=(build/'CMakeCache.txt').read_text()
-            home=re.search(r'^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$',cache,re.M)
-            expected_home=ROOT/('mobile-slicing' if stage == 'slicing' else 'src/orca_model_sdk')
-            need(home and Path(home[1]).resolve() == expected_home.resolve(),'Wrong CMake source home')
-            rows=load(build/'compile_commands.json');need(type(rows) is list and rows,'Missing compiler inputs')
-            found=set()
-            for row in rows:
-                pulse()
-                directory=Path(row['directory']).resolve();need(directory.is_relative_to(build),'Foreign compiler directory')
-                file=Path(row['file']);file=(file if file.is_absolute() else directory/file).resolve()
-                need(any(file.is_relative_to(root) for root in allowed),'Compiler input outside approved source closure')
-                argv=row.get('arguments') or [part.strip('"') for part in shlex.split(row['command'],posix=False)]
-                need(Path(argv[0]).resolve() in image_paths(plan['tools']),'Unpinned compiler image')
-                need('--target=aarch64-none-linux-android24' in argv,'Unexpected compiler target')
-                if file.is_relative_to(ROOT):
-                    relative=file.relative_to(ROOT).as_posix()
-                    if relative in required[stage]:
-                        index=argv.index('-o');object_path=directory/argv[index+1]
-                        need(object_path.is_file() and object_path.stat().st_size > 0,'Required current-source object not built')
-                        found.add(relative)
-                compiler_inputs.append(dict(stage=stage,file=str(file),argv=argv))
-            need(found == required[stage],'Required current Native/Core translation unit absent')
-            state[stage+'-buildMetadata']=[pin(build/name,pulse) for name in
-                ('compile_commands.json','CMakeCache.txt','build.ninja','CMakeFiles/rules.ninja')]
-        target=evidence/'compiler-inputs.json';target.write_text(json.dumps(compiler_inputs,indent=2))
-        state['compilerInputs']=pin(target,pulse);persist()
-        after,_=verify_inputs('after')
-        need(before == after,'Source bytes drifted during build')
-        products=[]
-        for stage,name in [('model','liborca_model_sdk_c.so'),('slicing','liborca_mobile_slicing_sdk_c.so')]:
-            products.append(pin(output/(stage+'-android')/name,pulse))
-        state.update(state='BUILT_UNQUALIFIED',products=products,sourceBytesUnchanged=True);persist()
-        state['operation']='shipping-ELF-source-package';persist()
-        def packaging_verify(label):
-            current,_=verify_inputs(label);need(current == before,'Source drift after package copy')
-        bundle=sys.modules['package_sdk'].assemble(plan,original,source_files,runner,pulse,pin,packaging_verify,controls)
-        state.update(state='STATIC_CANDIDATE_PENDING_ARTIFACT_GATES',bundle=bundle,
-            remaining='Independent actual artifact review/third QA; all Native runtime/platform/integration QA and complete desktop parity')
-        persist()
-    except BaseException as error:
-        state.update(state='FAILED',error=repr(error),traceback=traceback.format_exc(),
-                     ownedCleanupUnresolved=bool(owner.RETAINED_RECOVERY))
-        persist()
-        if owner.RETAINED_RECOVERY:
-            # Preserve the actual creator and handles. No retry or next command.
-            print('OWNED_CLEANUP_UNRESOLVED: creator retained; inspect terminal before any lease handoff',flush=True)
-            while True: time.sleep(5)
-        raise
+        except BaseException as error:
+            state.update(state='FAILED',error=repr(error),traceback=traceback.format_exc(),
+                         ownedCleanupUnresolved=bool(owner.RETAINED_RECOVERY))
+            persist()
+            raise
     print(json.dumps(dict(terminal=str(evidence/'terminal.json'),state=state['state'],runtimeQualification='NOT_RUN')))
 
 
