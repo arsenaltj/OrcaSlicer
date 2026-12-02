@@ -1,5 +1,6 @@
 #include "orca_mobile_slicing_sdk/recommendation_support.hpp"
 #include "orca_mobile_slicing_sdk/engine.hpp"
+#include "orca_mobile_slicing_sdk/resource_limits.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Print.hpp"
 #include <miniz.h>
@@ -14,6 +15,55 @@
 #include <filesystem>
 #include <cstdint>
 #include "test_utils.hpp"
+
+TEST_CASE("Resource budgets reject invalid integers before importing a model", "[OrcaSlicingSupport]")
+{
+    orca::mobile::slicing::Engine engine("");
+    for(const char* key:{"maxThreads","maxMemoryBytes","maxRecommendationMs"}) {
+        for(const auto& value:nlohmann::json::array({-1,0,1.5,true,"1",nullptr})) {
+            nlohmann::json request{{"operation","import"},{"inputPath","missing.stl"},{key,value}};
+            CHECK_THROWS_WITH(engine.execute(request,{}),std::string("INVALID_RESOURCE_LIMIT:")+key);
+        }
+    }
+    const auto limits=engine.execute({{"operation","capabilities"}},{});
+    CHECK(limits.at("resourceLimitsVersion")==1);
+    CHECK(limits.at("nativePrintValidationVersion")==1);
+}
+
+TEST_CASE("Project validation calls native Print validation without writing manufacturing artifacts", "[OrcaSlicingSupport]")
+{
+    using namespace orca::mobile::slicing;
+    ScopedTemporaryDir temporary("orca-print-validation");
+    const auto directory=std::filesystem::u8path(temporary.string());
+    const auto input=directory/"source.stl";
+    const auto output=directory/"output-must-not-exist";
+    auto mesh=Slic3r::make_cube(10.,10.,10.);mesh.translate(50.f,50.f,0.f);
+    REQUIRE(Slic3r::its_write_stl_binary(input.u8string().c_str(),"validation fixture",mesh.its));
+    const auto sourceSha=file_sha256(input.u8string());
+    Json request{{"operation","validateProject"},{"inputPath",input.u8string()},{"inputSha256",sourceSha},
+        {"outputDir",output.u8string()},{"projectId","validation"},{"projectRevision",7},
+        {"executeEffectiveConfig",true},{"config",{{"layer_height",0.2},{"wall_loops",2}}}};
+    Engine engine((directory/"workspace").u8string());
+    std::vector<std::string> stages;
+    const auto result=engine.execute(request,[&](const Json& event) {
+        if(event.contains("nativeStage")) stages.push_back(event.at("nativeStage").get<std::string>());
+    });
+    CHECK(result.at("validationPassed")==true);CHECK(result.at("manufacturingExecuted")==false);
+    CHECK(result.at("sourceRevision")==7);CHECK(result.at("inputSha256")==sourceSha);
+    CHECK(result.at("configSha256")==json_sha256(result.at("effectiveConfig")));
+    CHECK(result.at("warnings").is_array());CHECK_FALSE(result.contains("gcodePath"));
+    CHECK_FALSE(result.contains("scenePath"));CHECK_FALSE(result.contains("snapshotPath"));
+    CHECK_FALSE(std::filesystem::exists(output));CHECK(file_sha256(input.u8string())==sourceSha);
+    CHECK(std::find(stages.begin(),stages.end(),"print_apply.completed")!=stages.end());
+    CHECK(std::find(stages.begin(),stages.end(),"print_validate.completed")!=stages.end());
+    CHECK(std::find(stages.begin(),stages.end(),"print_process.started")==stages.end());
+    request["config"]["layer_height"]=10.;
+    bool nativeValidationFailed=false;
+    try { engine.execute(request,{}); }
+    catch(const std::runtime_error& error) { nativeValidationFailed=std::string(error.what()).rfind("VALIDATION_FAILED:",0)==0; }
+    CHECK(nativeValidationFailed);
+    CHECK_FALSE(std::filesystem::exists(output));CHECK(file_sha256(input.u8string())==sourceSha);
+}
 
 TEST_CASE("Recommendation planner emits baseline and three native quality plans", "[OrcaSlicingSupport]")
 {

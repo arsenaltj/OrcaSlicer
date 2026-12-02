@@ -43,6 +43,14 @@ This is a source inventory and incremental interface freeze, not a parity or pla
 | O05 | headless CLI versus desktop processing | mobile-slicing standalone Core | exact build/dependency/tool/resource manifest and ELF linkage |
 | O06 | Android / iOS consumers | C ABI compatible execute JSON v2 | Android arm64 first; iOS shared interface with macOS build blocked |
 
+## Incremental native preflight and resource inputs v1
+
+Additive `operation=validateProject` uses the same native preparation as slicing: output/material/bounds checks, logical-material integrity, `Print::apply`, actual normalized config, material-plan checks and `Print::validate`. It returns `nativePrintValidationVersion=1`, `validationPassed=true`, `validationScope=selected-plate-print-apply-and-validate`, `manufacturingExecuted=false`, requested/effective configs and hashes, structured warnings, input hash and source revision. Failures use the existing error envelope. It does not call `Print::process`, export G-code, or create an output directory/scene/snapshot. Import may create its normal workspace intermediates. No durable journal is adopted. Actual G-code manufacturing validation and all-plate validation remain separate. The historic `operation=validate` retains its slice behavior for compatibility; callers wanting this preflight must use `validateProject`.
+
+`resourceLimitsVersion=1` requires positive JSON integers for `maxThreads`, `maxRecommendationMs`, and `maxMemoryBytes`. Missing values default to 4, 600000ms and 2147483648 bytes, respectively. Positive values above those limits are capped before narrowing; negative, zero, float (including `1.0`), boolean, string, null, array and object values are rejected as `INVALID_RESOURCE_LIMIT` (C ABI INVALID return). This deliberately closes legacy negative wrapping and fractional truncation. Recommendation timeout applies to `recommend`; memory and cancellation retain the existing worker monitor. An unavailable resident-memory measurement maps to a RESOURCE failure. These input checks do not establish peak memory or cancellation behavior on a platform.
+
+Source integration and standalone boundary checks are separate from Core/API QA. The new preflight tests must run against the matching linked SDK before this operation has functional acceptance; capability metadata alone is insufficient.
+
 ## Frozen incremental contract
 
 Keep ABI 1.0 symbols and execute/result schemaVersion=2. Additive parameter command version 1 uses existing `operation=projectCommand` (or `update`), complete `projectCommands` replay and optional `command`. No alternate configuration database is introduced.

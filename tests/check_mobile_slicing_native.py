@@ -51,8 +51,10 @@ def main():
         args.extend(tokens(re.search(r'^  ' + key + r' = (.*)$', block, re.M).group(1)))
     args = [arg for arg in args if not arg.startswith('-DORCA_MOBILE_SLICING_SOURCE_COMMIT')]
     for index, arg in enumerate(args):
-        args[index] = arg.replace(home.as_posix() + '/mobile-slicing/../src', source.as_posix() + '/src').replace(
-            '-I' + home.as_posix() + '/src', '-I' + source.as_posix() + '/src')
+        args[index] = arg.replace(home.as_posix() + '/mobile-slicing/..', source.as_posix()).replace(
+            home.as_posix(), source.as_posix())
+    if home != source and any(home.as_posix().casefold() in arg.casefold() for arg in args):
+        parser.error('Reference source path escaped current-worktree rewrite')
     args += ['-DORCA_MOBILE_SLICING_SOURCE_COMMIT="native-directed-tests"', '-O0', '-g0']
     generated = output / 'include/catch2'
     generated.mkdir(parents=True, exist_ok=True)

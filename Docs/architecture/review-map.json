@@ -2521,10 +2521,12 @@
         ],
         "tests": [
           "tests/check_mobile_slicing_native.py",
-          "tests/test_mobile_preset_catalog.py"
+          "tests/test_mobile_preset_catalog.py",
+          "tests/mobile_sdk/test_resource_limits_standalone.cpp",
+          "tests/slic3rutils/test_orca_slicing_support.cpp"
         ],
         "state_owner": "调用方传入模型、预设与输出任务",
-        "contract": "通过原生核心目标复用切片",
+        "contract": "复用原生Core；validateProject与slice共用Print apply/validate，输入资源边界为正整数并封顶；预检不提交工程或制造产物",
         "note": "不是另写一套切片算法；打包/平台验收独立。",
         "build_boundary": "mobile-slicing/CMakeLists.txt 定义独立 SHARED SDK，链接 Core/SmartSlicingCore；本轮 Windows 桌面构建不证明 Android 产物可用。"
       },

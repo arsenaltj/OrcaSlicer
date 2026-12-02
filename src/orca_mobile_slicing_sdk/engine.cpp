@@ -4,6 +4,7 @@
 #include "recommendation_support.hpp"
 #include "smart_slice_bridge.hpp"
 #include "resident_memory.hpp"
+#include "resource_limits.hpp"
 #include "material_variant_layout.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Exception.hpp"
@@ -258,11 +259,16 @@ void validate_material_compatibility(const LoadedProject& project)
     }
 }
 
-Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,Budget& budget,
-               const std::string& workspace)
+struct PrintPreparation {
+    Json requestedConfig;
+    Json actualMaterialEvidence;
+    std::vector<Slic3r::StringObjectException> warnings;
+};
+
+PrintPreparation prepare_print(LoadedProject& project,const Json& request,const EventSink& sink,
+                               Budget& budget,Slic3r::Print& print)
 {
     budget.check();
-    const auto started=Clock::now();
     validate_output_capabilities(project);
     validate_material_assignments(project);
     validate_material_compatibility(project);
@@ -282,10 +288,8 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     const auto expectedMaterials=detail::checked_execution_materials(project.config);
     project.config=expectedMaterials;
     emit(sink,request,"validating",20,"校验实际生效配置与模型");
-    Slic3r::Print print;
-    PrintScope registration(budget,print);
     print.set_status_silent();
-    print.set_status_callback([&](const Slic3r::PrintBase::SlicingStatus& status) {
+    print.set_status_callback([&budget,&sink,&request](const Slic3r::PrintBase::SlicingStatus& status) {
         budget.check(); emit(sink,request,"slicing",std::clamp(status.percent,0,100),status.text);
     });
     auto model=slicing_model(project);
@@ -299,19 +303,49 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     validate_material_plan(project,print.extruders(true));
     project.config=print.full_print_config();
     validate_output_capabilities(project);
-    const auto prefix=root(request,workspace)/artifact_key(request,project);
-    emit(sink,request,"validating",23,"写入场景及有效配置快照",Json{{"nativeStage","scene_snapshot.started"}});
-    Json description=scene_and_snapshot(project,prefix);
-    emit(sink,request,"validating",24,"场景及有效配置快照已提交",Json{{"nativeStage","scene_snapshot.completed"}});
-    const auto gcodePartial=stdfs::u8path(prefix.u8string()+".gcode.partial");
-    const auto gcodeFinal=stdfs::u8path(prefix.u8string()+".gcode");
-    const auto previewPartial=stdfs::u8path(prefix.u8string()+".orcapv.partial");
-    const auto previewFinal=stdfs::u8path(prefix.u8string()+".orcapv");
     std::vector<Slic3r::StringObjectException> warnings;
     emit(sink,request,"validating",25,"执行原生打印校验",Json{{"nativeStage","print_validate.started"}});
     const auto validation=print.validate(&warnings);
     if (!validation.string.empty()) throw std::runtime_error("VALIDATION_FAILED:"+validation.string);
     emit(sink,request,"validating",26,"原生打印校验通过",Json{{"nativeStage","print_validate.completed"}});
+    budget.check();
+    return {requestedConfig,actualMaterialEvidence,std::move(warnings)};
+}
+
+Json validate_print(LoadedProject& project,const Json& request,const EventSink& sink,Budget& budget)
+{
+    Slic3r::Print print;
+    PrintScope registration(budget,print);
+    const auto prepared=prepare_print(project,request,sink,budget,print);
+    const auto effective=config_json(project.config);
+    Json warnings=Json::array();
+    for(const auto& warning:prepared.warnings) warnings.push_back(describe_warning(project,warning));
+    budget.check();
+    return Json{{"schemaVersion",2},{"state","succeeded"},{"validationPassed",true},
+        {"nativePrintValidationVersion",1},{"validationScope","selected-plate-print-apply-and-validate"},
+        {"manufacturingExecuted",false},{"projectId",request.value("projectId",Json())},
+        {"sourceRevision",project.metadata.at("revision")},{"inputSha256",project.inputSha256},
+        {"requestedConfig",prepared.requestedConfig},{"requestedConfigSha256",json_sha256(prepared.requestedConfig)},
+        {"effectiveConfig",effective},{"configSha256",json_sha256(effective)},{"warnings",warnings}};
+}
+
+Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,Budget& budget,
+               const std::string& workspace)
+{
+    const auto started=Clock::now();
+    Slic3r::Print print;
+    PrintScope registration(budget,print);
+    const auto prepared=prepare_print(project,request,sink,budget,print);
+    const auto& requestedConfig=prepared.requestedConfig;
+    const auto& actualMaterialEvidence=prepared.actualMaterialEvidence;
+    const auto prefix=root(request,workspace)/artifact_key(request,project);
+    emit(sink,request,"validating",27,"写入场景及有效配置快照",Json{{"nativeStage","scene_snapshot.started"}});
+    Json description=scene_and_snapshot(project,prefix);
+    emit(sink,request,"validating",28,"场景及有效配置快照已提交",Json{{"nativeStage","scene_snapshot.completed"}});
+    const auto gcodePartial=stdfs::u8path(prefix.u8string()+".gcode.partial");
+    const auto gcodeFinal=stdfs::u8path(prefix.u8string()+".gcode");
+    const auto previewPartial=stdfs::u8path(prefix.u8string()+".orcapv.partial");
+    const auto previewFinal=stdfs::u8path(prefix.u8string()+".orcapv");
     budget.check();
     emit(sink,request,"slicing",30,"执行原生切片",Json{{"nativeStage","print_process.started"}});
     try { print.process(); }
@@ -414,7 +448,7 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     for(const auto& usage:gcode.print_statistics.total_volumes_per_extruder) usages[std::to_string(usage.first)]=usage.second;
     out["filamentVolumePerSlotMm3"]=usages;
     out.update(filament_cost(project.config,usages,project.metadata.value("costCurrency",std::string())));
-    for (const auto& warning:warnings) out["warnings"].push_back(describe_warning(project,warning));
+    for (const auto& warning:prepared.warnings) out["warnings"].push_back(describe_warning(project,warning));
     budget.check();
     auto manifest=prefix; manifest+=".result.json";
     out["manifestPath"]=manifest.u8string();
@@ -469,15 +503,14 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         {"nativeRecommendation",true},{"nativeProjectExport",true},{"nativeColorDocumentExport",true},
         {"nativeColorManufacturingConfig",true},{"printColorBridgeVersion",1},{"fullParameterSchema",true},
         {"remoteAI",false},{"nativeCheckpointResume",false},
-        {"maxWorkers",1},{"maxThreads",4},{"qualities",Json::array({"standard","fine","fast","smart"})}};
+        {"nativePrintValidationVersion",1},{"qualities",Json::array({"standard","fine","fast","smart"})}};
         metadata.update(geometry_tools_capabilities());
+        metadata.update(detail::resource_limit_capabilities());
         return metadata;
     }
-    const int maxThreads=std::clamp(request.value("maxThreads",4),1,4);
-    tbb::global_control threads(tbb::global_control::max_allowed_parallelism,size_t(maxThreads));
-    const int64_t recommendationMs=std::clamp<int64_t>(request.value("maxRecommendationMs",int64_t(600000)),1,600000);
-    const uint64_t memory=std::clamp<uint64_t>(request.value("maxMemoryBytes",uint64_t(2147483648)),1,2147483648ULL);
-    Budget budget(canceled_,operation=="recommend"?recommendationMs:0,memory);
+    const auto limits=detail::resource_limits(request);
+    tbb::global_control threads(tbb::global_control::max_allowed_parallelism,size_t(limits.maxThreads));
+    Budget budget(canceled_,operation=="recommend"?limits.maxRecommendationMs:0,limits.maxMemoryBytes);
     emit(sink,request,"importing",2,"读取工程快照");
     LoadedProject project=load(request,workspace_,[&]{budget.check();});
     budget.check();
@@ -529,12 +562,13 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         return Json{{"schemaVersion",2},{"state","succeeded"},{"project",description},
             {"scenePath",description.at("scenePath")},{"inputSha256",project.inputSha256}};
     }
-    if (operation=="slice" || operation=="validate") {
+    if (operation=="slice" || operation=="validate" || operation=="validateProject") {
         const std::string quality=text(request,"quality","standard");
         if (quality!="standard" && quality!="fine" && quality!="fast" && quality!="smart") throw std::invalid_argument("QUALITY_UNSUPPORTED");
         if (quality=="smart" && !request.value("executeEffectiveConfig",false))
             throw std::invalid_argument("SMART_REQUIRES_CONFIRMED_EFFECTIVE_CONFIG");
         if (!request.value("executeEffectiveConfig",false)) project.config=smart_slice_config(project,request,quality);
+        if(operation=="validateProject") return validate_print(project,request,sink,budget);
         return slice_one(project,request,sink,budget,workspace_);
     }
     if (operation=="recommend") {

@@ -1,6 +1,7 @@
 #include "include/orca/mobile/slicing_sdk_c.h"
 #include "engine.hpp"
 #include "geometry_tools_support.hpp"
+#include "resource_limits.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include <atomic>
 #include <cstdlib>
@@ -35,8 +36,9 @@ const char* orca_mobile_slicing_capabilities(){
 #else
   {"nativeColorDocumentRebind",false},{"materialPlanValidationVersions",{1}},
 #endif
-  {"fullParameterSchema",true},{"remoteAI",false}};
+  {"fullParameterSchema",true},{"nativePrintValidationVersion",1},{"remoteAI",false}};
  metadata.update(orca::mobile::slicing::geometry_tools_capabilities());
+ metadata.update(orca::mobile::slicing::detail::resource_limit_capabilities());
  return metadata.dump();
  }();
  return value.c_str();
@@ -75,6 +77,8 @@ int orca_mobile_slicing_execute(orca_mobile_slicing_context* handle,const char* 
  catch(const std::exception& e){const std::string msg=e.what();if(msg=="SLICING_CANCELED")return failure(ORCA_MOBILE_SLICING_CANCELED,"CANCELED",msg,result);
  if(msg=="RECOMMENDATION_TIMEOUT")return failure(ORCA_MOBILE_SLICING_RESOURCE,"TIMEOUT",msg,result);
  if(msg=="MEMORY_LIMIT")return failure(ORCA_MOBILE_SLICING_RESOURCE,"MEMORY_LIMIT",msg,result);
+ if(msg=="MEMORY_USAGE_UNAVAILABLE")return failure(ORCA_MOBILE_SLICING_RESOURCE,"MEMORY_USAGE_UNAVAILABLE",msg,result);
+ if(msg.rfind("INVALID_RESOURCE_LIMIT:",0)==0)return failure(ORCA_MOBILE_SLICING_INVALID,"INVALID_RESOURCE_LIMIT",msg,result);
  if(msg.rfind("BUSY:",0)==0)return failure(ORCA_MOBILE_SLICING_BUSY,"BUSY",msg,result);return failure(ORCA_MOBILE_SLICING_INTERNAL,"SLICING_FAILED",msg,result);}
  catch(...){return failure(ORCA_MOBILE_SLICING_INTERNAL,"NATIVE_FAILURE","Unknown native slicing failure",result);}
 }
