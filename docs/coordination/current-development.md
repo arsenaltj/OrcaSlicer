@@ -13,6 +13,8 @@
 
 **完整预览**　已恢复高级单图外框与原控件布局，四格和单图在卡内等比完整显示。同图对照和选图实窗通过，100%／200%跨屏待双屏条件。[实施与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-complete-design-preview-20261201)
 
+**首次切到高级模式**　已延后高级左栏合成。同机首切中位数 2.32→0.69 秒，候选 9/10 在 1 秒内。两种模式分类回归通过，双屏待接入第二块显示器。返回 Windows 实窗回归试点。[验收记录](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-first-advanced-fix-20261201)
+
 ---
 
 # Latest desktop7c7298 + skirt repair2 source combination (2026-11-27)

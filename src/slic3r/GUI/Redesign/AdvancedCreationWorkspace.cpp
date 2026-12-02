@@ -1986,10 +1986,6 @@ struct AdvancedCreationWorkspace::Impl {
         stage_tabs->SetName("advanced-creation-stage-tabs");
         left->Add(stage_tabs, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
         input_scroll = new wxScrolledWindow(sidebar, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxBORDER_NONE);
-#ifdef __WXMSW__
-        // Composite the card child windows together within this sidebar.
-        input_scroll->SetDoubleBuffered(true);
-#endif
         input_scroll->SetMinSize(wxSize(0, 0));
         input_scroll->SetBackgroundColour(panel_colour()); input_scroll->SetScrollRate(0, page.FromDIP(12));
         input_scroll->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_NEVER); left->Add(input_scroll, 1, wxEXPAND);
@@ -2434,6 +2430,11 @@ struct AdvancedCreationWorkspace::Impl {
         window_events.bind(page, click_timer.GetId(), [this](bool shown) { on_page_show(shown); },
             [this] { refresh.request(Presentation::Dirty::Layout | Presentation::Dirty::Content); },
             [this] { finish_grid_selection(now_ms()); });
+
+#ifdef __WXMSW__
+        // Compose sidebar updates once the native input controls have been created.
+        input_scroll->SetDoubleBuffered(true);
+#endif
     }
 
     AdvancedCreationWindowEvents window_events;
