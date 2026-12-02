@@ -67,6 +67,9 @@ TEST_CASE("Schema distinguishes eligible Core scope from SDK write scope", "[Orc
 {
     const auto metadata=project_presets(Json{{"parameterScope","all"}}).at("parameterMetadata");
     const auto& parameters=metadata.at("parameters");
+    CHECK(metadata.at("parameterCommandVersion")==1);
+    CHECK(metadata.at("parameterSetScopes")==Json::array({"project","object","part"}));
+    CHECK(metadata.at("parameterResetScopes")==Json::array({"object","part"}));
     CHECK(parameters.size()==Slic3r::print_config_def.options.size());
     for(auto i=parameters.begin();i!=parameters.end();++i) {
         CHECK(i->contains("dependencies"));

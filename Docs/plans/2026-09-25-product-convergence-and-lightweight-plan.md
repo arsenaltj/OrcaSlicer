@@ -4,9 +4,9 @@
 
 原生任务 `task-20261203-sdk-desktop-slicing-parity` 与移动任务 `task-20261203-mobile-full-slicing-sdk-integration` 为用户明确新增目标，基准 Native317ef838；各独立 worktree 单 writer。完整范围包括桌面实际能力→Core→C ABI→移动消费→对应平台/制造验证，不以 cap/schema、旧候选、编译或有限子集通过代替完成。
 
-工程维护入口：[能力族矩阵和增量契约](../../docs/mobile-slicing/DESKTOP-PARITY-v1.md)、[几何候选契约 v1](../mobile-slicing/GEOMETRY-CANDIDATES-v1.md)。配置状态继续复用原生 config/projectCommands，采用/撤销权威在移动日志；模型准备实现属于 Core。具体候选版本、稳定 finding、修复计数和进度只由[任务控制面](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)维护，本段不另建状态台账。
+工程维护入口：[能力族矩阵和增量契约](../../docs/mobile-slicing/DESKTOP-PARITY-v1.md)、[几何候选契约 v1](../mobile-slicing/GEOMETRY-CANDIDATES-v1.md)。配置状态继续复用原生 config/projectCommands，采用/撤销权威在移动日志；模型准备实现属于 Core；参数命令显式版本与预检/资源输入契约见同一矩阵，受控新 source producer 入口为 tools/sdk_parity/README.md。具体候选版本、稳定 finding、修复计数和进度只由[任务控制面](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)维护，本段不另建状态台账。
 
-验证口径：独立 review→不同第三 QA；词法 EXE、源码等价、单 TU 编译、完整链接、Core API、平台与制造分别记证据。旧 Windows SDK DLL/设备安装及旧保存/GLB、旧依赖受拒链约束保留。完整 NDK/Native/Gradle/大包须协调租约及双 8.5GiB/运行>3GiB、磁盘15/8GiB守卫；不复制旧 GO 或冒旧 producer ready。
+验证口径：独立 review→不同第三 QA；词法 EXE、源码等价、单 TU 编译、完整链接、Core API、平台与制造分别记证据。旧 Windows SDK DLL/设备安装及旧保存/GLB、旧依赖受拒链约束保留。完整 NDK/Native/Gradle/大包须协调租约及双 8.5GiB/运行>3GiB、磁盘启动>=15GiB/运行严格>8GiB守卫；不复制旧 GO 或冒旧 producer ready。
 
 根授权窗口 2026-12-03 00:33:36—08:33:36 Asia/Shanghai，跨对话/Agent 全局<=10，每流至多一个活跃 review 或 QA；窗口不是完成证明。原 MAINLINE-BUGFIX 等历史目标/授权/阻塞保留，不作为本任务自动执行队列。
 

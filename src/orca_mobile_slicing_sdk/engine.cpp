@@ -5,6 +5,7 @@
 #include "smart_slice_bridge.hpp"
 #include "resident_memory.hpp"
 #include "resource_limits.hpp"
+#include "parameter_contract.hpp"
 #include "material_variant_layout.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Exception.hpp"
@@ -506,6 +507,7 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         {"nativePrintValidationVersion",1},{"qualities",Json::array({"standard","fine","fast","smart"})}};
         metadata.update(geometry_tools_capabilities());
         metadata.update(detail::resource_limit_capabilities());
+        metadata.update(parameter_command_capabilities());
         return metadata;
     }
     const auto limits=detail::resource_limits(request);

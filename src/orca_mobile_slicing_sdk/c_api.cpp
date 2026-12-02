@@ -2,6 +2,7 @@
 #include "engine.hpp"
 #include "geometry_tools_support.hpp"
 #include "resource_limits.hpp"
+#include "parameter_contract.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include <atomic>
 #include <cstdlib>
@@ -39,6 +40,7 @@ const char* orca_mobile_slicing_capabilities(){
   {"fullParameterSchema",true},{"nativePrintValidationVersion",1},{"remoteAI",false}};
  metadata.update(orca::mobile::slicing::geometry_tools_capabilities());
  metadata.update(orca::mobile::slicing::detail::resource_limit_capabilities());
+ metadata.update(orca::mobile::slicing::parameter_command_capabilities());
  return metadata.dump();
  }();
  return value.c_str();

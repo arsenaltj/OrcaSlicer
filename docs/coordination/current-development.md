@@ -2,7 +2,7 @@
 
 **主线**　独立 task-20261203-sdk-desktop-slicing-parity，分支 task/task-20261203-sdk-desktop-slicing-parity；不接管历史主线或旧 producer 恢复。
 
-**本轮**　逐项能力族/契约、作用域参数编辑、共享 Core 模型准备与几何候选接缝；独立检视反馈持续修复。只有词法与源码子集有有限结论，完整 Native/Core/平台未验。
+**本轮**　逐项能力族/契约、作用域参数编辑、共享 Core 模型准备与几何候选接缝；显式命令信号、真实Print预检与新source producer守卫/组包；独立检视反馈持续修复。只有词法与源码子集有有限结论，完整 Native/Core/平台未验。
 
 **未结**　新制品、租约、完整参数/多盘/3MF/制造/移动组合及允许的运行环境。旧保存/GLB hold 不因本任务解除。
 

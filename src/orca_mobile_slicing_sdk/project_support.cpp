@@ -2,6 +2,7 @@
 #include "preset_catalog.generated.hpp"
 #include "three_mf_inspection.hpp"
 #include "parameter_tokens.hpp"
+#include "parameter_contract.hpp"
 #include "geometry_tools_support.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
@@ -566,6 +567,7 @@ namespace {
 Json common_parameter_metadata(bool full=false)
 {
     Json result{{"version",full?"native-full-v1":"p1-common-v1"},{"parameters",Json::object()}};
+    result.update(parameter_command_capabilities());
 #ifdef ORCA_MOBILE_SLICING_SOURCE_COMMIT
     result["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
 #endif

@@ -55,6 +55,8 @@ Source integration and standalone boundary checks are separate from Core/API QA.
 
 Keep ABI 1.0 symbols and execute/result schemaVersion=2. Additive parameter command version 1 uses existing `operation=projectCommand` (or `update`), complete `projectCommands` replay and optional `command`. No alternate configuration database is introduced.
 
+The exact shared support signal in C ABI capabilities, Engine capabilities and `parameterMetadata` is `parameterCommandVersion=1`, `parameterCommandTypes=["setParameters","resetParameters"]`, `parameterSetScopes=["project","object","part"]`, `parameterResetScopes=["object","part"]`, `parameterScopeMetadata="sdkWriteScopes"`, `parameterJournalOwner="caller"`. Mobile may enable these commands only after the installed, independently reviewed artifact's manifest/source identity matches the actual Native response and this version. Missing/unknown version must fail at the consumer before editing/journaling; it must not infer support from `fullParameterSchema`, Core `scopes`, source branch names or source-only reports. Key eligibility is still the actual per-key `sdkWriteScopes`. The signal identifies implemented syntax and scopes, not complete desktop/Android/iOS acceptance. Unsupported scope fails with `PARAMETER_SCOPE_INVALID`; unknown/read-only/key/type/index/restricted control errors preserve the existing error envelope and leave the patch uncommitted. A stale durable revision must fail in the caller's single journal before replay/adoption. Native does not own that CAS.
+
 `{"type":"setParameters","scope":"project|object|part","objectIndex":0,"volumeIndex":0,"values":{"wall_loops":3}}`
 
 `{"type":"resetParameters","scope":"object|part","objectIndex":0,"volumeIndex":0,"keys":["wall_loops"]}`
