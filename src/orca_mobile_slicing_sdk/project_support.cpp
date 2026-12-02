@@ -5,7 +5,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MeshRepair.hpp"
-#include "slic3r/GUI/AI/Orca/OrcaModelPreparation.hpp"
+#include "libslic3r/ModelPreparation.hpp"
 
 #include <algorithm>
 #include <array>

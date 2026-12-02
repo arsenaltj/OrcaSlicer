@@ -384,7 +384,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/AI/Orca/OrcaSmartSlicingAdapter.hpp
     GUI/AI/Orca/OrcaParameterProposalAdapter.cpp
     GUI/AI/Orca/OrcaParameterProposalAdapter.hpp
-    GUI/AI/Orca/OrcaModelPreparation.cpp
     GUI/AI/Orca/OrcaModelPreparationPanel.cpp
     GUI/AI/Orca/OrcaPlacementCandidateProvider.hpp
     GUI/AI/Orca/OrcaTrialSliceExecutor.cpp
