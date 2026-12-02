@@ -10,6 +10,42 @@
 
 namespace orca::mobile::slicing {
 namespace F=std::filesystem;
+void require_geometry_topology_permission(const Slic3r::ModelVolume& volume,const Json& c,const char* annotationError)
+{
+    if(!c.value("acceptTopologyChange",false))throw std::runtime_error("TOPOLOGY_CHANGE_CONFIRMATION_REQUIRED");
+    // Painted modifiers derive their mesh from a host. Editing that derived mesh
+    // directly would be overwritten by native host synchronization.
+    if(volume.is_painted_modifier())throw std::runtime_error("TOPOLOGY_REQUIRES_PAINTED_MODIFIER_HOST");
+    const auto has_data=[](const Slic3r::ModelVolume& v) {
+        return v.is_any_painted() || !v.texture_uv.empty() || v.text_configuration.has_value() ||
+            v.emboss_shape.has_value() || v.cut_info.is_connector;
+    };
+    bool loss=has_data(volume);
+    if(const auto* object=volume.get_object())for(const auto* v:object->volumes)
+        if(v!=&volume && v->is_painted_modifier() && v->painted_modifier_host==volume.id())loss=loss||has_data(*v);
+    if(loss && !c.value("acceptAppearanceLoss",false))throw std::runtime_error(annotationError);
+}
+void invalidate_geometry_topology_data(LoadedProject& p,Slic3r::ModelVolume& volume)
+{
+    volume.reset_extra_facets(); // All current face-mask families and triangle UV.
+    volume.text_configuration.reset();volume.emboss_shape.reset();volume.invalidate_cut_info();
+    volume.calculate_convex_hull();volume.clear_cache();
+    if(auto* object=volume.get_object()) {
+        for(auto* dependent:object->volumes)if(dependent!=&volume && dependent->is_painted_modifier() && dependent->painted_modifier_host==volume.id()) {
+            // Explicit loss acknowledgement permits invalidating these masks.
+            // Keep identity/configuration and synchronize only this host's links,
+            // leaving modifiers attached to unrelated hosts untouched.
+            dependent->reset_extra_facets();
+            dependent->text_configuration.reset();dependent->emboss_shape.reset();dependent->invalidate_cut_info();
+            auto mesh=volume.mesh_ptr();dependent->set_mesh(mesh);
+            dependent->set_transformation(volume.get_transformation());
+            dependent->calculate_convex_hull();dependent->clear_cache();
+        }
+        object->invalidate_bounding_box();
+    }
+    for(const char* key:{"appearanceManifestPath","appearanceManifestSha256","appearanceGeometrySha256"})p.metadata.erase(key);
+    p.metadata["appearanceInvalidatedByTopologyChange"]=true;
+}
 namespace {
 size_t index(const Json& j,const char* key,size_t count) {
     if(!j.contains(key)||!j.at(key).is_number_integer()||
@@ -18,14 +54,10 @@ size_t index(const Json& j,const char* key,size_t count) {
     if(value>=count)throw std::runtime_error("TOOL_ENTITY_NOT_FOUND");return size_t(value);
 }
 void topology_permission(const Slic3r::ModelVolume& volume,const Json& c) {
-    if(!c.value("acceptTopologyChange",false))throw std::runtime_error("TOPOLOGY_CHANGE_CONFIRMATION_REQUIRED");
-    if((!volume.mmu_segmentation_facets.empty()||!volume.supported_facets.empty())&&!c.value("acceptAppearanceLoss",false))
-        throw std::runtime_error("TOPOLOGY_ANNOTATION_REMAP_REQUIRED");
+    require_geometry_topology_permission(volume,c);
 }
 void invalidate(LoadedProject& p,Slic3r::ModelVolume& volume) {
-    volume.mmu_segmentation_facets.reset();volume.supported_facets.reset();
-    for(const char* key:{"appearanceManifestPath","appearanceManifestSha256","appearanceGeometrySha256"})p.metadata.erase(key);
-    p.metadata["appearanceInvalidatedByTopologyChange"]=true;
+    invalidate_geometry_topology_data(p,volume);
 }
 void write_json(const F::path& p,const Json& value){std::ofstream s(p,std::ios::binary);s<<value.dump();s.close();if(!s)throw std::runtime_error("TOOL_ARTIFACT_WRITE_FAILED");}
 void relocate_paths(Json& value,const F::path& source,const F::path& target) {

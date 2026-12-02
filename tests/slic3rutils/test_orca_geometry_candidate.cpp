@@ -59,3 +59,87 @@ TEST_CASE("Replay forwards a cooperative checkpoint before mutating support sett
     CHECK(geometry_tools_capabilities().at("geometryCandidateRequiresJournalCAS")==true);
     CHECK(geometry_tools_capabilities().at("midCutCooperativeCancellation")==false);
 }
+
+namespace {
+void paint_one(Slic3r::ModelVolume& volume,Slic3r::FacetsAnnotation& annotation)
+{
+    Slic3r::TriangleSelector selector(volume.mesh());selector.set_facet(0,Slic3r::EnforcerBlockerType::ENFORCER);
+    REQUIRE(annotation.set(selector));
+}
+void annotate(Slic3r::ModelVolume& volume,int kind)
+{
+    switch(kind) {
+    case 0:paint_one(volume,volume.supported_facets);break;
+    case 1:paint_one(volume,volume.seam_facets);break;
+    case 2:paint_one(volume,volume.mmu_segmentation_facets);break;
+    case 3:paint_one(volume,volume.fuzzy_skin_facets);break;
+    case 4:paint_one(volume,volume.painted_modifier_facets);break;
+    case 13:volume.texture_uv.assign(volume.mesh().its.indices.size()*3,Slic3r::Vec2f(.25f,.75f));break;
+    case 14:volume.cut_info.is_connector=true;volume.cut_info.is_processed=false;break;
+    case 15:volume.text_configuration.emplace();break;
+    case 16:volume.emboss_shape.emplace();break;
+    default:paint_one(volume,volume.texture_displacement_facet(kind-5));break;
+    }
+}
+}
+
+TEST_CASE("Every native face family and UV requires loss consent and clears on split", "[OrcaGeometryCandidate]")
+{
+    for(int kind=0;kind<17;++kind) {
+        INFO("annotation kind "<<kind);
+        auto p=geometry_fixture(true);auto* volume=p.model.objects[0]->volumes[0];annotate(*volume,kind);
+        auto* unrelated=p.model.add_object()->add_volume(Slic3r::make_cube(3.,3.,3.),Slic3r::ModelVolumeType::MODEL_PART,false);
+        paint_one(*unrelated,unrelated->seam_facets);const auto unrelatedMesh=unrelated->mesh_ptr();
+        const auto sourceMesh=volume->mesh_ptr();const auto sourceId=volume->id();
+        p.metadata["sourceOpaque"]="retained";
+        auto command=tool("split");command["acceptTopologyChange"]=true;
+        CHECK_THROWS(apply_geometry_tool(p,command,[]{}));
+        CHECK(volume->mesh_ptr()==sourceMesh);CHECK(volume->id()==sourceId);
+        CHECK((volume->is_any_painted() || !volume->texture_uv.empty() || volume->cut_info.is_connector ||
+               volume->text_configuration.has_value() || volume->emboss_shape.has_value()));
+        REQUIRE(p.model.objects[0]->volumes.size()==1);
+        command["acceptAppearanceLoss"]=true;
+        apply_project_commands(p,Json::array({command}));
+        REQUIRE(p.model.objects[0]->volumes.size()==2);
+        for(const auto* piece:p.model.objects[0]->volumes) {
+            CHECK_FALSE(piece->is_any_painted());CHECK(piece->texture_uv.empty());
+            CHECK_FALSE(piece->cut_info.is_connector);CHECK_FALSE(piece->text_configuration.has_value());CHECK_FALSE(piece->emboss_shape.has_value());
+        }
+        CHECK(unrelated->mesh_ptr()==unrelatedMesh);CHECK_FALSE(unrelated->seam_facets.empty());
+        CHECK(p.metadata.at("sourceOpaque")=="retained");
+    }
+}
+
+TEST_CASE("Host topology invalidates only its dependent modifier masks and keeps links", "[OrcaGeometryCandidate]")
+{
+    auto p=geometry_fixture(true);auto* object=p.model.objects[0];auto* host=object->volumes[0];
+    auto* dependent=object->add_painted_modifier(*host);paint_one(*dependent,dependent->painted_modifier_facets);
+    dependent->config.set("wall_loops",7);const auto dependentConfig=config_json(dependent->config.get());
+    const auto dependentId=dependent->id();
+    auto* otherHost=object->add_volume(Slic3r::make_cube(3.,3.,3.),Slic3r::ModelVolumeType::MODEL_PART,false);
+    auto* other=object->add_painted_modifier(*otherHost);paint_one(*other,other->painted_modifier_facets);
+    const auto otherMesh=other->mesh_ptr();const auto otherPaint=other->painted_modifier_facets.get_triangle_as_string(0);
+    auto command=tool("split");command["acceptTopologyChange"]=true;
+    CHECK_THROWS(apply_geometry_tool(p,command,[]{}));
+    CHECK_FALSE(dependent->painted_modifier_facets.empty());
+    command["acceptAppearanceLoss"]=true;apply_geometry_tool(p,command,[]{});
+    CHECK(dependent->id()==dependentId);CHECK(dependent->painted_modifier_host==host->id());
+    CHECK(dependent->mesh_ptr()==host->mesh_ptr());CHECK_FALSE(dependent->is_any_painted());
+    CHECK(config_json(dependent->config.get())==dependentConfig);
+    CHECK(other->mesh_ptr()==otherMesh);CHECK(other->painted_modifier_facets.get_triangle_as_string(0)==otherPaint);
+}
+
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+TEST_CASE("Unmodified repair keeps annotations and UV in candidate and legacy paths", "[OrcaGeometryCandidate]")
+{
+    for(bool legacy:{false,true}) {
+        auto p=geometry_fixture();auto* volume=p.model.objects[0]->volumes[0];
+        paint_one(*volume,volume->seam_facets);annotate(*volume,13);
+        const auto mesh=volume->mesh_ptr();const auto paint=volume->seam_facets.get_triangle_as_string(0);const auto uv=volume->texture_uv;
+        auto command=tool("repair");command["acceptTopologyChange"]=true;command["acceptAppearanceLoss"]=true;
+        if(legacy) {command["type"]="repairMesh";apply_project_commands(p,Json::array({command}));CHECK_FALSE(p.metadata.at("repairReports")[0].at("modified").get<bool>());}
+        else {apply_geometry_tool(p,command,[]{});CHECK_FALSE(p.metadata.at("geometryToolReport").at("modified").get<bool>());}
+        CHECK(volume->mesh_ptr()==mesh);CHECK(volume->seam_facets.get_triangle_as_string(0)==paint);CHECK(volume->texture_uv==uv);
+    }
+}
+#endif

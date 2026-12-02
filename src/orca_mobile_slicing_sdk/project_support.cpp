@@ -1339,20 +1339,17 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
             const auto vi=cmd.value("volumeIndex",0);
             if(vi<0 || size_t(vi)>=object.volumes.size())throw std::runtime_error("COMMAND_VOLUME_NOT_FOUND");
             auto* volume=object.volumes[size_t(vi)];
-            if((!volume->mmu_segmentation_facets.empty() || !volume->supported_facets.empty()) && !cmd.value("acceptAppearanceLoss",false))
-                throw std::runtime_error("REPAIR_ANNOTATION_REMAP_REQUIRED:Topology-changing repair needs explicit acknowledgement for painted/support regions");
+            require_geometry_topology_permission(*volume,cmd,
+                "REPAIR_ANNOTATION_REMAP_REQUIRED:Topology-changing repair needs explicit acknowledgement for native annotations/UV");
             TriangleMesh candidate(volume->mesh());MeshRepairStats stats;std::string error;
             if(!repair_mesh(candidate,&stats,&error))throw std::runtime_error("NATIVE_REPAIR_FAILED:"+error);
-            volume->set_mesh(std::move(candidate));
-            volume->mmu_segmentation_facets.reset();volume->supported_facets.reset();
-            // The source manifest remains in the durable command history, but
-            // no face/region identity survives a topology-changing operation.
-            for(const char* key:{"appearanceManifestPath","appearanceManifestSha256","appearanceGeometrySha256"})
-                project.metadata.erase(key);
-            project.metadata["appearanceInvalidatedByTopologyChange"]=true;
+            if(stats.modified) {
+                volume->set_mesh(std::move(candidate));
+                invalidate_geometry_topology_data(project,*volume);
+            }
             project.metadata["repairReports"].push_back(Json{{"objectIndex",oi},{"volumeIndex",vi},{"modified",stats.modified},
                 {"weldedVertices",stats.welded_vertices},{"removedTriangles",stats.removed_triangles},{"filledHoles",stats.filled_holes},
-                {"selfIntersections",stats.self_intersections},{"topologyChanged",true},{"sourcePreserved",true}});
+                {"selfIntersections",stats.self_intersections},{"topologyChanged",stats.modified},{"sourcePreserved",true}});
 #else
             throw std::runtime_error("NATIVE_REPAIR_UNAVAILABLE");
 #endif

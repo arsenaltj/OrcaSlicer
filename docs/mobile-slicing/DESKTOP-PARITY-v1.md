@@ -18,7 +18,7 @@ This is a source inventory and incremental interface freeze, not a parity or pla
 | G01 | GLGizmoMove/Rotate/Scale | projectCommands transform | indexes, mirror and unit/coordinate conformance |
 | G02 | GUI_ObjectList.cpp clone/delete/split/merge | duplicate only | Model SDK exact transaction composition |
 | G03 | GLGizmoCut/AdvancedCut | no cut operation in Slicing ABI | neutral Core cut seam, connectors and annotation mapping |
-| G04 | MeshRepair.cpp desktop mesh repair | repairMesh conditional CGAL | strict repair overlay not inherited; topology/paint behavior |
+| G04 | MeshRepair.cpp desktop enhanced and strict repair | repairMesh / geometry repair conditional CGAL | standalone extractor compiles enhanced body only (strictEntryCompiled=false); donor separate Strict.cpp not inherited; full strict Core/output acceptance remains open |
 | G05 | GUI/Jobs/ArrangeJob.cpp and libslic3r Arrange | arrange_project row placement | true desktop arrangement/rotation/exclusions; no approximation credit |
 | G06 | GLGizmoFlatten and OrientJob | cardinal orientationPreview / faceOrient | desktop optimizer support/overhang objective parity |
 | G07 | GUI/AI/Orca/OrcaModelPreparation.cpp base/preparation | prepareModel bridge | cross-platform source ownership and actual result fixtures |
