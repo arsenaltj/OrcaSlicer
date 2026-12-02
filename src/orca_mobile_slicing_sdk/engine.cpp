@@ -1,5 +1,6 @@
 #include "engine.hpp"
 #include "project_support.hpp"
+#include "geometry_tools_support.hpp"
 #include "recommendation_support.hpp"
 #include "smart_slice_bridge.hpp"
 #include "resident_memory.hpp"
@@ -139,10 +140,10 @@ Json request_snapshot(const Json& request)
     effective.update(request);
     return effective;
 }
-LoadedProject load(const Json& request,const std::string& workspace)
+LoadedProject load(const Json& request,const std::string& workspace,const std::function<void()>& check={})
 {
     LoadedProject project=load_project(text(request,"inputPath"),request.value("config",Json::object()),
-        request.value("transforms",Json::array()),workspace,request.value("projectCommands",Json::array()),text(request,"selectedPlateId"));
+        request.value("transforms",Json::array()),workspace,request.value("projectCommands",Json::array()),text(request,"selectedPlateId"),check);
     if (request.contains("inputSha256") && request["inputSha256"]!=project.inputSha256) throw std::runtime_error("INPUT_IDENTITY_MISMATCH");
     project.metadata["projectId"]=request.value("projectId",Json());
     project.metadata["revision"]=request.value("projectRevision",request.value("revision",Json(1)));
@@ -457,7 +458,8 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
     canceled_.store(false);
     const Json request=request_snapshot(raw);
     const std::string operation=text(request,"operation","slice");
-    if (operation=="capabilities") return Json{{"schemaVersion",2},{"available",true},{"nativeSlicing",true},
+    if (operation=="capabilities") {
+        Json metadata{{"schemaVersion",2},{"available",true},{"nativeSlicing",true},
 #ifdef ORCA_MOBILE_REAL_TRIANGULATION
         {"executableTriangulation",true},{"multiMaterialRequiresConfirmation",true},{"selectedPlateId",true},
         {"nativeColorDocumentRebind",true},{"materialPlanValidationVersions",Json::array({1,2})},
@@ -468,14 +470,18 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         {"nativeColorManufacturingConfig",true},{"printColorBridgeVersion",1},{"fullParameterSchema",true},
         {"remoteAI",false},{"nativeCheckpointResume",false},
         {"maxWorkers",1},{"maxThreads",4},{"qualities",Json::array({"standard","fine","fast","smart"})}};
+        metadata.update(geometry_tools_capabilities());
+        return metadata;
+    }
     const int maxThreads=std::clamp(request.value("maxThreads",4),1,4);
     tbb::global_control threads(tbb::global_control::max_allowed_parallelism,size_t(maxThreads));
     const int64_t recommendationMs=std::clamp<int64_t>(request.value("maxRecommendationMs",int64_t(600000)),1,600000);
     const uint64_t memory=std::clamp<uint64_t>(request.value("maxMemoryBytes",uint64_t(2147483648)),1,2147483648ULL);
     Budget budget(canceled_,operation=="recommend"?recommendationMs:0,memory);
     emit(sink,request,"importing",2,"读取工程快照");
-    LoadedProject project=load(request,workspace_);
+    LoadedProject project=load(request,workspace_,[&]{budget.check();});
     budget.check();
+    if(operation=="geometryCandidate") return geometry_candidate(project,request,workspace_,[&]{budget.check();});
     if(operation=="exportProject") return export_native_project(project,request,workspace_);
     if(operation=="exportColorDocument") return export_color_document(project,request,workspace_,budget);
     if(operation=="prepareColorManufacturingConfig") return prepare_color_config(project,request);
@@ -510,7 +516,7 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         if (request.contains("command")) {
             Json commands=request.value("projectCommands",Json::array()); commands.push_back(request["command"]);
             Json replay=request; replay["projectCommands"]=commands; replay.erase("command");
-            project=load(replay,workspace_);
+            project=load(replay,workspace_,[&]{budget.check();});
         }
         // Import may expose an off-bed source for preparation, but an update
         // cannot commit invalid placement and slicing always enforces the gate.

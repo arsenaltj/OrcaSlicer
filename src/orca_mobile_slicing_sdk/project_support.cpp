@@ -2,6 +2,7 @@
 #include "preset_catalog.generated.hpp"
 #include "three_mf_inspection.hpp"
 #include "parameter_tokens.hpp"
+#include "geometry_tools_support.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MeshRepair.hpp"
@@ -249,8 +250,9 @@ Json inspect_three_mf(const std::string& inputPath) {return detail::inspect_arch
 
 LoadedProject load_project(const std::string& inputPath, const Json& configOverrides,
                            const Json& transforms, const std::string& workspaceRoot, const Json& projectCommands,
-                           const std::string& selectedPlateId)
+                           const std::string& selectedPlateId, const std::function<void()>& check)
 {
+    if(check) check();
     if (inputPath.empty())
         throw std::invalid_argument("inputPath is empty");
     if (!std::filesystem::is_regular_file(std::filesystem::u8path(inputPath)))
@@ -458,7 +460,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     project.metadata["sourceFormat"] = sourceExtension;
     project.metadata["colors"] = colors_json(project.config);
     project.metadata["filamentMap"] = filament_map_json(project.config);
-    apply_project_commands(project, projectCommands);
+    apply_project_commands(project, projectCommands, check);
     for(const char* key:{"post_process","plugins","slicing_pipeline_plugin","print_plugin_config_overrides","printer_plugin_config_overrides","filament_plugin_config_overrides"}) {
         bool active=false;
         const ConfigOption* rawOption=project.config.option(key);
@@ -1153,15 +1155,72 @@ void arrange_project(LoadedProject& project, double gap)
 }
 }
 
-void apply_project_commands(LoadedProject& project, const Json& commands)
+void apply_parameter_patch(DynamicPrintConfig& config, const Json& input, const std::string& scope)
 {
+    if(!input.is_object() || input.empty()) throw std::invalid_argument("EMPTY_PARAMETER_PATCH");
+    Json values=input;
+    const auto metadata=common_parameter_metadata(true).at("parameters");
+    for(auto i=values.begin();i!=values.end();++i) {
+        if(!metadata.contains(i.key())) throw std::invalid_argument("UNKNOWN_CONFIG:"+i.key());
+        const auto& item=metadata.at(i.key());
+        if(item.at("readonly").get<bool>()) throw std::invalid_argument("PARAMETER_READ_ONLY:"+i.key());
+        const auto& scopes=item.at("sdkWriteScopes");
+        if(std::find(scopes.begin(),scopes.end(),scope)==scopes.end()) throw std::invalid_argument("PARAMETER_SCOPE_INVALID:"+i.key());
+        if(item.value("platformWritePolicy",std::string())=="clear-only" && detail::ThreeMfScan::active(i.value()))
+            throw std::invalid_argument("PORTABLE_EXTERNAL_PROCESSING_UNAVAILABLE:"+i.key());
+        {
+            const auto type=item.at("type").get<std::string>();
+            if(type=="coString" || type=="coEnum") {
+                if(!i.value().is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+            } else if(type=="coStrings" || type=="coEnums") {
+                if(!i.value().is_string() && !i.value().is_array()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+                if(i.value().is_array()) for(const auto& v:i.value()) if(!v.is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+            } else i.value()=detail::parameter_tokens(i.value(),type,item.value("nullable",false));
+        }
+    }
+    DynamicPrintConfig candidate=config;
+    apply_config_overrides(candidate,values);
+    for(auto i=values.begin();i!=values.end();++i) {
+        const auto& item=metadata.at(i.key());
+        const auto check=[&](double value) {
+            if(std::isnan(value) && item.value("nullable",false)) return;
+            if(!std::isfinite(value) || (item.contains("min") && value<item["min"].get<double>()) ||
+               (item.contains("max") && value>item["max"].get<double>())) throw std::invalid_argument("PARAMETER_RANGE_INVALID:"+i.key());
+        };
+        const auto* option=candidate.option(i.key());
+        const auto check_ratio=[&](double value,bool percent) {
+            check(value);
+            if(!percent && item.contains("literalMax") && value>item["literalMax"].get<double>())
+                throw std::invalid_argument("PARAMETER_LITERAL_RANGE_INVALID:"+i.key());
+        };
+        if(const auto* n=dynamic_cast<const ConfigOptionFloatOrPercent*>(option)) check_ratio(n->value,n->percent);
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<double>*>(option)) check(n->value);
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<int>*>(option)) check(n->value);
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<double>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<int>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<FloatOrPercent>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check_ratio(n->values[k].value,n->values[k].percent);}
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec2d>*>(option)) {check(n->value.x());check(n->value.y());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec3d>*>(option)) {check(n->value.x());check(n->value.y());check(n->value.z());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2d>*>(option)) for(const auto& v:n->values) {check(v.x());check(v.y());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2ds>*>(option)) for(const auto& group:n->values) for(const auto& v:group) {check(v.x());check(v.y());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<std::vector<int>>*>(option)) for(const auto& group:n->values) for(const auto v:group) check(v);
+    }
+    config=std::move(candidate);
+}
+
+void apply_project_commands(LoadedProject& project, const Json& commands, const std::function<void()>& check)
+{
+    const auto checkpoint=[&]{if(check)check();};
+    checkpoint();
     if (!commands.is_array()) throw std::invalid_argument("PROJECT_COMMANDS_MUST_BE_ARRAY");
     project.metadata["projectCommands"] = commands;
     project.metadata["materialAssignments"] = Json::array();
     for (const auto& raw : commands) {
+        checkpoint();
         const Json cmd = raw.is_string() ? Json{{"type",raw}} : raw;
         if (!cmd.is_object()) throw std::invalid_argument("INVALID_PROJECT_COMMAND");
         const std::string type = cmd.value("type", std::string());
+        if(type=="geometryTool") {apply_geometry_tool(project,cmd,checkpoint);continue;}
         if(type=="setParameters" || type=="resetParameters") {
             const auto scope=cmd.value("scope",std::string("project"));
             // Validate against the actual Core catalog. Do not synthesize defaults
@@ -1182,23 +1241,12 @@ void apply_project_commands(LoadedProject& project, const Json& commands)
                 values=cmd.at("values");
                 if(!values.is_object() || values.empty()) throw std::invalid_argument("EMPTY_PARAMETER_PATCH");
             }
-            for(auto i=values.begin();i!=values.end();++i) {
+            if(reset) for(auto i=values.begin();i!=values.end();++i) {
                 if(!metadata.contains(i.key())) throw std::invalid_argument("UNKNOWN_CONFIG:"+i.key());
                 const auto& item=metadata.at(i.key());
                 if(item.at("readonly").get<bool>()) throw std::invalid_argument("PARAMETER_READ_ONLY:"+i.key());
                 const auto& scopes=item.at("sdkWriteScopes");
                 if(std::find(scopes.begin(),scopes.end(),scope)==scopes.end()) throw std::invalid_argument("PARAMETER_SCOPE_INVALID:"+i.key());
-                if(!reset && item.value("platformWritePolicy",std::string())=="clear-only" && detail::ThreeMfScan::active(i.value()))
-                    throw std::invalid_argument("PORTABLE_EXTERNAL_PROCESSING_UNAVAILABLE:"+i.key());
-                if(!reset) {
-                    const auto type=item.at("type").get<std::string>();
-                    if(type=="coString" || type=="coEnum") {
-                        if(!i.value().is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
-                    } else if(type=="coStrings" || type=="coEnums") {
-                        if(!i.value().is_string() && !i.value().is_array()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
-                        if(i.value().is_array()) for(const auto& v:i.value()) if(!v.is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
-                    } else i.value()=detail::parameter_tokens(i.value(),type,item.value("nullable",false));
-                }
             }
             const auto index=[](const Json& value,size_t count,const char* error)->size_t {
                 if(!value.is_number_integer()) throw std::invalid_argument(error);
@@ -1214,34 +1262,7 @@ void apply_project_commands(LoadedProject& project, const Json& commands)
             }
             DynamicPrintConfig candidate=target?target->get():project.config;
             if(reset) for(auto i=values.begin();i!=values.end();++i) candidate.erase(i.key());
-            else {
-                apply_config_overrides(candidate,values);
-                for(auto i=values.begin();i!=values.end();++i) {
-                    const auto& item=metadata.at(i.key());
-                    const auto check=[&](double value) {
-                        if(std::isnan(value) && item.value("nullable",false)) return;
-                        if(!std::isfinite(value) || (item.contains("min") && value<item["min"].get<double>()) ||
-                           (item.contains("max") && value>item["max"].get<double>())) throw std::invalid_argument("PARAMETER_RANGE_INVALID:"+i.key());
-                    };
-                    const auto* option=candidate.option(i.key());
-                    const auto check_ratio=[&](double value,bool percent) {
-                        check(value);
-                        if(!percent && item.contains("literalMax") && value>item["literalMax"].get<double>())
-                            throw std::invalid_argument("PARAMETER_LITERAL_RANGE_INVALID:"+i.key());
-                    };
-                    if(const auto* n=dynamic_cast<const ConfigOptionFloatOrPercent*>(option)) check_ratio(n->value,n->percent);
-                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<double>*>(option)) check(n->value);
-                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<int>*>(option)) check(n->value);
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<double>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<int>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<FloatOrPercent>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check_ratio(n->values[k].value,n->values[k].percent);}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec2d>*>(option)) {check(n->value.x());check(n->value.y());}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec3d>*>(option)) {check(n->value.x());check(n->value.y());check(n->value.z());}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2d>*>(option)) for(const auto& v:n->values) {check(v.x());check(v.y());}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2ds>*>(option)) for(const auto& group:n->values) for(const auto& v:group) {check(v.x());check(v.y());}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<std::vector<int>>*>(option)) for(const auto& group:n->values) for(const auto v:group) check(v);
-                }
-            }
+            else apply_parameter_patch(candidate,values,scope);
             if(target) target->assign_config(candidate);else project.config=std::move(candidate);
             continue;
         }

@@ -397,6 +397,7 @@ if(EXISTS "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp" AND EXISTS
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/engine.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/project_support.cpp"
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/geometry_tools_support.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/recommendation_support.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/smart_slice_bridge.cpp"
 )

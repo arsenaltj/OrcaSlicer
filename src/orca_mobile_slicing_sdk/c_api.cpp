@@ -1,5 +1,6 @@
 #include "include/orca/mobile/slicing_sdk_c.h"
 #include "engine.hpp"
+#include "geometry_tools_support.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include <atomic>
 #include <cstdlib>
@@ -23,7 +24,8 @@ int failure(int code,const char* name,const std::string& message,char** result){
 extern "C" {
 const char* orca_mobile_slicing_version(){return "orca-mobile-slicing-sdk/1.0.0";}
 const char* orca_mobile_slicing_capabilities(){
- static const std::string value=orca::mobile::slicing::Json{{"available",true},{"schemaVersion",2},{"abiVersion","1.0"},
+ static const std::string value=[] {
+ auto metadata=orca::mobile::slicing::Json{{"available",true},{"schemaVersion",2},{"abiVersion","1.0"},
   {"engineVersion","orca-mobile-slicing-sdk/1.0.0"},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
   {"sourceIdentityRequiresManifest",true},{"formats",{"stl","obj","3mf"}},{"qualities",{"standard","fine","fast","smart"}},
   {"nativeSlicing",true},{"nativeRecommendation",true},{"nativeProjectExport",true},{"nativeColorDocumentExport",true},
@@ -33,7 +35,10 @@ const char* orca_mobile_slicing_capabilities(){
 #else
   {"nativeColorDocumentRebind",false},{"materialPlanValidationVersions",{1}},
 #endif
-  {"fullParameterSchema",true},{"remoteAI",false}}.dump();
+  {"fullParameterSchema",true},{"remoteAI",false}};
+ metadata.update(orca::mobile::slicing::geometry_tools_capabilities());
+ return metadata.dump();
+ }();
  return value.c_str();
 }
 

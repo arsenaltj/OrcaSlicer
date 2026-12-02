@@ -33,6 +33,9 @@ def main():
         parser.error('output-dir must not be inside the read-only existing build')
     output.mkdir(parents=True, exist_ok=True)
     ninja = (build / 'build.ninja').read_text(encoding='utf-8')
+    if (options.link_tests or options.relink_only) and not re.search(
+            r'^build CMakeFiles/orca_slicer_core\.dir/[^\n]*ModelPreparation\.cpp\.o:', ninja, re.M):
+        parser.error('Reference Core predates shared ModelPreparation; rebuild matching Core before linking directed tests')
     marker = 'build CMakeFiles/orca_mobile_slicing_sdk.dir/'
     block = ninja[ninja.index(marker):].split('\n\n', 1)[0]
     rules = (build / 'CMakeFiles/rules.ninja').read_text(encoding='utf-8')
@@ -66,9 +69,10 @@ def main():
     test_args = ['-I' + str(output / 'include'), '-I' + str(source / 'tests'),
                  '-I' + str(source / 'tests/catch2/src'), '-DTEST_DATA_DIR="' + (source / 'tests/data').as_posix() + '"']
     units = [source / 'src/orca_mobile_slicing_sdk' / name for name in
-             ('project_support.cpp', 'engine.cpp', 'recommendation_support.cpp', 'c_api.cpp')]
+             ('project_support.cpp', 'geometry_tools_support.cpp', 'engine.cpp', 'recommendation_support.cpp', 'c_api.cpp')]
     tests = [source / 'tests/slic3rutils/test_orca_slicing_support.cpp',
              source / 'tests/slic3rutils/test_orca_scoped_parameters.cpp',
+             source / 'tests/slic3rutils/test_orca_geometry_candidate.cpp',
              source / 'tests/fff_print/test_orca_slicing_preview.cpp']
     results = json.loads((output / "checks.json").read_text(encoding="utf-8")) if options.relink_only and (output / "checks.json").exists() else []
 
@@ -96,7 +100,7 @@ def main():
                 return 1
     if options.link_tests or options.relink_only:
         objects = []
-        for unit in [units[0], units[1], units[2], source / 'src/libslic3r/Format/objparser.cpp'] + tests + [source / 'tests/catch2/extras/catch_amalgamated.cpp']:
+        for unit in [units[0], units[1], units[2], units[3], source / 'src/libslic3r/Format/objparser.cpp'] + tests + [source / 'tests/catch2/extras/catch_amalgamated.cpp']:
             obj = output / (unit.stem + '.o')
             if options.relink_only:
                 if not obj.exists() or obj.stat().st_mtime < unit.stat().st_mtime:
@@ -120,7 +124,7 @@ def main():
             return 1
         print('Android test binary:', executable)
         print('Run with the coordinating device dependency directory on LD_LIBRARY_PATH:')
-        print('  ./orca_slicing_support_tests "[OrcaSlicingSupport],[OrcaSlicingPreview]" --order rand')
+        print('  ./orca_slicing_support_tests "[OrcaSlicingSupport],[OrcaSlicingPreview],[OrcaScopedParameters],[OrcaGeometryCandidate]" --order rand')
         print('Compilation/linking is not a test pass; archive the device exit code and Catch2 output.')
     return 0
 
