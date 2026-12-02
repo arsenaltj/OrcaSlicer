@@ -84,13 +84,16 @@ TEST_CASE("Strict editing rejects truncated integers and composite out of range 
     for(const auto& values:Json::array({Json{{"wall_loops",3.5}},Json{{"wall_loops","3junk"}},
         Json{{"wall_loops","2147483648"}},Json{{"wall_loops",Json::array({3})}},
         Json{{"small_perimeter_speed","-1%"}},Json{{"bed_mesh_probe_distance","-1,50"}},
-        Json{{"nozzle_temperature","200,201junk"}},Json{{"small_perimeter_speed","50%,nan"}}})) {
+        Json{{"nozzle_temperature","200,201junk"}},Json{{"small_perimeter_speed","50%,nan"}},
+        Json{{"inner_wall_line_width","11"}}})) {
         CHECK_THROWS(apply_command(p,edit("project",values)));
         CHECK(config_json(p.config)==before);
     }
     apply_command(p,edit("project",Json{{"wall_loops","3"},{"nozzle_temperature",Json::array({200,210})},
-        {"small_perimeter_speed",Json::array({"nil","50%"})},{"bed_mesh_probe_distance",Json::array({45,55})}}));
+        {"small_perimeter_speed",Json::array({"nil","50%"})},{"bed_mesh_probe_distance",Json::array({45,55})},
+        {"inner_wall_line_width","11%"}}));
     CHECK(p.config.opt_int("wall_loops")==3);
     CHECK(config_json(p.config).at("small_perimeter_speed")=="nil,50%");
     CHECK(config_json(p.config).at("bed_mesh_probe_distance")=="45,55");
+    CHECK(config_json(p.config).at("inner_wall_line_width")=="11%");
 }

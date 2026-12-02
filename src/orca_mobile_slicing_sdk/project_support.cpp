@@ -607,6 +607,10 @@ Json common_parameter_metadata(bool full=false)
             "other_layers_print_sequence_nums","spiral_mode","imex_parallel_mode","imex_head_filament_map",
             "filament_map_mode","filament_map","filament_volume_map"}.count(key)) item["scopes"].push_back("plate");
         if(definition->is_code) item["validationPhase"]="native-slice";
+        // Same explicit-mm rule as desktop Field.cpp. Percentage values use
+        // the ordinary min/max; max_literal is not a percent limit.
+        if((definition->type==coFloatOrPercent || definition->type==coFloatsOrPercents) &&
+           definition->sidetext.rfind("mm ")!=std::string::npos) item["literalMax"]=definition->max_literal;
         if(std::set<std::string>{"post_process","plugins","slicing_pipeline_plugin","print_plugin_config_overrides",
             "printer_plugin_config_overrides","filament_plugin_config_overrides"}.count(key)) {
             item["platformWritePolicy"]="clear-only";
@@ -1220,11 +1224,17 @@ void apply_project_commands(LoadedProject& project, const Json& commands)
                            (item.contains("max") && value>item["max"].get<double>())) throw std::invalid_argument("PARAMETER_RANGE_INVALID:"+i.key());
                     };
                     const auto* option=candidate.option(i.key());
-                    if(const auto* n=dynamic_cast<const ConfigOptionSingle<double>*>(option)) check(n->value);
+                    const auto check_ratio=[&](double value,bool percent) {
+                        check(value);
+                        if(!percent && item.contains("literalMax") && value>item["literalMax"].get<double>())
+                            throw std::invalid_argument("PARAMETER_LITERAL_RANGE_INVALID:"+i.key());
+                    };
+                    if(const auto* n=dynamic_cast<const ConfigOptionFloatOrPercent*>(option)) check_ratio(n->value,n->percent);
+                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<double>*>(option)) check(n->value);
                     else if(const auto* n=dynamic_cast<const ConfigOptionSingle<int>*>(option)) check(n->value);
                     else if(const auto* n=dynamic_cast<const ConfigOptionVector<double>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
                     else if(const auto* n=dynamic_cast<const ConfigOptionVector<int>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<FloatOrPercent>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k].value);}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<FloatOrPercent>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check_ratio(n->values[k].value,n->values[k].percent);}
                     else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec2d>*>(option)) {check(n->value.x());check(n->value.y());}
                     else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec3d>*>(option)) {check(n->value.x());check(n->value.y());check(n->value.z());}
                     else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2d>*>(option)) for(const auto& v:n->values) {check(v.x());check(v.y());}
