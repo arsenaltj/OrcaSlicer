@@ -1,6 +1,7 @@
 #include "project_support.hpp"
 #include "preset_catalog.generated.hpp"
 #include "three_mf_inspection.hpp"
+#include "parameter_tokens.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MeshRepair.hpp"
@@ -577,7 +578,7 @@ Json common_parameter_metadata(bool full=false)
         case coString:return "coString";case coStrings:return "coStrings";case coEnum:return "coEnum";case coEnums:return "coEnums";
         case coFloatOrPercent:return "coFloatOrPercent";case coFloatsOrPercents:return "coFloatsOrPercents";
         case coPoint:return "coPoint";case coPoints:return "coPoints";case coPoint3:return "coPoint3";
-        case coPointsGroups:return "coPointsGroups";default:return "nativeSerialized";
+        case coPointsGroups:return "coPointsGroups";case coIntsGroups:return "coIntsGroups";default:return "nativeSerialized";
         }
     };
     DynamicPrintConfig schema; // Definition lookup only, no full-config clone or worker state.
@@ -1185,6 +1186,15 @@ void apply_project_commands(LoadedProject& project, const Json& commands)
                 if(std::find(scopes.begin(),scopes.end(),scope)==scopes.end()) throw std::invalid_argument("PARAMETER_SCOPE_INVALID:"+i.key());
                 if(!reset && item.value("platformWritePolicy",std::string())=="clear-only" && detail::ThreeMfScan::active(i.value()))
                     throw std::invalid_argument("PORTABLE_EXTERNAL_PROCESSING_UNAVAILABLE:"+i.key());
+                if(!reset) {
+                    const auto type=item.at("type").get<std::string>();
+                    if(type=="coString" || type=="coEnum") {
+                        if(!i.value().is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+                    } else if(type=="coStrings" || type=="coEnums") {
+                        if(!i.value().is_string() && !i.value().is_array()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+                        if(i.value().is_array()) for(const auto& v:i.value()) if(!v.is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+                    } else i.value()=detail::parameter_tokens(i.value(),type,item.value("nullable",false));
+                }
             }
             const auto index=[](const Json& value,size_t count,const char* error)->size_t {
                 if(!value.is_number_integer()) throw std::invalid_argument(error);
@@ -1212,8 +1222,14 @@ void apply_project_commands(LoadedProject& project, const Json& commands)
                     const auto* option=candidate.option(i.key());
                     if(const auto* n=dynamic_cast<const ConfigOptionSingle<double>*>(option)) check(n->value);
                     else if(const auto* n=dynamic_cast<const ConfigOptionSingle<int>*>(option)) check(n->value);
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<double>*>(option)) for(const auto value:n->values) check(value);
-                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<int>*>(option)) for(const auto value:n->values) check(value);
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<double>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<int>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<FloatOrPercent>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k].value);}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec2d>*>(option)) {check(n->value.x());check(n->value.y());}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec3d>*>(option)) {check(n->value.x());check(n->value.y());check(n->value.z());}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2d>*>(option)) for(const auto& v:n->values) {check(v.x());check(v.y());}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2ds>*>(option)) for(const auto& group:n->values) for(const auto& v:group) {check(v.x());check(v.y());}
+                    else if(const auto* n=dynamic_cast<const ConfigOptionVector<std::vector<int>>*>(option)) for(const auto& group:n->values) for(const auto v:group) check(v);
                 }
             }
             if(target) target->assign_config(candidate);else project.config=std::move(candidate);
