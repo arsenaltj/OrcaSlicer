@@ -1921,6 +1921,17 @@ public:
             m_canvas->Refresh(false);
     }
 
+    void request_pending_viewport_paint()
+    {
+        Presentation::assert_gui_thread();
+        if (!m_preview_frame.viewport_refresh_pending() || m_in_paint || !viewport_shown() ||
+            window_dpi_layout_pending(m_canvas) || m_canvas->IsFrozen()) return;
+        const auto size = m_canvas->GetClientSize();
+        if (size.x <= 0 || size.y <= 0) return;
+        m_preview_frame.take_viewport_refresh();
+        m_canvas->Refresh(false);
+    }
+
     void refresh()
     {
         if (m_canvas != nullptr) {
