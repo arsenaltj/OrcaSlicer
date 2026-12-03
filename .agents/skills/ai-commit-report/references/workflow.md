@@ -7,9 +7,26 @@ $report = '.agents/skills/ai-commit-report/scripts/commit_report.py'
 python $report install-hook
 ```
 
-每个本地 Git 仓库安装一次 `post-commit`。安装命令遇到自定义钩子时会提供接入命令，保留原钩子。Codex 侧将 Git 主检出设为受信任项目，在项目聊天中新开或恢复会话，再用 Hooks 界面或 CLI 的 `/hooks` 查看并信任两项项目钩子。钩子只提供当前工作树的会话、轮次和相关记录号。暂未启用 Codex 钩子时，手动传入可用的会话和轮次信息，照常记录。
+每个本地 Git 仓库安装一次 `post-commit`。安装命令遇到自定义钩子时会提供接入命令，保留原钩子。
 
-若 Codex 从主检出发现关联工作树的配置，把本分支的 `.codex/hooks.json` 同步到主检出的同名文件。已有本机配置时，把这两项定义合入现有文件。钩子按每次聊天所在的工作树定位脚本和记录。
+## 在本机启用 Codex 会话钩子
+
+从包含本技能的工作树根目录运行以下命令，将[配置模板](../assets/codex-hooks.example.json)安装到 Git 主检出的本机忽略目录。`git worktree list` 的首项是主检出。
+
+```powershell
+$primary = @(git worktree list --porcelain)[0] -replace '^worktree ', ''
+$template = (Resolve-Path -LiteralPath '.agents/skills/ai-commit-report/assets/codex-hooks.example.json').Path
+$codexDirectory = Join-Path $primary '.codex'
+$destination = Join-Path $codexDirectory 'hooks.json'
+if (Test-Path -LiteralPath $destination) {
+    Write-Output "检查现有配置并按需合入两个钩子。文件位于 $destination"
+} else {
+    New-Item -ItemType Directory -Path $codexDirectory -Force | Out-Null
+    [System.IO.File]::Copy($template, $destination, $false)
+}
+```
+
+在 Codex 将 Git 主检出设为受信任项目，新开或恢复该项目的聊天，再通过 Hooks 界面或 CLI 的 `/hooks` 查看并信任两项钩子。钩子根据聊天所在的工作树查找脚本与记录，仅提供会话、轮次和相关记录号。暂未安装钩子时，可手动传入可用的会话与轮次信息。
 
 <a id="record"></a>
 

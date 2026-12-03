@@ -64,8 +64,7 @@ orca_ai_internal_defaults.json
 # Local model-generation output and unit-test artifacts.
 /generated_models/
 /.tmp/
-/.codex/*
-!/.codex/hooks.json
+/.codex/
 /output/
 /outputs/
 /graphify-out/

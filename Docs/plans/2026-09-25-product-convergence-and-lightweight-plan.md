@@ -8,6 +8,8 @@
 
 2026-12-03 用户授权提交当前改动并创建正式 PR。候选已同步团队集成 `6dfdf873a6`，保留主线新增的独立审查记录。按团队流程核对 GitHub 候选与非作者审查。
 
+PR #97 的初审截图显示项目钩子配置触发副本隔离限制，完整副本复审被拒绝。仓库改为提供会话钩子模板，由开发者安装到本机忽略目录并通过 Codex 确认信任。按更新后的 PR 版本等待原初审流程复核。[启用说明](../../.agents/skills/ai-commit-report/references/workflow.md) · [PR #97](https://github.com/arsenaltj/OrcaSlicer/pull/97)
+
 ---
 
 <a id="mainline-pr94-review-20261201"></a>
