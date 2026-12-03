@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+  <title>$subject · 聊天与代码核对</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #17283a; --muted: #506377; --line: #dce5eb; --accent: #075e76;
+      --paper: #f3f6f8; --white: #fff;
+      --sans: "Inter", "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif;
+      --mono: "IBM Plex Mono", Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-padding-top: 1.2rem; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.65 var(--sans); overflow-wrap: anywhere; }
+    main { max-width: 74rem; margin: 0 auto; padding: 2.5rem 2rem 4rem; }
+    a { color: var(--accent); text-underline-offset: .18em; }
+    a:hover { color: #003748; }
+    :focus-visible { outline: 3px solid #379ab2; outline-offset: 4px; }
+    [id]:target { box-shadow: 0 0 0 2px #3296ac; border-radius: .35rem; }
+    h1, h2, h3, p, dl, dd, blockquote { margin: 0; }
+    h1 { font-size: clamp(1.65rem, 4vw, 2.7rem); line-height: 1.24; letter-spacing: -.025em; }
+    h2 { font-size: 1.32rem; line-height: 1.35; margin-bottom: .85rem; }
+    h3 { font-size: 1.02rem; line-height: 1.5; }
+    p + p { margin-top: .55rem; }
+    .hero { border-top: 4px solid #13839b; border-radius: .55rem; padding: 1.9rem 2rem; background: #102737; color: #f3f9fd; }
+    .report-name { font-size: .84rem; color: #b0e1e9; letter-spacing: .045em; margin-bottom: .55rem; }
+    .commit-meta { display: flex; flex-wrap: wrap; gap: .55rem 1.5rem; margin-top: 1rem; font-size: .8rem; color: #c9dce6; }
+    .commit-meta div { min-width: 0; }
+    .commit-meta dt { color: #9eb9c9; }
+    code { font-family: var(--mono); }
+    nav { display: flex; gap: .5rem 1.4rem; flex-wrap: wrap; margin: 1.05rem 0 1.6rem; font-size: .9rem; }
+    main > section { margin-top: 1.9rem; }
+    .summary-panel { padding: 1.35rem; border-radius: .65rem; background: var(--white); border: 1px solid var(--line); }
+    .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .65rem; }
+    .stat { padding: .65rem .9rem; border-radius: .45rem; background: #eef4f7; }
+    .stat dt { color: var(--muted); font-size: .86rem; }
+    .stat dd { font-size: 1.65rem; font-weight: 720; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .stat.gap { background: #fff2df; }
+    .stat.extra { background: #fbecef; }
+    .gap-list { margin: 1rem 0 0; padding: 0; list-style: none; }
+    .gap-list li { padding: .55rem 0; border-top: 1px solid var(--line); }
+    .gap-list .badge { margin-right: .4rem; }
+    .reason { display: block; color: var(--muted); font-size: .9rem; margin-top: .18rem; }
+    .pending { background: #fff2df; color: #593e19; border-radius: .45rem; padding: .75rem .9rem; }
+    .pending p { margin-top: .2rem; }
+    .batch, .empty { color: var(--muted); margin-bottom: .6rem; }
+    .review-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: .8rem; row-gap: .5rem; background: var(--white); border: 1px solid var(--line); border-radius: .55rem; margin-bottom: .65rem; padding: .95rem 1.05rem; }
+    .review-card p, .comparison { grid-column: 1 / -1; }
+    .review-card p { white-space: pre-wrap; }
+    .badge { display: inline-block; color: #304b5f; background: #e7eff4; border-radius: .3rem; white-space: nowrap; font-size: .78rem; font-weight: 650; line-height: 1.45; padding: .16rem .48rem; }
+    .badge.met, .badge.agreed, .badge.support { background: #e6f5ed; color: #176444; }
+    .badge.missing, .badge.partial, .badge.different { background: #ffeed6; color: #734916; }
+    .badge.extra { background: #fce7eb; color: #922b42; }
+    .badge.declined, .badge.superseded, .badge.cancelled { background: #efebf5; color: #514166; }
+    .references { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .75rem; white-space: normal; color: var(--muted); font-size: .84rem; }
+    .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; margin: .1rem 0; }
+    .comparison div { padding: .58rem .68rem; border-radius: .32rem; background: #f0f4f7; }
+    .comparison div + div { background: #eaf5f1; }
+    .comparison dt { color: var(--muted); font-size: .78rem; font-weight: 650; }
+    .comparison dd { white-space: pre-wrap; }
+    details { background: var(--white); border: 1px solid var(--line); border-radius: .55rem; margin-bottom: .6rem; }
+    summary { cursor: pointer; padding: .75rem .95rem; font-weight: 650; }
+    summary > span:last-child { color: var(--muted); font-size: .8rem; margin-left: .5rem; font-weight: 450; }
+    details[open] > summary { border-bottom: 1px solid var(--line); }
+    .timeline { padding: .2rem 1.1rem .8rem; }
+    .event { padding: .75rem 0; }
+    .event + .event { border-top: 1px solid var(--line); }
+    .quote { padding: .45rem .65rem; border-left: 3px solid #9fc9d3; }
+    .quote + .quote { margin-top: .6rem; }
+    .quote h3 { color: var(--accent); font-size: .84rem; margin-bottom: .25rem; }
+    blockquote { white-space: pre-wrap; }
+    .source { color: var(--muted); font: .72rem/1.5 var(--mono); margin-top: .35rem; }
+    .decisions { margin: .4rem 0 0; padding-left: 1.15rem; }
+    .decisions li + li { margin-top: .25rem; }
+    .file-count { color: var(--muted); font-size: .85rem; font-weight: 450; }
+    .file-index ul { margin-top: .55rem; columns: 2; }
+    .file-index li { break-inside: avoid; }
+    .filename { font-family: var(--mono); font-size: .92rem; }
+    .technical { color: var(--muted); font-size: .83rem; padding: .6rem .95rem; }
+    .hunk { margin: .65rem; border: 1px solid var(--line); border-radius: .3rem; overflow: hidden; }
+    .hunk-label { padding: .35rem .65rem; color: var(--muted); background: #edf3f6; font: .77rem/1.6 var(--mono); }
+    .code-sides { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .code-side + .code-side { border-left: 1px solid var(--line); }
+    .code-side { overflow: auto; }
+    .code-side h3 { padding: .35rem .65rem; font-size: .8rem; border-bottom: 1px solid var(--line); }
+    .code-row { display: grid; grid-template-columns: 3rem minmax(0, 1fr); min-height: 1.6em; font: .8rem/1.6 var(--mono); }
+    .code-row code { white-space: pre; tab-size: 4; padding: 0 .45rem; }
+    .line { color: #526c7b; text-align: right; padding-right: .48rem; border-right: 1px solid #dce5eb; user-select: none; }
+    .removed { background: #ffecee; color: #6c202d; }
+    .added { background: #eaf7ed; color: #124c32; }
+    .blank { background: #f0f4f7; }
+    .no-newline { margin-left: .35rem; color: #4b5563; }
+    @media (max-width: 44rem) {
+      main { padding: 1rem .8rem 2.5rem; }
+      .hero { padding: 1.15rem; }
+      .review-card { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+      .review-card > * { width: 100%; }
+      .review-card .badge { width: auto; }
+      .code-sides, .comparison { grid-template-columns: minmax(0, 1fr); }
+      .code-side + .code-side { border: 0; border-top: 1px solid var(--line); }
+      .code-row.blank { display: none; }
+      .code-row code { white-space: pre-wrap; }
+      .file-index ul { columns: 1; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="hero">
+      <p class="report-name">OrcaSlicer · 聊天与代码核对</p>
+      <h1>$subject</h1>
+      <dl class="commit-meta">
+        <div><dt>本次提交</dt><dd><code>$commit</code></dd></div>
+        <div><dt>比较基线</dt><dd><code>$base</code></dd></div>
+        <div><dt>提交时间</dt><dd><time>$date</time></dd></div>
+      </dl>
+    </header>
+    <nav aria-label="报告目录">$nav</nav>
+    <section class="summary-panel" aria-labelledby="gap-title"><h2 id="gap-title">偏差与缺口</h2>$overview</section>
+    $review
+    $chat
+    $diff
+  </main>
+  <script>
+    function revealEvidence() {
+      const target = document.getElementById(location.hash.slice(1));
+      let opened = false;
+      for (let node = target; node; node = node.parentElement) {
+        if (node.tagName === "DETAILS" && !node.open) {
+          node.open = true;
+          opened = true;
+        }
+      }
+      if (opened) target.scrollIntoView();
+    }
+    window.addEventListener("hashchange", revealEvidence);
+    revealEvidence();
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "description": "OrcaSlicer 的聊天核对会话标识",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "repo=$(git rev-parse --show-toplevel 2>/dev/null) && script=\"$repo/.agents/skills/ai-commit-report/scripts/commit_report.py\"; if [ -f \"$script\" ]; then python3 \"$script\" codex-hook; fi",
+            "commandWindows": "$repo = git rev-parse --show-toplevel 2>$null; if ($LASTEXITCODE -eq 0) { $script = Join-Path $repo '.agents/skills/ai-commit-report/scripts/commit_report.py'; if (Test-Path -LiteralPath $script -PathType Leaf) { python $script codex-hook } }",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "repo=$(git rev-parse --show-toplevel 2>/dev/null) && script=\"$repo/.agents/skills/ai-commit-report/scripts/commit_report.py\"; if [ -f \"$script\" ]; then python3 \"$script\" codex-hook; fi",
+            "commandWindows": "$repo = git rev-parse --show-toplevel 2>$null; if ($LASTEXITCODE -eq 0) { $script = Join-Path $repo '.agents/skills/ai-commit-report/scripts/commit_report.py'; if (Test-Path -LiteralPath $script -PathType Leaf) { python $script codex-hook } }",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
