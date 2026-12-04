@@ -13,7 +13,7 @@ from typing import Any, Callable
 from PIL import Image, ImageOps
 
 from ai_diagnostics import event as diagnostic_event, redact_text
-from advanced_multiview_contracts import VERSION_SCHEMA, VIEWS, new_id, view_contract_snapshot
+from advanced_multiview_contracts import LEGACY_VIEW_CONTRACT_SCHEMA, VERSION_SCHEMA, VIEWS, new_id, view_contract_snapshot
 from advanced_multiview_repository import AdvancedMultiviewRepository
 from model_contracts import MIN_MODEL_REFERENCE_EDGE, RequestError
 from model_provider_gateway import ProviderGatewayError
@@ -35,6 +35,7 @@ class DesignImageRequest:
     view_contract: dict[str, Any] | None = None
     # None is legacy/global; an empty string is a valid local regeneration.
     local_prompt: str | None = None
+    view_contract_schema: str | None = None
 
 
 @dataclass(frozen=True)
@@ -56,13 +57,14 @@ class AdvancedMultiviewDesignWorkflow:
     @staticmethod
     def _request(operation: dict[str, Any], view: str, references=()) -> DesignImageRequest:
         draft = operation["draft"]
-        contract = operation["frozen"].get("view_contract") or view_contract_snapshot()
+        contract = operation["frozen"].get("view_contract") or view_contract_snapshot(legacy=True)
         initial = operation.get("target_modes", {}).get(view, "initial" if operation["initial"] else "edit") == "initial"
         return DesignImageRequest(view, initial, draft["prompt"], draft["style"],
                                   draft["custom_style"], draft["design_provider"], draft["design_model"],
                                   operation["attempts"][view]["id"], references,
                                   dict(contract["views"][view]),
-                                  operation.get("design_request", {}).get("local_prompt"))
+                                  operation.get("design_request", {}).get("local_prompt"),
+                                  contract.get("schema", LEGACY_VIEW_CONTRACT_SCHEMA))
 
     def _operation(self, group_id: str, operation_id: str) -> dict[str, Any]:
         return self.repository.read_record(group_id, f"operations/{operation_id}/operation.json")

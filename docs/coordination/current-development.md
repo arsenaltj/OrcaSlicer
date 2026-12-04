@@ -22,6 +22,16 @@
 
 ---
 
+# UX/ADVANCED-MULTIVIEW-20261107｜高级多视角与 3D 预览首帧（2026-12-03）
+
+**主线**　高级多视角与 3D 首帧修复。PR 审查返回点见本页首项。
+**本轮**　首帧调度修复已部署到本地 Windows 1.0.5 开发运行树。鼠标和坦克历史首开、双向跨 DPI、离页返回均显示正常。22 项定向测试通过，新增生成 0 次。[实窗证据](../../.tmp/dev/evidence/advanced-preview-first-frame-final-20261203/index.html)
+**未结**　真实新建任务完成后的页内预览及故障态重载按钮待实窗补验。智能历史已验证交接到工作台。跨屏过渡记录了一帧局部未重绘，稳定后恢复。
+**下一步**　用下一次已授权的真实建模补验任务交付后的页内首帧。已有重现证据可用于重载按钮的专项回归。
+**计划变更**　左右视角、提示词和首帧修复已纳入当前分支的本地提交。原小节保留测试范围和覆盖缺口。前轮 v4 鼠标四图及一次 Tripo 建模证据已归入同一主计划。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-multiview-side-minimal-proposal-20261203)
+
+---
+
 # MAINLINE-BUGFIX-001｜PR #94 审查修复（2026-12-01）
 
 **主线**　`task/mainline-bugfix` 接续 PR #94，目标为 `codex/team/integration`。

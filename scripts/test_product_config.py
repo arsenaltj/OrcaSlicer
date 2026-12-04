@@ -31,14 +31,24 @@ class ProductIdentityTests(unittest.TestCase):
         self.assertEqual(product["exe"], "Honor Test Studio.exe")
         self.assertEqual(product["dll"], "Honor Test Studio.dll")
         self.assertEqual(product["file_version"], "3.12.7.42")
-        self.assertEqual(product["display_version"], "V3.12.7")
+        self.assertEqual(product["display_version"], "3.12.7.42")
         self.assertEqual(product["command"], "honor-test-studio")
+        self.value["version_suffix"] = "beta"
+        self.save()
+        product = load_product(self.root)
+        self.assertEqual(product["display_version"], "V3.12.7.42_beta")
+        self.assertEqual(product["file_version"], "3.12.7.42")
+        del self.value["version_suffix"]
+        self.value["build_number"] = 0
+        self.save()
+        self.assertEqual(load_product(self.root)["display_version"], "V3.12.7")
 
     def test_invalid_identity_is_rejected_before_build_or_packaging(self):
         for key, value in (("display_name", "../escape"), ("display_name", "App;command"),
                            ("version", "V1.0.0"), ("version", "01.0.0"), ("version", "1.0"),
                            ("version", "65536.0.0"), ("build_number", True),
-                           ("build_number", -1), ("build_number", 65536), ("build_number", 1.5)):
+                           ("build_number", -1), ("build_number", 65536), ("build_number", 1.5),
+                           ("version_suffix", "../beta"), ("version_suffix", None), ("version_suffix", "Beta")):
             with self.subTest(key=key, value=value):
                 original = self.value.copy()
                 self.value[key] = value
@@ -60,7 +70,13 @@ class ProductIdentityTests(unittest.TestCase):
                          '"${HONOR_PRODUCT_EXE}|${HONOR_PRODUCT_DLL}|${HONOR_PRODUCT_DISPLAY_VERSION}|${HONOR_PRODUCT_FILE_VERSION}|${HONOR_PRODUCT_DATA_KEY}|${HONOR_PRODUCT_VIEWER_DATA_KEY}")\n')
         result = subprocess.run([cmake, "-P", str(probe)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.root / "result.txt").read_text(), "Honor Test Studio.exe|Honor Test Studio.dll|V3.12.7|3.12.7.42|Honor Test Studio|Honor Test Studio G-code Viewer")
+        self.assertEqual((self.root / "result.txt").read_text(), "Honor Test Studio.exe|Honor Test Studio.dll|3.12.7.42|3.12.7.42|Honor Test Studio|Honor Test Studio G-code Viewer")
+        self.value["version_suffix"] = "beta"
+        self.save()
+        result = subprocess.run([cmake, "-P", str(probe)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("|V3.12.7.42_beta|3.12.7.42|", (self.root / "result.txt").read_text())
+        del self.value["version_suffix"]
         self.value["version"] = "65536.0.0"
         self.save()
         self.assertNotEqual(subprocess.run([cmake, "-P", str(probe)], capture_output=True).returncode, 0)
@@ -96,7 +112,16 @@ class ProductIdentityTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["FileVersion"], "3.12.7.42")
+        self.assertEqual(actual["DisplayVersion"], "3.12.7.42")
         self.assertEqual(actual["Exe"], "Honor Test Studio.exe")
+        self.value["version_suffix"] = "beta"
+        self.save()
+        result = subprocess.run([shell, "-NoProfile", "-File", str(script)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = json.loads(result.stdout)
+        self.assertEqual(actual["DisplayVersion"], "V3.12.7.42_beta")
+        self.assertEqual(actual["FileVersion"], "3.12.7.42")
+        del self.value["version_suffix"]
         self.value["version"] = "65536.0.0"
         self.save()
         self.assertNotEqual(subprocess.run([shell, "-NoProfile", "-File", str(script)], capture_output=True).returncode, 0)

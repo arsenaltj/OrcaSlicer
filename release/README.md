@@ -25,6 +25,13 @@ snapshot, not by automatically committing or cleaning the user's worktree.
 
 ## Internal build entry point
 
+`config/product.json` owns the branded version. The app and package names
+use `major.minor.patch.build` for releases with a nonzero build number and
+`V<major.minor.patch>` for build zero. The optional `version_suffix` field
+formats prereleases such as `V<major.minor.patch>.<build>_beta`. Windows file
+versions and numeric package-manifest versions use four numeric components.
+Store MSIX uses `major.minor.patch.0` in its manifest identity.
+
 Use an independently configured Windows CMake build with the normal dependencies
 and NSIS. The wrapper reads its Python/CMake paths from that build and reconfigures
 it for the internal installer. It does not require Git remotes or website/SSH

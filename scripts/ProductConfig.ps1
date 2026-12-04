@@ -11,9 +11,18 @@ function Get-ProductIdentity {
     foreach ($part in $product.version.Split('.')) {
         if ([double]$part -gt 65535) { throw 'Product version components must be between 0 and 65535.' }
     }
+    $fileVersion = "$($product.version).$($product.build_number)"
+    $displayVersion = if ($product.build_number -eq 0) { "V$($product.version)" } else { $fileVersion }
+    $suffix = $product.PSObject.Properties['version_suffix']
+    if ($null -ne $suffix) {
+        if ($suffix.Value -isnot [string] -or $suffix.Value -cnotmatch '\A[a-z][a-z0-9]*\z') {
+            throw 'Invalid config/product.json version_suffix.'
+        }
+        $displayVersion = "V${fileVersion}_$($suffix.Value)"
+    }
     return [pscustomobject]@{
         Name = $product.display_name; Version = $product.version
-        DisplayVersion = "V$($product.version)"; FileVersion = "$($product.version).$($product.build_number)"
+        DisplayVersion = $displayVersion; FileVersion = $fileVersion
         Exe = "$($product.display_name).exe"; Dll = "$($product.display_name).dll"; Pdb = "$($product.display_name).pdb"
         PackageStem = $product.display_name.Replace(' ', '_')
         Command = $product.display_name.ToLowerInvariant().Replace(' ', '-')
