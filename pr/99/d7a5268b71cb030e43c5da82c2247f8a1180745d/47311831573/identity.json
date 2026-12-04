@@ -1,0 +1,27 @@
+{
+  "pr": 99,
+  "run": 47311831573,
+  "head": "d7a5268b71cb030e43c5da82c2247f8a1180745d",
+  "base": "57618e322eb22d8b95e88b66860b1dd53e773171",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "修复工作台套装分流、人像优化取消与底座耗材",
+  "path": "pr/99/d7a5268b71cb030e43c5da82c2247f8a1180745d/47311831573",
+  "created": "2026-12-04T10:04:28+00:00",
+  "files": {
+    "index.html": "39439300f377abe7260f6b8d688099c2b883da4e7e46d253a8ac2cfd2c621aaf",
+    "details.html": "31d132a995fac77f7a066cfac484fb69f07918605f0f0510dabf345f0dacc37b",
+    "report.json": "2f005835954044a017da2d3eea96e2dfe7740a246ec0541cdbf60c7e62e5a3b8",
+    "summary.md": "6c41fdb66ccf3c3a02a068f042808e838a9bc641aa6e70158b0da26874366475",
+    "archify-receipts.json": "fdb015db5b9237b711b5e8da5b1db3c251208ae0155a2ff173da33009999b2ef",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "d3eb3edd13a36ababd4e33dea2a5c6995b50e4d4af79b69bb7aab0f45319c9fb",
+    "l1-modules.json": "2b71d02c50eb50f14a2d621d41b4749e76f1e7802252cc085bde7e340b4d3dfa",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}

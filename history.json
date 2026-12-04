@@ -1,5 +1,15 @@
 [
   {
+    "pr": 99,
+    "run": 47311831573,
+    "head": "d7a5268b71cb030e43c5da82c2247f8a1180745d",
+    "base": "57618e322eb22d8b95e88b66860b1dd53e773171",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "修复工作台套装分流、人像优化取消与底座耗材",
+    "path": "pr/99/d7a5268b71cb030e43c5da82c2247f8a1180745d/47311831573",
+    "created": "2026-12-04T10:04:28+00:00"
+  },
+  {
     "pr": 98,
     "run": 47264583011,
     "head": "a745cec7464afea9192d9399ef9ea43514f4a41c",
