@@ -465,26 +465,50 @@ void ModelGenerationPanel::hide_workbench_check_card()
     }
 }
 
+WorkbenchCheckCancelTarget ModelGenerationPanel::current_workbench_check_cancel_target() const
+{
+    return workbench_check_cancel_target(m_native_workbench_partition_running,
+        m_honor_suite_partition_resume_queued, m_workbench_honor_semantic_active,
+        m_workbench_auto_repair && m_finishing_running, m_workbench_check_running);
+}
+
 void ModelGenerationPanel::cancel_workbench_check()
 {
-    if (m_workbench_auto_repair && m_finishing_running && m_finishing_canceled) {
-        m_finishing_canceled->store(true);
+    switch (current_workbench_check_cancel_target()) {
+    case WorkbenchCheckCancelTarget::NativePartition:
+        if (!m_native_workbench_partition_cancel || m_native_workbench_partition_cancel->exchange(true)) return;
+        update_workbench_check_card();
+        if (m_model_preview) m_model_preview->fail_model_installation_frame();
+        return;
+    case WorkbenchCheckCancelTarget::HonorContinuation:
+        m_honor_suite_partition_resume_scope.cancel();
+        m_honor_suite_partition_resume_queued = false;
+        m_honor_suite_partition_pending = false;
+        m_workbench_operation_notice = "已取消人像优化。";
+        refresh_controls();
+        refresh_post_generation_workbench();
+        publish_workbench_state();
+        return;
+    case WorkbenchCheckCancelTarget::HonorRecognition:
+        if (m_model_preview && !m_preview_loading && m_model_preview->model_path() == m_displayed_model_path)
+            m_model_preview->cancel_honor_suite_semantic_request(
+                m_workbench_honor_semantic_context, m_workbench_honor_semantic_geometry);
+        return;
+    case WorkbenchCheckCancelTarget::RepairSave:
+        if (!m_finishing_canceled || m_finishing_canceled->exchange(true)) return;
         if (m_workbench_check_message)
             m_workbench_check_message->SetLabel(_L("正在取消保存，当前模型保持不变……"));
         if (m_workbench_check_cancel_button) m_workbench_check_cancel_button->Disable();
         return;
-    }
-    if (m_native_workbench_partition_running && m_native_workbench_partition_cancel) {
-        if (m_native_workbench_partition_cancel->exchange(true)) return;
-        update_workbench_check_card();
-        if (m_model_preview) m_model_preview->fail_model_installation_frame();
+    case WorkbenchCheckCancelTarget::Check:
+        if (!m_workbench_check_cancel || m_workbench_check_cancel->exchange(true)) return;
+        if (m_workbench_check_message)
+            m_workbench_check_message->SetLabel(_L("正在取消检查，当前模型保持不变……"));
+        if (m_workbench_check_cancel_button) m_workbench_check_cancel_button->Disable();
+        return;
+    case WorkbenchCheckCancelTarget::None:
         return;
     }
-    if (!m_workbench_check_running || !m_workbench_check_cancel) return;
-    m_workbench_check_cancel->store(true);
-    if (m_workbench_check_message)
-        m_workbench_check_message->SetLabel(_L("正在取消检查，当前模型保持不变……"));
-    if (m_workbench_check_cancel_button) m_workbench_check_cancel_button->Disable();
 }
 
 const char* workbench_import_color_name(uint32_t rgb)
@@ -918,9 +942,13 @@ void ModelGenerationPanel::update_workbench_check_card()
     const bool honor_semantic = mode == WorkbenchFloatingCardMode::HonorSuiteSemantic;
     const bool saving_repair = m_workbench_auto_repair && m_finishing_running;
     const bool running = native_repair || honor_semantic || m_workbench_check_running || saving_repair;
-    const auto cancel = native_repair ? m_native_workbench_partition_cancel :
-        saving_repair ? m_finishing_canceled : m_workbench_check_cancel;
+    const auto cancel_target = current_workbench_check_cancel_target();
+    const auto cancel = cancel_target == WorkbenchCheckCancelTarget::NativePartition ? m_native_workbench_partition_cancel :
+        cancel_target == WorkbenchCheckCancelTarget::RepairSave ? m_finishing_canceled :
+        cancel_target == WorkbenchCheckCancelTarget::Check ? m_workbench_check_cancel : nullptr;
     const bool cancel_requested = cancel && cancel->load();
+    const bool cancel_honor = cancel_target == WorkbenchCheckCancelTarget::HonorContinuation ||
+        cancel_target == WorkbenchCheckCancelTarget::HonorRecognition;
     if (!honor_semantic) m_workbench_check_card_visible = true;
     const wxColour modal_text(238, 240, 244);
     for (auto* label : {m_workbench_check_phase, m_workbench_check_message}) {
@@ -965,9 +993,9 @@ void ModelGenerationPanel::update_workbench_check_card()
     modal_layout_changed = set_workbench_label(m_workbench_check_cancel_button,
         honor_progress ? _L("取消优化") : _L("取消检查")) || modal_layout_changed;
     modal_layout_changed = set_workbench_shown(m_workbench_check_cancel_button,
-        native_repair || (!honor_semantic && (m_workbench_check_running || saving_repair))) || modal_layout_changed;
+        cancel_target != WorkbenchCheckCancelTarget::None) || modal_layout_changed;
     set_workbench_enabled(m_workbench_check_cancel_button,
-        running && !honor_semantic && cancel && !cancel_requested);
+        cancel_honor || (cancel && !cancel_requested));
     const bool review = !honor_semantic && !running && result.candidate_status != RepairCandidateStatus::Ready;
     const bool retry = review && result.status != WorkbenchCheckStatus::Normal;
     set_workbench_label(m_workbench_check_continue_button, _L("重新检查修复"));
@@ -1122,6 +1150,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     bool layout_changed = false;
     const auto state = post_generation_ui_state();
     const auto snapshot = workbench_snapshot();
+    update_workbench_round_base_color(snapshot.printer_filaments);
     const auto appearance_state = workbench_original_appearance_state(state.status, m_preview_loading,
         m_model_preview_ready && m_model_preview->has_model() && !m_displayed_model_path.empty(),
         m_model_preview->original_comparison_available(), !m_model_preview->original_appearance_error().empty());

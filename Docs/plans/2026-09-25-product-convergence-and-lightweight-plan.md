@@ -1,3 +1,27 @@
+<a id="mainline-workbench-cancel-base-20261204"></a>
+
+# MAINLINE-BUGFIX-001｜人像优化取消与底座耗材（2026-12-04）
+
+基于 `0d14ca12ae` 和本轮萌宠六色分流改动。工作台把「取消优化」交给当前的原生分区、待启动的续接或人物识别任务。续接校验当前请求，识别取消走已有快照恢复。
+
+用户确认所有工作台底座继承主体默认耗材。同步和异步导入都复用原生底座准备，预览按当前整面耗材匹配选择相同槽位。旧底座字段按原格式校验，新保存省略该字段。完整 3MF 按工程记录打开。
+
+固定 Windows Release 和 614 项原生定向回归通过，1 项 Windows 符号链接用例跳过。实窗用固定构建目录的 CMake 安装树与模型副本，验证普通检查取消、人物分区取消及重试成功、识别期间按钮可见与萌宠六色去切片。萌宠保存工程记录主体和圆底座均为第 3 槽。Esc 停止了后续自动操作，识别中止后的回退与重试待补验。[验证记录](/D:/TEST/artifacts/mainline-bugfix/evidence/workbench-cancel-base-20261204/validation.json)
+
+---
+
+<a id="mainline-workbench-pet-suite-20261204"></a>
+
+# MAINLINE-BUGFIX-001｜萌宠六色误进人像优化（2026-12-04）
+
+`task/mainline-bugfix` 从 `4c7485cd47` 快进到团队集成 `0d14ca12ae` 后修复。同事日志的 `d1fc369` 和本机复现窗口的 `7a4d9ac` 均记录分区完成后执行本地语义配色。工作台现按所选套装校验打印机，人物六色才会等待原生分区，萌宠六色走已有的近色匹配。颜色准备成功后才切换套装及创建撤销快照。
+
+固定 Windows Release 及 479 项原生定向回归通过。AI 集成、架构映射与 README 检查通过。实窗验证的隔离配置和两组模型副本已备齐，自动审批拒绝启动验证窗口，仅返回 `blocked by policy`。实窗待补验。[构建及验证记录](/D:/TEST/artifacts/mainline-bugfix/evidence/workbench-pet-suite-20261204)
+
+模块排查发现人物识别阶段隐藏取消入口。另一个场景是人物底座已有独立槽位时切换萌宠，底座可能仍按人物槽显示颜色，同时把槽位序号传给当前工程导入。这两项有源码路径，具体实窗触发待核对。[进度弹窗](../../src/slic3r/GUI/AI/ModelGeneration/PostGenerationWorkbenchPresentation.cpp#L966) · [底座预览](../../src/slic3r/GUI/AI/ModelGeneration/ModelPreview3D.hpp#L4638) · [导入绑定](../../src/slic3r/GUI/AI/ModelGeneration/PostGenerationWorkbenchHost.cpp#L817)
+
+---
+
 <a id="ai-commit-report"></a>
 
 # ai-commit-report｜聊天需求与代码变更核对（2026-12-02 至 2026-12-03）

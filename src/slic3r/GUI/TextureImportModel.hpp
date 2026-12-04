@@ -4,6 +4,7 @@
 #include "TextureImportFilamentUsage.hpp"
 #include "libslic3r/Model.hpp"
 #include "AI/Orca/LocalPrintColorApplication.hpp"
+#include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
 
 namespace Slic3r::GUI {
 
@@ -80,7 +81,8 @@ inline void apply_matched_texture_colors(Model& model,const TextureImportOptions
         require(found!=current.end() && found->compatible && saved.project_config_index<=max_slot,"耗材已变化，请回工作台重新匹配颜色。");
         allowed.insert(saved.project_config_index);
     }
-    require(!options.matched_face_slots.empty(),"区域配色为空。");
+    const auto default_slot = AI::matched_model_default_slot(options.matched_face_slots);
+    require(default_slot.has_value(),"区域配色为空。");
     for(size_t slot:options.matched_face_slots)require(allowed.count(slot)!=0,"区域使用了不可用的耗材。");
     std::set<size_t> physical_slots;
     for (size_t slot : options.matched_face_slots) {
@@ -101,7 +103,7 @@ inline void apply_matched_texture_colors(Model& model,const TextureImportOptions
     TriangleSelector selector(volume->mesh());
     for(size_t f=0;f<options.matched_face_slots.size();++f)
         selector.set_facet(int(f),EnforcerBlockerType(int(EnforcerBlockerType::Extruder1)+int(options.matched_face_slots[f])));
-    const int base=int(*std::min_element(options.matched_face_slots.begin(),options.matched_face_slots.end()))+1;
+    const int base = int(*default_slot) + 1;
     volume->mmu_segmentation_facets.set(selector);volume->config.set("extruder",base);object->config.set("extruder",base);
 }
 

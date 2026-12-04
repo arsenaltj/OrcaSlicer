@@ -1,3 +1,31 @@
+# MAINLINE-BUGFIX-001｜人像优化取消与底座耗材（2026-12-04）
+
+**主线**　`task/mainline-bugfix` 沿用团队集成 `0d14ca12ae` 及萌宠分流修复。
+
+**本轮**　固定 Windows Release 和 614 项定向回归通过，1 项符号链接用例跳过。新版实窗验证普通检查取消、人物分区取消及重试。萌宠六色保存的 3MF 中，主体和底座均使用第 3 槽。
+
+**未结**　实窗已看到识别阶段的「取消优化」入口。Esc 停止自动操作，识别中止后的回退与重试待补验。
+
+**下一步**　用已分区的人物副本复测识别中止后的状态。旧底座字段和待续接取消由原生测试覆盖。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-cancel-base-20261204)
+
+**计划变更**　所有工作台底座统一继承主体，已有 3MF 工程按工程记录打开。
+
+---
+
+# MAINLINE-BUGFIX-001｜萌宠六色误进人像优化（2026-12-04）
+
+**主线**　`task/mainline-bugfix` 已快进到团队集成 `0d14ca12ae`。
+
+**本轮**　萌宠六色沿用近色匹配，人物六色按需准备人像分区。固定 Windows Release 和 479 项原生定向回归通过。
+
+**未结**　自动审批拒绝启动实窗验证。人物识别取消入口及底座槽位跨套装残留已从源码定位。
+
+**下一步**　用已准备的原模型副本核对冷启动、切换套装和历史重开。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-pet-suite-20261204)
+
+**计划变更**　等待所选套装的配色输入准备完成后再切换，保留原配色和撤销资格。
+
+---
+
 # ai-commit-report｜聊天需求与代码变更核对（2026-12-03）
 
 **主线**　`codex/task/ai-commit-report` 已同步团队集成 `6dfdf873a6`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#ai-commit-report)

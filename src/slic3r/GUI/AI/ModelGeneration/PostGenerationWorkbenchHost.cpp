@@ -814,7 +814,6 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
         request.native_repair_before_slice = false;
         request.native_repair_source_sha256.clear();
         request.apply_round_base_preparation = m_model_preview->round_base_preview_enabled();
-        request.base_binding = m_model_preview->color_trial_state().base_binding;
         if (!workbench_import_request_allowed(state, request)) {
             m_workbench_operation_notice = state.check.status == WorkbenchCheckStatus::Attention
                 ? "请先在检查提示中确认继续导入；当前检查结果只绑定本次模型。"
