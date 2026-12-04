@@ -84,6 +84,25 @@ TEST_CASE("People six shows portrait progress through partition, cached continua
     CHECK(workbench_check_status_line(check) == "高级修复进行中");
 }
 
+TEST_CASE("Workbench cancellation follows the active stage and skips a retired continuation",
+    "[PostGenerationWorkbench][HonorFilamentSuite][Regression]")
+{
+    using Target = WorkbenchCheckCancelTarget;
+    CHECK(workbench_check_cancel_target(true, false, false, false, false) == Target::NativePartition);
+    CHECK(workbench_check_cancel_target(false, true, false, false, false) == Target::HonorContinuation);
+    CHECK(workbench_check_cancel_target(false, false, true, false, false) == Target::HonorRecognition);
+    CHECK(workbench_check_cancel_target(false, false, false, true, false) == Target::RepairSave);
+    CHECK(workbench_check_cancel_target(false, false, false, false, true) == Target::Check);
+    CHECK(workbench_check_cancel_target(false, false, false, false, false) == Target::None);
+
+    Presentation::TaskScope continuation;
+    const auto canceled = continuation.begin("same-model");
+    continuation.cancel();
+    const auto retry = continuation.begin("same-model");
+    CHECK_FALSE(continuation.matches(canceled));
+    CHECK(continuation.matches(retry));
+}
+
 TEST_CASE("A refined default palette only replaces the matching untouched initial palette",
     "[PostGenerationWorkbench][ModelPreviewPalette][Regression]")
 {
@@ -492,11 +511,16 @@ TEST_CASE("Automatic portrait entry requires a real native six-color AI palette"
     CHECK_FALSE(workbench_default_ai_palette_ready(true, 0, 6, false, false));
 }
 
-TEST_CASE("Honor people suite waits for the shared native partition",
+TEST_CASE("Only the people suite waits for portrait partitioning",
           "[PostGenerationWorkbench][HonorFilamentSuite][PortraitNativePartition][Regression]")
 {
-    CHECK(workbench_honor_suite_requires_native_partition(false));
-    CHECK_FALSE(workbench_honor_suite_requires_native_partition(true));
+    const auto& people = honor_people_suite();
+    const auto* pets = find_honor_filament_suite("honor.pets.six");
+    REQUIRE(pets);
+    CHECK(workbench_honor_suite_requires_native_partition(people.id, false));
+    CHECK_FALSE(workbench_honor_suite_requires_native_partition(people.id, true));
+    CHECK_FALSE(workbench_honor_suite_requires_native_partition(pets->id, false));
+    CHECK_FALSE(workbench_honor_suite_requires_native_partition(pets->id, true));
 }
 
 TEST_CASE("Round base preview is reversible and bound to one geometry identity",
@@ -2272,6 +2296,17 @@ TEST_CASE("Beauty color gate covers every face and subface without merging dupli
     CHECK(result.matched->face_slots == std::vector<size_t>{7, 9});
     REQUIRE(result.matched->subface_slots.size() == 1);
     CHECK(result.matched->subface_slots.front().slot == 2);
+    CHECK(Slic3r::AI::matched_model_default_slot(result.matched->face_slots) == 7);
+    CHECK(matched_model_default_color(*result.matched) == red);
+
+    const auto remapped = [&] {
+        auto different = request;
+        different.faces[0] = {blue, 9};
+        return match_beauty_workbench_colors(different);
+    }();
+    REQUIRE(remapped.compatible());
+    CHECK(Slic3r::AI::matched_model_default_slot(remapped.matched->face_slots) == 9);
+    CHECK(matched_model_default_color(*remapped.matched) == blue);
 
     request.faces.front().preferred_slot.reset();
     const auto ambiguous = match_beauty_workbench_colors(request);

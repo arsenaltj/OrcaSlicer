@@ -17,6 +17,7 @@ enum class WorkbenchCheckPhase { Idle, Inspecting, Repairing, Rechecking };
 enum class WorkbenchCheckIssue { None, Canceled, SourceChanged, RepairFailed, RecheckFailed, SaveFailed, PreviewFailed, InsufficientResources };
 enum class RepairCandidateStatus { None, Generating, Ready, Accepted, Rejected, Failed };
 enum class WorkbenchFloatingCardMode { None, ModelCheck, HonorSuiteSemantic };
+enum class WorkbenchCheckCancelTarget { None, NativePartition, HonorContinuation, HonorRecognition, RepairSave, Check };
 enum class WorkbenchCheckPurpose { GeneralImport, PortraitSourceRisk, PortraitPostColorReadOnly, SavedModelReadOnly };
 // Both entry points inspect, repair and atomically publish without user review.
 enum class WorkbenchCheckSource { Automatic, Manual };
@@ -132,9 +133,10 @@ inline bool workbench_default_ai_palette_ready(bool enabled, int source,
     return enabled && source == 0 && requested_count == 6 && !suite_active && has_native_basis;
 }
 
-inline bool workbench_honor_suite_requires_native_partition(bool native_partition_valid)
+inline bool workbench_honor_suite_requires_native_partition(const std::string& suite_id,
+    bool native_partition_valid)
 {
-    return !native_partition_valid;
+    return suite_id == "honor.people.six" && !native_partition_valid;
 }
 
 inline bool workbench_check_card_should_show(bool workbench_open, bool workbench_presented,
@@ -170,6 +172,17 @@ inline WorkbenchFloatingCardMode workbench_floating_card_mode(bool workbench_ope
     return workbench_check_card_should_show(workbench_open, workbench_presented, requested_check_visible,
         check_running, automatic_repair_saving, result)
         ? WorkbenchFloatingCardMode::ModelCheck : WorkbenchFloatingCardMode::None;
+}
+
+inline WorkbenchCheckCancelTarget workbench_check_cancel_target(bool native_partition_running,
+    bool honor_continuation_queued, bool honor_recognition_active, bool saving_repair, bool check_running)
+{
+    if (native_partition_running) return WorkbenchCheckCancelTarget::NativePartition;
+    if (honor_continuation_queued) return WorkbenchCheckCancelTarget::HonorContinuation;
+    if (honor_recognition_active) return WorkbenchCheckCancelTarget::HonorRecognition;
+    if (saving_repair) return WorkbenchCheckCancelTarget::RepairSave;
+    if (check_running) return WorkbenchCheckCancelTarget::Check;
+    return WorkbenchCheckCancelTarget::None;
 }
 
 inline bool workbench_modal_navigation_blocked(bool workbench_open, bool workbench_presented,

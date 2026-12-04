@@ -54,6 +54,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -241,6 +242,7 @@ private:
     std::uint8_t m_native_workbench_partition_consumers {0};
     bool m_honor_suite_partition_pending {false};
     bool m_honor_suite_partition_resume_queued {false};
+    Presentation::TaskScope m_honor_suite_partition_resume_scope;
     NativeWorkbenchPartitionContext m_native_workbench_context;
     NativeWorkbenchPartitionContext m_native_workbench_partition_context;
     struct NativeWorkbenchPartitionRetry;
@@ -355,6 +357,7 @@ private:
     void on_workbench_card_overlay_size(wxSizeEvent& event);
     void show_workbench_check_details();
     void cancel_workbench_check();
+    WorkbenchCheckCancelTarget current_workbench_check_cancel_target() const;
     void ensure_workbench_check();
     bool can_start_workbench_check() const;
     void queue_workbench_check();
@@ -367,6 +370,8 @@ private:
     AI::PrintablePaletteSnapshot m_workbench_project_palette;
     std::vector<AI::PhysicalFilamentChannel> m_workbench_project_channels;
     std::string m_workbench_filament_signature;
+    std::optional<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, std::string, std::string, bool, bool>>
+        m_workbench_round_base_color_key;
     std::string m_workbench_filament_layout;
     struct WorkbenchFilamentRowView {
         size_t slot {0};
@@ -407,6 +412,7 @@ private:
     void show_beauty_color_gate_guide(const BeautyColorGateResult& result);
     void cancel_beauty_color_gate();
     bool beauty_color_match_current() const;
+    void update_workbench_round_base_color(const WorkbenchPrinterFilaments& configuration);
     bool beauty_session_has_changes() const;
     void complete_return_overview();
     void toggle_printer_filament_trial();

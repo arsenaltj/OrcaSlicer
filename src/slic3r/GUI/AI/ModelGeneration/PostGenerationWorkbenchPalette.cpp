@@ -787,6 +787,34 @@ std::string workbench_filament_layout(const WorkbenchPrinterFilaments& state, co
 
 }
 
+void ModelGenerationPanel::update_workbench_round_base_color(const WorkbenchPrinterFilaments& configuration)
+{
+    auto& preview = *m_model_preview;
+    if (m_preview_loading || !preview.round_base_preview_enabled()) {
+        m_workbench_round_base_color_key.reset();
+        return;
+    }
+    const auto trial = preview.color_trial_state();
+    const bool live_binding = trial.source == 1 && preview.project_matching_valid();
+    const bool has_edit_match = m_beauty_color_gate_state == BeautyColorGateState::Compatible;
+    const auto key = std::make_tuple(m_sequence, preview.leaf_edit_revision(),
+        preview.color_trial_revision(), preview.model_sha256(), configuration.signature,
+        live_binding, has_edit_match);
+    if (m_workbench_round_base_color_key == key) return;
+    m_workbench_round_base_color_key = key;
+
+    std::optional<PreviewPalette::Color> color;
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (bundle && (live_binding || beauty_color_match_current())) {
+        // Resolve the displayed whole-face assignments using the same exact
+        // matching as Go to Slice. Refresh on input changes, outside GL paint.
+        const auto request = capture_beauty_color_gate_request(*bundle, preview, preview.model_sha256());
+        const auto result = match_beauty_workbench_colors(request);
+        if (result.matched) color = matched_model_default_color(*result.matched);
+    }
+    preview.set_round_base_material_color(color);
+}
+
 bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(BeautyColorGateResult)> complete,
     std::function<void()> discard, std::shared_ptr<WorkbenchImportSession> import)
 {

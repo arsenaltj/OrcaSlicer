@@ -53,7 +53,6 @@ struct State {
     std::string suite_id;
     std::string suite_revision;
     std::optional<GUI::PortraitSuite::Binding> suite_region_binding;
-    std::optional<ModelBaseBinding> base_binding;
     std::string suite_fallback_reason;
 };
 
@@ -103,7 +102,6 @@ inline bool valid_suite_token(const std::string& value)
 
 inline bool valid_state(const State& state)
 {
-    if (state.base_binding && !state.base_binding->valid()) return false;
     if (state.suite_region_binding &&
         (!state.suite_region_binding->valid(state.colors.size()) ||
          state.suite_region_binding->basis_signature != state.automatic_basis_signature ||
@@ -249,7 +247,6 @@ inline nlohmann::json encode(const State& state, size_t actual_face_count, const
         doc["suite_revision"] = state.suite_revision;
     }
     if (state.suite_region_binding) doc["suite_region_binding"] = *state.suite_region_binding;
-    if (state.base_binding) doc["base_binding"] = state.base_binding->encode();
     if (!state.suite_fallback_reason.empty()) doc["suite_fallback_reason"] = state.suite_fallback_reason;
     return doc;
 }
@@ -309,7 +306,6 @@ inline bool decode(const nlohmann::json& doc, size_t actual_face_count, const st
     if (doc.contains("base_binding")) {
         ModelBaseBinding b;
         if (!ModelBaseBinding::decode(doc["base_binding"], b)) return fail("Invalid base slot binding.");
-        restored.base_binding = std::move(b);
     }
     if (doc.contains("suite_fallback_reason")) {
         if (!doc["suite_fallback_reason"].is_string()) return fail("Invalid suite fallback reason.");

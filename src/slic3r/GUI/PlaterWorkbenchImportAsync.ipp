@@ -243,7 +243,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                 ui([&] {
                     created = LocalPrintModelImport::prepare(object, prepared->placement.preferred_position,
                         prepared->placement.available_xy(), prepared->model, prepared->result.error,
-                        request.apply_round_base_preparation, request.base_binding,
+                        request.apply_round_base_preparation,
                         LocalPrintModelImport::workbench_front_yaw, prepared->placement.height);
                 });
                 if (!created || stopped()) return;

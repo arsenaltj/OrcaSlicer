@@ -154,7 +154,8 @@ public:
         });
         m_workbench_suite_choice->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
             if (m_workbench_suite_choice->GetSelection() < 0) return;
-            request_honor_suite(honor_filament_suites().at(m_honor_suite_choice_index).id);
+            if (!request_honor_suite(honor_filament_suites().at(m_honor_suite_choice_index).id))
+                sync_honor_suite_choices(true);
         });
         m_workbench_suite_panel->SetSizer(suite_layout);
         m_workbench_suite_panel->Hide();
@@ -380,7 +381,7 @@ public:
         close_workbench_palette_details();
         m_initial_trial.reset();
         m_suite_region_binding.reset();
-        m_base_binding.reset(); m_honor_semantic_applied = false;
+        m_honor_semantic_applied = false;
         m_honor_suite_request.reset();
         m_honor_suite_used_colors = 0;
         m_geometry_id = std::move(geometry_id);
@@ -431,7 +432,7 @@ public:
     void clear() {
         close_workbench_palette_details();
         m_initial_trial.reset();
-        m_base_binding.reset(); m_honor_semantic_applied = false;
+        m_honor_semantic_applied = false;
         m_suite_region_binding.reset();
         m_histogram.reset(); m_colors.clear(); m_mapping_colors.clear();
         m_suggestion_colors.clear(); m_manual_colors.clear();
@@ -604,22 +605,27 @@ public:
     }
     bool request_honor_suite(const std::string& id) {
         const auto* suite = find_honor_filament_suite(id);
-        if (!suite || !m_histogram || (on_honor_suite_selection && !on_honor_suite_selection())) return false;
+        if (!suite || !m_histogram || (on_honor_suite_selection && !on_honor_suite_selection(*suite))) return false;
+        auto request = prepare_honor_suite_request(*suite);
+        if (!request) {
+            m_notice = _L("原色证据不足，无法生成配色");
+            update();
+            return false;
+        }
+        if (on_honor_suite_begin) on_honor_suite_begin();
         const int previous = current_source();
         m_active_suite_id = suite->id; m_active_suite_revision = suite->revision;
         m_honor_suite_choice_index = size_t(suite - honor_filament_suites().data());
         set_source_internal(honor_suite_source); m_last_source = honor_suite_source;
-        if (!prepare_honor_suite_request()) return false;
+        m_honor_suite_used_colors = 0;
+        m_honor_suite_fallback_reason.clear();
+        m_honor_suite_request = std::move(*request);
+        m_notice = suite->semantic_coloring()
+            ? _L("正在识别人像区域并应用荣耀套装，当前模型预览保持不变。 ") : wxString();
         sync_honor_suite_choices(false);
+        update();
         if (on_source_changed) on_source_changed(previous, honor_suite_source);
         return true;
-    }
-    const std::optional<AI::ModelBaseBinding>& base_binding() const { return m_base_binding; }
-    bool set_base_slot(size_t slot) {
-        if (slot >= 5) return false;
-        const auto& suite = honor_people_suite();
-        m_base_binding = AI::ModelBaseBinding {suite.id, suite.revision, suite.physical_slots[slot].id, slot};
-        update(); return true;
     }
     bool commit_honor_suite_semantic(size_t used_slots) {
         if (!honor_suite_request_pending() || used_slots == 0 ||
@@ -641,7 +647,6 @@ public:
         m_honor_suite_request.reset();
         m_honor_suite_fallback_reason.clear();
         m_honor_semantic_applied = true;
-        if (request.suite_id == "honor.people.six" && !m_base_binding) set_base_slot(0);
         m_enabled = true;
         m_notice = wxString::Format(_L("荣耀耗材套装语义配色已完成，模型当前使用 %llu/5 色，第 6 槽专供支撑。"),
             static_cast<unsigned long long>(used_slots));
@@ -677,7 +682,6 @@ public:
         m_enabled = true;
         m_honor_semantic_applied = false;
         m_honor_suite_fallback_reason = fallback;
-        if (request.suite_id == "honor.people.six" && !m_base_binding) set_base_slot(0);
         m_notice = fallback.empty() ? _L("萌宠近色配色完成；模型只使用前 5 槽，第 6 槽专供支撑。") : fallback;
         sync_active_palette_state();
         changed();
@@ -922,7 +926,6 @@ public:
             saved.manual_count = saved.count;
         }
         saved.semantic_optimization = semantic_optimization();
-        saved.base_binding = m_base_binding;
         saved.suite_fallback_reason = m_honor_suite_fallback_reason.ToStdString(wxConvUTF8);
         saved.semantic_region_slots = m_semantic_region_slots;
         saved.semantic_role_uids=m_semantic_roles;
@@ -995,7 +998,6 @@ private:
             sync_honor_suite_choices(false);
         }
         m_last_source = current_source();
-        m_base_binding = saved.base_binding;
         m_honor_semantic_applied = restored_suite && saved.semantic_optimization;
         m_automatic_count = std::clamp(saved.automatic_count, 1, int(PreviewPalette::max_preview_colors));
         m_manual_count = std::clamp(saved.manual_count, 1, int(PreviewPalette::max_preview_colors));
@@ -1069,9 +1071,9 @@ public:
     std::function<void()> on_project_colors_changed;
     std::function<void(size_t)> on_project_color_edit;
     std::function<void(int, int)> on_source_changed;
-    std::function<bool()> on_honor_suite_selection;
+    std::function<bool(const HonorFilamentSuite&)> on_honor_suite_selection;
+    std::function<void()> on_honor_suite_begin;
     std::function<WorkbenchNativePaletteBasis()> capture_native_palette_basis;
-    std::function<void(size_t)> on_base_slot_change;
 private:
     struct PaletteDetails;
     void dismiss_workbench_palette_details();
@@ -1115,25 +1117,23 @@ private:
         std::map<std::string, size_t> fixed_role_slots;
         PreviewPalette::AutomaticColorBasis automatic_basis;
     };
-    bool prepare_honor_suite_request() {
-        const auto* suite = active_honor_suite();
-        if (!m_histogram || !suite || !suite->valid() || m_geometry_id.empty()) return false;
+    std::optional<HonorSuiteRequest> prepare_honor_suite_request(const HonorFilamentSuite& suite) const {
+        if (!suite.valid() || m_geometry_id.empty()) return {};
         HonorSuiteRequest request;
         request.geometry_id = m_geometry_id;
-        request.suite_id = suite->id;
-        request.suite_revision = suite->revision;
-        request.palette_roles = suite->portrait_palette_roles();
-        request.fixed_role_slots = suite->semantic_role_slot_indices();
-        for (size_t i = 0; i < suite->model_slot_count; ++i) {
-            const auto& slot = suite->physical_slots[i];
+        request.suite_id = suite.id;
+        request.suite_revision = suite.revision;
+        request.palette_roles = suite.portrait_palette_roles();
+        request.fixed_role_slots = suite.semantic_role_slot_indices();
+        for (size_t i = 0; i < suite.model_slot_count; ++i) {
+            const auto& slot = suite.physical_slots[i];
             const wxColour color(wxString::FromUTF8(slot.color));
-            if (!color.IsOk()) return false;
+            if (!color.IsOk()) return {};
             request.palette.push_back({color.Red() / 255.f, color.Green() / 255.f, color.Blue() / 255.f});
         }
-        if (suite->semantic_coloring() && (request.palette_roles.size() != request.palette.size() ||
-            request.fixed_role_slots.empty())) return false;
-        const size_t source_count = suite->id == "honor.people.six"
-            ? suite->model_slot_count : request.palette.size();
+        if (suite.semantic_coloring() && (request.palette_roles.size() != request.palette.size() ||
+            request.fixed_role_slots.empty())) return {};
+        const size_t source_count = suite.model_slot_count;
         const auto prepare_native = capture_native_palette_basis
             ? capture_native_palette_basis() : WorkbenchNativePaletteBasis{};
         const auto native_basis = prepare_native ? prepare_native(source_count) : std::nullopt;
@@ -1142,15 +1142,10 @@ private:
             m_automatic_basis.requested_count == source_count ? m_automatic_basis :
             PreviewPalette::make_automatic_color_basis(*m_histogram, source_count,
                 m_geometry_id, m_fidelity->GetValue(), m_automatic_units.get());
-        if (!request.automatic_basis.valid()) return false;
+        if (!request.automatic_basis.valid()) return {};
         request.context = request.suite_id + "@" + request.suite_revision + ":" +
             request.geometry_id + ":" + request.automatic_basis.basis_signature;
-        m_honor_suite_used_colors = 0;
-        m_honor_suite_fallback_reason.clear();
-        m_honor_suite_request = std::move(request);
-        m_notice = _L("正在识别人像区域并应用荣耀套装，当前模型预览保持不变。 ");
-        update();
-        return true;
+        return request;
     }
     void clear_honor_suite_request() {
         m_honor_suite_request.reset();
@@ -1608,7 +1603,6 @@ private:
     std::vector<Color> m_colors, m_project_colors, m_mapping_colors;
     PreviewPalette::AutomaticColorBasis m_automatic_basis;
     std::optional<PortraitSuite::Binding> m_suite_region_binding;
-    std::optional<AI::ModelBaseBinding> m_base_binding;
     bool m_honor_semantic_applied {false};
     PreviewPalette::ColorCardRemap m_color_card_remap;
     std::vector<Color> m_color_card_palette;

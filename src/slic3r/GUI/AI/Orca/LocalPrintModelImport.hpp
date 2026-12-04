@@ -1,7 +1,6 @@
 #pragma once
 
 #include "LocalPrintColorCommit.hpp"
-#include "slic3r/AI/Contracts/ModelBaseBinding.hpp"
 #include "OrcaModelPreparation.hpp"
 #include "slic3r/GUI/ModelImportPlacement.hpp"
 #include <functional>
@@ -15,7 +14,7 @@ inline constexpr double workbench_front_yaw = -PI / 2.;
 // file importer. Placement is completed before taking the project's snapshot.
 inline bool prepare(const ModelObject& source, const Vec2d& placement, const Vec2d& bed_size,
     std::unique_ptr<Model>& destination, std::string& error, bool apply_round_base_preparation = false,
-    const std::optional<AI::ModelBaseBinding>& base_binding = {}, double initial_yaw = 0.,
+    double initial_yaw = 0.,
     double height = ModelImportPlacement::max_edge_mm)
 {
     auto fail = [&](const char* message) { error = message; return false; };
@@ -41,7 +40,6 @@ inline bool prepare(const ModelObject& source, const Vec2d& placement, const Vec
     if (!size.allFinite())
         return fail("The model has invalid dimensions.");
     Vec3d limit = ModelImportPlacement::size_limit(bed_size, height);
-    if (base_binding && !base_binding->valid()) return fail("底座实体槽绑定无效，未导入模型。");
     if (apply_round_base_preparation) {
         const auto body_limit = workbench_round_base_body_limit(limit);
         if (!body_limit) return fail("当前打印范围无法容纳 3 mm 底座。");
@@ -54,11 +52,6 @@ inline bool prepare(const ModelObject& source, const Vec2d& placement, const Vec
         try {
             const auto proposal = prepare_workbench_round_base(*object);
             apply_model_preparation(*object, proposal);
-            if (base_binding) {
-                auto* base = object->volumes.back();
-                if (base->name != "AI round base") return fail("底座体积身份无效。");
-                base->config.set_key_value("extruder", new ConfigOptionInt(int(base_binding->physical_slot + 1)));
-            }
         } catch (const std::exception&) {
             return fail("无法为当前模型安全生成 3 mm 底座。");
         }
@@ -86,10 +79,10 @@ inline bool place(ModelObject& object, const ModelImportPlacement::Target& targe
 
 inline bool prepare_model(const ModelObject& source, const ModelImportPlacement::Target& target,
     std::unique_ptr<Model>& model, std::string& error, bool apply_round_base_preparation = false,
-    const std::optional<AI::ModelBaseBinding>& base_binding = {}, double initial_yaw = 0.)
+    double initial_yaw = 0.)
 {
     return prepare(source, target.preferred_position, target.available_xy(), model, error,
-        apply_round_base_preparation, base_binding, initial_yaw, target.height) &&
+        apply_round_base_preparation, initial_yaw, target.height) &&
         place(*model->objects.front(), target, error);
 }
 
