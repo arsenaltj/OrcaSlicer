@@ -1,0 +1,27 @@
+{
+  "pr": 98,
+  "run": 47264583011,
+  "head": "a745cec7464afea9192d9399ef9ea43514f4a41c",
+  "base": "0d14ca12aef54423cde5579378f2a1c81d0e5e8d",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "修复高级创作、统一 1.0.0.6 版本与 HTML 审查交付",
+  "path": "pr/98/a745cec7464afea9192d9399ef9ea43514f4a41c/47264583011",
+  "created": "2026-12-04T04:13:28+00:00",
+  "files": {
+    "index.html": "5d35e9b878c8a159ba4c083ed414c1467f87a3d7fd7405c3187371868ffab196",
+    "details.html": "a70ced146f1e9ec7458b4e7ea561d958434782a0a502e0513ce61ed70f3b2354",
+    "report.json": "ead7afe01b3f3068abea147b8182160be04634d88ca802dd071bad32491f8b05",
+    "summary.md": "a35be5365e19c6bd35a4eb3ac4ebef971f1d3eb0cb55d0c820ef6bdace9b4f6f",
+    "archify-receipts.json": "07d932ca9b73cf26ffde49aebd3f530e50eb2522c24917f2ae40b72ae85352ff",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "8b92d444db9d1b4b3809660d80030153645dc3e0d4c1bed40cb819f267ccaa63",
+    "l1-modules.json": "46520d11b345b08980d1bdd8fd529924fdc71422cd7d1376449d40a49b2ba8fe",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}
