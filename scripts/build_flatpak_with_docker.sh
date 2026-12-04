@@ -77,18 +77,17 @@ esac
 # ---------- version & commit ----------
 cd "$PROJECT_ROOT"
 
-VER_PURE=$(python3 scripts/product_config.py --field version)
+VER=$(python3 scripts/product_config.py --field display_version)
 PRODUCT_STEM=$(python3 scripts/product_config.py --field package_stem)
-if [ -z "$VER_PURE" ]; then
+if [ -z "$VER" ]; then
     echo "Error: could not read config/product.json" >&2
     exit 1
 fi
-VER="V${VER_PURE}"
 GIT_COMMIT_HASH=$(git rev-parse HEAD)
 BUNDLE_NAME="${PRODUCT_STEM}-Linux-flatpak_${VER}_${ARCH}.flatpak"
 
 echo "=== OrcaSlicer Flatpak Build ==="
-echo "  Version:    ${VER} (${VER_PURE})"
+echo "  Version:    ${VER}"
 echo "  Commit:     ${GIT_COMMIT_HASH}"
 echo "  Arch:       ${ARCH}"
 echo "  Image:      ${CONTAINER_IMAGE}"
