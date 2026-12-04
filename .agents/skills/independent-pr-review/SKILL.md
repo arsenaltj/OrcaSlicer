@@ -1,6 +1,6 @@
 ---
 name: independent-pr-review
-description: Automatically coordinate independent expert review whenever Codex creates or updates an OrcaSlicer PR in the current conversation, including pushes to an existing PR. Deliver findings in that conversation and the same PR. Also supports delegated read-only design or historical reviews.
+description: Automatically coordinate independent expert review whenever Codex creates or updates an OrcaSlicer PR in the current conversation, including pushes to an existing PR. Deliver an HTML report in that conversation and the full review in the same PR. Also supports delegated read-only design or historical reviews.
 ---
 
 # OrcaSlicer 独立 PR 审查
@@ -11,8 +11,8 @@ description: Automatically coordinate independent expert review whenever Codex c
 
 1. 完成原授权的 PR 创建／更新后，读取 GitHub 的 PR 元数据，固定完整 base/head，确认本地可读取对应 Git 对象。读取[交付操作与数据格式](references/handoff.md)。用 `scripts/pr_review_handoff.py prepare` 生成忽略目录中的审查包；记录实际当前会话引用，不能编造平台会话 ID。候选和规则未变时可复用结果，但仍须在本次当前会话报告并核对 PR 内容。base/head 或规则变化后不能沿用“已完成”。
 2. 使用当前环境的子 Agent 工具创建一个代码、架构及业务／UX 回归专家，把本技能的绝对路径、审查包、需求、候选与既有证据路径交给它。明确只读，不修复、不构建、不补测、不递归委派、不发布 PR 评论；提示词不是独立技术沙箱。用工具返回的真实 Agent ID 执行 `start` 并保存记录。工具不可用或专家失败则明确报告失败，不静默退回作者自审。
-3. 等待专家完成并取得结构化结果，核对 base/head、专家身份、模块覆盖、证据及发现。专家只把结果交回父会话；父会话保存结果，再用 `collect` 校验并生成唯一 `report.md`。校验失败先报告原因，不替专家编造通过结论。
-4. **先在当前会话完整交付 `report.md` 的用户可见内容**，逐条列出全部发现；零发现也交付范围及缺口。工具结果、专家子会话、折叠文件链接或一句“见 PR”不能替代这一步。实际发送后才执行 `session-reported` 确认，不能提前填写回执。
+3. 等待专家完成并取得结构化结果，核对 base/head、专家身份、模块覆盖、证据及发现。专家只把结果交回父会话；父会话保存结果，再用 `collect` 校验并生成 `pr_check_report.html` 和 `report.md`。校验失败先报告原因，不替专家编造通过结论。
+4. 先在当前 Codex 会话发送 **`pr_check_report.html` 的可点击绝对路径**。报告列出全部发现、已审范围及证据缺口，零发现也生成文件。会话中交付文件链接和简短状态即可。链接实际发送后执行 `session-reported`，登记会话及报告摘要。
 5. 以同一 `report.md` 同步原 PR 的审查摘要评论。按包内 marker 查找并核实本执行身份的既有评论，相同内容复用，内容变化只更新该条自己的摘要，不改他人评论。重新读取当前 PR 和远端评论，用 `pr-recorded` 核对版本、目标和完整正文；最后 `check` 成功才称“双端交付完成”。发布或回读失败在会话报告同步失败并保留可转贴正文，不自动修代码、补测或制造提交。
 6. 在当前会话附原 PR 意见链接和同步状态。新发现均为“待开发者决定”；开发者逐条选择本次修、先验证、延期或反证关闭。保留相同问题的编号与原决定，新候选记录复核结果，不重置延期／反证或暗中执行建议。一般发现不新增强制修复门槛，非作者评审按既有标准确认阻塞。
 

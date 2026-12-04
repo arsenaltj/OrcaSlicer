@@ -211,7 +211,6 @@ foreach ($catalog in $requiredCatalogs) {
 
 . (Join-Path $PSScriptRoot 'ProductConfig.ps1')
 $product = Get-ProductIdentity -Root $repoRoot
-$version = $product.Version
 
 . (Join-Path $PSScriptRoot 'package_windows_architecture.ps1')
 $architecture = Resolve-PackageWindowsArchitecture -BuildDir $resolvedBuildDir
@@ -251,7 +250,7 @@ if (-not (Test-Path -LiteralPath $generatedInstaller -PathType Leaf)) {
 }
 
 $channelSuffix = if ($DistributionChannel -eq 'internal') { '_Internal' } else { '' }
-$finalName = "$($product.PackageStem)$($channelSuffix)_V$version`_$Revision`_$architecture.exe"
+$finalName = "$($product.PackageStem)$($channelSuffix)_$($product.DisplayVersion)_${Revision}_$architecture.exe"
 $finalInstaller = Join-Path $resolvedOutputDir $finalName
 Move-Item -LiteralPath $generatedInstaller -Destination $finalInstaller -Force
 
@@ -268,7 +267,7 @@ $generatedPortable = Join-Path $resolvedOutputDir "$shortPortableName.zip"
 if (-not (Test-Path -LiteralPath $generatedPortable -PathType Leaf)) {
     throw "Expected portable package was not created: $generatedPortable"
 }
-$portableName = "$($product.PackageStem)$($channelSuffix)_V$version`_$Revision`_$architecture`_portable.zip"
+$portableName = "$($product.PackageStem)$($channelSuffix)_$($product.DisplayVersion)_${Revision}_${architecture}_portable.zip"
 $portablePackage = Join-Path $resolvedOutputDir $portableName
 Move-Item -LiteralPath $generatedPortable -Destination $portablePackage -Force
 $portableHash = (Get-FileHash -LiteralPath $portablePackage -Algorithm SHA256).Hash
@@ -317,7 +316,9 @@ $releaseManifest = [ordered]@{
     build_kind = $packageKind
     integration_baseline_commit = $integrationHead
     build_id = "$packageKind-$($sourceIdentity.source_identity_sha256.Substring(0,12))-windows-$architecture-Release-$Revision"
-    application_version = $version
+    application_version = $product.FileVersion
+    application_display_version = $product.DisplayVersion
+    application_file_version = $product.FileVersion
     package_revision = $Revision
     distribution_channel = $DistributionChannel
     architecture = $architecture

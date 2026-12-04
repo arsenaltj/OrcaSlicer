@@ -14,13 +14,13 @@ python scripts/pr_review_handoff.py collect --packet PACKET --result EXPERT_RESU
 
 `prepare` 回传包路径及版本。它核对本地 Git 对象，记录实际 diff、架构能力定位线索、规则摘要和工作树指纹；不会执行候选源码。需求、既有测试／实窗证据路径和原发现处置随委托交给专家。通过当前环境的子 Agent 创建与等待工具执行；无工具时报告失败，不能用作者自审填专家 ID。Agent ID 来自创建工具；结果中的身份 envelope 可由父会话根据实际工具回执补入。专家按包内版本读源码；不要向它预先灌输期望的发现结论。
 
-`collect` 生成包同目录的 `report.md`。读取它并在**当前开发者会话**完整逐条发送用户可见内容（可以用原文 commentary 先交付，再继续 PR 同步）；报告过长可连续分段，不能只发文件链接、工具输出或隐藏的子 Agent 消息。发送完后执行：
+`collect` 在包同目录生成 `pr_check_report.html` 和 `report.md`。用 `collect` 返回的 `report_html` 绝对路径在**当前开发者会话**发送可点击的 HTML 文件链接，正文写简短交付状态即可。发送后执行以下命令。
 
 ```text
-python scripts/pr_review_handoff.py session-reported --packet PACKET --session CURRENT_CONVERSATION_REFERENCE --report-sha REPORT_SHA
+python scripts/pr_review_handoff.py session-reported --packet PACKET --session CURRENT_CONVERSATION_REFERENCE --report-sha REPORT_SHA --html-sha HTML_SHA
 ```
 
-`REPORT_SHA` 使用 `collect` 返回值；该步骤是主会话对已经发生的交付的确认，不是发送消息的工具或平台验证。
+`REPORT_SHA` 和 `HTML_SHA` 分别使用 `collect` 返回的 `report_sha` 和 `html_sha`。主会话用该步骤确认链接已经发送。脚本核对会话身份与两份文件的 SHA-256。
 
 查原 PR 的 issue comments（需要时分页），用 `report.md` 首行 marker 查找并核对本执行身份。相同候选、规则及内容只复用自己的现有评论；若有不同内容，只更新自己的这一条，不覆盖他人的评论或开发者处置记录。以 `report.md` 原始 UTF-8 内容发布（`gh` 用 `--body-file`／API 用结构化 `body`，避免 shell 转义）。重新 GET 该评论及 PR 后保存真实回读 JSON：
 
@@ -31,7 +31,7 @@ python scripts/pr_review_handoff.py check --packet PACKET --pr-json FRESH_PR_JSO
 
 评论 JSON 必须含 GitHub 实际 `id`、`html_url`、`issue_url`、`body`；脚本核对目标 PR 和整份报告字节摘要，不能以写请求正文或本地伪造回执冒充远端回读。完成后在当前会话附评论链接和同步结果。`check` 不新增 CI 或合入门槛。
 
-专家／发布失败：`fail --packet PACKET --reason REASON`，向当前会话明确失败阶段及保留结果。失败不能称为零发现。base/head／规则变化或工作树意外改变时原包过期，重新 `prepare`；不回滚或隐藏他人的变更。同候选同规则复用也须在当前会话输出，换会话后重新确认，不因缓存丢失会话报告。报告完整性、两次交付和候选保护是校验对象，不能从脚本成功推断不存在业务缺陷。
+专家／发布失败：`fail --packet PACKET --reason REASON`，向当前会话明确失败阶段及保留结果。失败不能称为零发现。base/head／规则变化或工作树意外改变时原包过期，重新 `prepare`；不回滚或隐藏他人的变更。复用同候选同规则的结果时，向当前会话发送 HTML 链接并登记回执。报告完整性、两次交付和候选保护是校验对象，不能从脚本成功推断不存在业务缺陷。
 
 历史 PR 回放必须传 `prepare --mode replay`，报告醒目标注历史回放；不能补记为创建当时的审核。只做方案／未提交工作区预审时直接交付明确范围的意见，不伪造在线 PR 元数据，不登记为 live 流程通过。
 

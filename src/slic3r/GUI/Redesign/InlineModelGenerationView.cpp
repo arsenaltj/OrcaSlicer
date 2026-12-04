@@ -174,7 +174,12 @@ struct InlineModelGenerationView::Impl {
             if (state.phase() == InlinePreviewPhase::Failed) view.retry_preview();
             else if (callbacks.recover) callbacks.recover();
         });
-        view.Bind(wxEVT_TIMER, [this](wxTimerEvent&) { tick(); }, timer.GetId());
+        view.Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+            // The feedback animation can keep the event queue busy while the viewport waits for idle.
+            if (!closing && preview && state.phase() == InlinePreviewPhase::AwaitingFirstFrame && visible())
+                preview->request_pending_viewport_paint();
+            tick();
+        }, timer.GetId());
         view.Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { layout(); event.Skip(); });
         wxWeakRef<InlineModelGenerationView> weak(&view);
         auto visibility = [weak] {

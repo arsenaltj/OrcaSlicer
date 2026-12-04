@@ -55,11 +55,11 @@ flowchart TD
 
 - `GET /capabilities` 查询具名多参考、当前图编辑及`model_providers.*.supported_image_counts`；旧`named_four_view_model`保留四图语义，不推定其它张数。
 - YOYOClaw图像目录来自实时白名单。桌面仅在选择YOYOClaw时显示模型下拉框，保存完整canonical ID而只在界面移除`-PC-YOYO`；新草稿仅在精确`image-model-library/Qwen-Image-3.0-PC-YOYO`存在时默认选择它，不回落到其它模型。目录未配置、空或失败时不回落GPT并禁止2D生成。
-- `POST /groups` 接受JSON纯文字或multipart具名 `front_image/left_image/back_image/right_image`；`front_image`是兼容字段名，语义为必填主参考相机0°，其它字段为相对左转90°／反向180°／右转90°，各槽一张，受原20MiB及解码校验约束。
+- `POST /groups` 接受JSON纯文字或multipart具名 `front_image/left_image/back_image/right_image`；`front_image`是兼容字段名，语义为必填主参考相机0°，其它字段分别指主体左侧／背面／主体右侧，各槽一张，受原20MiB及解码校验约束。
 - `POST /groups/<id>/plans` 准备2D范围及最大调用数；显式确认后用 `/operations` 执行。首次图片输入仅取已上传方向，纯文字取正左后右；操作冻结`design_targets`、主参考0°及各相机方向和当前图／只读上下文。每个目标最多一次图像创建调用；失败后只有显式新操作才产生新调用。
 - 每次新生成计划使用当前选择的完整供应商和模型ID，同组单张／多张／全部重生均可换模型；已发出的请求内容不变。统一入口按目标分别编辑可见旧图或补生成缺图，必要主视角依赖列入确认范围和最大次数；新UI显式发送`design_request.version=1`及`scope=all_inputs`／`single_view`，全范围不消费旧2D选择；局部目标严格唯一、不并pending或补主图依赖。明确失败可新建意图，ambiguous／result_pending／result_saved先恢复原请求，不自动重发。YOYOClaw的Doubao、Hy、Qwen继续按各自官方请求携带0～3张有序参考，尺寸最大边1024；GPT全部参数不变，编辑保持`size=auto`、`input_fidelity=high`。
-- 所有路径复用原单图`build_geometry_reference_prompt`／`build_text_geometry_reference_prompt`，保留主体隔离、原场景背景替换为统一不透明纯色棚拍背景、无纹理／渐变／阴影／光晕、完整轮廓与四周留白、几何、身份、风格、光照、支撑、裁切和单主体规则；`background=opaque`是原传输契约，不代表保留来源背景，也不输出透明alpha。
-- 首次有对应方向上传图时只用该图生成对应设计，保持其形状、姿势、相机、构图和裁切。缺少对应方向时最多使用主参考上传图与已生成主设计图，并只覆盖原合同中的相机位置／不可见区域两项：说明目标旋转角度、保持主体形状和姿势、不可见区域可合理推理；不引入其它方向上传图或复杂姿态校验。局部编辑以当前目标设计图为第一参考，对应上传图仅作第二参考。
+- 高级2D复用单图几何提示词分层和文字提示词，保留主体隔离、原场景背景替换为统一不透明纯色棚拍背景、无纹理／渐变／阴影／光晕、完整轮廓与四周留白、几何、身份、风格、光照、支撑、裁切和单主体规则；`background=opaque`是原传输契约，不代表保留来源背景，也不输出透明alpha。
+- 首次有对应方向上传图时只用该图生成对应设计，保持其形状、姿势、相机、构图和裁切。缺少对应方向时最多使用主参考上传图与已生成主设计图。相机约定 `advanced-relative-camera-v4` 给每个生成方向单独指定机位。主图正对主体时，左侧逆时针90°、右侧顺时针90°，前端分别朝画面左右。正面和后视图按各自的画面投影解释主体左右。各图保留同一侧的非对称部件，按目标视角的可见性表现。衍生图的相机指令来自该次槽位，原描述中的起始机位用于主图。纯文字四视角使用一次主图、三次补图，原任务和原输入重试读取各自已冻结的约定。局部编辑以当前目标设计图为第一参考，对应上传图仅作第二参考。
 - 高级2D不执行自动视觉复核、best-of、质量纠偏或第二次生图。完整校验保存的新结果才按目标发布；失败保留未失效旧图／空槽并显示“生成失败”；左栏全范围仍原确认，失败方向或可编辑图从两种2D预览左下星芒直接提交严格单图，无第二次确认。局部文字可空、独立2000 UTF-8字节且冲突时优先，不回写全局；受理和孤立回执恢复均保留原全局提交基线。卡片不再提供恢复／重试控件。下载恢复只复用已取得响应，不创建新图；已保存结果的恢复复用正常发布事务，仅清除成功目标的pending及原图变更标记，保留其它方向和全局提交基线。
 - YOYOClaw响应先保存受限响应信封再下载，下载失败恢复时不重复购买生成。失败记录和脱敏日志保存HTTP状态、供应商错误码、限长message、requestId、operation／attempt／view／provider／model、耗时及retryable／ambiguous；不保存Token、Prompt、Data URL或原始响应体。
 - `PUT /groups/<id>/draft` 保存正文／参数并返回完整运行快照；`GET /groups/<id>` 暴露可选`execution_state`（queued／running等），保留全局串行，排队显示等待原因。单个桌面资产失败不吞掉整组终态：Session保留已验证可见版本，计划`base_versions`固定该基图，`publication_bases`固定服务端current进行发布比较，3D仍拒绝未展示的错图。

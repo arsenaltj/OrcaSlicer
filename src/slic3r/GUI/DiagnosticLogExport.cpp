@@ -58,7 +58,7 @@ void export_diagnostic_logs(wxWindow* parent, DiagnosticLogAppearance appearance
     const bool accepted = Presentation::background_tasks().submit(task,
         [state=operation->state,data,target](const Presentation::TaskContext&) {
             return Diagnostics::export_logs(data,target,
-                std::string(HONOR_PRODUCT_VERSION)+" (engine "+SLIC3R_VERSION+")",*state->canceled,
+                std::string(HONOR_PRODUCT_DISPLAY_VERSION)+" (engine "+SLIC3R_VERSION+")",*state->canceled,
                 [state](const std::string& value) { std::lock_guard<std::mutex> lock(state->mutex); state->stage=value; });
         }, [operation, owner, appearance](Presentation::TaskResult<Diagnostics::LogExportResult> outcome) {
             operation->timer->Stop();

@@ -699,9 +699,14 @@ private:
 
     void update_tooltip()
     {
-        if (!m_editable) SetToolTip(t("当前生成任务进行中，暂不可修改图片。"));
-        else if (m_path.empty()) SetToolTip(t("点击或拖入") + label());
-        else SetToolTip(t("点击替换图片；悬停后点击右上角可移除。"));
+        if (!m_editable) {
+            SetToolTip(t("当前生成任务进行中，暂不可修改图片。"));
+            return;
+        }
+        wxString tooltip = m_path.empty() ? t("点击或拖入") + label() : t("点击替换图片；悬停后点击右上角可移除。");
+        if (m_view == ViewId::Left) tooltip += t("(主视角自己的左边)");
+        if (m_view == ViewId::Right) tooltip += t("(主视角自己的右边)");
+        SetToolTip(tooltip);
     }
 
     void draw_empty(wxDC& dc, wxGraphicsContext& gc)
