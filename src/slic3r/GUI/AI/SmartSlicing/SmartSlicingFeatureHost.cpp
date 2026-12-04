@@ -2732,6 +2732,8 @@ AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_s
 {
     using namespace AI::SmartSlicing;
     auto* plate = m_impl->plater.get_partplate_list().get_curr_plate();
+    if (m_impl->plater.has_pending_external_3mf_colors())
+        return {OfficialSlicePhase::Rejected, _u8L("Map the external 3MF colors in Filament Mapping before slicing.")};
     if (plate && plate->has_printable_instances_outside())
         return {OfficialSlicePhase::Rejected, SliceDiagnostics::object_outside_plate()};
     if (m_impl->versioned_apply_workflow->active_transaction()) {
@@ -2896,6 +2898,7 @@ bool SmartSlicingFeatureHost::start_custom_slice()
 
 bool SmartSlicingFeatureHost::start_native_slice()
 {
+    if (m_impl->plater.has_pending_external_3mf_colors()) return false;
     const auto state = workbench_snapshot();
     const bool verified_apply = state.native_workspace_available && m_impl->quick_apply &&
         m_impl->quick_apply->applied_revision == m_impl->current_native_revision();

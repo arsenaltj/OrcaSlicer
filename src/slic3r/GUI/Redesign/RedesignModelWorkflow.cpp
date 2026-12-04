@@ -2966,6 +2966,10 @@ void RedesignShell::save_print_project()
 
 void RedesignShell::start_workbench_slice()
 {
+    if (m_plater && m_plater->has_pending_external_3mf_colors()) {
+        m_plater->resolve_external_3mf_colors();
+        return;
+    }
     if (m_import_in_progress || !m_slicing_host || !m_slice_tools || m_slice_tools->busy()) return;
     const auto reviewed = m_slicing_host->workbench_snapshot();
     auto* plate = m_plater->get_partplate_list().get_curr_plate();

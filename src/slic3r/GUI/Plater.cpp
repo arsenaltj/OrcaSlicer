@@ -119,6 +119,7 @@
 #include <boost/uuid/uuid_io.hpp>
 
 #include <wx/colour.h>
+#include <wx/choicdlg.h>
 #include <wx/font.h>
 #include <wx/aui/framemanager.h>
 #include <wx/gdicmn.h>
@@ -7429,8 +7430,11 @@ struct Plater::priv
                                    bool* config_loaded_out = nullptr,
                                    // Runs once the import dialogs were answered and the files read, before the model changes.
                                    const std::function<void()>& before_publish = nullptr,
-                                   const std::function<bool(int)>& library_progress = {});
-    ModelImportPlacement::Target model_import_target();
+                                   const std::function<bool(int)>& library_progress = {}, wxString* restore_error = nullptr);
+    ModelImportPlacement::Target model_import_target(PartPlate* plate = nullptr);
+    bool import_external_3mf(const fs::path& path, bool show_notice = true, bool* has_colors = nullptr);
+    bool has_pending_3mf_colors(bool all_plates) const;
+    bool resolve_pending_3mf_colors();
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false,
         bool auto_drop = true, const std::map<ObjectID, bool>* import_display_options = nullptr, bool new_import = false);
 
@@ -11968,6 +11972,10 @@ void Plater::priv::on_action_slice_plate(SimpleEvent&)
 void Plater::priv::on_action_slice_all(SimpleEvent&)
 {
     if (smart_slicing_host && smart_slicing_host->workbench_active()) return;
+    if (has_pending_3mf_colors(true)) {
+        notification_manager->push_notification(_u8L("Map the external 3MF colors in Filament Mapping before slicing."));
+        return;
+    }
     if (q != nullptr) {
         BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << ":received slice project event\n" ;
         // IMEX parallel mode warnings (all plates)
@@ -13928,13 +13936,23 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
 
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
 
-// BBS: FIXME, missing resotre logic
-void Plater::load_project(wxString const& filename2,
-    wxString const& originfile)
+namespace {
+struct DesktopProjectOpenCancelled {};
+}
+
+bool Plater::load_project(wxString const& filename2,
+    wxString const& originfile, wxString* restore_error)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__;
     auto filename = filename2;
+    if (originfile == "-") {
+        if (filename.empty()) wxGetApp().load_project(this, filename);
+        if (filename.empty()) return false;
+        if (boost::iends_with(into_u8(filename), ".3mf"))
+            return open_3mf_file(into_path(filename));
+    }
+    const bool desktop_project = originfile == "<desktop>";
     auto check = [&filename, this] (bool yes_or_no) {
         if (!yes_or_no && !wxGetApp().check_and_save_current_preset_changes(_L("Load project"),
                 _L("Some presets are modified.")))
@@ -13947,19 +13965,17 @@ void Plater::load_project(wxString const& filename2,
     };
 
     // BSS: save project, force close
-    int result;
-    // Run by replace_project(), so a load that stops before it leaves the current project unchanged.
+    // Desktop project opening waits until the archive and its settings have been staged.
     std::function<void()> close_project;
-    if ((result = close_with_confirm(check, &close_project)) == wxID_CANCEL) {
-        return;
-    }
+    if (!desktop_project && close_with_confirm(check, &close_project) == wxID_CANCEL)
+        return false;
 
     // BBS
     if (m_loading_project) {
         //some error cases happens
         //return directly
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": current loading other project, return directly");
-        return;
+        return false;
     }
 
     m_loading_project = true;
@@ -13970,6 +13986,8 @@ void Plater::load_project(wxString const& filename2,
     auto strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig;
     if (originfile == "<silence>") {
         strategy = strategy | LoadStrategy::Silence;
+    } else if (desktop_project) {
+        strategy = strategy | LoadStrategy::DesktopProject;
     } else if (originfile == "<loadall>") {
         // Do nothing
     } else if (originfile != "-") {
@@ -13978,13 +13996,15 @@ void Plater::load_project(wxString const& filename2,
         switch (determine_load_type(filename.ToStdString())) {
             case LoadType::OpenProject: break; // Do nothing
             case LoadType::LoadGeometry:; strategy = LoadStrategy::LoadModel; break;
-            default: return; // User cancelled
+            default: return false; // User cancelled
         }
     }
     bool load_restore = strategy & LoadStrategy::Restore;
 
     std::optional<Plater::TakeSnapshot> snapshot;
     auto replace_project = [&]() {
+        if (desktop_project && close_with_confirm(check, &close_project) == wxID_CANCEL)
+            throw DesktopProjectOpenCancelled{};
         // close_with_confirm() sets it on every path that does not cancel.
         assert(close_project);
         close_project();
@@ -14006,7 +14026,7 @@ void Plater::load_project(wxString const& filename2,
     };
     // A CAD 3MF passes its import dialogs first: the project is replaced only once the file is ready,
     // so a Cancel there keeps the current project.
-    const bool replace_when_ready = !load_restore && is_geometry_only_3mf(path.string());
+    const bool replace_when_ready = desktop_project || (!load_restore && is_geometry_only_3mf(path.string()));
     if (!replace_when_ready)
         replace_project();
 
@@ -14016,11 +14036,16 @@ void Plater::load_project(wxString const& filename2,
         input_paths.push_back(into_u8(originfile));
 
     bool loaded_published   = false;
-    std::vector<size_t> res = load_files(input_paths, strategy, false, &loaded_published,
-                                         replace_when_ready ? replace_project : std::function<void()>());
+    std::vector<size_t> res;
+    try {
+        res = load_files(input_paths, strategy, false, &loaded_published,
+            replace_when_ready ? replace_project : std::function<void()>(), restore_error);
+    } catch (const DesktopProjectOpenCancelled&) {
+        return false;
+    }
     // The import was cancelled or failed before the project was replaced.
     if (!snapshot)
-        return;
+        return false;
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
@@ -14092,11 +14117,16 @@ void Plater::load_project(wxString const& filename2,
     sidebar().set_flushing_volume_warning(has_modify);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
+    return !res.empty();
 }
 
 // BBS: save logic
 int Plater::save_project(bool saveAs)
 {
+    if (p->has_pending_3mf_colors(true)) {
+        show_info(this, _L("Map the external 3MF colors in Filament Mapping before saving the project."), _L("Save project"));
+        return wxID_CANCEL;
+    }
     //if (up_to_date(false, false)) // should we always save
     //    return;
     auto filename = get_project_filename(".3mf");
@@ -14117,7 +14147,7 @@ int Plater::save_project(bool saveAs)
         return wxID_CANCEL;
 
     //BBS export 3mf without gcode
-    auto save_strategy = SaveStrategy::SplitModel | SaveStrategy::ShareMesh;
+    auto save_strategy = SaveStrategy::SplitModel | SaveStrategy::ShareMesh | SaveStrategy::DesktopProject;
     bool full_pathnames = wxGetApp().app_config->get_bool("export_sources_full_pathnames");
     if (full_pathnames) {
         save_strategy = save_strategy | SaveStrategy::FullPathSources;
@@ -16215,7 +16245,7 @@ void Plater::force_update_all_plate_thumbnails()
 
 // BBS: backup
 std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi, bool* published_out,
-                                       const std::function<void()>& before_publish) {
+                                       const std::function<void()>& before_publish, wxString* restore_error) {
     auto reset_load_state = [this]() {
         //BBS: wish to reset state when load a new file
         p->m_slice_all_only_has_gcode = false;
@@ -16226,13 +16256,13 @@ std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files,
     std::function<void()> publish;
     if (before_publish)
         publish = [&]() {
-            reset_load_state();
             before_publish();
+            reset_load_state();
         };
     else
         reset_load_state();
     bool config_loaded = false;
-    std::vector<size_t> result = p->load_files(input_files, strategy, ask_multi, ObjImportColorFn{}, nullptr, nullptr, published_out, &config_loaded, publish);
+    std::vector<size_t> result = p->load_files(input_files, strategy, ask_multi, ObjImportColorFn{}, nullptr, nullptr, published_out, &config_loaded, publish, {}, restore_error);
     if (config_loaded && !is_loading_project())
         normalize_bed_types(false);
     return result;
@@ -16585,15 +16615,6 @@ void ProjectDropDialog::on_dpi_changed(const wxRect& suggested_rect)
 
 LoadType determine_load_type(std::string filename, std::string override_setting);
 
-static LoadType choose_3mf_load_type(Plater& plater, const fs::path& file)
-{
-    if (is_geometry_only_3mf(file.string()))
-        return LoadType::LoadGeometry;
-    const std::string filename = encode_path(file.filename().string().c_str());
-    const bool ask_when_relevant = wxGetApp().app_config->get(SETTING_PROJECT_LOAD_BEHAVIOUR) == OPTION_PROJECT_LOAD_BEHAVIOUR_ASK_WHEN_RELEVANT;
-    return determine_load_type(filename, !plater.model().objects.empty() && ask_when_relevant ? OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK : "");
-}
-
 //BBS: remove GCodeViewer as seperate APP logic
 bool Plater::load_files(const wxArrayString& filenames)
 {
@@ -16674,9 +16695,6 @@ bool Plater::load_files(const wxArrayString& filenames)
     if (normal_paths.size() == 1 && amf_files_count == 1) { loadfiles_type = LoadFilesType::Single3MF; };
     if (normal_paths.size() == 1 && amf_files_count == 0) { loadfiles_type = LoadFilesType::SingleOther; };
 
-    auto first_file = std::vector<fs::path>{};
-    auto tmf_file   = std::vector<fs::path>{};
-    auto other_file = std::vector<fs::path>{};
     auto res        = true;
 
     if (this->m_only_gcode || this->m_exported_file) {
@@ -16702,45 +16720,16 @@ bool Plater::load_files(const wxArrayString& filenames)
         return res;
     };
 
-    const auto first_3mf = std::find_if(normal_paths.begin(), normal_paths.end(), [](const fs::path& path) {
-        return boost::algorithm::iends_with(path.string(), ".3mf");
-    });
-    LoadType first_3mf_action = LoadType::Unknown;
-    if (first_3mf != normal_paths.end()) {
-        first_3mf_action = choose_3mf_load_type(*this, *first_3mf);
-        if (first_3mf_action == LoadType::Unknown)
-            return false;
-        const bool contains_zip = std::any_of(normal_paths.begin(), normal_paths.end(), [](const fs::path& path) {
-            return boost::algorithm::iends_with(path.string(), ".zip");
-        });
-        if (first_3mf_action == LoadType::LoadGeometry && !contains_zip) {
-            // Do not split a geometry operation into several imports: Cancel applies to the entire set.
-            Plater::TakeSnapshot snapshot(this, snapshot_label);
-            return !load_files(normal_paths, LoadStrategy::LoadModel, false).empty();
-        }
-    }
+    if (amf_files_count != 0)
+        return open_desktop_files_with_3mf(normal_paths);
 
     switch (loadfiles_type) {
-    case LoadFilesType::Single3MF:
-        res = open_3mf_file(normal_paths[0], first_3mf_action);
-        break;
-
     case LoadFilesType::SingleOther: {
         Plater::TakeSnapshot snapshot(this, snapshot_label);
         if (handle_zips(normal_paths)) return true;
         if (load_files(normal_paths, LoadStrategy::LoadModel, false).empty()) { res = false; }
         break;
     }
-    case LoadFilesType::Multiple3MF:
-        first_file = std::vector<fs::path>{normal_paths[0]};
-        for (auto i = 0; i < normal_paths.size(); i++) {
-            if (i > 0) { other_file.push_back(normal_paths[i]); }
-        };
-
-        if (!open_3mf_file(first_file[0], first_3mf_action)) return false;
-        if (load_files(other_file, LoadStrategy::LoadModel).empty()) {  res = false;  }
-        break;
-
     case LoadFilesType::MultipleOther: {
         Plater::TakeSnapshot snapshot(this, snapshot_label);
         if (handle_zips(normal_paths)) {
@@ -16750,25 +16739,6 @@ bool Plater::load_files(const wxArrayString& filenames)
         break;
     }
 
-    case LoadFilesType::Multiple3MFOther:
-        for (const auto &path : normal_paths) {
-            if (boost::iends_with(path.filename().string(), ".3mf")){
-                if (first_file.size() <= 0)
-                    first_file.push_back(path);
-                else
-                    tmf_file.push_back(path);
-            } else {
-                other_file.push_back(path);
-            }
-        }
-
-        if (!open_3mf_file(first_file[0], first_3mf_action)) return false;
-        if (load_files(tmf_file, LoadStrategy::LoadModel).empty()) {  res = false;  }
-        if (res && handle_zips(other_file)) {
-            if (normal_paths.empty()) return true;
-        }
-        if (load_files(other_file, LoadStrategy::LoadModel, false).empty()) {  res = false;  }
-        break;
     default: break;
     }
 
@@ -16805,32 +16775,64 @@ LoadType determine_load_type(std::string filename, std::string override_setting)
     }
 }
 
-bool Plater::open_3mf_file(const fs::path &file_path)
+bool Plater::open_3mf_file(const fs::path& path)
 {
-    if (!boost::algorithm::iends_with(file_path.string(), ".3mf"))
-        return false;
-    return open_3mf_file(file_path, choose_3mf_load_type(*this, file_path));
+    if (!boost::iends_with(path.string(), ".3mf")) return false;
+    return open_desktop_files_with_3mf({path});
 }
 
-bool Plater::open_3mf_file(const fs::path &file_path, LoadType load_type)
+bool Plater::open_desktop_files_with_3mf(const std::vector<fs::path>& paths)
 {
-    switch (load_type) {
-        case LoadType::OpenProject:
-            if (!wxGetApp().can_load_project())
-                return false;
-            load_project(from_path(file_path), "<loadall>");
-            return true;
-        case LoadType::LoadGeometry: {
-            Plater::TakeSnapshot snapshot(this, "Import Object");
-            return !load_files({file_path}, LoadStrategy::LoadModel).empty();
-        }
-        case LoadType::LoadConfig:
-            load_files({file_path}, LoadStrategy::LoadConfig);
-            return true;
-        case LoadType::Unknown:
-            return false;
+    std::vector<std::pair<fs::path, Desktop3mfIdentity>> projects;
+    std::vector<fs::path> models;
+    for (const auto& path : paths) {
+        const auto identity = boost::iends_with(path.string(), ".3mf") ?
+            probe_desktop_3mf_identity(path.string()) : Desktop3mfIdentity::External;
+        if (identity == Desktop3mfIdentity::External) models.push_back(path);
+        else projects.emplace_back(path, identity);
     }
-    return false;
+    bool any_import = false;
+    bool any_color = false;
+    auto external = [&](const fs::path& path) {
+        bool has_color = false;
+        if (!p->import_external_3mf(path, false, &has_color)) return false;
+        any_import = true;
+        any_color = any_color || has_color;
+        return true;
+    };
+    ScopeGuard notify([&] {
+        if (any_import)
+            get_notification_manager()->push_notification(into_u8(any_color ?
+                _L("Imported external 3MF geometry and colors. Slicing will use the current printer, filament, and process presets.") :
+                _L("Imported external 3MF")));
+    });
+    for (const auto& [path, identity] : projects) {
+        wxString reason;
+        if (identity == Desktop3mfIdentity::Supported) {
+            if (!wxGetApp().can_load_project()) return false;
+            if (load_project(from_path(path), "<desktop>", &reason)) continue;
+            if (reason.empty()) return false;
+        } else {
+            reason = identity == Desktop3mfIdentity::Unsupported ? _L("This Honor Forge project uses an unsupported 3MF project version.") :
+                _L("This Honor Forge project contains conflicting 3MF project versions.");
+        }
+        MessageDialog choice(this, reason, _L("Load 3MF"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+        choice.SetButtonLabel(wxID_YES, _L("Import geometry only"));
+        choice.SetButtonLabel(wxID_NO, _L("Cancel"));
+        if (choice.ShowModal() != wxID_YES || !external(path)) return false;
+    }
+    bool success = true;
+    for (const auto& path : models) {
+        if (boost::iends_with(path.string(), ".3mf")) {
+            if (!external(path)) success = false;
+        } else if (boost::iends_with(path.string(), ".zip")) {
+            if (!preview_zip_archive(path)) success = false;
+        } else {
+            Plater::TakeSnapshot snapshot(this, "Import Object");
+            if (load_files({path}, LoadStrategy::LoadModel).empty()) success = false;
+        }
+    }
+    return success;
 }
 
 int Plater::get_3mf_file_count(std::vector<fs::path> paths)
@@ -16865,48 +16867,14 @@ void Plater::add_file()
         snapshot_label += encode_path(paths[i].filename().string().c_str());
     }
 
-    const auto first_3mf = std::find_if(paths.begin(), paths.end(), [](const fs::path& path) {
-        return boost::algorithm::iends_with(path.string(), ".3mf");
-    });
-    LoadType first_3mf_action = LoadType::Unknown;
-    if (first_3mf != paths.end()) {
-        first_3mf_action = choose_3mf_load_type(*this, *first_3mf);
-        if (first_3mf_action == LoadType::Unknown)
-            return;
-        if (first_3mf_action == LoadType::LoadGeometry) {
-            Plater::TakeSnapshot snapshot(this, snapshot_label);
-            if (!load_files(paths, LoadStrategy::LoadModel, false).empty()) {
-                if (get_project_name() == _L("Untitled"))
-                    p->set_project_name(from_u8(paths.front().stem().string()));
-                wxGetApp().mainframe->update_title();
-                if (wxGetApp().app_config->get("recent_models") == "true")
-                    for (const fs::path& file : paths)
-                        wxGetApp().mainframe->add_to_recent_projects(file.wstring());
-            }
-            return;
-        }
+    if (get_3mf_file_count(paths) > 0) {
+        open_desktop_files_with_3mf(paths);
+        return;
     }
 
-    // BBS: check file types
-    auto loadfiles_type  = LoadFilesType::NoFile;
-    auto amf_files_count = get_3mf_file_count(paths);
-
-    if (paths.size() > 1 && amf_files_count < paths.size()) { loadfiles_type = LoadFilesType::Multiple3MFOther; }
-    if (paths.size() > 1 && amf_files_count == paths.size()) { loadfiles_type = LoadFilesType::Multiple3MF; }
-    if (paths.size() > 1 && amf_files_count == 0) { loadfiles_type = LoadFilesType::MultipleOther; }
-    if (paths.size() == 1 && amf_files_count == 1) { loadfiles_type = LoadFilesType::Single3MF; };
-    if (paths.size() == 1 && amf_files_count == 0) { loadfiles_type = LoadFilesType::SingleOther; };
-
-    auto first_file = std::vector<fs::path>{};
-    auto tmf_file   = std::vector<fs::path>{};
-    auto other_file = std::vector<fs::path>{};
-
+    const auto loadfiles_type = paths.size() == 1 ? LoadFilesType::SingleOther : LoadFilesType::MultipleOther;
     switch (loadfiles_type)
     {
-    case LoadFilesType::Single3MF:
-        open_3mf_file(paths[0], first_3mf_action);
-    	break;
-
     case LoadFilesType::SingleOther: {
         Plater::TakeSnapshot snapshot(this, snapshot_label);
         if (!load_files(paths, LoadStrategy::LoadModel, false).empty()) {
@@ -16920,16 +16888,6 @@ void Plater::add_file()
         }
         break;
     }
-    case LoadFilesType::Multiple3MF:
-        first_file = std::vector<fs::path>{paths[0]};
-        for (auto i = 0; i < paths.size(); i++) {
-            if (i > 0) { other_file.push_back(paths[i]); }
-        };
-
-        if (!open_3mf_file(first_file[0], first_3mf_action)) return;
-        if (!load_files(other_file, LoadStrategy::LoadModel).empty()) { wxGetApp().mainframe->update_title(); }
-        break;
-
     case LoadFilesType::MultipleOther: {
         Plater::TakeSnapshot snapshot(this, snapshot_label);
         if (!load_files(paths, LoadStrategy::LoadModel, true).empty()) {
@@ -16944,27 +16902,6 @@ void Plater::add_file()
         }
         break;
     }
-    case LoadFilesType::Multiple3MFOther:
-        for (const auto &path : paths) {
-            if (boost::iends_with(path.filename().string(), ".3mf")) {
-                if (first_file.size() <= 0)
-                    first_file.push_back(path);
-                else
-                    tmf_file.push_back(path);
-            } else {
-                other_file.push_back(path);
-            }
-        }
-
-        if (!open_3mf_file(first_file[0], first_3mf_action)) return;
-        load_files(tmf_file, LoadStrategy::LoadModel);
-        if (!load_files(other_file, LoadStrategy::LoadModel, false).empty()) {
-            wxGetApp().mainframe->update_title();
-            if (wxGetApp().app_config->get("recent_models") == "true")
-                for (auto &file : other_file)
-                    wxGetApp().mainframe->add_to_recent_projects(file.wstring());
-        }
-        break;
     default:break;
     }
 }
@@ -18655,6 +18592,10 @@ bool Plater::is_multi_extruder_ams_empty()
 //BBS: add multiple plate reslice logic
 void Plater::reslice()
 {
+    if (p->has_pending_3mf_colors(p->m_slice_all)) {
+        get_notification_manager()->push_notification(_u8L("Map the external 3MF colors in Filament Mapping before slicing."));
+        return;
+    }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter, process_completed_with_error=%2%")%__LINE__ %p->process_completed_with_error;
     // There is "invalid data" button instead "slice now"
     if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
@@ -19305,7 +19246,8 @@ void Plater::on_filament_count_change(size_t num_filaments)
 
     for (ModelObject* mo : wxGetApp().model().objects) {
         for (ModelVolume* mv : mo->volumes) {
-            mv->update_extruder_count(num_filaments);
+            if (mo->external_3mf_palette.empty())
+                mv->update_extruder_count(num_filaments);
         }
     }
 }
@@ -19332,7 +19274,8 @@ void Plater::on_filaments_delete(size_t num_filaments, size_t filament_id, int r
         : is_mixed_before_delete;
     for (ModelObject *mo : wxGetApp().model().objects) {
         for (ModelVolume *mv : mo->volumes) {
-            mv->update_extruder_count_when_delete_filament(num_filaments, filament_id + 1, replace_filament_id + 1, is_mixed);  // this function is 1 base
+            if (mo->external_3mf_palette.empty())
+                mv->update_extruder_count_when_delete_filament(num_filaments, filament_id + 1, replace_filament_id + 1, is_mixed);  // this function is 1 base
         }
     }
 
@@ -20982,8 +20925,22 @@ void Plater::open_platesettings_dialog(wxCommandEvent& evt) {
     rename_plate(p->partplate_list.get_curr_plate_index(), dlg.get_plate_name().ToUTF8().data());
 }
 
+bool Plater::has_pending_external_3mf_colors() const
+{
+    return p->has_pending_3mf_colors(false);
+}
+
+bool Plater::resolve_external_3mf_colors()
+{
+    return p->resolve_pending_3mf_colors();
+}
+
 void Plater::open_filament_map_setting_dialog(wxCommandEvent &evt)
 {
+    if (p->has_pending_3mf_colors(true)) {
+        p->resolve_pending_3mf_colors();
+        return;
+    }
     PartPlate* curr_plate = p->partplate_list.get_curr_plate();
     int value = evt.GetInt(); //1 means from gcode view
     bool need_slice = value ==1;  // If from gcode view, should slice

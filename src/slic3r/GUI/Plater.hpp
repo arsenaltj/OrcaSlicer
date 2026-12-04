@@ -395,7 +395,7 @@ public:
 
     int new_project(bool skip_confirm = false, bool silent = false, const wxString& project_name = wxString(), bool reload_presets = true);
     // BBS: save & backup
-    void load_project(wxString const & filename = "", wxString const & originfile = "-");
+    bool load_project(wxString const & filename = "", wxString const & originfile = "-", wxString* restore_error = nullptr);
     int save_project(bool saveAs = false);
     //BBS download project by project id
     void import_model_id(wxString download_info);
@@ -407,7 +407,7 @@ public:
 
     bool open_3mf_file(const boost::filesystem::path &file_path);
     // Batch import resolves the project/geometry question once before staging the whole set.
-    bool open_3mf_file(const boost::filesystem::path &file_path, LoadType resolved_type);
+    bool open_desktop_files_with_3mf(const std::vector<boost::filesystem::path>& paths);
     int  get_3mf_file_count(std::vector<boost::filesystem::path> paths);
     void add_file();
     // Returns false when no object was added (e.g. the user cancelled the load dialog).
@@ -483,7 +483,7 @@ public:
                                    LoadStrategy strategy,
                                    bool ask_multi,
                                    bool* published_out,
-                                   const std::function<void()>& before_publish = nullptr);
+                                   const std::function<void()>& before_publish = nullptr, wxString* restore_error = nullptr);
     // To be called when providing a list of files to the GUI slic3r on command line.
     std::vector<size_t> load_files(const std::vector<std::string>& input_files,
                                    LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig,
@@ -678,6 +678,8 @@ public:
     void send_job_finished(wxCommandEvent& evt);
     void open_platesettings_dialog(wxCommandEvent& evt);
     void open_filament_map_setting_dialog(wxCommandEvent &evt);
+    bool has_pending_external_3mf_colors() const;
+    bool resolve_external_3mf_colors();
     void on_change_color_mode(SimpleEvent& evt);
 	void eject_drive();
 

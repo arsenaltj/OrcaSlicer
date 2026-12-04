@@ -249,7 +249,12 @@ extern bool load_bbs_3mf(const char* path, DynamicPrintConfig* config, ConfigSub
 
 extern std::string bbs_3mf_get_thumbnail(const char * path);
 
-// Lightweight check: does this 3mf carry the "published" (orca_published == "1") marker? Only reads the 3D/3dmodel.model metadata node
+enum class Desktop3mfIdentity { External, Supported, Unsupported, Conflicting };
+
+// Product identity is independent of compatibility tags used by the geometry reader.
+Desktop3mfIdentity probe_desktop_3mf_identity(const std::string& path);
+
+// Check the published marker in the 3D/3dmodel.model metadata.
 extern bool bbs_3mf_is_published(const std::string &path);
 
 extern bool load_gcode_3mf_from_stream(std::istream & data, DynamicPrintConfig* config, Model* model, PlateDataPtrs* plate_data_list,
