@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from fnmatch import fnmatchcase
 import hashlib
+from html import escape
 import json
 from pathlib import Path
 import re
@@ -18,6 +19,7 @@ import sys
 from urllib.parse import quote
 
 
+HTML_REPORT_NAME = "pr_check_report.html"
 MODULES = ("library", "smart_creation", "advanced_creation", "workbench", "slicing", "printing")
 RULE_FILES = (
     "AGENTS.md", ".agents/skills/independent-pr-review/SKILL.md",
@@ -189,7 +191,7 @@ def start(state: dict, agent_id: str) -> None:
     if state["status"] not in ("prepared", "failed"):
         raise ValueError("Review already started; reuse its result or report its failure")
     state.update(status="running", agent_id=agent_id, review_worktree=state["worktree"])
-    for key in ("result", "report_sha", "session_report", "pr_receipt", "failure"):
+    for key in ("result", "report_sha", "html_sha", "session_report", "pr_receipt", "failure"):
         state.pop(key, None)
 
 
@@ -270,6 +272,29 @@ def marker(state: dict) -> str:
     return f"<!-- codex-pr-review:{c['repo']}#{c['number']}:{c['base']}:{c['head']}:{c['rules']}:{state['mode']} -->"
 
 
+def source_link(candidate: dict, finding: dict) -> str:
+    path = quote(finding["path"], safe="/")
+    return f"https://github.com/{candidate['repo']}/blob/{candidate[finding['side']]}/{path}#L{finding['line']}"
+
+
+def module_details(module: dict) -> str:
+    details = module["checks"] + module["evidence"] + ["待验证：" + gap for gap in module["gaps"]]
+    return "; ".join(details) or "无额外项"
+
+
+def finding_details(f: dict) -> list[tuple[str, str]]:
+    disposition = "依据：" + f["decision_evidence"] if f.get("decision_evidence") else (
+        "可选择本次修／先验证／延期／反证关闭；未委托执行。")
+    return [
+        ("触发条件", f["trigger"]), ("原因", f["cause"]),
+        ("证据", "; ".join(f"[{e['kind']}] {e['detail']}" for e in f["evidence"])),
+        ("影响", f["impact"]), ("最小修改建议", f["minimal_change"]),
+        ("验证建议", f["validation"]),
+        ("阻塞建议", ("建议阻塞" if f["blocking_recommendation"] else "不建议阻塞") + "；" + f["blocking_reason"]),
+        ("开发者处置", f["disposition"] + "。" + disposition),
+    ]
+
+
 def render(state: dict, result: dict) -> str:
     c = state["candidate"]
     lines = [marker(state), "# 独立专家 PR 审查" + ("（历史回放）" if state["mode"] == "replay" else ""),
@@ -278,23 +303,16 @@ def render(state: dict, result: dict) -> str:
              f"结果：审查完成，发现 {len(result['findings'])} 项。", result["summary"],
              "", "## 模块覆盖", "", "| 模块 | 影响与理由 | 核对路径、证据及缺口 |", "| --- | --- | --- |"]
     for module in result["modules"]:
-        details = "; ".join(module["checks"] + module["evidence"] + ["待验证：" + g for g in module["gaps"]]) or "无额外项"
-        cells = (module["id"], module["impact"] + "：" + module["reason"], details)
+        cells = (module["id"], module["impact"] + "：" + module["reason"], module_details(module))
         lines.append("| " + " | ".join(cell.replace("|", "\\|").replace("\n", "<br>") for cell in cells) + " |")
     lines.extend(("", "## 逐条发现", ""))
     if not result["findings"]:
         lines.append("范围内未发现可确认的具体问题；这不代表未验证场景已验收。")
     for f in sorted(result["findings"], key=lambda item: (item["severity"], item["id"])):
-        source = f"https://github.com/{c['repo']}/blob/{c[f['side']]}/{quote(f['path'], safe='/')}#L{f['line']}"
+        source = source_link(c, f)
         lines.extend((f"### {f['id']} · {f['severity']} · {f['title']}", "",
                       f"- 位置：[{f['path']}:{f['line']}]({source})（{f['side']}）；模块：{', '.join(f['modules'])}",
-                      f"- 触发条件：{f['trigger']}", f"- 原因：{f['cause']}",
-                      "- 证据：" + "; ".join(f"[{e['kind']}] {e['detail']}" for e in f["evidence"]),
-                      f"- 影响：{f['impact']}", f"- 最小修改建议：{f['minimal_change']}",
-                      f"- 验证建议：{f['validation']}",
-                      f"- 阻塞建议：{'建议阻塞' if f['blocking_recommendation'] else '不建议阻塞'}；{f['blocking_reason']}",
-                      f"- 开发者处置：{f['disposition']}。" + ("依据：" + f["decision_evidence"] if f.get("decision_evidence") else
-                          "可选择本次修／先验证／延期／反证关闭；未委托执行。"), ""))
+                      *(f"- {label}：{value}" for label, value in finding_details(f)), ""))
     lines.extend(("", "## 证据缺口", "", *["- " + gap for gap in result["gaps"]]))
     if not result["gaps"]:
         lines.append("未额外记录缺口；证据类型仍按各项标注。")
@@ -302,12 +320,57 @@ def render(state: dict, result: dict) -> str:
     return "\n".join(lines)
 
 
+def render_html(state: dict, result: dict) -> str:
+    c = state["candidate"]
+    title = "独立专家 PR 审查" + ("（历史回放）" if state["mode"] == "replay" else "")
+    content = [f"<title>{title} · #{c['number']}</title>", """<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.55 system-ui, sans-serif; margin: 0 auto; max-width: 68rem; padding: 1.5rem; }
+p, dd, td { overflow-wrap: anywhere; white-space: pre-wrap; }
+code { overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; }
+th, td { border-bottom: 1px solid GrayText; text-align: left; vertical-align: top; padding: .45rem; }
+article { border: 1px solid GrayText; border-radius: .5rem; margin: 1rem 0; padding: 0 1rem; }
+dt { font-weight: 600; }
+dd { margin: 0 0 .6rem; }
+</style></head><body><main>""", f"<h1>{title}</h1>",
+               f"<p><a href='{escape(c['url'])}'>PR #{c['number']}</a> · {escape(c['repo'])}</p>",
+               "<dl>"]
+    for label, value in (("base", c["base"]), ("head", c["head"]), ("规则摘要", c["rules"]), ("专家", state["agent_id"])):
+        content.append(f"<dt>{label}</dt><dd><code>{escape(value)}</code></dd>")
+    content.extend(("</dl>", f"<p><strong>发现 {len(result['findings'])} 项</strong></p>", f"<p>{escape(result['summary'])}</p>",
+                    "<h2>模块覆盖</h2><table><thead><tr><th>模块</th><th>影响与理由</th><th>核对路径、证据及缺口</th></tr></thead><tbody>"))
+    for module in result["modules"]:
+        cells = (module["id"], module["impact"] + "：" + module["reason"], module_details(module))
+        content.append("<tr>" + "".join(f"<td>{escape(cell)}</td>" for cell in cells) + "</tr>")
+    content.append("</tbody></table><h2>逐条发现</h2>")
+    if not result["findings"]:
+        content.append("<p>已检查范围内无可确认的问题。证据缺口列于下方。</p>")
+    for f in sorted(result["findings"], key=lambda item: (item["severity"], item["id"])):
+        location = f"{f['path']}:{f['line']}"
+        content.extend((f"<article><h3>{escape(f['id'])} · {escape(f['severity'])} · {escape(f['title'])}</h3>",
+                        f"<p><a href='{escape(source_link(c, f))}'>{escape(location)}</a>（{escape(f['side'])}） · "
+                        f"{escape(', '.join(f['modules']))}</p>", "<dl>"))
+        content.extend(f"<dt>{label}</dt><dd>{escape(value)}</dd>" for label, value in finding_details(f))
+        content.append("</dl></article>")
+    content.append("<h2>证据缺口</h2>")
+    if result["gaps"]:
+        content.extend(("<ul>", *(f"<li>{escape(gap)}</li>" for gap in result["gaps"]), "</ul>"))
+    else:
+        content.append("<p>未额外记录缺口。证据类型按各项标注。</p>")
+    content.append("<p>审查范围为候选与既有证据。合入阻塞由非作者评审按既有标准确认。</p></main></body></html>")
+    return "\n".join(['<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">',
+                       '<meta name="viewport" content="width=device-width, initial-scale=1">', *content, ""])
+
+
 def collect(root: Path, packet: Path, state: dict, result: dict) -> None:
     fresh(root, state)
     validate_result(root, state, result)
     report = render(state, result)
-    (packet.parent / "report.md").write_text(report, encoding="utf-8", newline="\n")
-    state.update(status="reviewed", result=result, report_sha=digest(report.encode()))
+    html = render_html(state, result)
+    (packet.parent / "report.md").write_bytes(report.encode("utf-8"))
+    (packet.parent / HTML_REPORT_NAME).write_bytes(html.encode("utf-8"))
+    state.update(status="reviewed", result=result, report_sha=digest(report.encode()), html_sha=digest(html.encode()))
 
 
 def report_sha(packet: Path, state: dict) -> str:
@@ -317,18 +380,26 @@ def report_sha(packet: Path, state: dict) -> str:
     return value
 
 
-def session_reported(packet: Path, state: dict, session: str, report_hash: str) -> None:
+def html_sha(packet: Path, state: dict) -> str:
+    value = digest((packet.parent / HTML_REPORT_NAME).read_bytes())
+    if value != state.get("html_sha"):
+        raise ValueError("HTML report changed; deliver the verified artifact")
+    return value
+
+
+def session_reported(packet: Path, state: dict, session: str, report_hash: str, html_hash: str) -> None:
     if state["status"] not in ("reviewed", "complete") or session != state["session"]:
-        raise ValueError("Current parent conversation must report the expert result first")
-    if report_sha(packet, state) != report_hash:
-        raise ValueError("Conversation report hash does not match")
-    state["session_report"] = {"session": session, "sha": report_hash}
+        raise ValueError("Current parent conversation must share the HTML report first")
+    if report_sha(packet, state) != report_hash or html_sha(packet, state) != html_hash:
+        raise ValueError("Report hash does not match")
+    state["session_report"] = {"session": session, "sha": report_hash, "html_sha": html_hash}
 
 
 def pr_recorded(root: Path, packet: Path, state: dict, pr: dict, receipt: dict) -> None:
     fresh(root, state, pr)
-    if state.get("session_report") != {"session": state["session"], "sha": report_sha(packet, state)}:
-        raise ValueError("Report in the current conversation before syncing the PR")
+    expected = {"session": state["session"], "sha": report_sha(packet, state), "html_sha": html_sha(packet, state)}
+    if state.get("session_report") != expected:
+        raise ValueError("Share the HTML report in the current conversation before syncing the PR")
     c = state["candidate"]
     comment_id = receipt.get("id")
     if type(comment_id) is not int or comment_id < 1:
@@ -363,6 +434,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--agent-id")
     parser.add_argument("--result", type=Path)
     parser.add_argument("--report-sha")
+    parser.add_argument("--html-sha")
     parser.add_argument("--receipt", type=Path)
     parser.add_argument("--reason")
     args = parser.parse_args(argv)
@@ -389,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("--result is required")
                 collect(root, packet, state, read_json(args.result))
             elif args.command == "session-reported":
-                session_reported(packet, state, args.session, args.report_sha)
+                session_reported(packet, state, args.session, args.report_sha, args.html_sha)
             elif args.command in ("pr-recorded", "check"):
                 if args.pr_json is None or args.receipt is None:
                     raise ValueError("--pr-json and --receipt readbacks are required")
@@ -400,7 +472,9 @@ def main(argv: list[str] | None = None) -> int:
             write_json(packet, state)
         print(json.dumps({"packet": str(packet), "status": state["status"],
                           "agent_id": state.get("agent_id"), "candidate": state["candidate"],
-                          "report_sha": state.get("report_sha"), "pr_receipt": state.get("pr_receipt")}, ensure_ascii=False))
+                          "report_sha": state.get("report_sha"), "html_sha": state.get("html_sha"),
+                          "report_html": str(packet.parent / HTML_REPORT_NAME) if state.get("html_sha") else None,
+                          "pr_receipt": state.get("pr_receipt")}, ensure_ascii=False))
         return 0
     except (ValueError, OSError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         if state is not None and packet is not None and (isinstance(exc, StaleReview) or args.command in ("pr-recorded", "check")):

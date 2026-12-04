@@ -83,7 +83,8 @@ class HandoffTests(unittest.TestCase):
                 "body": (self.packet.parent / "report.md").read_text(encoding="utf-8")}
 
     def acknowledge(self):
-        review.session_reported(self.packet, self.state, self.state["session"], self.state["report_sha"])
+        review.session_reported(self.packet, self.state, self.state["session"],
+                                self.state["report_sha"], self.state["html_sha"])
 
     def complete(self):
         self.acknowledge()
@@ -105,6 +106,9 @@ class HandoffTests(unittest.TestCase):
         self.collected()
         self.assertIn("发现 0 项", self.receipt()["body"])
         self.assertIn("GUI not observed", self.receipt()["body"])
+        html = (self.packet.parent / "pr_check_report.html").read_text(encoding="utf-8")
+        self.assertIn("发现 0 项", html)
+        self.assertIn("GUI not observed", html)
         with self.assertRaises(ValueError):
             review.check(self.root, self.packet, self.state, self.pr, self.receipt())
         self.complete()
@@ -116,9 +120,57 @@ class HandoffTests(unittest.TestCase):
 
     def test_session_receipt_cannot_use_other_conversation_or_content(self):
         self.collected()
-        for session, hashed in (("other", self.state["report_sha"]), (self.state["session"], "wrong")):
+        session, report_hash, html_hash = (self.state[key] for key in ("session", "report_sha", "html_sha"))
+        for attempt in (("other", report_hash, html_hash), (session, "wrong", html_hash),
+                        (session, report_hash, "wrong")):
             with self.assertRaises(ValueError):
-                review.session_reported(self.packet, self.state, session, hashed)
+                review.session_reported(self.packet, self.state, *attempt)
+
+    def test_html_report_contains_escaped_findings_and_fixed_source_links(self):
+        review.start(self.state, "actual-child-1")
+        result = self.result(True)
+        result["findings"][0]["title"] = "<script>untrusted</script> & finding"
+        review.collect(self.root, self.packet, self.state, result)
+        html = (self.packet.parent / "pr_check_report.html").read_text(encoding="utf-8")
+        for value in ("PR95-001", self.base, self.head, "actual-child-1", "shared/text.cpp#L2",
+                      "edit while waiting", "user input lost", "check revision", "GUI not observed",
+                      "&lt;script&gt;untrusted&lt;/script&gt; &amp; finding", "待开发者决定"):
+            self.assertIn(value, html)
+        self.assertNotIn("<script>", html)
+        self.complete()
+
+    def test_cli_exposes_html_artifact_and_accepts_its_delivery_receipt(self):
+        review.start(self.state, "actual-child-1")
+        review.write_json(self.packet, self.state)
+        result_file = self.packet.parent / "expert-result.json"
+        review.write_json(result_file, self.result(True))
+        common = ["--root", str(self.root), "--packet", str(self.packet)]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(review.main(["collect", *common, "--result", str(result_file)]), 0)
+        delivery = json.loads(output.getvalue())
+        self.assertEqual(Path(delivery["report_html"]), self.packet.parent / "pr_check_report.html")
+        self.assertEqual(delivery["html_sha"], review.digest(Path(delivery["report_html"]).read_bytes()))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(review.main(["session-reported", *common, "--session", self.state["session"],
+                                          "--report-sha", delivery["report_sha"], "--html-sha", delivery["html_sha"]]), 0)
+        saved = review.read_json(self.packet)
+        self.assertEqual(saved["session_report"]["html_sha"], delivery["html_sha"])
+        review.pr_recorded(self.root, self.packet, saved, self.pr, self.receipt())
+        self.assertEqual(saved["status"], "complete")
+
+    def test_changed_or_missing_html_cannot_complete_handoff(self):
+        self.collected()
+        path = self.packet.parent / "pr_check_report.html"
+        original = path.read_bytes()
+        path.write_bytes(original + b"modified")
+        with self.assertRaisesRegex(ValueError, "HTML report changed"):
+            self.acknowledge()
+        path.write_bytes(original)
+        self.complete()
+        path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            review.check(self.root, self.packet, self.state, self.pr, self.receipt())
 
     def test_other_pr_or_modified_body_is_rejected(self):
         self.collected(True)
@@ -255,7 +307,7 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(state["status"], "reviewed")
         with self.assertRaises(ValueError):
             review.pr_recorded(self.root, packet, state, self.pr, self.receipt())
-        review.session_reported(packet, state, "another-parent", state["report_sha"])
+        review.session_reported(packet, state, "another-parent", state["report_sha"], state["html_sha"])
         review.pr_recorded(self.root, packet, state, self.pr, self.receipt())
 
     def test_capability_hints_include_both_sides_of_rename(self):
@@ -272,6 +324,7 @@ class HandoffTests(unittest.TestCase):
         review.start(state, "actual-child-1")
         review.collect(self.root, packet, state, self.result())
         self.assertIn("历史回放", (packet.parent / "report.md").read_text(encoding="utf-8"))
+        self.assertIn("历史回放", (packet.parent / "pr_check_report.html").read_text(encoding="utf-8"))
 
     def test_evidence_cannot_be_written_into_source(self):
         with self.assertRaises(ValueError):
