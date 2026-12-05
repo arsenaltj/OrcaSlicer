@@ -319,6 +319,7 @@ std::vector<SliceDetailRow> candidate_detail_rows(
         if (metrics->total_material_volume_mm3.known())
             rows.push_back({_L("耗材体积"), wxString::Format(_L("%.1f cm³"), *metrics->total_material_volume_mm3.value / 1000.), _L("原生试切结果")});
     }
+    for (auto& row : rows) row.statistic = true;
     for (const auto& entry : parameters) {
         const auto* definition = print_config_def.get(entry.key);
         rows.push_back({
@@ -381,8 +382,8 @@ std::vector<SliceDetailRow> official_detail_rows(PartPlate* plate)
     const auto& statistics = plate->get_slice_result()->print_statistics;
     const double seconds = statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
     const auto grams = plate->get_slice_result()->material_weight_grams(statistics.total_volumes_per_extruder);
-    rows.push_back({_L("打印时间"), format_estimated_time(seconds), _L("正式切片结果")});
-    rows.push_back({_L("实际耗材"), grams ? wxString::Format(_L("%.2f g"), *grams) : _L("暂无"), _L("正式切片结果")});
+    rows.push_back({_L("打印时间"), format_estimated_time(seconds), _L("正式切片结果"), true});
+    rows.push_back({_L("实际耗材"), grams ? wxString::Format(_L("%.2f g"), *grams) : _L("暂无"), _L("正式切片结果"), true});
     return rows;
 }
 }
@@ -631,13 +632,13 @@ void RedesignShell::build_model_workflow()
     smart_content->Add(m_slice_parameter_panel,0,wxEXPAND | wxALL,FromDIP(16));
     m_slice_parameter_panel->Hide();
     m_slice_analyze = slicing_link(m_smart_slicing_content, _L("重新分析"));
-    smart_content->Add(m_slice_analyze, 0, wxEXPAND | wxALL, FromDIP(8));
+    smart_content->Add(m_slice_analyze, 0, wxEXPAND | wxALL | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(8));
     m_slice_analyze->Hide();
     m_slice_analyze->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         if (m_slicing_host) { m_slicing_host->analyze_workbench(); apply_slicing_state(m_slicing_host->workbench_snapshot()); }
     });
     m_slice_orientation = slicing_link(m_smart_slicing_content, _L("比较摆放角度"));
-    smart_content->Add(m_slice_orientation, 0, wxEXPAND | wxALL, FromDIP(8));
+    smart_content->Add(m_slice_orientation, 0, wxEXPAND | wxALL | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(8));
     m_slice_orientation->Hide();
     m_slice_orientation->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         if (!m_slicing_host) return;
@@ -699,17 +700,19 @@ void RedesignShell::build_model_workflow()
     ai->Add(m_custom_process_content, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
     m_custom_process_content->Hide();
     m_slice_cancel = slicing_link(settings, _L("取消分析"));
-    root->Add(m_slice_cancel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(8));
+    root->Add(m_slice_cancel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(8));
     m_slice_cancel->Hide();
     m_slice_cancel->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        if (workbench_slice_running(m_plater && m_plater->is_background_process_slicing(),
+        if (m_slicing_state.waiting_for_trial_exit || m_slicing_state.preparing_official_process) {
+            if (m_slicing_host) m_slicing_host->cancel_workbench_analysis();
+        } else if (workbench_slice_running(m_plater && m_plater->is_background_process_slicing(),
                                     m_slicing_state.official.phase))
             m_plater->cancel_current_slice();
         else if (m_slicing_host) m_slicing_host->cancel_workbench_analysis();
     });
     m_slice_status = new wxStaticText(settings, wxID_ANY, wxEmptyString);
     RedesignTheme::style_text(m_slice_status, RedesignTheme::secondary_text_colour(), 9);
-    root->Add(m_slice_status, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(16));
+    root->Add(m_slice_status, 0, wxEXPAND | wxLEFT | wxRIGHT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(16));
     m_slice_status->Hide();
     m_slice_status->SetCursor(wxCURSOR_HAND);
     m_slice_status->Bind(wxEVT_LEFT_UP,[this](wxMouseEvent&) {
@@ -2581,7 +2584,7 @@ void RedesignShell::apply_slicing_snapshot()
         if (layer.empty()) layer = availabilities[i];
     }
     const auto display_goal = state.has_selected_goal ? state.selected_goal :
-        state.pending_slice_goal.value_or(state.last_sliced_goal.value_or(RECOMMENDATION_GOALS.front()));
+        state.pending_slice_goal.value_or(state.last_sliced_goal.value_or(state.selected_goal));
     const size_t selected = static_cast<size_t>(display_goal);
     const bool has_display_goal = state.has_selected_goal || state.pending_slice_goal.has_value() ||
         state.last_sliced_goal.has_value();
@@ -2591,21 +2594,26 @@ void RedesignShell::apply_slicing_snapshot()
     std::vector<SliceDetailRow> detail_rows;
     const bool official_ready = state.official_statistics_ready &&
         !background_slicing && plate && plate->is_slice_result_valid();
+    auto statistics = official_ready ? SliceStatistics::Official : SliceStatistics::Pending;
     const bool cloud_waiting = state.recommendation_source == SlicingRecommendationSource::Cloud &&
         (state.analyzing || !workbench_recommendation_parameters_ready(state));
     if (cloud_waiting) {
         const bool pending = state.analyzing;
         const auto value = pending ? _L("AI推理中...") : _L("暂无推荐");
-        detail_rows = {{_L("预计打印时间"), pending ? _L("计算中...") : _L("暂无"), {}},
-                       {_L("预计耗材"), pending ? _L("计算中...") : _L("暂无"), {}}};
+        detail_rows = {{_L("预计打印时间"), pending ? _L("计算中...") : _L("暂无"), {}, true},
+                       {_L("预计耗材"), pending ? _L("计算中...") : _L("暂无"), {}, true}};
         for (const auto& label : {_L("表面质量"), _L("悬垂风险"), _L("层高"), _L("墙数"),
                                  _L("填充率"), _L("外壁速度"), _L("支撑"), _L("支撑角度"),
                                  _L("自适应层高"), _L("墙生成器")})
             detail_rows.push_back({label, value, {}});
     }
-    else if (has_parameters)
-        detail_rows = candidate_detail_rows(state.effective_parameters[selected], state.metrics[selected],
+    else if (has_parameters) {
+        const auto& metrics = state.metrics[selected];
+        detail_rows = candidate_detail_rows(state.effective_parameters[selected], metrics,
             official_ready ? official_detail_rows(plate) : std::vector<SliceDetailRow>{});
+        if (!official_ready && metrics && metrics->estimated_time_seconds.known() && metrics->total_material_volume_mm3.known())
+            statistics = SliceStatistics::Estimate;
+    }
     else if (selected_quick != nullptr) {
         auto estimate = slicing_display_estimate(state, display_goal, *selected_quick);
         if (running && !official_ready && estimate.status == ExactEstimateStatus::Failed)
@@ -2613,18 +2621,24 @@ void RedesignShell::apply_slicing_snapshot()
         detail_rows = exact_estimate_detail_rows(*selected_quick, estimate,
             official_ready ? official_detail_rows(plate) : std::vector<SliceDetailRow>{},
             estimate.revision != state.session.workspace_revision, running);
+        if (!official_ready && slicing_estimate_statistics_ready(
+                estimate, state.session.workspace_revision, display_goal, *selected_quick))
+            statistics = SliceStatistics::Estimate;
+        else if (!official_ready && estimate.status == ExactEstimateStatus::Failed &&
+                 !format_ai_estimated_time(selected_quick->estimated_time_seconds).empty())
+            statistics = SliceStatistics::Approximation;
     }
     else if (official_ready)
         detail_rows = official_detail_rows(plate);
 
-    const bool complete = slicing_parameter_group_complete(state, display_goal, official_ready);
     const bool terminal = slicing_parameter_group_terminal(state, display_goal);
-    // Parameter values belong to the selected recommendation immediately. Its
-    // statistics have their own state and are only shown for matching evidence.
-    if (!complete && !terminal && state.recommendation_source == SlicingRecommendationSource::Cloud && state.analyzing)
+    const bool recommendations_ready = !cloud_waiting && (has_parameters || selected_quick != nullptr);
+    if (cloud_waiting && state.analyzing)
         for (auto& layer : parameter_group.layers) layer = _L("计算中...");
     parameter_group.details = std::move(detail_rows);
-    const bool parameters_changed = m_slicing_parameters.submit(state, std::move(parameter_group), complete, terminal);
+    const bool update_smart_sidebar = !m_native_slicing && !external_toolpath;
+    const bool parameters_changed = update_smart_sidebar && m_slicing_parameters.submit(
+        state, display_goal, std::move(parameter_group), recommendations_ready, statistics);
     const auto& displayed = m_slicing_parameters.group();
     detail_rows = displayed.details;
     for (size_t i = 0; i < titles.size(); ++i) {
@@ -2655,26 +2669,25 @@ void RedesignShell::apply_slicing_snapshot()
                 m_slice_parameter_values.push_back(value);
                 layout_changed = true;
             }
-            bool parameter_layout_changed = false;
+            bool rows_changed = false;
+            bool widths_changed = false;
             for (size_t i = 0; i < m_slice_parameter_labels.size(); ++i) {
                 const bool visible = i < detail_rows.size();
                 const wxString label_text = visible ? detail_rows[i].label : wxEmptyString;
                 const wxString value_text = visible ? detail_rows[i].value : wxEmptyString;
-                parameter_layout_changed = set_slicing_detail_visible(
-                    *parameters->GetItem(m_slice_parameter_labels[i]), visible) || parameter_layout_changed;
-                parameter_layout_changed = set_slicing_detail_visible(
-                    *parameters->GetItem(m_slice_parameter_values[i]), visible) || parameter_layout_changed;
-                parameter_layout_changed = set_slicing_detail_label(*m_slice_parameter_labels[i],
-                    label_text) || parameter_layout_changed;
-                parameter_layout_changed = set_slicing_detail_label(*m_slice_parameter_values[i],
-                    value_text) || parameter_layout_changed;
+                rows_changed = set_slicing_detail_visible(
+                    *parameters->GetItem(m_slice_parameter_labels[i]), visible) || rows_changed;
+                rows_changed = set_slicing_detail_visible(
+                    *parameters->GetItem(m_slice_parameter_values[i]), visible) || rows_changed;
+                widths_changed = set_slicing_detail_label(*m_slice_parameter_labels[i],
+                    label_text) || widths_changed;
+                widths_changed = set_slicing_detail_label(*m_slice_parameter_values[i],
+                    value_text) || widths_changed;
                 set_control_tooltip(m_slice_parameter_labels[i], visible ? detail_rows[i].section : wxEmptyString);
                 set_control_tooltip(m_slice_parameter_values[i], visible ? detail_rows[i].section : wxEmptyString);
             }
-            if (parameter_layout_changed) {
-                parameters->Layout();
-                layout_changed = true;
-            }
+            if (rows_changed || widths_changed) parameters->Layout();
+            layout_changed = rows_changed || layout_changed;
         }
     }
     const bool lightweight_ready = state.lightweight_analysis && state.lightweight_analysis->completed;
@@ -2809,10 +2822,18 @@ void RedesignShell::apply_slicing_snapshot()
         status = _L("备选摆放试切未通过，保留当前摆放。");
     const bool placement_blocked = !running && !external_toolpath && state.placement_blocked;
     if (placement_blocked) status = wxString::FromUTF8(SliceDiagnostics::object_outside_plate());
+    const bool preparing = state.waiting_for_trial_exit || state.preparing_official_process;
+    if (state.waiting_for_trial_exit) status = _L("正在停止后台试切…");
+    else if (state.preparing_official_process) status = _L("正在准备正式切片…");
+    const bool retained_official = update_smart_sidebar && m_slicing_parameters.retaining_official();
+    const bool updating_estimate = update_smart_sidebar && m_slicing_parameters.retaining_previous() &&
+        !terminal && !placement_blocked && !preparing && !running;
+    if (updating_estimate) status = _L("正在更新预估…");
+    if (retained_official) status = _L("上次切片结果 · ") + status;
     set_control_tooltip(m_slice_status, status);
-    layout_changed = m_slice_orientation->Show(!m_native_slicing && !running && state.can_start &&
+    m_slice_orientation->Show(!m_native_slicing && !running && state.can_start &&
         state.recommendation_source == SlicingRecommendationSource::Local &&
-        state.exact_estimate.status == ExactEstimateStatus::Ready) || layout_changed;
+        state.exact_estimate.status == ExactEstimateStatus::Ready);
     m_slice_orientation->SetLabel(state.orientation_estimate ? _L("查看备选摆放") : _L("比较摆放角度"));
     m_slice_orientation->Enable(!state.orientation_running);
     const bool needs_attention = !state.analyzing && !state.diagnostic.empty();
@@ -2826,7 +2847,8 @@ void RedesignShell::apply_slicing_snapshot()
     // look unavailable and removed the only way to rerun it.
     const bool prior_mode_result = !running && plate && plate->is_slice_result_valid() &&
         !matching_workbench_result(plate, m_native_slicing, external_toolpath, state);
-    const bool show_analysis_status = running || prior_mode_result || state.analyzing || recommendation_ready || needs_attention || trial_failed ||
+    const bool show_analysis_status = retained_official || updating_estimate || running || prior_mode_result ||
+        state.analyzing || recommendation_ready || needs_attention || trial_failed ||
         position_changed || state.orientation_running || !state.orientation_diagnostic.empty() ||
         recommendation_stage == RecommendationStage::EstimatingCloud ||
         recommendation_stage == RecommendationStage::EstimatingLocal ||
@@ -2836,7 +2858,7 @@ void RedesignShell::apply_slicing_snapshot()
     const bool official_status = running || state.official.phase == OfficialSlicePhase::Completed ||
         !state.official.diagnostic_code.empty();
     if (m_custom_process_content) m_custom_process_content->Enable(!running);
-    wxString status_label = placement_blocked ? status : prior_mode_result && !trial_failed
+    wxString status_label = placement_blocked || retained_official || updating_estimate ? status : prior_mode_result && !trial_failed
         ? (plate->uses_workbench_smart_process() ? _L("当前预览：上一次智能切片") : _L("当前预览：Orca原生切片"))
         : m_native_slicing && !official_status
         ? (plate && plate->is_slice_result_valid()
@@ -2860,16 +2882,17 @@ void RedesignShell::apply_slicing_snapshot()
             status_label += summary;
         }
     }
-    layout_changed = m_slice_status->Show(placement_blocked || show_analysis_status ||
-        (m_native_slicing && !status_label.empty())) || layout_changed;
-    layout_changed = set_wrapped_label(m_slice_status, status_label, FromDIP(316)) || layout_changed;
-    layout_changed = m_slice_analyze->Show(workbench_show_reanalyze(state) && !running) || layout_changed;
+    m_slice_status->Show(placement_blocked || show_analysis_status || (m_native_slicing && !status_label.empty()));
+    const int previous_status_height = m_slice_status->GetMinSize().GetHeight();
+    set_wrapped_label(m_slice_status, status_label, FromDIP(316));
+    layout_changed = previous_status_height != m_slice_status->GetMinSize().GetHeight() || layout_changed;
+    m_slice_analyze->Show(workbench_show_reanalyze(state) && !running);
     m_slice_analyze->SetLabel(_L("重新分析"));
     set_control_tooltip(m_slice_analyze, state.recommendation_source == SlicingRecommendationSource::Cloud ?
         _L("重新请求综合最优、速度优先、质量优先三种方案。") :
         _L("重新计算当前选中的方案及其原生预估。"));
     layout_changed = m_slice_keep_mesh->Show(state.can_keep_current_mesh && !state.analyzing && !running) || layout_changed;
-    const auto route = workbench_slice_route(m_native_slicing, running || m_import_in_progress || m_slice_tools->busy(),
+    const auto route = workbench_slice_route(m_native_slicing, running || preparing || m_import_in_progress || m_slice_tools->busy(),
         state.can_retry, state.can_start, plate && plate->has_printable_instances(), state.placement_blocked);
     m_slice_start->Enable(route != WorkbenchSliceRoute::Unavailable);
     m_slice_start->SetLabel(state.can_retry && !m_native_slicing ? _L("重试切片") : _L("开始切片"));
@@ -2883,8 +2906,8 @@ void RedesignShell::apply_slicing_snapshot()
         set_control_tooltip(m_slice_start, wxEmptyString);
     }
     m_slice_analyze->Enable(state.can_analyze);
-    layout_changed = m_slice_cancel->Show((!m_native_slicing && workbench_analysis_busy(state)) || running) || layout_changed;
-    m_slice_cancel->SetLabel(running ? _L("取消切片") : _L("取消分析"));
+    m_slice_cancel->Show(preparing || (!m_native_slicing && workbench_analysis_busy(state)) || running);
+    m_slice_cancel->SetLabel(running || preparing ? _L("取消切片") : _L("取消分析"));
     const bool can_switch = slicing_mode_switch_allowed();
     m_ai_slicing_tab->Enable(can_switch);
     m_native_slicing_tab->Enable(can_switch);
@@ -2974,6 +2997,7 @@ void RedesignShell::start_workbench_slice()
     const auto reviewed = m_slicing_host->workbench_snapshot();
     auto* plate = m_plater->get_partplate_list().get_curr_plate();
     const auto route = workbench_slice_route(m_native_slicing,
+        reviewed.waiting_for_trial_exit || reviewed.preparing_official_process ||
         workbench_slice_running(m_plater && m_plater->is_background_process_slicing(), reviewed.official.phase),
         reviewed.can_retry, reviewed.can_start, plate && plate->has_printable_instances(), reviewed.placement_blocked);
     if (route == WorkbenchSliceRoute::Unavailable) { apply_slicing_state(reviewed); return; }

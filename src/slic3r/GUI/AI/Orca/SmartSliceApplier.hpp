@@ -33,7 +33,8 @@ public:
     static bool BuildConfig(const DynamicPrintConfig& base_config,
                             const AI::SmartSlicing::SliceRecommendation& selected_plan,
                             DynamicPrintConfig& output_config,
-                            std::string* diagnostic = nullptr);
+                            std::string* diagnostic = nullptr,
+                            DynamicPrintConfig* recommended_options = nullptr);
 
 private:
     const Model* m_model{nullptr};

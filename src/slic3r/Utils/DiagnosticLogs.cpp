@@ -67,7 +67,9 @@ struct Temporary {
 bool is_log(const boost::filesystem::path& path) {
     auto name=path.filename().string();std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return char(std::tolower(c));});
     static const std::regex allowed(R"(.*(?:\.log(?:\.[0-9]+)?|\.jsonl|\.ndjson|\.txt)$)");
-    return std::regex_match(name,allowed);
+    if (std::regex_match(name,allowed)) return true;
+    static const std::regex smart_slice(R"(smart-slice-\d+-[a-f0-9]{8}\.json)");
+    return path.parent_path() == "smart-slicing" && std::regex_match(name, smart_slice);
 }
 wxString wx_path(const boost::filesystem::path& path) {
 #ifdef _WIN32
@@ -150,11 +152,12 @@ LogExportResult export_logs(const boost::filesystem::path& data,const boost::fil
         if(error) throw std::runtime_error("无法读取日志目录");
         while(it!=end) {
             check(cancel);const auto source=it->path();
+            const auto relative=source.lexically_relative(root);
             const auto status=it->symlink_status(error);
             if(error) {result.omitted.push_back(relative_name(source.lexically_relative(root)));omissions.push_back({{"path",result.omitted.back()},{"reason","日志已轮转或状态不可读"}});}
             else if(fs::is_symlink(status)) it.disable_recursion_pending();
-            else if(fs::is_regular_file(status) && is_log(source)) {
-                const auto relative=source.lexically_relative(root);const auto name=relative_name(relative);
+            else if(fs::is_regular_file(status) && is_log(relative)) {
+                const auto name=relative_name(relative);
                 const auto dest=temporary.path/"logs"/relative;
                 if(progress) progress("正在整理并脱敏日志…（"+name+"）");
                 try {
@@ -169,7 +172,7 @@ LogExportResult export_logs(const boost::filesystem::path& data,const boost::fil
         }
         if(result.files.empty()) {result.empty=result.omitted.empty();if(!result.empty) result.error="日志均无法读取，请检查文件占用或磁盘权限";return result;}
         Json manifest={{"applicationVersion",version},{"exportedAt",wxDateTime::UNow().ToUTC().FormatISOCombined('T').ToStdString()+"Z"},
-            {"files",std::move(files)},{"omitted",std::move(omissions)},{"scope","当前配置目录/log；不包含模型、历史、账号存储或完整配置"}};
+            {"files",std::move(files)},{"omitted",std::move(omissions)},{"scope","当前配置目录/log 的普通日志和切片参数快照"}};
         {fs::ofstream out(temporary.path/"manifest.json",std::ios::binary);out<<manifest.dump(2);out.close();if(!out) throw std::runtime_error("无法写入日志清单");}
         check(cancel);if(progress) progress("正在生成日志 ZIP…");
         const auto archive=temporary.path/"logs.zip";

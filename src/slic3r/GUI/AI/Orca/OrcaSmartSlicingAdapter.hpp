@@ -33,6 +33,7 @@ public:
     explicit OrcaSmartSlicingAdapter(Plater* plater) : m_plater(plater) {}
 
     AI::SmartSlicing::WorkspaceRevision current_revision() const override;
+    AI::SmartSlicing::WorkspaceRevision current_revision(std::string& sidebar_scope) const;
     AI::SmartSlicing::WorkspaceContext capture_context() const override;
     bool set_usage_purpose(AI::SmartSlicing::UsagePurpose purpose);
     AI::SmartSlicing::UsagePurpose usage_purpose() const { return m_usage_purpose; }
@@ -55,7 +56,7 @@ private:
     std::optional<AI::SmartSlicing::ProtectedRegionBindingTarget> current_region_target(
         uint64_t object_id, uint64_t volume_id) const;
     AI::SmartSlicing::WorkspaceContext capture_context_impl(bool include_diagnostics,
-        OrcaSliceInputIdentity* slice_input = nullptr) const;
+        OrcaSliceInputIdentity* slice_input = nullptr, std::string* sidebar_scope = nullptr) const;
 
     Plater* m_plater{nullptr};
     AI::SmartSlicing::UsagePurpose m_usage_purpose{AI::SmartSlicing::UsagePurpose::General};

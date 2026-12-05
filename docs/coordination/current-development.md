@@ -1,3 +1,15 @@
+# 智能切片试切调度与参数日志（2026-12-05）
+
+**主线**　沿原审批范围实施 `SS-EST-01～08`、`SS-LOG-01～03`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-parameter-log-and-estimate-20261204)
+**本轮**　11 项原定用例与侧栏补充场景通过验收，390 项定向 C++ 测试通过。Windows 测试程序完成 19,619 个运行文件的校验。 [逐项验收](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-20261205-acceptance)
+**未结**　全仓 AI 集成检查仍报告既有 Plater 差异预算问题。
+**下一步**　经过验收的 Windows 测试程序可供本机试用，原开发事项返回点保留在下方。
+**计划变更**　试切调度、正式切片参数日志和侧栏连续显示一并归档到本地代码提交，验收证据及运行版本见主计划。
+
+**当前焦点**　侧栏连续显示通过 Windows 实窗验收。原马模型对照中，新版连续三次平移保留数据和位置，最后一次试切回填统计。正式切片交接、故障恢复与显示归属通过复验。 [.tmp/dev/run 测试版本、截图与结果](../../.tmp/dev/evidence/smart-slicing-sidebar-20261205/index.html)
+
+---
+
 # ai-commit-report｜聊天需求与代码变更核对（2026-12-03）
 
 **主线**　`codex/task/ai-commit-report` 已同步团队集成 `6dfdf873a6`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#ai-commit-report)

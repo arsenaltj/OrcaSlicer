@@ -4,7 +4,9 @@
 #include "../I18N.hpp"
 #include "../Presentation/UiLifecycle.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <vector>
 #include "../AI/Orca/OrcaTrialSliceExecutor.hpp"
 #include <wx/sizer.h>
@@ -33,8 +35,9 @@ struct SliceDetailRow
     wxString label;
     wxString value;
     wxString section;
+    bool statistic {false};
     bool operator==(const SliceDetailRow& rhs) const {
-        return label == rhs.label && value == rhs.value && section == rhs.section;
+        return label == rhs.label && value == rhs.value && section == rhs.section && statistic == rhs.statistic;
     }
 };
 
@@ -50,50 +53,61 @@ struct SliceParameterGroup {
     bool operator==(const SliceParameterGroup& rhs) const { return layers == rhs.layers && details == rhs.details; }
 };
 
-// Display values only. Session remains the owner of recommendations, estimates
-// and command eligibility, including while this last complete group is retained.
+enum class SliceStatistics { Pending, Approximation, Estimate, Official };
+
+// The sidebar owns display values. The session owns the current input and action eligibility.
 class SlicingParameterPresentation {
 public:
-    bool submit(const SmartSlicingWorkbenchState& state, SliceParameterGroup next, bool complete, bool terminal) {
-        const auto goal = state.has_selected_goal ? state.selected_goal : state.pending_slice_goal.value_or(
-            state.last_sliced_goal.value_or(AI::SmartSlicing::RECOMMENDATION_GOALS.front()));
-        const auto identity = std::make_tuple(state.session.workspace_revision, state.recommendation_source, goal,
-            state.has_selected_goal || state.pending_slice_goal.has_value() || state.last_sliced_goal.has_value());
-        const bool same = m_identity && *m_identity == identity;
-        if (same && m_complete && !complete && !terminal) return false;
-        const bool changed = !same || !(m_group == next);
+    bool submit(const SmartSlicingWorkbenchState& state, AI::SmartSlicing::RecommendationGoal goal,
+                SliceParameterGroup next, bool recommendations_ready, SliceStatistics statistics)
+    {
+        const auto identity = std::make_tuple(state.sidebar_scope, state.recommendation_source, goal);
+        const bool same = !state.sidebar_scope.empty() && m_identity && *m_identity == identity;
+        const bool keep_recommendations = same && m_recommendations_ready && !recommendations_ready;
+        const bool keep_statistics = same && (statistics == SliceStatistics::Pending || statistics == SliceStatistics::Approximation) &&
+            (m_statistics != SliceStatistics::Pending || (keep_recommendations && next.details.empty()));
+        m_retaining_previous = keep_recommendations || keep_statistics;
+        m_retaining_official = keep_statistics && m_statistics == SliceStatistics::Official;
+        if (keep_recommendations) {
+            next.layers = m_group.layers;
+            next.details.erase(std::remove_if(next.details.begin(), next.details.end(),
+                [](const auto& row) { return !row.statistic; }), next.details.end());
+            std::copy_if(m_group.details.begin(), m_group.details.end(), std::back_inserter(next.details),
+                [](const auto& row) { return !row.statistic; });
+        } else if (keep_statistics) {
+            // Optional native details remain visible until the new trial provides them.
+            for (const auto& row : m_group.details) {
+                if (!row.statistic && std::none_of(next.details.begin(), next.details.end(),
+                    [&row](const auto& current) { return current.label == row.label; }))
+                    next.details.push_back(row);
+            }
+        }
+        if (keep_statistics) {
+            next.details.erase(std::remove_if(next.details.begin(), next.details.end(),
+                [](const auto& row) { return row.statistic; }), next.details.end());
+            const auto end = std::find_if(m_group.details.begin(), m_group.details.end(),
+                [](const auto& row) { return !row.statistic; });
+            next.details.insert(next.details.begin(), m_group.details.begin(), end);
+        }
+        const bool changed = !(m_group == next);
         m_identity = identity;
-        m_complete = complete;
+        m_recommendations_ready = recommendations_ready || keep_recommendations;
+        if (!keep_statistics) m_statistics = statistics;
         m_group = std::move(next);
         return changed;
     }
     const SliceParameterGroup& group() const { return m_group; }
+    bool retaining_previous() const { return m_retaining_previous; }
+    bool retaining_official() const { return m_retaining_official; }
 private:
-    using Identity = std::tuple<AI::SmartSlicing::WorkspaceRevision, SlicingRecommendationSource,
-        AI::SmartSlicing::RecommendationGoal, bool>;
+    using Identity = std::tuple<std::string, SlicingRecommendationSource, AI::SmartSlicing::RecommendationGoal>;
     std::optional<Identity> m_identity;
     SliceParameterGroup m_group;
-    bool m_complete {false};
+    bool m_recommendations_ready {false};
+    SliceStatistics m_statistics {SliceStatistics::Pending};
+    bool m_retaining_previous {false};
+    bool m_retaining_official {false};
 };
-
-inline bool slicing_parameter_group_complete(const SmartSlicingWorkbenchState& state,
-    AI::SmartSlicing::RecommendationGoal goal, bool official_ready)
-{
-    if (official_ready) return true;
-    if (state.analyzing || state.lightweight_analyzing) return false;
-    const auto selected = static_cast<size_t>(goal);
-    if (state.recommendation_source == SlicingRecommendationSource::Local && state.candidates[selected])
-        return state.metrics[selected].has_value();
-    if (!workbench_recommendation_parameters_ready(state) || !state.lightweight_analysis) return false;
-    const auto mode = goal == AI::SmartSlicing::RecommendationGoal::Speed ? AI::SmartSlicing::SliceMode::SPEED :
-        goal == AI::SmartSlicing::RecommendationGoal::Quality ? AI::SmartSlicing::SliceMode::QUALITY : AI::SmartSlicing::SliceMode::BALANCED;
-    const auto* parameters = state.lightweight_analysis->find(mode);
-    if (parameters && state.slice_estimate && state.slice_estimate->status == ExactEstimateStatus::Ready &&
-        state.slice_estimate->goal == goal && state.slice_estimate->parameters &&
-        same_slice_parameters(*state.slice_estimate->parameters, *parameters)) return true;
-    return parameters && state.exact_estimate.status == ExactEstimateStatus::Ready &&
-        exact_estimate_matches(state.exact_estimate, state.session.workspace_revision, goal, *parameters);
-}
 
 inline bool slicing_parameter_group_terminal(const SmartSlicingWorkbenchState& state,
     AI::SmartSlicing::RecommendationGoal goal)
@@ -121,6 +135,14 @@ inline ExactEstimateView slicing_display_estimate(const SmartSlicingWorkbenchSta
         slicing_parameter_group_terminal(state, goal))
         estimate.status = ExactEstimateStatus::Failed;
     return estimate;
+}
+
+inline bool slicing_estimate_statistics_ready(const ExactEstimateView& estimate,
+    const AI::SmartSlicing::WorkspaceRevision& revision, AI::SmartSlicing::RecommendationGoal goal,
+    const AI::SmartSlicing::SliceRecommendation& recommendation)
+{
+    return estimate.status == ExactEstimateStatus::Ready && estimate.estimated_time_seconds && estimate.material_grams &&
+        exact_estimate_matches(estimate, revision, goal, recommendation);
 }
 
 inline long long estimated_print_minutes(double seconds)
@@ -182,6 +204,7 @@ inline std::vector<SliceDetailRow> exact_estimate_detail_rows(
         rows[1].label = _L("切片前预计耗材");
         for (auto& row : rows) row.section = _L("切片前估算，正式切片完成后更新");
     }
+    for (auto& row : rows) row.statistic = true;
     rows.push_back({_L("表面质量"), wxString::Format(_L("%s (%.0f/100)"),
                                          wxString::FromUTF8(recommendation.surface_quality_rating),
                                          recommendation.surface_quality_score), _L("预估指标")});

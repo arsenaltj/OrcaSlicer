@@ -1,6 +1,8 @@
 #include "slic3r/GUI/AI/Orca/SmartSliceApplier.hpp"
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/AI/SmartSlicing/SmartSlicingParameterLog.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -9,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <tbb/task_arena.h>
 
 #include <cmath>
 #include <chrono>
@@ -473,4 +476,157 @@ TEST_CASE("SmartSlice professional model matrix", "[.SmartSliceCorpus][SmartSlic
             std::cout << "SMARTSLICE_CHOICE " << style << ' ' << slice_mode_id(plan.mode) << ' ' << *choice << '\n';
         }
     }
+}
+
+TEST_CASE("The legacy SmartSlice input is acquired within the native trial thread budget", "[SmartSlice][SmartSliceNativeTrial]")
+{
+    tbb::task_arena calling_arena(4);
+    calling_arena.execute([] {
+        Model model;
+        model.add_object("Sphere", "", make_sphere(5., 2. * PI / 45.));
+        const auto input = smart_input(std::move(model));
+        int native_concurrency = 0;
+        GUI::OrcaTrialSliceExecutor executor([&] {
+            native_concurrency = tbb::this_task_arena::max_concurrency();
+            return input;
+        });
+        const auto result = executor.execute_trial_slice(SliceCandidate{});
+        INFO(result.diagnostic_code << ' ' << result.diagnostic_message);
+        REQUIRE(result.status == TrialSliceStatus::Succeeded);
+        REQUIRE(result.metrics);
+        CHECK(result.metrics->estimated_time_seconds.value_or(0.) > 0.);
+        CHECK(native_concurrency == 2);
+        CHECK(tbb::this_task_arena::max_concurrency() == 4);
+    });
+}
+
+TEST_CASE("SmartSlice prepares the same adaptive process without generating time or material statistics", "[SmartSlice][SmartSliceNativeTrial]")
+{
+    Model model;
+    model.add_object("Sphere", "", make_sphere(12., 2. * PI / 90.));
+    auto input = smart_input(std::move(model));
+    GUI::OrcaTrialSliceExecutor executor([] { return GUI::OrcaTrialSliceInput{}; });
+    SliceRecommendation plan;
+    plan.layer_height_mm = 0.16;
+    plan.enable_support = true;
+    plan.support_type = "normal(auto)";
+    plan.adaptive_layer_height = true;
+    GUI::OrcaTrialSliceDetails prepared, trial;
+    GUI::OrcaTrialSliceControl control;
+    control.prepare_only = true;
+    const auto process = executor.execute_recommendation_slice(input, plan, {}, prepared, control);
+    INFO(process.diagnostic_code << ' ' << process.diagnostic_message);
+    REQUIRE(process.status == TrialSliceStatus::Succeeded);
+    CHECK_FALSE(process.metrics);
+    REQUIRE(prepared.layer_profiles.size() == 1);
+    CHECK(prepared.effective_layer_height == plan.layer_height_mm);
+    CHECK(prepared.support_type == "normal");
+    CHECK(prepared.variable_layers);
+    CHECK(input.model.objects.front()->layer_height_profile.empty());
+    const auto estimate = executor.execute_recommendation_slice(input, plan, {}, trial);
+    INFO(estimate.diagnostic_code << ' ' << estimate.diagnostic_message);
+    REQUIRE(estimate.status == TrialSliceStatus::Succeeded);
+    CHECK(prepared.plate_patch.diff(trial.plate_patch).empty());
+    CHECK(prepared.layer_profiles == trial.layer_profiles);
+}
+
+TEST_CASE("Canceled SmartSlice preparation cannot return process evidence", "[SmartSlice][SmartSliceNativeTrial]")
+{
+    Model model;
+    model.add_object("Sphere", "", make_sphere(12., 2. * PI / 90.));
+    GUI::OrcaTrialSliceExecutor executor([] { return GUI::OrcaTrialSliceInput{}; });
+    GUI::OrcaTrialSliceControl control;
+    control.prepare_only = true;
+    control.canceled = [] { return true; };
+    GUI::OrcaTrialSliceDetails details;
+    const auto result = executor.execute_recommendation_slice(smart_input(std::move(model)), {}, {}, details, control);
+    CHECK(result.status == TrialSliceStatus::Canceled);
+    CHECK_FALSE(result.metrics);
+    CHECK(details.layer_profiles.empty());
+}
+
+TEST_CASE("SmartSlice parameter rows distinguish recommended, overridden and adjusted native values", "[SmartSlice][SmartSliceParameterLog]")
+{
+    using namespace GUI::SmartSlicingParameterLog;
+    Process process;
+    process.baseline.set_deserialize_strict("layer_height", "0.2");
+    process.baseline.set_deserialize_strict("wall_loops", "2");
+    process.baseline.set_deserialize_strict("outer_wall_speed", "40");
+    process.baseline.set_deserialize_strict("support_threshold_angle", "45");
+    process.recommended.set_deserialize_strict("layer_height", "0.16");
+    process.recommended.set_deserialize_strict("wall_loops", "3");
+    process.recommended.set_deserialize_strict("outer_wall_speed", "25");
+    process.patch.set_deserialize_strict("wall_loops", "3");
+    process.patch.set_deserialize_strict("outer_wall_speed", "30");
+    auto actual = process.baseline;
+    actual.set_deserialize_strict("layer_height", "0.18");
+    actual.set_deserialize_strict("wall_loops", "3");
+    actual.set_deserialize_strict("outer_wall_speed", "30");
+    actual.set_key_value("machine_start_gcode", new ConfigOptionString("synthetic-script"));
+    actual.set_key_value("print_host_token", new ConfigOptionString("synthetic-credential"));
+    DynamicPrintConfig manual;
+    manual.set_deserialize_strict("layer_height", "0.18");
+    const auto rows = parameters(actual, process, &manual);
+    CHECK(rows.at("layer_height").at("recommended") == "0.16");
+    CHECK(rows.at("layer_height").at("applied") == "0.18");
+    CHECK(rows.at("layer_height").at("source") == "manual_override");
+    CHECK(rows.at("wall_loops").at("source") == "smart_recommendation");
+    CHECK(rows.at("outer_wall_speed").at("source") == "native_adjustment");
+    CHECK(rows.at("support_threshold_angle").at("source") == "preset");
+    CHECK(rows.at("support_threshold_angle").at("recommended").is_null());
+    CHECK(rows.at("machine_start_gcode").at("applied") == "<redacted>");
+    CHECK(rows.at("print_host_token").at("applied") == "<redacted>");
+
+    SliceRecommendation plan;
+    plan.layer_height_mm = 0.2;
+    DynamicPrintConfig merged;
+    REQUIRE(SmartSliceApplier::BuildConfig(process.baseline, plan, merged, nullptr, &process.recommended));
+    CHECK(merged.option("layer_height")->serialize() == process.baseline.option("layer_height")->serialize());
+    CHECK(parameters(merged, process).at("layer_height").at("recommended") == "0.2");
+    CHECK(parameters(merged, process).at("layer_height").at("source") == "smart_recommendation");
+}
+
+TEST_CASE("SmartSlice publishes a complete JSON file and reports an invalid directory", "[SmartSlice][SmartSliceParameterLog]")
+{
+    namespace fs = boost::filesystem;
+    using namespace GUI::SmartSlicingParameterLog;
+    const auto folder = fs::temp_directory_path() / fs::unique_path("orca-slice-log-%%%%%%%%");
+    Slic3r::ScopeGuard cleanup([&] { boost::system::error_code ignored; fs::remove_all(folder, ignored); });
+#if defined(_WIN32)
+    const auto output = folder / fs::path(L"切片日志");
+#else
+    const auto output = folder / "切片日志";
+#endif
+    const Json snapshot = {{"request_id", 1}, {"plate_id", 2}, {"statistics", {{"seconds", 30}}}};
+    const auto saved = write(output, snapshot);
+    REQUIRE(fs::is_regular_file(saved));
+    fs::ifstream stream(saved, std::ios::binary);
+    CHECK(Json::parse(stream) == snapshot);
+    CHECK_THROWS(write(saved, snapshot));
+    CHECK(std::distance(fs::directory_iterator(output), fs::directory_iterator()) == 1);
+}
+
+TEST_CASE("SmartSlice parameter log rotation keeps the new record despite clock changes", "[SmartSlice][SmartSliceParameterLog]")
+{
+    namespace fs = boost::filesystem;
+    using namespace GUI::SmartSlicingParameterLog;
+    const auto folder = fs::temp_directory_path() / fs::unique_path("orca-slice-rotation-%%%%%%%%");
+    Slic3r::ScopeGuard cleanup([&] { boost::system::error_code ignored; fs::remove_all(folder, ignored); });
+    fs::create_directories(folder);
+    const auto unrelated = folder / "unrelated.json";
+    fs::ofstream(unrelated) << "{}";
+    // Existing records from a clock ahead of the current one sort after the new record.
+    for (int index = 0; index < 42; ++index) {
+        const auto name = "smart-slice-9999999999999-" + std::to_string(100 + index) + ".json";
+        fs::ofstream(folder / name) << "{}";
+    }
+    const auto saved = write(folder, {{"request_id", 43}});
+    REQUIRE(fs::is_regular_file(saved));
+    CHECK(fs::is_regular_file(unrelated));
+    size_t logs = 0;
+    for (const auto& item : fs::directory_iterator(folder)) {
+        if (item.path().filename().string().rfind("smart-slice-", 0) == 0)
+            ++logs;
+    }
+    CHECK(logs == 40);
 }

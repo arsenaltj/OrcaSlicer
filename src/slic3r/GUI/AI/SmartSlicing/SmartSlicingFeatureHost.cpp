@@ -1,4 +1,6 @@
 #include "SmartSlicingFeatureHost.hpp"
+#include "SmartSlicingParameterLog.hpp"
+#include "slic3r/GUI/Presentation/UiRuntime.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/ModelGenerationInputStyle.hpp"
 
 #include "slic3r/GUI/AI/Orca/OrcaOfficialSliceGateway.hpp"
@@ -12,6 +14,7 @@
 #include "slic3r/GUI/AI/SmartSlicing/SlicingRecommendationClient.hpp"
 #include "slic3r/GUI/AISidecarClient.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
@@ -43,12 +46,15 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cstdlib>
 #include <cmath>
 #include <deque>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -421,6 +427,36 @@ struct SmartSlicingFeatureHost::Impl
         AI::SmartSlicing::RecommendationGoal selected_goal{AI::SmartSlicing::RecommendationGoal::Balanced};
         bool defer_estimate{false};
     };
+
+    struct PendingWorkbenchSlice
+    {
+        std::uint64_t id{0};
+        OrcaSliceInputIdentity input;
+        std::optional<SmartSlicingWorkbenchState> smart;
+        std::vector<AI::SmartSlicing::RiskConfirmationKind> confirmations;
+        std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+    };
+
+    struct PreparedWorkbenchSlice
+    {
+        AI::SmartSlicing::TrialSliceResult validation;
+        OrcaTrialSliceDetails effect;
+    };
+
+    bool trial_is_live() const
+    {
+        // joinable remains true until the owner has released the worker's
+        // captured model and drained its completion.
+        return exact_worker.joinable() || recommendation_worker.joinable();
+    }
+
+    void cancel_pending_workbench_slice()
+    {
+        if (!pending_workbench_slice) return;
+        pending_workbench_slice->stop->store(true, std::memory_order_release);
+        BOOST_LOG_TRIVIAL(info) << "[SmartSlicingHandoff] canceled request=" << pending_workbench_slice->id;
+        pending_workbench_slice.reset();
+    }
 
     struct QuickApply
     {
@@ -888,8 +924,8 @@ struct SmartSlicingFeatureHost::Impl
     void start_exact_estimate(AI::SmartSlicing::RecommendationGoal goal, bool compare_orientation = false)
     {
         using namespace AI::SmartSlicing;
-        if (!workbench_active || !workbench_ai_mode || recommendation_worker_state.running() ||
-            exact_worker.joinable() || native_session.pending() || plater.is_background_process_slicing() ||
+        if (!workbench_active || !workbench_ai_mode || trial_is_live() || pending_workbench_slice ||
+            official_preparation.valid() || native_session.pending() || plater.is_background_process_slicing() ||
             workbench_official.phase == OfficialSlicePhase::Slicing || !observed_slice_input)
             return;
         if (!compare_orientation && has_current_official_statistics(goal)) return;
@@ -932,6 +968,9 @@ struct SmartSlicingFeatureHost::Impl
                    !exact_estimate_matches(exact_estimate, current.exact, goal, recommendation)) {
             return;
         }
+
+        if (!compare_orientation && (plater.get_view3D_canvas3D()->is_dragging() ||
+            std::chrono::steady_clock::now() < estimate_not_before)) return;
 
         OrcaTrialSliceInput input;
         try { input = workspace->capture_trial_slice_input(); }
@@ -1082,6 +1121,7 @@ struct SmartSlicingFeatureHost::Impl
         }
         if (!pending) return;
         if (exact_worker.joinable()) exact_worker.join();
+        BOOST_LOG_TRIVIAL(info) << "[SmartSlicingHandoff] trial_exited attempt=" << pending->attempt;
         orientation_running = false;
         if (pending->attempt != last_exact_estimate_attempt || pending->goal != selected_goal ||
             pending->revision != current_native_revision()) return;
@@ -1282,6 +1322,8 @@ struct SmartSlicingFeatureHost::Impl
     void start_candidate_search_session()
     {
         using namespace AI::SmartSlicing;
+        if (pending_workbench_slice || official_preparation.valid() || exact_worker.joinable() ||
+            native_session.pending() || plater.is_background_process_slicing()) return;
         const WorkflowSnapshot& legacy_snapshot = coordinator->snapshot();
         if (!legacy_snapshot.context || legacy_snapshot.workflow_id == 0)
             return;
@@ -1429,6 +1471,13 @@ struct SmartSlicingFeatureHost::Impl
         ScopeGuard publish_final_state([this] {
             if (workbench_publication.finish()) publish_workbench();
         });
+        if (pending_workbench_slice || official_preparation.valid()) {
+            drain_exact_estimate();
+            drain_recommendation_results();
+            if (advance_official) advance_official();
+            publish_workbench();
+            return;
+        }
         refresh_native_slice_revision();
         if (versioned_apply_workflow->active_transaction()) {
             workbench_official = versioned_apply_workflow->poll();
@@ -1600,6 +1649,7 @@ struct SmartSlicingFeatureHost::Impl
         if (!input.exact.valid() || (observed_slice_input && observed_slice_input->exact == input.exact &&
             observed_slice_input->process == input.process)) return;
         const auto previous = std::exchange(observed_slice_input, input);
+        if (previous) estimate_not_before = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
         cancel_exact_estimate();
         goal_selection.select(selected_goal, input.exact);
         observed_workbench_revision = input.exact;
@@ -1670,10 +1720,13 @@ struct SmartSlicingFeatureHost::Impl
         start_lightweight_only_analysis();
     }
 
-    AI::SmartSlicing::WorkspaceRevision current_native_revision() const
+    AI::SmartSlicing::WorkspaceRevision current_native_revision(std::string* sidebar_scope = nullptr) const
     {
-        try { return workspace->current_revision(); }
-        catch (...) { return {}; }
+        try { return sidebar_scope ? workspace->current_revision(*sidebar_scope) : workspace->current_revision(); }
+        catch (...) {
+            if (sidebar_scope) sidebar_scope->clear();
+            return {};
+        }
     }
 
     void refresh_native_slice_revision()
@@ -1704,8 +1757,10 @@ struct SmartSlicingFeatureHost::Impl
             recommendation_revision_timer->Stop();
         recommendation_event_bindings.unbind();
         cancel_cloud_request();
+        cancel_pending_workbench_slice();
         cancel_recommendation_session(AI::SmartSlicing::RecommendationCancellationReason::Shutdown);
         cancel_exact_estimate();
+        if (official_preparation.valid()) official_preparation.wait();
         join_recommendation_worker();
         if (lightweight_worker.joinable())
             lightweight_worker.join();
@@ -1786,7 +1841,8 @@ struct SmartSlicingFeatureHost::Impl
         }
     }
 
-    bool apply_lightweight_plan(const ExactEstimateView& evidence, std::string& diagnostic)
+    bool apply_lightweight_plan(AI::SmartSlicing::RecommendationGoal goal,
+                                const OrcaTrialSliceDetails& effect, std::string& diagnostic)
     {
         if (!wxIsMainThread()) {
             diagnostic = "smart_slice_apply_requires_owner_thread";
@@ -1807,11 +1863,6 @@ struct SmartSlicingFeatureHost::Impl
             return false;
         }
 
-        if (!exact_estimate_can_apply(evidence)) {
-            diagnostic = "smart_slice_preview_required";
-            return false;
-        }
-        const auto& effect = *evidence.native_details;
         const auto config = plate->effective_slice_config(*wxGetApp().preset_bundle);
         const int plate_index = plate->get_index();
         const Vec2d saved(config.opt_float("wipe_tower_x", plate_index),
@@ -1842,7 +1893,7 @@ struct SmartSlicingFeatureHost::Impl
                 if (!plater.latest_main_snapshot_identity(action, identity))
                     throw std::runtime_error("smart_slice_snapshot_unavailable");
                 snapshot = identity;
-                plate->set_workbench_smart_process(static_cast<int>(evidence.goal), effect.plate_patch, effect.layer_profiles);
+                plate->set_workbench_smart_process(static_cast<int>(goal), effect.plate_patch, effect.layer_profiles);
                 std::vector<size_t> changed_objects;
                 for (const auto& target : targets) {
                     target.instance->set_transformation(Geometry::Transformation(target.matrix));
@@ -1875,6 +1926,7 @@ struct SmartSlicingFeatureHost::Impl
         auto transaction = std::exchange(quick_apply, std::nullopt);
         auto reviewed = std::exchange(official_apply_estimate, std::nullopt);
         if (success || (!transaction && !reviewed)) return;
+        const auto failure = native_session.result();
         std::string reason = "workspace_changed";
         if (transaction && (current_native_revision() != transaction->applied_revision ||
             !plater.main_snapshot_identity_is_current(transaction->snapshot) ||
@@ -1884,6 +1936,10 @@ struct SmartSlicingFeatureHost::Impl
             return;
         }
         const auto restored = current_slice_input();
+        // A successful rollback creates a new revision of the original input.
+        // Keep the completed native attempt's diagnostic on that restored input.
+        if (transaction && native_session.restore_failure(restored.exact, failure))
+            workbench_official = native_session.result();
         observed_workbench_revision = restored.exact;
         observed_slice_input = restored;
         goal_selection.select(selected_goal, restored.exact);
@@ -2151,7 +2207,7 @@ struct SmartSlicingFeatureHost::Impl
     {
         using namespace AI::SmartSlicing;
         SmartSlicingWorkbenchState state;
-        const auto current_revision = current_native_revision();
+        const auto current_revision = current_native_revision(&state.sidebar_scope);
         state.session = recommendation_coordinator.snapshot();
         state.session.workspace_revision = current_revision;
         if (state.session.state == RecommendationSessionState::Canceled || !candidate_session_plan)
@@ -2272,12 +2328,9 @@ struct SmartSlicingFeatureHost::Impl
                 lightweight_analysis->completed && lightweight_analysis->find(selected_mode) != nullptr &&
                 workbench_recommendation_parameters_ready(state);
         }
-        if (quick_plan_ready && !state.analyzing && !state.orientation_running && state.native_workspace_available && !native_session.pending() &&
+        if (quick_plan_ready && !state.analyzing && state.native_workspace_available && !native_session.pending() &&
             !versioned_apply_workflow->active_transaction()) {
-            const auto* plan = state.lightweight_analysis->find(selected_mode);
-            state.can_start = state.official_statistics_ready || (plan &&
-                exact_estimate_can_apply(state.exact_estimate) &&
-                exact_estimate_matches(state.exact_estimate, current_revision, selected_goal, *plan));
+            state.can_start = true;
         } else if (state.recommendation_source == SlicingRecommendationSource::Local &&
                    state.has_selected_goal && candidate && !native_session.pending() &&
                    !versioned_apply_workflow->active_transaction()) {
@@ -2286,6 +2339,11 @@ struct SmartSlicingFeatureHost::Impl
             // for the normal three-card workflow.
             try { state.can_start = AI::SmartSlicing::ApplyService().capture_ready_binding(apply_context(*candidate)).accepted(); }
             catch (...) { state.can_start = false; }
+        }
+        state.waiting_for_trial_exit = pending_workbench_slice.has_value() && !official_preparation.valid();
+        state.preparing_official_process = pending_workbench_slice.has_value() && official_preparation.valid();
+        if (pending_workbench_slice || official_preparation.valid()) {
+            state.can_start = state.can_retry = state.can_analyze = false;
         }
         return state;
     }
@@ -2404,12 +2462,64 @@ struct SmartSlicingFeatureHost::Impl
     std::array<ExactEstimateView, 6> estimate_cache;
     std::optional<ExactEstimateResult> exact_estimate_pending;
     uint64_t last_exact_estimate_attempt{0};
+    std::chrono::steady_clock::time_point estimate_not_before{};
+    std::optional<PendingWorkbenchSlice> pending_workbench_slice;
+    std::future<PreparedWorkbenchSlice> official_preparation;
+    std::function<void()> advance_official;
+    std::uint64_t official_request_sequence{0};
+    bool direct_smart_tower_retry{false};
+    std::optional<SmartSlicingParameterLog::Process> parameter_log;
+
+    void log_completed_smart_process()
+    {
+        auto record = std::exchange(parameter_log, std::nullopt);
+        if (!record || workbench_official.phase != AI::SmartSlicing::OfficialSlicePhase::Completed) return;
+        auto* plate = plater.get_partplate_list().get_curr_plate();
+        if (!plate || plate->id().id != record->plate || !plate->is_slice_result_valid() ||
+            current_native_revision().fingerprint != record->applied_input) return;
+        const auto* native = plate->fff_print();
+        const auto* result = plate->get_slice_result();
+        if (!native || !result) return;
+        try {
+            const auto& stats = result->print_statistics;
+            SmartSlicingParameterLog::Json statistics = {
+                {"seconds", stats.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time},
+                {"grams", nullptr}};
+            if (const auto grams = result->material_weight_grams(stats.total_volumes_per_extruder))
+                statistics["grams"] = *grams;
+            auto captured = SmartSlicingParameterLog::capture(*native, plate->workbench_smart_layers());
+            const bool automatic_tower = plate->automatic_wipe_tower_position();
+            const auto request = record->request;
+            const auto directory = into_path(wxString::FromUTF8(Slic3r::data_dir())) / "log" / "smart-slicing";
+            Presentation::TaskContext task;
+            task.lifetime = Presentation::TaskLifetime::Transaction;
+            const bool queued = Presentation::background_tasks().submit(std::move(task),
+                [directory, captured = std::move(captured), record = std::move(*record),
+                 statistics = std::move(statistics), automatic_tower](const Presentation::TaskContext&) {
+                    return SmartSlicingParameterLog::write(directory,
+                        SmartSlicingParameterLog::snapshot(captured, record, statistics, automatic_tower));
+                }, [id = request](Presentation::TaskResult<boost::filesystem::path> result) {
+                    if (result.value) {
+                        BOOST_LOG_TRIVIAL(info) << "[SmartSlicingParameterLog] saved request=" << id
+                            << " file=" << result.value->filename().string();
+                    } else {
+                        BOOST_LOG_TRIVIAL(warning) << "[SmartSlicingParameterLog] write_failed request=" << id;
+                    }
+                }, Presentation::TaskPriority::Low);
+            if (!queued) BOOST_LOG_TRIVIAL(warning) << "[SmartSlicingParameterLog] queue_unavailable request=" << request;
+        } catch (const std::exception&) {
+            BOOST_LOG_TRIVIAL(warning) << "[SmartSlicingParameterLog] capture_failed request=" << record->request;
+        }
+    }
 };
 
 SmartSlicingFeatureHost::SmartSlicingFeatureHost(Plater& plater, wxAuiManager& aui_manager, Sidebar& sidebar,
                                                  StartOfficialSliceFn start_official_slice)
     : m_impl(std::make_unique<Impl>(plater, aui_manager, sidebar, std::move(start_official_slice)))
-{ m_impl->auto_analyze = [this] { analyze_workbench(); }; }
+{
+    m_impl->auto_analyze = [this] { analyze_workbench(); };
+    m_impl->advance_official = [this] { advance_workbench_slice(); };
+}
 
 SmartSlicingFeatureHost::~SmartSlicingFeatureHost() = default;
 
@@ -2429,6 +2539,7 @@ void SmartSlicingFeatureHost::notify_slice_completed(bool success, const std::st
         << " native_pending=" << m_impl->native_session.pending();
     const auto reviewed = m_impl->official_apply_estimate;
     m_impl->custom_slice_job = false;
+    m_impl->direct_smart_tower_retry = false;
     if (m_impl->versioned_apply_workflow->active_transaction())
         m_impl->workbench_official = m_impl->versioned_apply_workflow->notify_slice_completed(success, failure_code);
     else if (m_impl->native_session.pending()) {
@@ -2439,6 +2550,7 @@ void SmartSlicingFeatureHost::notify_slice_completed(bool success, const std::st
     }
     else
         m_impl->official_gateway->notify_slice_completed(success, failure_code);
+    m_impl->log_completed_smart_process();
     BOOST_LOG_TRIVIAL(info) << "[ModelWorkflow] completion phase=" << int(m_impl->workbench_official.phase)
         << " diagnostic=" << m_impl->workbench_official.diagnostic_code;
     m_impl->slice_goal_history.complete(
@@ -2453,7 +2565,6 @@ void SmartSlicingFeatureHost::notify_slice_completed(bool success, const std::st
         if (proven.native_details && proven.parameters) {
             auto apply_effect = std::make_shared<OrcaTrialSliceDetails>(*proven.native_details);
             apply_effect->placement = {};
-            proven.native_details = std::move(apply_effect);
             m_impl->estimate_cache = {};
             // The process was committed by the official transaction; its old
             // recommendation proof can serve the next X/Y-only edit.
@@ -2465,10 +2576,23 @@ void SmartSlicingFeatureHost::notify_slice_completed(bool success, const std::st
             if (result && plate->is_slice_result_valid()) {
                 proven.official_result_id = result->id;
                 const auto& statistics = result->print_statistics;
+                if (const auto* print = plate->fff_print()) {
+                    OrcaTrialSliceExecutor::populate_print_details(*print, *apply_effect);
+                    if (print->wipe_tower_data().wipe_tower_mesh_data) {
+                        const auto& config = print->config();
+                        const int index = m_impl->plater.get_partplate_list().get_curr_plate_index();
+                        apply_effect->tower_geometry = print->wipe_tower_position_geometry();
+                        apply_effect->tower_position.emplace(config.wipe_tower_x.get_at(index), config.wipe_tower_y.get_at(index));
+                    }
+                }
+                apply_effect->support_grams = result->material_weight_grams(statistics.support_volumes_per_extruder);
+                apply_effect->flush_grams = result->material_weight_grams(statistics.flush_per_filament);
+                apply_effect->tower_grams = result->material_weight_grams(statistics.wipe_tower_volumes_per_extruder);
                 proven.estimated_time_seconds = statistics.modes[
                     static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
                 proven.material_grams = result->material_weight_grams(statistics.total_volumes_per_extruder);
             }
+            proven.native_details = std::move(apply_effect);
             proven.revision = input.exact;
             m_impl->estimate_cache[index] = std::move(proven);
         }
@@ -2541,6 +2665,7 @@ void SmartSlicingFeatureHost::set_workbench_active(bool active, bool ai_mode)
 
 void SmartSlicingFeatureHost::cancel_workbench_analysis()
 {
+    m_impl->cancel_pending_workbench_slice();
     m_impl->cancel_exact_estimate();
     m_impl->cancel_recommendation_session(AI::SmartSlicing::RecommendationCancellationReason::ModeChanged);
     m_impl->cancel_cloud_request();
@@ -2731,6 +2856,110 @@ AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_s
     const std::vector<AI::SmartSlicing::RiskConfirmationKind>& confirmations)
 {
     using namespace AI::SmartSlicing;
+    if (m_impl->pending_workbench_slice || m_impl->official_preparation.valid())
+        return {OfficialSlicePhase::Prepared, {}};
+    const auto input = m_impl->current_slice_input();
+    if ((!reviewed.can_start && !reviewed.can_retry) || !input.exact.valid() ||
+        reviewed.session.workspace_revision != input.exact)
+        return {OfficialSlicePhase::Rejected, "reviewed_candidate_changed"};
+    if (reviewed.official_statistics_ready) return reviewed.official;
+
+    m_impl->pending_workbench_slice = Impl::PendingWorkbenchSlice{
+        ++m_impl->official_request_sequence, input, reviewed, confirmations};
+    BOOST_LOG_TRIVIAL(info) << "[SmartSlicingHandoff] requested request=" << m_impl->official_request_sequence
+        << " plate=" << input.plate_id << " goal=" << static_cast<int>(reviewed.selected_goal)
+        << " trial_live=" << m_impl->trial_is_live();
+    if (m_impl->exact_worker.joinable()) m_impl->cancel_exact_estimate();
+    if (m_impl->recommendation_worker.joinable())
+        m_impl->cancel_recommendation_session(RecommendationCancellationReason::ModeChanged);
+    m_impl->recommendation_revision_timer->Start(100);
+    advance_workbench_slice();
+    m_impl->publish_workbench();
+    if (m_impl->pending_workbench_slice) return {OfficialSlicePhase::Prepared, {}};
+    return m_impl->workbench_official;
+}
+
+void SmartSlicingFeatureHost::advance_workbench_slice()
+{
+    using namespace AI::SmartSlicing;
+    auto& host = *m_impl;
+    const auto release_timer = [&] { host.recommendation_revision_timer->Start(1000); };
+    std::optional<Impl::PreparedWorkbenchSlice> prepared;
+    // Check request identity before accepting any preparation completion.
+    if (host.pending_workbench_slice) {
+        const auto& pending = *host.pending_workbench_slice;
+        const auto current = host.current_slice_input();
+        const bool same_source = !pending.smart ||
+            (pending.smart->selected_goal == host.selected_goal &&
+             pending.smart->recommendation_source == host.recommendation_source);
+        if (!host.workbench_active || pending.smart.has_value() != host.workbench_ai_mode || !same_source ||
+            current.plate_id != pending.input.plate_id || current.exact != pending.input.exact) {
+            host.cancel_pending_workbench_slice();
+            host.workbench_official = {OfficialSlicePhase::Rejected, _u8L("切片输入已变更，请重新开始切片。")};
+        }
+    }
+    if (host.official_preparation.valid()) {
+        if (host.official_preparation.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        try {
+            prepared = host.official_preparation.get();
+        } catch (const std::exception& error) {
+            prepared.emplace();
+            prepared->validation.diagnostic_message = error.what();
+        }
+    }
+    if (!host.pending_workbench_slice) { release_timer(); return; }
+    if (host.trial_is_live() || host.lightweight_worker.joinable()) return;
+    auto& pending = *host.pending_workbench_slice;
+    if (pending.smart && !prepared && !pending.smart->can_retry && pending.smart->lightweight_analysis) {
+        const auto& reviewed = *pending.smart;
+        const auto* plan = reviewed.lightweight_analysis->find(Impl::slice_mode_for_goal(reviewed.selected_goal));
+        const bool verified = plan && exact_estimate_can_apply(reviewed.exact_estimate) &&
+            exact_estimate_matches(reviewed.exact_estimate, pending.input.exact, reviewed.selected_goal, *plan);
+        if (plan && !verified) {
+            try {
+                auto input = host.workspace->capture_trial_slice_input();
+                host.official_preparation = std::async(std::launch::async,
+                    [executor = host.trial_executor.get(), input = std::move(input), revision = pending.input.exact,
+                     plan = *plan, stop = pending.stop]() mutable {
+                        Impl::PreparedWorkbenchSlice outcome;
+                        OrcaTrialSliceControl control;
+                        control.canceled = [stop] { return stop->load(std::memory_order_acquire); };
+                        control.prepare_only = true;
+                        outcome.validation = executor->execute_recommendation_slice(
+                            std::move(input), plan, revision, outcome.effect, control);
+                        return outcome;
+                    });
+                return;
+            } catch (const std::exception& error) {
+                prepared.emplace();
+                prepared->validation.diagnostic_message = error.what();
+            }
+        }
+    }
+    auto ready = std::move(pending);
+    host.pending_workbench_slice.reset();
+    release_timer();
+    if (prepared && prepared->validation.status != TrialSliceStatus::Succeeded) {
+        const auto& validation = prepared->validation;
+        host.workbench_official = {OfficialSlicePhase::Rejected, validation.diagnostic_message.empty() ?
+            validation.diagnostic_code : validation.diagnostic_message};
+        return;
+    }
+    BOOST_LOG_TRIVIAL(info) << "[SmartSlicingHandoff] dispatch request=" << ready.id
+        << " plate=" << ready.input.plate_id << " input=" << ready.input.exact.fingerprint;
+    if (ready.smart)
+        host.workbench_official = start_workbench_slice_now(*ready.smart, ready.confirmations,
+                                                           prepared ? &prepared->effect : nullptr);
+    else
+        start_custom_slice();
+}
+
+AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_slice_now(
+    const SmartSlicingWorkbenchState& reviewed,
+    const std::vector<AI::SmartSlicing::RiskConfirmationKind>& confirmations,
+    const OrcaTrialSliceDetails* prepared)
+{
+    using namespace AI::SmartSlicing;
     auto* plate = m_impl->plater.get_partplate_list().get_curr_plate();
     if (m_impl->plater.has_pending_external_3mf_colors())
         return {OfficialSlicePhase::Rejected, _u8L("Map the external 3MF colors in Filament Mapping before slicing.")};
@@ -2782,17 +3011,54 @@ AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_s
             std::string diagnostic;
             if (!reviewed.lightweight_analysis ||
                 !reviewed.lightweight_analysis->find(selected_mode) ||
-                !same_slice_parameters(*reviewed.lightweight_analysis->find(selected_mode), *lightweight_plan) ||
-                reviewed.exact_estimate.native_details != current.exact_estimate.native_details)
+                !same_slice_parameters(*reviewed.lightweight_analysis->find(selected_mode), *lightweight_plan))
                 return {OfficialSlicePhase::Rejected, "reviewed_candidate_changed"};
-            if (!m_impl->apply_lightweight_plan(current.exact_estimate, diagnostic))
+            const bool verified = exact_estimate_can_apply(reviewed.exact_estimate) &&
+                exact_estimate_matches(reviewed.exact_estimate, current.session.workspace_revision,
+                                       current.selected_goal, *lightweight_plan);
+            const auto* effect = prepared ? prepared : verified ? reviewed.exact_estimate.native_details.get() : nullptr;
+            const char* enable_log = std::getenv("ORCASLICER_SMART_SLICE_PARAMETER_LOG");
+            const auto level = wxGetApp().app_config ? wxGetApp().app_config->get("log_severity_level") : std::string{};
+            if (effect && plate && wxGetApp().preset_bundle &&
+                ((enable_log && std::string_view(enable_log) == "1") || level == "debug" || level == "trace")) {
+                try {
+                    SmartSlicingParameterLog::Process log;
+                    log.request = m_impl->official_request_sequence;
+                    log.plate = plate->id().id;
+                    log.input = current.session.workspace_revision.fingerprint;
+                    log.goal = slice_mode_id(selected_mode);
+                    log.source = current.recommendation_source == SlicingRecommendationSource::Cloud ? "cloud" : "local";
+                    log.version = GUI_App::format_display_version();
+                    log.baseline = plate->smart_slice_baseline(*wxGetApp().preset_bundle);
+                    log.manual = *plate->config();
+                    log.patch = effect->plate_patch;
+                    DynamicPrintConfig proposed;
+                    if (SmartSliceApplier::BuildConfig(log.baseline, *lightweight_plan, proposed, nullptr, &log.recommended))
+                        m_impl->parameter_log = std::move(log);
+                } catch (const std::exception&) {
+                    BOOST_LOG_TRIVIAL(warning) << "[SmartSlicingParameterLog] snapshot_failed";
+                }
+            }
+            if (!effect || !m_impl->apply_lightweight_plan(current.selected_goal, *effect, diagnostic)) {
+                m_impl->parameter_log.reset();
                 return {OfficialSlicePhase::Rejected,
                         diagnostic.empty() ? "smart_slice_plan_apply_failed" : std::move(diagnostic)};
+            }
             // Applying the reviewed plan changes the plate config and may
             // reposition the wipe tower. It is not a new recommendation input.
             const auto applied_revision = m_impl->current_native_revision();
-            m_impl->official_apply_estimate = current.exact_estimate;
-            m_impl->slice_estimate.capture(current.exact_estimate, current.session.workspace_revision,
+            if (m_impl->parameter_log) m_impl->parameter_log->applied_input = applied_revision.fingerprint;
+            m_impl->official_apply_estimate = reviewed.exact_estimate;
+            if (prepared) {
+                ExactEstimateView applied;
+                applied.goal = current.selected_goal;
+                applied.parameters = *lightweight_plan;
+                applied.native_details = std::make_shared<OrcaTrialSliceDetails>(*prepared);
+                m_impl->official_apply_estimate = std::move(applied);
+            }
+            m_impl->direct_smart_tower_retry = prepared != nullptr;
+            m_impl->custom_tower_retried = false;
+            m_impl->slice_estimate.capture(reviewed.exact_estimate, current.session.workspace_revision,
                 applied_revision, current.selected_goal, *lightweight_plan);
             m_impl->goal_selection.select(current.selected_goal, applied_revision);
             m_impl->observed_workbench_revision = applied_revision;
@@ -2800,6 +3066,7 @@ AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_s
             m_impl->slice_goal_history.begin(current.selected_goal, m_impl->current_native_revision());
             m_impl->workbench_official = {};
             if (!start_native_slice()) {
+                m_impl->parameter_log.reset();
                 m_impl->slice_goal_history.cancel();
                 m_impl->finish_lightweight_apply(false);
                 m_impl->publish_workbench();
@@ -2837,13 +3104,13 @@ bool SmartSlicingFeatureHost::workbench_tower_pinned() const
     return m_impl->native_session.pending() &&
         ((m_impl->official_apply_estimate && m_impl->official_apply_estimate->native_details &&
           m_impl->official_apply_estimate->native_details->tower_position) ||
-         (m_impl->custom_slice_job && m_impl->custom_tower_retried));
+         m_impl->custom_tower_retried);
 }
 
 bool SmartSlicingFeatureHost::can_retry_custom_tower() const
 {
     const auto* plate = m_impl->plater.get_partplate_list().get_curr_plate();
-    return m_impl->custom_slice_job && !m_impl->custom_tower_retried &&
+    return (m_impl->custom_slice_job || m_impl->direct_smart_tower_retry) && !m_impl->custom_tower_retried &&
         m_impl->native_session.pending() && m_impl->native_session.revision() &&
         *m_impl->native_session.revision() == m_impl->current_native_revision() &&
         plate && plate->automatic_wipe_tower_position();
@@ -2851,9 +3118,16 @@ bool SmartSlicingFeatureHost::can_retry_custom_tower() const
 
 void SmartSlicingFeatureHost::rebind_custom_tower_position()
 {
-    if (!m_impl->custom_slice_job || !m_impl->native_session.pending() || !m_impl->quick_apply) return;
+    if ((!m_impl->custom_slice_job && !m_impl->direct_smart_tower_retry) ||
+        !m_impl->native_session.pending() || !m_impl->quick_apply) return;
     const auto revision = m_impl->current_native_revision();
     m_impl->quick_apply->applied_revision = revision;
+    if (m_impl->parameter_log) m_impl->parameter_log->applied_input = revision.fingerprint;
+    // An automatic relocation is part of this request, including its selected goal.
+    if (const auto goal = m_impl->slice_goal_history.pending_goal()) {
+        m_impl->slice_goal_history.begin(*goal, revision);
+        m_impl->goal_selection.select(*goal, revision);
+    }
     m_impl->native_session.start(revision);
 }
 
@@ -2875,6 +3149,17 @@ bool SmartSlicingFeatureHost::start_custom_slice()
         m_impl->native_session.pending() ||
         m_impl->plater.is_background_process_slicing() || m_impl->plater.inside_snapshot_capture())
         return false;
+
+    if (m_impl->pending_workbench_slice || m_impl->official_preparation.valid()) return false;
+    if (m_impl->trial_is_live() || m_impl->lightweight_worker.joinable()) {
+        const auto input = m_impl->current_slice_input();
+        if (!input.exact.valid()) return false;
+        m_impl->pending_workbench_slice = Impl::PendingWorkbenchSlice{++m_impl->official_request_sequence, input, {}, {}};
+        m_impl->cancel_recommendation_session(RecommendationCancellationReason::ModeChanged);
+        m_impl->recommendation_revision_timer->Start(100);
+        m_impl->publish_workbench();
+        return true;
+    }
 
     constexpr auto action = "Apply Custom Slicing Process";
     UndoRedo::ActionSnapshotIdentity snapshot;
@@ -2898,7 +3183,8 @@ bool SmartSlicingFeatureHost::start_custom_slice()
 
 bool SmartSlicingFeatureHost::start_native_slice()
 {
-    if (m_impl->plater.has_pending_external_3mf_colors()) return false;
+    if (m_impl->plater.has_pending_external_3mf_colors() || m_impl->trial_is_live() ||
+        m_impl->official_preparation.valid()) return false;
     const auto state = workbench_snapshot();
     const bool verified_apply = state.native_workspace_available && m_impl->quick_apply &&
         m_impl->quick_apply->applied_revision == m_impl->current_native_revision();
