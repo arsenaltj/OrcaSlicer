@@ -1,5 +1,15 @@
 [
   {
+    "pr": 102,
+    "run": 47538691602,
+    "head": "56768e37c44d126a6359965eba3b6831fe9c6d97",
+    "base": "d71721459ecb6168797a6a769a245130c039f2d5",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "回补 Orca 切片、Klipper 预览和 CLI 耗材修复",
+    "path": "pr/102/56768e37c44d126a6359965eba3b6831fe9c6d97/47538691602",
+    "created": "2026-12-05T15:56:33+00:00"
+  },
+  {
     "pr": 101,
     "run": 47495221666,
     "head": "12c4f82d594b66501b6402211a78fe6db7ac2a1a",

@@ -1,0 +1,27 @@
+{
+  "pr": 102,
+  "run": 47538691602,
+  "head": "56768e37c44d126a6359965eba3b6831fe9c6d97",
+  "base": "d71721459ecb6168797a6a769a245130c039f2d5",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "回补 Orca 切片、Klipper 预览和 CLI 耗材修复",
+  "path": "pr/102/56768e37c44d126a6359965eba3b6831fe9c6d97/47538691602",
+  "created": "2026-12-05T15:56:33+00:00",
+  "files": {
+    "index.html": "db9be82e936e9b2cd2e8dc6d9b0dc181708b0658b66b4510f071d39991ffe962",
+    "details.html": "053d9ba7cf0f36c12b9dd30d1876513c7d469108128b5fe46db4be9b0b89a2d7",
+    "report.json": "5c63fe9b06fc090241ff6b7825b2ced2aafeb571d5a92555e2777f46ab03b21c",
+    "summary.md": "134920b2d9d55c68add1d9513044dc25450ffb964517e0978f12012f1b1d0452",
+    "archify-receipts.json": "92518b9ee2f4a47472e46f4957040b5f46d5b67950a99f37239d77424e7b02a0",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "f73aacb25d5c66aa98dcb308240532e6c144478cca7782f4b36d94cc9ab7222e",
+    "l1-modules.json": "ae5fe96f3ebec6fe4ade618d813607a4a5fcee04cc2c65dcaf710bf6f4f94dfb",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}
