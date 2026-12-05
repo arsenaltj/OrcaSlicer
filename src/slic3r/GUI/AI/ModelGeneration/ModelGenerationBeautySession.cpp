@@ -149,9 +149,9 @@ void ModelGenerationPanel::set_finishing_workbench(bool enabled)
     if (m_model_preview && m_model_preview->GetParent()) {
         auto* model_card = m_model_preview->GetParent();
         model_card->SetWindowStyleFlag(enabled ? wxBORDER_NONE : wxBORDER_SIMPLE);
-        model_card->SetMinSize(enabled ? wxSize(FromDIP(640), FromDIP(480))
+        model_card->SetMinSize(enabled ? wxSize(FromDIP(420), FromDIP(480))
                                        : wxSize(FromDIP(440), FromDIP(560)));
-        m_model_preview->SetMinSize(enabled ? wxSize(FromDIP(640), FromDIP(480))
+        m_model_preview->SetMinSize(enabled ? wxSize(FromDIP(420), FromDIP(480))
                                             : wxSize(FromDIP(420), FromDIP(280)));
         model_card->SetBackgroundColour(enabled ? wxColour(49, 49, 54) : *wxWHITE);
         if (model_card->GetParent())

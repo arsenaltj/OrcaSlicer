@@ -1,3 +1,17 @@
+# JOURNEY-BREAKPOINTS｜工作台到本地导出（2026-12-05）
+
+**主线**　复用 `task/mainline-bugfix` 向 `codex/team/integration` 提交，实窗基线为 `16337e566b`。[主计划与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#journey-breakpoints-20261205)
+
+**本轮**　修复擦拭塔复检、普通窗口布局、保色续接和默认六色减色。Windows Release、248 项定向测试及首次智能导出实窗验收通过。
+
+**未结**　单样本仍见本地分区等待和下腹深色区域。云生成重跑、长时性能、实体打印待单独验收。
+
+**下一步**　本轮候选和验证证据保留于隔离目录，可从主计划按 E2E-05、19、20 回查。
+
+**计划变更**　后续沿用现有主线修复分支。减色保留目标色数约束，工作台和 Orca 校验沿用原有跨模块契约。
+
+---
+
 # PORTRAIT-DELIGHTING-20261205｜人像参考照按需去光影
 
 **主线**　人像 2D 参考图，`codex/task/portrait-delighting-prompt`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#portrait-delighting-20261205)
