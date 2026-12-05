@@ -1,0 +1,27 @@
+{
+  "pr": 101,
+  "run": 47495221666,
+  "head": "12c4f82d594b66501b6402211a78fe6db7ac2a1a",
+  "base": "64f3017ee6c452f967c743a1d52d852a77028677",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "修复工作台到首次智能切片导出的断点",
+  "path": "pr/101/12c4f82d594b66501b6402211a78fe6db7ac2a1a/47495221666",
+  "created": "2026-12-05T07:44:27+00:00",
+  "files": {
+    "index.html": "1eccbe4fef47b014c2c55dd4685fccbab6c2718c7f6c32e30ab2d29b34bccd99",
+    "details.html": "e8e4f111b8e0e068bb8ae61dff1d8cb31e58fbd5ede1295da7c81b3149a4f6dd",
+    "report.json": "8c070deacf779250311a26395f1b600b3f80668b0595684ff0d4d9d481e95e47",
+    "summary.md": "a34539b6ff2cdd02f62480686883b0fc00114ee3f754d0998aed23b34365bcc2",
+    "archify-receipts.json": "4c0da76db18bb91773aa9502badc6041d651af3740dd1541def040bd046a2ede",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "ccd5698529ba30a2e2d05bdeb6277a472e26a12c0586efb27aa3d93a81683f38",
+    "l1-modules.json": "a1e2b84e507214503f432444be63c9eb0e21bdb437fc604b9a0f0f3651694e1f",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}
