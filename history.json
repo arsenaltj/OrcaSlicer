@@ -1,5 +1,15 @@
 [
   {
+    "pr": 100,
+    "run": 47465303692,
+    "head": "4447ecef4b69d6f8b342d9f0d1e4b27239240835",
+    "base": "16337e566be4dbf2cf6913203ec8df7f779e236b",
+    "repository": "arsenaltj/OrcaSlicer",
+    "title": "为人像 2D 参考图加入按需去光影",
+    "path": "pr/100/4447ecef4b69d6f8b342d9f0d1e4b27239240835/47465303692",
+    "created": "2026-12-05T02:07:20+00:00"
+  },
+  {
     "pr": 99,
     "run": 47311831573,
     "head": "d7a5268b71cb030e43c5da82c2247f8a1180745d",

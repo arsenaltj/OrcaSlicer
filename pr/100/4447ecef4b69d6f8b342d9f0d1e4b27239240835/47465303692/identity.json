@@ -1,0 +1,27 @@
+{
+  "pr": 100,
+  "run": 47465303692,
+  "head": "4447ecef4b69d6f8b342d9f0d1e4b27239240835",
+  "base": "16337e566be4dbf2cf6913203ec8df7f779e236b",
+  "repository": "arsenaltj/OrcaSlicer",
+  "title": "为人像 2D 参考图加入按需去光影",
+  "path": "pr/100/4447ecef4b69d6f8b342d9f0d1e4b27239240835/47465303692",
+  "created": "2026-12-05T02:07:20+00:00",
+  "files": {
+    "index.html": "e879428d8cf75d8564c4929d3fa90284776464b7983237dc88f5f57dd8bbd3ca",
+    "details.html": "def4f119d3ddd80796f82fc7c99537f7a083dc6d73e372b5f9ef844a261c8166",
+    "report.json": "3c9ba41304b6ca487e27e75e46860eabe657051c4c276acba1afdce577c747f1",
+    "summary.md": "383410ca74714f3bd1b684a04f2efbbe324fd77daf75d0520220d58649a79c79",
+    "archify-receipts.json": "99d0ebe5866cd93b6f8265533b73beb9dd577f856f79d8839ffc410ca94aaf4e",
+    "l0-context.html": "35ceaee4821b556abdc8c0227fe59dc3acff88cba471d1e425ab8f7445405dcc",
+    "l0-context.json": "c12e289fb503e3917335feb70620dff655677f8142e267a69d066072a1e13cb7",
+    "l0-platform.html": "99935095d905d448319e796148e04715478224ba9576c63820c2d1ba37e75aa2",
+    "l0-platform.json": "cf11ddcc6ebffc6bb2ab8f18b82871e1b72d147778df05af8f63b1c196dcaefa",
+    "l1-modules.html": "a4cca45c2ecb766aef034d839991e94f1eb5e958d4ce4b3a196e09bb8fa16262",
+    "l1-modules.json": "9bfc903b8b42a26b1d2b976cbb399da82292660e98d1c2745701e33dd6598d5d",
+    "l2-generation.html": "5ab5558ef137d23eda721ae0ddaa25f82afe2839900e0e142691cb8020e85350",
+    "l2-generation.json": "9d870a02f238a819088346855f3b6c4f912a733fb48dec971a7ab4e6ed8caea5",
+    "l2-slicing.html": "d90d8be9e8d358423e04a3e12617d88a0796cd9e9740d2339cbfeeb1b5277a0d",
+    "l2-slicing.json": "5137fddbf8b9b2e17bd079e501454a6cdb667e6e12f11f40f49207ca165d243c"
+  }
+}
