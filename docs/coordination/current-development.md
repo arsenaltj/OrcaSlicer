@@ -1,3 +1,13 @@
+# PORTRAIT-DELIGHTING-20261205｜人像参考照按需去光影
+
+**主线**　人像 2D 参考图，`codex/task/portrait-delighting-prompt`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#portrait-delighting-20261205)
+**本轮**　按需减弱明显投影、强反光和光源偏色，保留人物固有色及细节。112 项定向离线回归通过。
+**未结**　候选的独立评审与集成检查。正式提示词的真实生图效果待后续现场验证。
+**下一步**　按团队流程提交并复核候选。
+**计划变更**　将 5 组实窗对照的结论接入生产提示词。
+
+---
+
 # MAINLINE-BUGFIX-001｜人像优化取消与底座耗材（2026-12-04）
 
 **主线**　`task/mainline-bugfix` 沿用团队集成 `0d14ca12ae` 及萌宠分流修复。
