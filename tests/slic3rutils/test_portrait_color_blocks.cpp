@@ -964,6 +964,35 @@ TEST_CASE("Native workbench reductions are deterministic nested cuts", "[Portrai
     CHECK(NP::reduce_native_workbench_partition(partition, 5).mapping_digest == five.mapping_digest);
 }
 
+TEST_CASE("The default automatic palette combines adjacent pale shadows and retains accents",
+          "[PortraitNativePartition][Regression]")
+{
+    PaintedMesh painted;
+    painted.vertices = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    painted.indices = {{0,2,4},{2,1,4},{1,3,4},{3,0,4},
+        {2,0,5},{1,2,5},{3,1,5},{0,3,5}};
+    const auto shadow = GENERATE((std::array<size_t, 3>{148,138,132}), (std::array<size_t, 3>{184,132,99}));
+    painted.cluster_colors = {{224,210,195},shadow,{47,51,80},{231,99,29},
+        {50,150,70},{210,70,150},{50,146,68}};
+    const bool adjacent = GENERATE(false, true);
+    const std::array<size_t, 8> slots {{0, adjacent ? 1u : 2u, 3, 4, 5, 6, 1, 2}};
+    for (size_t slot : slots) painted.face_colors.push_back(painted.cluster_colors[slot]);
+    const auto partition = NP::finalize_native_workbench_partition(std::move(painted));
+    const auto palette = NP::reduce_workbench_automatic_palette(partition, 6);
+    REQUIRE(palette.valid_for(partition));
+    const auto slot = [&](size_t face) { return palette.region_color_groups[partition.face_region_ids[face]]; };
+    CHECK(palette.actual_color_count == 6);
+    CHECK((slot(0) == slot(6)) == adjacent);
+    CHECK(slot(0) != slot(2)); // orange accent
+    CHECK(slot(0) != slot(7)); // dark blue
+    const auto ordinary = NP::reduce_native_workbench_partition(partition, 6);
+    CHECK(ordinary.region_color_groups[partition.face_region_ids[0]] !=
+        ordinary.region_color_groups[partition.face_region_ids[6]]);
+    CHECK(NP::reduce_workbench_automatic_palette(partition, 7).actual_color_count == 7);
+    CHECK(NP::reduce_workbench_automatic_palette(partition, 5).mapping_digest ==
+        NP::reduce_native_workbench_partition(partition, 5).mapping_digest);
+}
+
 TEST_CASE("Semantic evidence and person identities cannot change native color reductions", "[PortraitNativePartition][P0]")
 {
     PaintedMesh painted;

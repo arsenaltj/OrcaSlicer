@@ -151,7 +151,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     auto* shell = new WorkbenchScrolledWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                              wxHSCROLL | wxBORDER_NONE | wxCLIP_CHILDREN);
     m_workbench_shell = shell;
-    // Preserve the viewport and rail widths; narrow windows scroll the body.
+    // Keep both rails visible at normal sizes; scroll only below the content minimum.
     shell->SetMinSize(wxSize(1, 1));
     shell->SetScrollRate(FromDIP(12), 0);
     shell->SetName("ai_workbench_surface");
@@ -651,26 +651,12 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     view_tools_host->SetBackgroundColour(workspace->GetBackgroundColour());
     auto* view_tools = new wxBoxSizer(wxHORIZONTAL);
     view_tools_host->SetSizer(view_tools);
-    auto tool_region = [view_tools_host, view_tools] {
-        auto* region = new wxPanel(view_tools_host, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-            wxBORDER_NONE | wxCLIP_CHILDREN);
-        region->SetName("ai_content_color");
-        region->SetBackgroundColour(view_tools_host->GetBackgroundColour());
-        region->SetMinSize(view_tools_host->FromDIP(wxSize(220, -1)));
-        view_tools->Add(region, 1, wxEXPAND);
-        return region;
-    };
-    auto* switches_host = tool_region();
-    auto* icons_host = tool_region();
-
-    auto* switches = new wxBoxSizer(wxHORIZONTAL);
-    switches_host->SetSizer(switches);
-    auto add_switch = [this, switches_host, switches](const wxString& label) {
-        auto* text = new WorkbenchStaticText(switches_host, wxID_ANY, label);
+    auto add_switch = [this, view_tools_host, view_tools](const wxString& label) {
+        auto* text = new WorkbenchStaticText(view_tools_host, wxID_ANY, label);
         text->SetForegroundColour(wxColour(220, 220, 222));
-        switches->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
-        auto* toggle = new WorkbenchSwitch(switches_host, label);
-        switches->Add(toggle, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+        view_tools->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        auto* toggle = new WorkbenchSwitch(view_tools_host, label);
+        view_tools->Add(toggle, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
         return toggle;
     };
     auto* base = m_workbench_base = add_switch(_L("增加底座"));
@@ -701,18 +687,17 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
         m_model_preview->set_workbench_grid_visible(visible);
     });
 
-    auto* icons = new wxBoxSizer(wxHORIZONTAL);
-    icons_host->SetSizer(icons);
-    icons->AddStretchSpacer();
-    auto icon_command = [&command, this, icons_host, icons](const wxString& label, const wxString& icon, auto action) {
-        auto* button = command(icons_host, icons, wxEmptyString, action);
+    view_tools->AddSpacer(FromDIP(8));
+    view_tools->AddStretchSpacer();
+    auto icon_command = [&command, this, view_tools_host, view_tools](const wxString& label, const wxString& icon, auto action) {
+        auto* button = command(view_tools_host, view_tools, wxEmptyString, action);
         button->SetName(label);
         button->SetToolTip(label);
         button->SetIcon(icon);
         button->SetMinSize(FromDIP(wxSize(38, 38)));
         button->SetMaxSize(FromDIP(wxSize(38, 38)));
-        icons->GetItem(button)->SetFlag(wxALIGN_CENTER_VERTICAL | wxRIGHT);
-        icons->GetItem(button)->SetBorder(FromDIP(4));
+        view_tools->GetItem(button)->SetFlag(wxALIGN_CENTER_VERTICAL | wxRIGHT);
+        view_tools->GetItem(button)->SetBorder(FromDIP(4));
         return button;
     };
     icon_command(_L("正面视图"), "workbench_front", [this](wxCommandEvent&) { m_model_preview->front_view(); });
@@ -720,15 +705,11 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     m_workbench_model_info = icon_command(_L("模型信息"), "workbench_info",
         [this](wxCommandEvent&) { show_workbench_model_info(); });
     m_workbench_model_info->Disable();
-    icons->GetItem(m_workbench_model_info)->SetFlag(wxALIGN_CENTER_VERTICAL);
-    icons->GetItem(m_workbench_model_info)->SetBorder(0);
-    switches->AddStretchSpacer();
-    icons->AddStretchSpacer();
-    auto* view_footer = new wxBoxSizer(wxHORIZONTAL);
-    view_footer->Add(view_tools_host, 2, wxEXPAND);
-    // Reserve the last column without a native window painting through the navigator.
-    view_footer->Add(FromDIP(220), 0, 1, wxEXPAND);
-    workspace_sizer->Add(view_footer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
+    view_tools->GetItem(m_workbench_model_info)->SetFlag(wxALIGN_CENTER_VERTICAL);
+    view_tools->GetItem(m_workbench_model_info)->SetBorder(0);
+    view_tools->AddStretchSpacer();
+    // The navigator can sit inside the canvas. Keep it out of the footer minimum.
+    workspace_sizer->Add(view_tools_host, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
     m_workbench_footer = new WorkbenchPanel(m_finishing_panel);
     m_workbench_footer->SetBackgroundColour(wxColour(32, 32, 35));
     m_finishing_compare_model->GetContainingSizer()->Detach(m_finishing_compare_model);

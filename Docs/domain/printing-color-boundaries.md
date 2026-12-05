@@ -39,6 +39,10 @@
 
 工作台圆底座使用主体体积的默认耗材槽。预览确认了当前耗材绑定时取主体整面实际使用的最小槽号，去切片沿用主体导入后的默认槽。旧工作台记录的独立底座绑定仅用于格式校验，新记录保存主体配色。已有完整 3MF 工程照常恢复工程中保存的耗材。[底座准备](../../src/slic3r/GUI/AI/Orca/OrcaModelPreparation.cpp)
 
+在「去切片」的配色确认里选择「保留模型配色并去切片」，耗材应用成功后继续导入。工作台耗材区仍可单独试色。生成默认 AI 六色色卡时，减色优先合并相邻的浅色和近中性阴影，沿用已有的目标色数约束。原色对照保留原始外观。[导入交接](../../src/slic3r/GUI/AI/ModelGeneration/PostGenerationWorkbenchHost.cpp) · [自动色卡](../../src/slic3r/GUI/AI/ModelGeneration/PortraitNativePartition.cpp)
+
+擦拭塔生成和后续验证先在单盘坐标中使用相同精度计算塔足迹，验证时再平移到工程坐标。实际越过可打印区域、禁打区的塔仍会被拦截。[塔位置校验](../../src/libslic3r/Print.cpp)
+
 ## 质量检查能证明什么
 
 [结构分析器](../../tools/ai/printable_model_quality.py) 输入为已归一化的 Z-up OBJ；长度阈值按毫米使用。来源单位、打印尺寸或朝向不明时，先报告未知，不能把默认阈值的结果解释为制造合格。

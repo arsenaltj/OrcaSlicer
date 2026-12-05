@@ -283,6 +283,9 @@ NativeColorReduction reduce_native_workbench_partition(
     bool multiple_people_without_reliable_ids = false,
     const std::vector<uint32_t>& region_person_ids = {});
 
+NativeColorReduction reduce_workbench_automatic_palette(
+    const NativeWorkbenchPartition& partition, size_t target_color_count);
+
 // Minimum-cost injective assignment. Distinct reduced groups retain distinct
 // physical slots even when several groups have the same nearest palette color.
 std::vector<size_t> match_reduced_palette_slots(

@@ -3229,7 +3229,7 @@ public:
             requested_count < NativePortrait::minimum_color_count ||
             requested_count > NativePortrait::maximum_color_count)
             return std::nullopt;
-        const auto reduction = NativePortrait::reduce_native_workbench_partition(partition, requested_count);
+        const auto reduction = NativePortrait::reduce_workbench_automatic_palette(partition, requested_count);
         PreviewPalette::AutomaticColorBasis basis;
         basis.geometry_id = geometry;
         basis.source_color_signature = partition.partition_digest + ":" + reduction.mapping_digest;

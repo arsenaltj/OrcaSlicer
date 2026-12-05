@@ -1336,20 +1336,33 @@ bool decode_native_color_reduction(const nlohmann::json& document,
     }
 }
 
-NativeColorReduction reduce_native_workbench_partition(
-    const NativeWorkbenchPartition& partition, size_t target_color_count,
-    const PortraitRegionAnnotations* annotations,
-    bool multiple_people_without_reliable_ids,
-    const std::vector<uint32_t>& region_person_ids)
+static bool adjacent_light_material_tones(const NativeWorkbenchPartition& partition,
+    const ReductionGroupState& left, const ReductionGroupState& right)
+{
+    const bool left_is_lighter = left.weighted_lab[0] > right.weighted_lab[0];
+    const auto& light = left_is_lighter ? left.weighted_lab : right.weighted_lab;
+    const auto& shade = left_is_lighter ? right.weighted_lab : left.weighted_lab;
+    const float lightness_delta = light[0] - shade[0];
+    // A near-neutral highlight can have a slightly warmer shadow. Require
+    // similar chroma and adjacency to preserve distinct materials and accents.
+    if (light[0] < .76f || shade[0] < .60f ||
+        lightness_delta < .05f || lightness_delta > .26f ||
+        std::hypot(light[1], light[2]) > .06f || std::hypot(shade[1], shade[2]) > .085f ||
+        std::hypot(light[1] - shade[1], light[2] - shade[2]) > .06f)
+        return false;
+    for (uint32_t region : left.regions)
+        for (uint32_t neighbor : partition.region_adjacency[region])
+            if (std::binary_search(right.regions.begin(), right.regions.end(), neighbor))
+                return true;
+    return false;
+}
+
+static NativeColorReduction reduce_workbench_colors(
+    const NativeWorkbenchPartition& partition, size_t target_color_count, bool consolidate_light_tones)
 {
     if (!partition.valid()) throw std::invalid_argument("Native workbench partition is invalid.");
     if (target_color_count < minimum_color_count || target_color_count > maximum_color_count)
         throw std::invalid_argument("Native workbench target color count must be between one and thirty-two.");
-    if (annotations && !annotations->valid_for(partition))
-        throw std::invalid_argument("Native workbench semantic annotations are stale.");
-    if (!region_person_ids.empty() && region_person_ids.size() != partition.region_members.size())
-        throw std::invalid_argument("Native workbench person ids do not match atomic regions.");
-
     const size_t region_count = partition.region_members.size();
     DisjointSet initial(region_count);
     std::map<size_t, uint32_t> first_cluster_region;
@@ -1358,8 +1371,6 @@ NativeColorReduction reduce_native_workbench_partition(
         auto [found, inserted] = first_cluster_region.emplace(cluster, region);
         if (!inserted) initial.join(found->second, region);
     }
-
-    (void) multiple_people_without_reliable_ids;
 
     std::map<uint32_t, std::vector<uint32_t>> component_regions;
     for (uint32_t region = 0; region < region_count; ++region)
@@ -1382,16 +1393,22 @@ NativeColorReduction reduce_native_workbench_partition(
     while (groups.size() > 1) {
         if (selected_groups.empty() && groups.size() <= target_color_count)
             selected_groups = groups;
+        const bool prioritize_light_tones = consolidate_light_tones && selected_groups.empty();
         size_t best_left = 0, best_right = 1;
-        float best_distance = PreviewPalette::distance(groups[0].weighted_lab, groups[1].weighted_lab);
-        std::pair<uint32_t, uint32_t> best_key = std::minmax(groups[0].root, groups[1].root);
+        float best_distance = std::numeric_limits<float>::infinity();
+        std::pair<uint32_t, uint32_t> best_key {};
+        bool best_merges_tones = false;
         for (size_t left = 0; left < groups.size(); ++left) {
             for (size_t right = left + 1; right < groups.size(); ++right) {
+                const bool merges_tones = prioritize_light_tones &&
+                    adjacent_light_material_tones(partition, groups[left], groups[right]);
                 const float distance = PreviewPalette::distance(
                     groups[left].weighted_lab, groups[right].weighted_lab);
                 const std::pair<uint32_t, uint32_t> key =
                     std::minmax(groups[left].root, groups[right].root);
-                if (distance < best_distance || (distance == best_distance && key < best_key)) {
+                if (merges_tones != best_merges_tones ? merges_tones :
+                    distance < best_distance || (distance == best_distance && key < best_key)) {
+                    best_merges_tones = merges_tones;
                     best_distance = distance;
                     best_key = key;
                     best_left = left;
@@ -1424,6 +1441,24 @@ NativeColorReduction reduce_native_workbench_partition(
     if (!result.valid_for(partition))
         throw std::runtime_error("Native workbench color reduction validation failed.");
     return result;
+}
+
+NativeColorReduction reduce_native_workbench_partition(const NativeWorkbenchPartition& partition,
+    size_t target_color_count, const PortraitRegionAnnotations* annotations,
+    bool /*multiple_people_without_reliable_ids*/, const std::vector<uint32_t>& region_person_ids)
+{
+    if (annotations && !annotations->valid_for(partition))
+        throw std::invalid_argument("Native workbench semantic annotations are stale.");
+    if (!region_person_ids.empty() && region_person_ids.size() != partition.region_members.size())
+        throw std::invalid_argument("Native workbench person ids do not match atomic regions.");
+    return reduce_workbench_colors(partition, target_color_count, false);
+}
+
+NativeColorReduction reduce_workbench_automatic_palette(const NativeWorkbenchPartition& partition,
+    size_t target_color_count)
+{
+    return reduce_workbench_colors(partition, target_color_count,
+        target_color_count == PreviewPalette::initial_trial_color_count());
 }
 
 std::vector<size_t> match_reduced_palette_slots(

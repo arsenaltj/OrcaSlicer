@@ -720,7 +720,7 @@ WorkbenchImportColorAction show_workbench_import_color_comparison(
     table->SetSizer(table_sizer);
     root->Add(table, 1, wxEXPAND | wxBOTTOM);
 
-    const wxString next_step = _L("映射耗材后将保存模型版本并进入切片页。");
+    const wxString next_step = _L("选择保留模型配色或映射到当前耗材，确认后继续进入切片页。");
     auto* next_step_label = label(wxEmptyString, false, wxST_NO_AUTORESIZE);
     root->Add(next_step_label, 0, wxEXPAND | wxBOTTOM);
     auto* actions = new wxBoxSizer(wxHORIZONTAL);
@@ -729,7 +729,7 @@ WorkbenchImportColorAction show_workbench_import_color_comparison(
         std::pair<wxColour, int>(wxColour(255, 208, 80), StateColor::Hovered),
         std::pair<wxColour, int>(wxColour(255, 194, 39), StateColor::Normal)));
     map_to_model->SetTextColor(StateColor(wxColour(25, 25, 28)));
-    auto* import_to_filaments = workbench_button(&dialog, _L("将模型配色导入到耗材"));
+    auto* import_to_filaments = workbench_button(&dialog, _L("保留模型配色并去切片"));
     actions->Add(map_to_model, 1, wxEXPAND);
     auto* action_gap = actions->AddSpacer(0);
     actions->Add(import_to_filaments, 1, wxEXPAND);
@@ -1095,8 +1095,8 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
     m_workbench_history_panel->SetMinSize(FromDIP(wxSize(280, 200)));
     static_cast<wxScrolledWindow*>(m_workbench_shell)->SetScrollRate(FromDIP(12), 0);
     if (m_finishing_workbench) {
-        m_model_preview->GetParent()->SetMinSize(FromDIP(wxSize(640, 480)));
-        m_model_preview->SetMinSize(FromDIP(wxSize(640, 480)));
+        m_model_preview->GetParent()->SetMinSize(FromDIP(wxSize(420, 480)));
+        m_model_preview->SetMinSize(FromDIP(wxSize(420, 480)));
     }
     refresh_workbench_history();
     refresh_post_generation_workbench();
