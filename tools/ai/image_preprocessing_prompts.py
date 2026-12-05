@@ -211,6 +211,13 @@ PORTRAIT_RULES = {'display_base': 'Portrait base policy: every generated portrai
             "wrinkle or a geometric hole. For multiple people, retain each person's own facial proportions "
             "and skin tone independently; never average their faces or swap their features. A user's "
             'explicitly requested lighting or intentional color remains controlling. ',
+ 'source_lighting': ' In a real-person reference photo, gently reduce only obvious hard cast shadows, '
+                    'strong specular glare, and color casts from illumination. Keep the underlying '
+                    'colors of skin, hair, and clothing consistent across lit and shaded areas. '
+                    'Preserve the original depth of skin tone, facial proportions, brows, beard, '
+                    'freckles, lip color, makeup, clothing patterns, and gentle three-dimensional '
+                    'shading. Preserve soft, even lighting when these artifacts are absent. Honor '
+                    'explicitly requested lighting or intentional color. ',
  'source_crop': 'Apply these source-dependent framing rules: if the complete person, animal, or object is '
                 'visible, preserve the complete head-to-toe or whole-object form and its existing pose. If '
                 'a person is cropped before the knees or only the upper body is visible, create a '

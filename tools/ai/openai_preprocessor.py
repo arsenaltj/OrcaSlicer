@@ -1422,6 +1422,8 @@ def build_geometry_reference_prompt_layers(
     layers = _style_preview_layers(instruction, (), style, custom_style=custom_style, geometry_reference=True)
     layers.append(_prompt_layer("portrait.surface", "PORTRAIT_RULES.surface",
                                 prompt_rules.PORTRAIT_RULES["surface"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
+    layers.append(_prompt_layer("portrait.source_lighting", "PORTRAIT_RULES.source_lighting",
+                                prompt_rules.PORTRAIT_RULES["source_lighting"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
     layers.append(_prompt_layer("material.unrestricted", "MATERIAL_RULES.unrestricted_creation",
                                 prompt_rules.MATERIAL_RULES["unrestricted_creation"]))
     layers.append(_prompt_layer("style.sculpture_tonal", "MATERIAL_RULES.sculpture_tonal",
