@@ -753,6 +753,24 @@ std::vector<unsigned int> Print::support_material_extruders() const
     return extruders;
 }
 
+// Painted all over, the object prints only its painted filaments, unless the segmented region
+// max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
+// Beam interlocking turns that band off.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders)
+{
+    if (! ((config.interlocking_beam.value ||
+            (config.mmu_segmented_region_max_width.value == 0. && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
+           std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
+               return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+           })))
+        return false;
+    for (const ModelVolume *volume : mo.volumes)
+        if (volume->is_model_part())
+            for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
+                extruders.push_back(static_cast<unsigned int>(filament_id));
+    return true;
+}
+
 // Appends 0-based indices of the support and support interface filaments of an object printing support material.
 // Returns true if support or support interface is printed with the filament of the object.
 bool Print::append_support_extruders(const PrintObjectConfig &config, unsigned int num_extruders, std::vector<unsigned int> &extruders)
@@ -2531,7 +2549,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // spiral vase cannot print.
         const auto &is_mixed = m_config.filament_is_mixed.values;
         for (const PrintObject *object : m_objects) {
-            const auto used_filament_ids = object->object_extruders();
+            std::vector<unsigned int> used_filament_ids;
+            if (!append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids))
+                used_filament_ids = object->object_extruders();
+            sort_remove_duplicates(used_filament_ids);
             if (used_filament_ids.size() > 1 ||
                 std::any_of(used_filament_ids.begin(), used_filament_ids.end(), [&is_mixed](unsigned int filament_id) {
                     return filament_id < is_mixed.size() && is_mixed[filament_id];

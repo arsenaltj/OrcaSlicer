@@ -1388,6 +1388,24 @@ void MainFrame::bind_workspace_shortcuts()
             if (m_plater) { m_plater->add_file(); }
             return;
         }
+#ifndef __APPLE__
+        // The native topbar has no edit accelerators. Forward edit shortcuts when the canvas
+        // loses focus while leaving text fields and the object sidebar in control of their keys.
+        if (m_plater && is_prepare_or_preview_tab() &&
+            (!m_redesign_shell_active || (m_redesign_shell && m_redesign_shell->native_workspace_visible()))) {
+            const KeyChord chord = KeyChord::from_event(evt);
+            const auto shortcut = wxGetApp().shortcuts().lookup(ShortcutContext::Plater, chord);
+            if (shortcut == Shortcut::Cut || shortcut == Shortcut::Copy || shortcut == Shortcut::Paste ||
+                shortcut == Shortcut::DeleteSelected) {
+                GLCanvas3D* canvas = m_plater->get_current_canvas3D();
+                wxWindow* focus = wxWindow::FindFocus();
+                if (canvas && focus && wxGetTopLevelParent(focus) == this &&
+                    !focus_is_text_field(focus) && !m_plater->sidebar().IsDescendant(focus) &&
+                    canvas->handle_forwarded_shortcut(chord, evt.IsAutoRepeat()))
+                    return;
+            }
+        }
+#endif
         evt.Skip();
     });
 
