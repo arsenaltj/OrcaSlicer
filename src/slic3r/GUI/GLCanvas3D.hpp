@@ -762,6 +762,10 @@ private:
     //BBS: GUI refactor: GLToolbar
     mutable GLToolbar m_main_toolbar;
     bool m_compact_slicing_tools {false};
+    bool m_workbench_plate_focus {false};
+    std::function<bool()> m_workbench_can_select_plate;
+    std::function<void(ObjectID)> m_workbench_select_plate;
+    std::function<void(unsigned)> m_workbench_refresh_plate_images;
     // Redesign keeps the native main toolbar hidden, but may expose the
     // model-editing Gizmo row and its Position/Rotation/Scale inputs.
     bool m_slicing_gizmos_visible {false};
@@ -1247,6 +1251,9 @@ public:
         enable_gizmos(active ? false : m_print_preview_editing[3]);
         set_as_dirty();
     }
+    void set_workbench_plate_focus(bool active);
+    void set_workbench_plate_callbacks(std::function<bool()> can_select,
+        std::function<void(ObjectID)> select, std::function<void(unsigned)> refresh_images = {});
     bool compact_slicing_tools() const { return m_compact_slicing_tools; }
     bool slicing_gizmos_visible() const { return m_slicing_gizmos_visible; }
     void set_slicing_gizmos_visible(bool visible) {

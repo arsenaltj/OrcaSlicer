@@ -335,11 +335,6 @@ public:
     Search::SettingsIndex&          settings_index();
     std::string&                    get_search_line();
     void                            update_printer_thumbnail();
-    void                            start_ai_workflow(const wxString& summary);
-    void                            update_ai_workflow_step(AIWorkflowStep step, AIWorkflowStatus status,
-                                                            const wxString& detail = wxString());
-    void                            finish_ai_workflow(bool success, const wxString& summary, bool cancelled = false);
-    bool                            ai_workflow_active() const;
 
     bool need_auto_sync_after_connect_printer() const { return m_need_auto_sync_after_connect_printer; }
     void set_need_auto_sync_after_connect_printer(bool need_auto_sync) { m_need_auto_sync_after_connect_printer = need_auto_sync; }
@@ -557,14 +552,7 @@ public:
     void collapse_sidebar(bool collapse);
     Sidebar::DockingState get_sidebar_docking_state() const;
 
-    void enable_ai_assistant();
-    bool is_ai_assistant_shown() const;
-    void show_ai_assistant(bool show);
-    void enable_smart_slicing();
-    bool is_smart_slicing_shown() const;
-    void show_smart_slicing(bool show);
-    SmartSlicingFeatureHost* smart_slicing_feature_host();
-
+#include "PlaterFeatureHostDeclarations.ipp"
     void reset_window_layout();
 
     // Dock panes sit alongside the sidebar; `window` must be a child of the Plater. `dock` is

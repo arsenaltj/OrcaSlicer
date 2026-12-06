@@ -26,6 +26,15 @@
     "src/slic3r/GUI/ModelGenerationPanel.hpp",
     "src/slic3r/GUI/MainFrame.hpp",
     "src/slic3r/GUI/Plater.hpp",
+    "src/slic3r/GUI/PlaterPrivate.ipp",
+    "src/slic3r/GUI/PlaterProjectLifecycle.ipp",
+    "src/slic3r/GUI/PlaterProjectExport.ipp",
+    "src/slic3r/GUI/PlaterDesktopFileOpen.ipp",
+    "src/slic3r/GUI/PlaterSliceCompletion.ipp",
+    "src/slic3r/GUI/PlaterSliceActions.ipp",
+    "src/slic3r/GUI/PlaterPrinterTransfer.ipp",
+    "src/slic3r/GUI/PlaterFilamentMapping.ipp",
+    "src/slic3r/GUI/PlaterFeatureHostDeclarations.ipp",
     "src/slic3r/GUI/GLCanvas3D.hpp",
     "src/orca_model_sdk",
     "src/slic3r/Utils/PlatformLibrary",
@@ -315,6 +324,51 @@
       "id": "native_output",
       "path": "src/slic3r/GUI/Plater.cpp",
       "needle": "void Plater::priv::export_gcode("
+    },
+    {
+      "id": "plater_private_state",
+      "path": "src/slic3r/GUI/PlaterPrivate.ipp",
+      "needle": "struct Plater::priv"
+    },
+    {
+      "id": "plater_project_lifecycle",
+      "path": "src/slic3r/GUI/PlaterProjectLifecycle.ipp",
+      "needle": "bool Plater::load_project("
+    },
+    {
+      "id": "plater_project_export",
+      "path": "src/slic3r/GUI/PlaterProjectExport.ipp",
+      "needle": "int Plater::export_3mf("
+    },
+    {
+      "id": "plater_desktop_open",
+      "path": "src/slic3r/GUI/PlaterDesktopFileOpen.ipp",
+      "needle": "bool Plater::open_desktop_files_with_3mf("
+    },
+    {
+      "id": "plater_slice_completion",
+      "path": "src/slic3r/GUI/PlaterSliceCompletion.ipp",
+      "needle": "void Plater::priv::on_process_completed("
+    },
+    {
+      "id": "plater_slice_actions",
+      "path": "src/slic3r/GUI/PlaterSliceActions.ipp",
+      "needle": "void Plater::reslice()"
+    },
+    {
+      "id": "plater_printer_transfer",
+      "path": "src/slic3r/GUI/PlaterPrinterTransfer.ipp",
+      "needle": "void Plater::priv::on_action_send_to_printer("
+    },
+    {
+      "id": "plater_filament_mapping",
+      "path": "src/slic3r/GUI/PlaterFilamentMapping.ipp",
+      "needle": "void Plater::open_filament_map_setting_dialog("
+    },
+    {
+      "id": "plater_feature_host_declarations",
+      "path": "src/slic3r/GUI/PlaterFeatureHostDeclarations.ipp",
+      "needle": "void enable_ai_assistant();"
     },
     {
       "id": "beauty_physical_handoff",

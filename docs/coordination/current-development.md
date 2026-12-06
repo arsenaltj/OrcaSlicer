@@ -44,6 +44,12 @@
 
 ---
 
+**3MF 多盘显示**　`3MF-10` 已实施。工作台默认逐盘显示，16 项验收和 3 项 C++ 定向测试通过。最终 DLL `d9abb3ddc247`，本机可试用。全仓集成检查仍有既有 Plater 差异预算问题。[实窗报告](../../.tmp/dev/evidence/3mf-10-focus-20261205/report/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#desktop-3mf-turntable-plate-display-20261205)
+
+**Plater 架构整改与文件关联**　Windows 1.0.0.6 回归 61/62，PL-62 部分验证。FA-13 跨版本默认项保留通过。FA-14 已实测正式安装冲突回滚及卸载路径归属保护，保留静默卸载外层退出 0、子进程退出 10 的发现。当前产品已恢复。返回点为 FA-01，WHPX 已验，评估镜像下载后继续标准交互安装。原 `3MF-10` 返回点保留。[续验报告](../../.tmp/dev/evidence/file-assoc-final-20261206/report.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-model-file-association-20261205)
+
+---
+
 # MAINLINE-BUGFIX-001｜PR #94 审查修复（2026-12-01）
 
 **主线**　`task/mainline-bugfix` 接续 PR #94，目标为 `codex/team/integration`。

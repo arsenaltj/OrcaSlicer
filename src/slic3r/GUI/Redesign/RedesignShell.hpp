@@ -221,6 +221,9 @@ private:
     bool show_model_view(ModelView view);
     void apply_workbench_state(const PostGenerationWorkbenchState& state);
     void apply_slicing_state(const SmartSlicingWorkbenchState& state);
+    bool can_select_workbench_plate(const SmartSlicingWorkbenchState& state) const;
+    void select_workbench_plate(ObjectID plate);
+    void refresh_workbench_plate_images(unsigned version);
     wxPanel* create_slicing_recommendation_source(wxWindow* parent);
     void set_slicing_recommendation_source_selection(int selection);
     void on_slicing_recommendation_source_changed(int selection);
@@ -388,6 +391,10 @@ private:
     std::size_t m_import_committed_object_id {0};
     std::uint64_t m_import_layout_generation {0};
     WorkbenchImportFrameGate m_import_frame_gate;
+    std::size_t m_plate_image_project {0};
+    std::optional<unsigned> m_plate_image_version;
+    std::vector<std::size_t> m_plate_image_ids;
+    bool m_plate_image_refresh_pending {false};
     std::shared_ptr<WorkbenchImportSession> m_import_session;
     wxDialog* m_import_loading {nullptr};
     WorkbenchLoadingCardAnchor m_import_loading_anchor;

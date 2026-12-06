@@ -1545,6 +1545,9 @@ void RedesignShell::disconnect_model_generation_host()
     if (m_slice_progress_overlay) { m_slice_progress_overlay->Destroy(); m_slice_progress_overlay=nullptr; }
     if (m_slice_camera_loading) { m_slice_camera_loading->Destroy(); m_slice_camera_loading=nullptr; }
     if (m_plater) {
+        m_plater->get_view3D_canvas3D()->set_workbench_plate_focus(false);
+        m_plater->get_view3D_canvas3D()->set_workbench_plate_callbacks({}, {});
+        m_plater->get_preview_canvas3D()->set_workbench_plate_callbacks({}, {});
         m_plater->get_view3D_canvas3D()->use_compact_slicing_tools(false);
         m_plater->get_preview_canvas3D()->use_compact_slicing_tools(false);
         m_plater->get_view3D_canvas3D()->suppress_gcode_window(false);

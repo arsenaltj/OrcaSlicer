@@ -818,6 +818,10 @@ void RedesignShell::build_model_workflow()
         }
     });
     for (auto* view : {m_plater->get_view3D_canvas3D(), m_plater->get_preview_canvas3D()}) {
+        view->set_workbench_plate_callbacks(
+            [weak] { return weak && weak->can_select_workbench_plate(weak->m_slicing_state); },
+            [weak](ObjectID plate) { if (weak) weak->select_workbench_plate(plate); },
+            [weak](unsigned version) { if (weak) weak->refresh_workbench_plate_images(version); });
         view->get_wxglcanvas()->Bind(EVT_NOTIFICATION_LAYOUT_CHANGED, [weak](wxCommandEvent& event) {
             if (weak && weak->native_workspace_visible() &&
                 weak->m_plater->get_current_canvas3D()->get_wxglcanvas() == event.GetEventObject())
@@ -1451,6 +1455,7 @@ void RedesignShell::refresh_workflow_layout()
     if (compact && !m_plater->is_sidebar_collapsed()) m_plater->collapse_sidebar(true);
     m_plater->get_view3D_canvas3D()->use_compact_slicing_tools(compact);
     m_plater->get_preview_canvas3D()->use_compact_slicing_tools(compact);
+    m_plater->get_view3D_canvas3D()->set_workbench_plate_focus(slicing && m_page_coordinator.view() == ModelView::Slicing);
     // Keep the native main toolbar and sidebar hidden, while exposing the
     // model-editing Gizmo row and its numeric transform panel in AI slicing.
     m_plater->get_view3D_canvas3D()->set_slicing_gizmos_visible(compact && !render_print);
@@ -2439,6 +2444,115 @@ void RedesignShell::on_slicing_recommendation_source_changed(int selection)
         set_slicing_recommendation_source_selection(
             m_slicing_state.recommendation_source == SlicingRecommendationSource::Cloud ? 1 : 0);
     apply_slicing_state(m_slicing_host->workbench_snapshot());
+}
+
+bool RedesignShell::can_select_workbench_plate(const SmartSlicingWorkbenchState& state) const
+{
+    if (m_presentation_stopping || !m_plater)
+        return false;
+    return workbench_plate_switch_allowed(native_workspace_visible() && !m_page_coordinator.transition().active(),
+        m_import_in_progress || m_plater->is_loading_project() || (m_slice_tools && m_slice_tools->busy()),
+        state.waiting_for_trial_exit || state.preparing_official_process,
+        workbench_slice_running(m_plater->is_background_process_slicing(), state.official.phase) ||
+            !m_plater->background_process().can_switch_print());
+}
+
+void RedesignShell::select_workbench_plate(ObjectID target)
+{
+    if (!m_slicing_host || !can_select_workbench_plate(m_slicing_state))
+        return;
+    const WorkbenchPlateRequest request {m_page_coordinator.epoch(), m_plater->model().id().id, target.id};
+    wxWeakRef<RedesignShell> weak(this);
+    CallAfter([weak, request] {
+        if (!weak || !weak->m_slicing_host ||
+            !weak->can_select_workbench_plate(weak->m_slicing_host->workbench_snapshot()))
+            return;
+        auto& plater = *weak->m_plater;
+        auto& plates = plater.get_partplate_list();
+        for (int index = 0; index < plates.get_plate_count(); ++index) {
+            auto* plate = plates.get_plate(index);
+            if (!request.matches(weak->m_page_coordinator.epoch(), plater.model().id().id, plate->id().id))
+                continue;
+            if (index == plates.get_curr_plate_index() || plater.select_plate(index, false) != 0)
+                return;
+            plater.deselect_all();
+            if (plater.is_view3D_shown()) {
+                plater.get_view3D_canvas3D()->zoom_to_plate(index);
+            } else if (plater.is_preview_shown()) {
+                // An unsliced plate can still show its shells. Clear the viewer's
+                // previous paths before loading the selected plate's preview.
+                if (!current_preview_result(&plater))
+                    plater.reset_gcode_toolpaths();
+                plater.reload_print();
+                plater.get_preview_canvas3D()->zoom_to_plate(index);
+            }
+            weak->apply_slicing_state(weak->m_slicing_host->workbench_snapshot());
+            weak->refresh_print_preparation_action();
+            weak->request_viewport_frame();
+            return;
+        }
+    });
+}
+
+void RedesignShell::refresh_workbench_plate_images(unsigned version)
+{
+    if (m_presentation_stopping || m_plate_image_refresh_pending || !native_workspace_visible() ||
+        m_import_in_progress || m_plater->is_loading_project())
+        return;
+    const auto project = m_plater->model().id().id;
+    if (m_plate_image_project == project && m_plate_image_version == version)
+        return;
+    m_plate_image_refresh_pending = true;
+    wxWeakRef<RedesignShell> weak(this);
+    const auto epoch = m_page_coordinator.epoch();
+    CallAfter([weak, project, epoch] {
+        if (!weak) return;
+        weak->m_plate_image_refresh_pending = false;
+        if (weak->m_presentation_stopping || !weak->native_workspace_visible() || weak->m_import_in_progress ||
+            weak->m_page_coordinator.epoch() != epoch || weak->m_plater->model().id().id != project)
+            return;
+        auto& plater = *weak->m_plater;
+        auto* canvas = plater.get_view3D_canvas3D();
+        if (plater.is_loading_project() || !canvas->is_initialized() || canvas->is_reload_delayed())
+            return;
+        auto& plates = plater.get_partplate_list();
+        const auto& volumes = canvas->get_volumes().volumes;
+        std::vector<std::size_t> observed;
+        bool updated = false;
+        bool waiting_for_scene = false;
+        for (int index = 0; index < plates.get_plate_count(); ++index) {
+            auto* plate = plates.get_plate(index);
+            const auto id = plate->id().id;
+            const bool new_plate = weak->m_plate_image_project != project ||
+                std::find(weak->m_plate_image_ids.begin(), weak->m_plate_image_ids.end(), id) == weak->m_plate_image_ids.end();
+            if (workbench_plate_thumbnail_needs_refresh(plate->empty(), new_plate,
+                    plate->thumbnail_data.is_valid(), index == plates.get_curr_plate_index())) {
+                const bool scene_ready = std::any_of(volumes.begin(), volumes.end(), [plate](const GLVolume* volume) {
+                    return !volume->is_modifier && !volume->is_wipe_tower &&
+                        plate->contain_instance(volume->object_idx(), volume->instance_idx());
+                });
+                if (!scene_ready) {
+                    waiting_for_scene = true;
+                    continue;
+                }
+                plater.update_plate_thumbnails(index, true);
+                updated = true;
+                BOOST_LOG_TRIVIAL(info) << "[WorkbenchPlateImages] refreshed plate=" << index << " id=" << id;
+            }
+            observed.push_back(id);
+        }
+        const bool plate_layout_changed = !waiting_for_scene &&
+            (weak->m_plate_image_project != project || observed != weak->m_plate_image_ids);
+        weak->m_plate_image_project = project;
+        weak->m_plate_image_ids = std::move(observed);
+        if (updated) plater.mark_plate_toolbar_image_dirty();
+        if (!waiting_for_scene) weak->m_plate_image_version = plater.plate_toolbar_image_version();
+        if (plate_layout_changed && plater.is_view3D_shown()) {
+            // Adding or restoring plates can move the current plate to a new grid cell.
+            canvas->zoom_to_plate(plates.get_curr_plate_index());
+        }
+        if ((updated || plate_layout_changed) && !waiting_for_scene) weak->request_viewport_frame();
+    });
 }
 
 void RedesignShell::apply_slicing_state(const SmartSlicingWorkbenchState& state)

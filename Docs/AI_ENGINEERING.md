@@ -38,6 +38,7 @@
 | 原生尺寸/底座与 AI 连续流程 | [原生 UX 审查、修改前后与回归表](audits/2026-09-08-native-ai-workflow-ux.md) | `GUI/AI/Orca/OrcaModelPreparation*`；几何计算先于原生快照提交，既有涂色和原件保留；实际 GUI 验收与离线引擎测试分开记录 |
 | 页面生命周期／刷新／UX 改版 | [平台架构](architecture/PLATFORM_ARCHITECTURE.md#页面生命周期后台任务与刷新2026-11-12)、[ADR-008](architecture/ADR-008-ui-lifecycle-and-refresh.md) | `GUI/Presentation/UiLifecycle`／`UiRuntime`／`WindowMountLease` → `RedesignPageCoordinator` → Shell 和工作台 Presenter；唯一工作台／3D 页不变。先构建ui_lifecycle_tests并直接运行其[UiLifecycle]用例，再重建GUI消费者；CTest共享标签可能命中旧二进制，不能替代重建。实机延迟与视觉另验 |
 | 桌面组合/运行时 | [AIDesktopFeatureHost](../src/slic3r/GUI/AI/AIDesktopFeatureHost.cpp)、集成锁的 ownership | MainFrame/Plater、AIServiceManager/AISidecarClient、network_policy；共享入口需遵守既有集成所有权 |
+| Plater 组合入口职责 | [私有状态](../src/slic3r/GUI/PlaterPrivate.ipp)、[工程生命周期](../src/slic3r/GUI/PlaterProjectLifecycle.ipp)、[桌面打开](../src/slic3r/GUI/PlaterDesktopFileOpen.ipp) | 工程导出 `PlaterProjectExport.ipp`、切片完成及动作 `PlaterSliceCompletion.ipp` / `PlaterSliceActions.ipp`、传输 `PlaterPrinterTransfer.ipp`、颜色及耗材映射 `PlaterFilamentMapping.ipp`，由 Plater.cpp 同编译单元包含。 |
 | 原生切片/配方 | [Print](../src/libslic3r/Print.cpp)、[ColorDecomposeRecipe](../src/libslic3r/ColorDecomposeRecipe.hpp) | PrintConfig、GCode、ToolOrdering、Format；先与锁定基线对照，区分继承与本地增量 |
 | CAD/原生编辑 | [DesignPanel](../src/slic3r/GUI/CAD/DesignPanel.cpp)、[几何内核](../src/libslic3r/CAD) | CAD文档/求解、Model/GLCanvas；沿用原生工程与撤销边界，兼顾上游同步 |
 | 桌面上传与打印 | [上传弹窗](../src/slic3r/GUI/SendToPrinter.cpp)、[上传并打印弹窗](../src/slic3r/GUI/SelectMachine.cpp)、[共用进度区](../src/slic3r/GUI/Redesign/PrinterTransferProgress.hpp) | `SendJob` 仅上传，`PrintJob` 沿原路径启动打印；耗材对比只读当前切片盘和已确认身份的虚拟机 `config.tools[].slot`，不按料槽顺序猜测。读取失败或差异不参与提交检查，不改写 G-code 或设备映射。定向回归用 `printer_workspace_tests` 的 `PrinterTransferFilaments` 标签；同版本虚拟机联调与 Windows 连续录屏单独验收 |
@@ -61,6 +62,8 @@ Windows 账号凭据使用当前系统用户的 DPAPI 加密，按配置档案�
 新增模型经 Plater 导入时按摆放朝向测量 XYZ 尺寸。最长边上限为 100 mm，打印范围较小时进一步等比例缩小。当前盘找不到合规空位时，新模型留在盘旁，可移动或删除。桌面打开带受支持 Honor Forge 标记的 3MF 工程时恢复保存的尺寸和位置。无标记的外部 3MF 直接追加几何和可读颜色，沿用当前预设并保留模型尺寸和盘内相对摆放，不适用 100 mm 新模型限制。
 
 智能切片、Orca 原生切片和重试共用 [PartPlate](../src/slic3r/GUI/PartPlate.cpp) 的盘归属和越界判定。手动擦料塔交由 Orca 原生处理，工作台的额外位置检查服务于自动找位。预览和通知从当前盘的有效 G-code 结果读取诊断。警告定位在渲染回调结束后重新核对盘和结果，再使用原生选择。预览超时时优先说明已知冲突和越界情况，仍有效且没有诊断的结果可重开预览。
+
+工作台多盘准备画布通过 [新工作台适配](../src/slic3r/GUI/Redesign/RedesignModelWorkflow.cpp) 启用局部专注显示并复用原生盘位卡片。卡片回调在执行前核对页面、工程、稳定盘 ID 和正式切片状态，再调用原生选盘。局部呈现状态存于当前画布。盘网格重排后重新取景，场景同步后按盘刷新图像。
 
 重设计界面的设计稿字号用 `RedesignTheme::logical_font()` 接收 96 DPI 的逻辑像素，由 wxWidgets 按目标 DPI 绘制。尺寸、间距和图标用窗口的 `FromDIP()`。字号回归覆盖直接在高 DPI 屏打开控件和跨屏重绘两条路径。窗口位置恢复可在主窗口构造期间发出 DPI 事件，回调访问可选子控件前检查当前绑定状态。Windows 顶部创作错误提示按宿主窗口 DPI 进行定位、换行和分层绘制，离屏图形字体使用该屏换算出的物理像素。回归包含智能和高级模式在跨屏后的首个错误提示，以及提示可见时的跨屏和关闭。
 

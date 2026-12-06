@@ -2563,3 +2563,33 @@ TEST_CASE("Minimized slice preview pauses its deadline and demands a new restore
     gate.finish();
     CHECK(gate.observe(1,7,true,true,800,600,7,start + std::chrono::minutes(4)) == Status::Stale);
 }
+
+TEST_CASE("Workbench plate requests expire when their page, project or target changes", "[UiRedesign][WorkbenchPlate]")
+{
+    using namespace Slic3r::GUI;
+    const WorkbenchPlateRequest request {30, 10, 3};
+    CHECK(request.matches(30, 10, 3));
+    CHECK_FALSE(request.matches(31, 10, 3));
+    CHECK_FALSE(request.matches(30, 11, 3));
+    CHECK_FALSE(request.matches(30, 10, 4));
+}
+
+TEST_CASE("Workbench plate switching requires a visible and idle workspace", "[UiRedesign][WorkbenchPlate]")
+{
+    using namespace Slic3r::GUI;
+    CHECK(workbench_plate_switch_allowed(true, false, false, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(false, false, false, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(true, true, false, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(true, false, true, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(true, false, false, true));
+}
+
+TEST_CASE("Workbench thumbnails refresh new or dirty nonempty plates", "[UiRedesign][WorkbenchPlate]")
+{
+    using namespace Slic3r::GUI;
+    CHECK(workbench_plate_thumbnail_needs_refresh(false, true, true, false));
+    CHECK(workbench_plate_thumbnail_needs_refresh(false, false, false, false));
+    CHECK(workbench_plate_thumbnail_needs_refresh(false, false, true, true));
+    CHECK_FALSE(workbench_plate_thumbnail_needs_refresh(false, false, true, false));
+    CHECK_FALSE(workbench_plate_thumbnail_needs_refresh(true, true, false, true));
+}
