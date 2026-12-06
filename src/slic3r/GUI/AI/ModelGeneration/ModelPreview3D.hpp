@@ -238,6 +238,8 @@ public:
                 ? &m_printer_filament_restore->color_trial : nullptr;
         };
         m_color_trial->on_changed = [this] {
+            ++m_color_trial_revision;
+            m_round_base_material_color.reset();
             m_trial_toggle_started = std::chrono::steady_clock::now();
             m_color_trial_enabled = m_color_trial->enabled();
             m_trial_palette = m_color_trial->colors();
@@ -1456,6 +1458,7 @@ public:
         m_pending_vertex_colors = std::move(prepared.vertex_colors);
         m_geometry_id = std::move(prepared.geometry_id);
         m_round_base_preview.reset(m_geometry_id);
+        m_round_base_material_color.reset();
         m_printer_filament_restore = std::move(prepared.printer_filament_restore);
         auto loaded_color_blocks = std::move(prepared.color_blocks);
         m_native_portrait_partition = std::move(prepared.native_portrait_partition);
@@ -1622,6 +1625,7 @@ public:
         m_pending_vertex_colors = std::move(cached->vertex_colors);
         m_geometry_id = std::move(cached->geometry_id);
         m_round_base_preview.reset(m_geometry_id);
+        m_round_base_material_color.reset();
         m_face_color_overrides = std::move(cached->face_color_overrides);
         m_printer_filament_restore = std::move(cached->printer_filament_restore);
         auto loaded_color_blocks = std::move(cached->color_blocks);
@@ -1771,6 +1775,7 @@ private:
         m_foreground_faces.clear(); m_selection_domain.clear();
         m_pending_selection.reset(); m_geometry_id.clear(); m_face_color_overrides.clear();
         m_round_base_preview.clear();
+        m_round_base_material_color.reset();
         m_round_base_model.reset();
         m_printer_filament_restore.reset();
         m_color_blocks.reset(); m_selected_color_block.reset();
@@ -2754,6 +2759,11 @@ public:
     bool round_base_preview_enabled() const {
         return m_round_base_preview.enabled(m_geometry_id);
     }
+    void set_round_base_material_color(std::optional<PreviewPalette::Color> color) {
+        if (m_round_base_material_color == color) return;
+        m_round_base_material_color = color;
+        if (m_canvas) m_canvas->Refresh(false);
+    }
     bool set_round_base_preview(bool enabled, std::string& error) {
         if (!m_round_base_preview.set_enabled(enabled, m_bounds, error)) return false;
         if (!enabled) {
@@ -2882,6 +2892,14 @@ public:
         m_color_trial->set_semantic_status(_L("正在按需识别区域标签；原生配色和区域边界保持不变……"), true);
         m_semantic_timer.Start(100);
         return true;
+    }
+    void cancel_honor_suite_semantic_request(const std::string& request_context, const std::string& geometry_id) {
+        if (request_context.empty() || request_context != m_semantic_submission_context ||
+            geometry_id.empty() || geometry_id != m_semantic_submission_geometry ||
+            geometry_id != m_geometry_id || !m_has_model || !m_color_trial ||
+            !m_color_trial->honor_suite_request_pending() ||
+            request_context != m_color_trial->honor_suite_request_context()) return;
+        cancel_semantic_request();
     }
     void cancel_semantic_request() {
         const bool honor_request = m_color_trial && m_color_trial->honor_suite_request_pending();
@@ -3106,9 +3124,10 @@ public:
     {
         m_honor_suite_semantic_progress = std::move(callback);
     }
-    void set_honor_suite_application_callbacks(std::function<bool()> begin,
-                                               std::function<void(bool)> complete) {
-        m_color_trial->on_honor_suite_selection = std::move(begin);
+    void set_honor_suite_application_callbacks(std::function<bool(const HonorFilamentSuite&)> check,
+                                               std::function<void()> begin, std::function<void(bool)> complete) {
+        m_color_trial->on_honor_suite_selection = std::move(check);
+        m_color_trial->on_honor_suite_begin = std::move(begin);
         m_honor_suite_application_complete = std::move(complete);
     }
     void set_selection_commit_callback(std::function<void(const SelectionState&, const SelectionState&)> callback)
@@ -3184,6 +3203,7 @@ public:
     const boost::filesystem::path& model_path() const { return m_model_path; }
     const std::string& model_sha256() const { return m_model_sha256; }
     ModelPreviewColorControls::State color_trial_state() const { return m_color_trial->state(); }
+    std::uint64_t color_trial_revision() const { return m_color_trial_revision; }
     void remember_initial_color_trial(bool default_ai_palette = false) {
         m_color_trial->remember_initial_trial(default_ai_palette);
     }
@@ -3209,7 +3229,7 @@ public:
             requested_count < NativePortrait::minimum_color_count ||
             requested_count > NativePortrait::maximum_color_count)
             return std::nullopt;
-        const auto reduction = NativePortrait::reduce_native_workbench_partition(partition, requested_count);
+        const auto reduction = NativePortrait::reduce_workbench_automatic_palette(partition, requested_count);
         PreviewPalette::AutomaticColorBasis basis;
         basis.geometry_id = geometry;
         basis.source_color_signature = partition.partition_digest + ":" + reduction.mapping_digest;
@@ -3318,13 +3338,6 @@ public:
     }
     bool request_honor_people_suite() {
         return m_has_model && m_color_trial && m_color_trial->request_honor_suite("honor.people.six");
-    }
-    bool set_independent_base_slot(size_t slot) {
-        if (!m_has_model || !m_color_trial || !m_color_trial->set_base_slot(slot)) return false;
-        m_canvas->Refresh(false); return true;
-    }
-    void set_base_slot_changed_callback(std::function<void(size_t)> callback) {
-        m_color_trial->on_base_slot_change = std::move(callback);
     }
     bool apply_portrait_suite_binding(const PortraitSuite::Binding& binding) {
         if (!m_has_model || !m_color_trial) return false;
@@ -4643,13 +4656,8 @@ private:
                     Geometry::translation_transform(-center);
                 const Matrix3d normal_matrix = view_model.matrix().block(0, 0, 3, 3).inverse().transpose();
                 if (round_base && m_round_base_model) {
-                    auto color = !m_trial_palette.empty()
-                        ? m_trial_palette.front() : PreviewPalette::Color {0.72f, 0.72f, 0.74f};
-                    const auto& binding = m_color_trial->base_binding();
-                    if (binding && binding->valid()) {
-                        const wxColour bound(wxString::FromUTF8(honor_people_suite().physical_slots[binding->physical_slot].color));
-                        color = {bound.Red()/255.f, bound.Green()/255.f, bound.Blue()/255.f};
-                    }
+                    const auto color = m_round_base_material_color.value_or(!m_trial_palette.empty()
+                        ? m_trial_palette.front() : PreviewPalette::Color {0.72f, 0.72f, 0.74f});
                     m_round_base_model->set_color(ColorRGBA(color[0], color[1], color[2], 1.0f));
                 }
                 if (m_beauty_view && m_workbench_grid_visible) {
@@ -5152,6 +5160,8 @@ private:
     std::string m_workbench_grid_geometry;
     WorkbenchRoundBasePreviewState m_round_base_preview;
     std::unique_ptr<GLModel> m_round_base_model;
+    std::optional<PreviewPalette::Color> m_round_base_material_color;
+    std::uint64_t m_color_trial_revision {0};
     bool m_beauty_lighting {true};
     bool m_original_comparison {false};
     bool m_has_source_appearance {false};

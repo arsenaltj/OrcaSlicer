@@ -43,7 +43,7 @@ TEST_CASE("Workbench placement faces the model toward the plate handle", "[Local
 
     std::unique_ptr<Model> prepared;
     std::string error;
-    REQUIRE(prepare_model(*object, plate, prepared, error, false, {}, workbench_front_yaw));
+    REQUIRE(prepare_model(*object, plate, prepared, error, false, workbench_front_yaw));
     const auto* placed = prepared->objects.front();
     const auto* instance = placed->instances.front();
     const auto matrix = instance->get_matrix();
@@ -114,8 +114,8 @@ TEST_CASE("Workbench placement checks the combined footprint and height with a b
     };
     std::unique_ptr<Model> prepared;
     std::string error;
-    REQUIRE(prepare_model(*object, plate, prepared, error, false, {}, workbench_front_yaw));
-    REQUIRE(prepare_model(*object, plate, prepared, error, true, {}, workbench_front_yaw));
+    REQUIRE(prepare_model(*object, plate, prepared, error, false, workbench_front_yaw));
+    REQUIRE(prepare_model(*object, plate, prepared, error, true, workbench_front_yaw));
     const auto* fitted = prepared->objects.front();
     const Vec3d size = fitted->instance_bounding_box(0).size();
     REQUIRE(fitted->volumes.size() == 2);
@@ -1417,28 +1417,46 @@ TEST_CASE("substituted physical and mixed slots retain references after native 3
     }
 }
 
-TEST_CASE("Portrait base uses an independent model slot while preserving body identity and painting", "[LocalPrintModelImport][OrcaModelPreparation][HonorFilamentSuite]")
+TEST_CASE("Round base inherits the body slot and preserves face and subface painting",
+    "[LocalPrintModelImport][OrcaModelPreparation][HonorFilamentSuite]")
 {
-    const size_t slot = GENERATE(size_t(0), size_t(3), size_t(4));
-    const std::array<const char*,5> names {{"charcoal","peach","skin-light","milk-white","gray-brown"}};
-    AI::ModelBaseBinding binding {"honor.people.six", "1", names[slot], slot};
+    using namespace GUI::LocalPrintModelImport;
+    const int body_extruder = GENERATE(1, 3, 5);
+    PresetBundle bundle;
+    bundle.set_num_filaments(6);
     Model source; auto* incoming = source.add_object(); incoming->input_file = "portrait.glb";
-    auto* body = incoming->add_volume(TriangleMesh(its_make_cube(20,30,40)));
+    auto* body = incoming->add_volume(TriangleMesh(its_make_cube(20, 30, 40)));
     body->source.input_file = incoming->input_file;
-    body->config.set("extruder", 3);
+    body->config.set("extruder", body_extruder);
+    TriangleSelector selector(body->mesh());
+    REQUIRE(selector.set_facet_midpoint_subfaces(0, EnforcerBlockerType::Extruder3,
+        {{1, 0, EnforcerBlockerType::Extruder2}}));
+    selector.set_facet(1, EnforcerBlockerType::Extruder5);
+    body->mmu_segmentation_facets.set_data(selector.serialize());
     const auto source_mesh = body->mesh().its.indices;
     const auto paint = body->mmu_segmentation_facets.get_data();
-    std::unique_ptr<Model> prepared; std::string error;
-    REQUIRE(GUI::LocalPrintModelImport::prepare(*incoming, {75,85}, {250,250}, prepared, error, true, binding));
+    const Placement::Target target {
+        Polygon::new_scale({{0, 0}, {250, 0}, {250, 250}, {0, 250}}),
+        {}, bundle.full_config(), 250., Vec2d(75, 85)
+    };
+    std::unique_ptr<Model> prepared;
+    std::string error;
+    SECTION("Placed together") {
+        REQUIRE(prepare_model(*incoming, target, prepared, error, true, workbench_front_yaw));
+    }
+    SECTION("Prepared before placement") {
+        REQUIRE(prepare(*incoming, target.preferred_position, target.available_xy(), prepared, error,
+            true, workbench_front_yaw, target.height));
+        REQUIRE(place(*prepared->objects.front(), target, error));
+    }
+    REQUIRE(prepared);
     const auto* object = prepared->objects.front();
     REQUIRE(object->volumes.size() == 2);
-    CHECK(object->volumes[0]->extruder_id() == 3);
-    CHECK(object->volumes[1]->extruder_id() == int(slot + 1));
+    CHECK(object->volumes[0]->extruder_id() == body_extruder);
+    CHECK(object->volumes[1]->extruder_id() == body_extruder);
     CHECK(object->volumes[0]->mesh().its.indices == source_mesh);
     CHECK(object->volumes[0]->mmu_segmentation_facets.get_data() == paint);
     CHECK(incoming->volumes.size() == 1);
     std::unique_ptr<Model> duplicate;
-    CHECK_FALSE(GUI::LocalPrintModelImport::prepare(*object, {75,85}, {250,250}, duplicate, error, true, binding));
-    binding.physical_slot = 5; binding.slot_id = "support-white";
-    CHECK_FALSE(GUI::LocalPrintModelImport::prepare(*incoming, {75,85}, {250,250}, duplicate, error, true, binding));
+    CHECK_FALSE(prepare_model(*object, target, duplicate, error, true));
 }

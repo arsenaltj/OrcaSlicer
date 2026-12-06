@@ -327,13 +327,12 @@ bool Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
 
 
 bool Plater::adopt_local_print_model(const ModelObject& object, const PresetBundle* staged,
-    size_t& index, std::string& error, bool apply_round_base_preparation,
-    const std::optional<AI::ModelBaseBinding>& base_binding)
+    size_t& index, std::string& error, bool apply_round_base_preparation)
 {
     ModelImportPlacement::Target placement;
     std::unique_ptr<Model> prepared;
     return capture_local_print_placement(placement, error) &&
-        LocalPrintModelImport::prepare_model(object, placement, prepared, error, apply_round_base_preparation, base_binding) &&
+        LocalPrintModelImport::prepare_model(object, placement, prepared, error, apply_round_base_preparation) &&
         commit_local_print_model(*prepared->objects.front(), staged, index, error);
 }
 

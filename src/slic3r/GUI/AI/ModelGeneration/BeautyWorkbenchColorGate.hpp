@@ -275,6 +275,27 @@ struct BeautyColorGateResult {
     }
 };
 
+inline std::optional<PreviewPalette::Color> matched_model_default_color(const AI::ModelMatchedColors& matched)
+{
+    const auto slot = AI::matched_model_default_slot(matched.face_slots);
+    if (!slot) return std::nullopt;
+    const auto physical = std::find_if(matched.palette.begin(), matched.palette.end(), [slot](const auto& channel) {
+        return channel.slot == *slot;
+    });
+    if (physical != matched.palette.end()) {
+        if (const auto rgb = PrinterFilamentPreview::rgb8(physical->display_color))
+            return PrinterFilamentPreview::rgb8_color(*rgb);
+    }
+    const auto mixed = std::find_if(matched.mixed_recipes.begin(), matched.mixed_recipes.end(), [slot](const auto& recipe) {
+        return recipe.existing_virtual_slot == slot;
+    });
+    if (mixed != matched.mixed_recipes.end()) {
+        if (const auto rgb = PrinterFilamentPreview::rgb8(mixed->target_color))
+            return PrinterFilamentPreview::rgb8_color(*rgb);
+    }
+    return std::nullopt;
+}
+
 inline BeautyColorGateResult match_beauty_workbench_colors(
     const BeautyColorGateRequest& request, const std::atomic<bool>* canceled = nullptr,
     bool include_import_comparison = false)

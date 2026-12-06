@@ -1,3 +1,55 @@
+# JOURNEY-BREAKPOINTS｜工作台到本地导出（2026-12-05）
+
+**主线**　复用 `task/mainline-bugfix` 向 `codex/team/integration` 提交，实窗基线为 `16337e566b`。[主计划与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#journey-breakpoints-20261205)
+
+**本轮**　修复擦拭塔复检、普通窗口布局、保色续接和默认六色减色。Windows Release、248 项定向测试及首次智能导出实窗验收通过。
+
+**未结**　单样本仍见本地分区等待和下腹深色区域。云生成重跑、长时性能、实体打印待单独验收。
+
+**下一步**　本轮候选和验证证据保留于隔离目录，可从主计划按 E2E-05、19、20 回查。
+
+**计划变更**　后续沿用现有主线修复分支。减色保留目标色数约束，工作台和 Orca 校验沿用原有跨模块契约。
+
+---
+
+# PORTRAIT-DELIGHTING-20261205｜人像参考照按需去光影
+
+**主线**　人像 2D 参考图，`codex/task/portrait-delighting-prompt`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#portrait-delighting-20261205)
+**本轮**　按需减弱明显投影、强反光和光源偏色，保留人物固有色及细节。112 项定向离线回归通过。
+**未结**　候选的独立评审与集成检查。正式提示词的真实生图效果待后续现场验证。
+**下一步**　按团队流程提交并复核候选。
+**计划变更**　将 5 组实窗对照的结论接入生产提示词。
+
+---
+
+# MAINLINE-BUGFIX-001｜人像优化取消与底座耗材（2026-12-04）
+
+**主线**　`task/mainline-bugfix` 沿用团队集成 `0d14ca12ae` 及萌宠分流修复。
+
+**本轮**　固定 Windows Release 和 614 项定向回归通过，1 项符号链接用例跳过。新版实窗验证普通检查取消、人物分区取消及重试。萌宠六色保存的 3MF 中，主体和底座均使用第 3 槽。
+
+**未结**　实窗已看到识别阶段的「取消优化」入口。Esc 停止自动操作，识别中止后的回退与重试待补验。
+
+**下一步**　用已分区的人物副本复测识别中止后的状态。旧底座字段和待续接取消由原生测试覆盖。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-cancel-base-20261204)
+
+**计划变更**　所有工作台底座统一继承主体，已有 3MF 工程按工程记录打开。
+
+---
+
+# MAINLINE-BUGFIX-001｜萌宠六色误进人像优化（2026-12-04）
+
+**主线**　`task/mainline-bugfix` 已快进到团队集成 `0d14ca12ae`。
+
+**本轮**　萌宠六色沿用近色匹配，人物六色按需准备人像分区。固定 Windows Release 和 479 项原生定向回归通过。
+
+**未结**　自动审批拒绝启动实窗验证。人物识别取消入口及底座槽位跨套装残留已从源码定位。
+
+**下一步**　用已准备的原模型副本核对冷启动、切换套装和历史重开。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-pet-suite-20261204)
+
+**计划变更**　等待所选套装的配色输入准备完成后再切换，保留原配色和撤销资格。
+
+---
+
 # 智能切片试切调度与参数日志（2026-12-05）
 
 **主线**　沿原审批范围实施 `SS-EST-01～08`、`SS-LOG-01～03`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-parameter-log-and-estimate-20261204)
@@ -45,6 +97,8 @@
 ---
 
 **3MF 多盘显示**　`3MF-10` 已实施。工作台默认逐盘显示，16 项验收和 3 项 C++ 定向测试通过。最终 DLL `d9abb3ddc247`，本机可试用。全仓集成检查仍有既有 Plater 差异预算问题。[实窗报告](../../.tmp/dev/evidence/3mf-10-focus-20261205/report/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#desktop-3mf-turntable-plate-display-20261205)
+
+**团队集成候选**　`codex/task/windows-workbench-integration` 已同步集成 `d71721459ecb`，候选包含桌面 3MF 导入、智能切片侧栏、多盘工作台及模型文件关联。合并只需手动合并本页状态条目，相关行为在候选版本继续核对。
 
 **Plater 架构整改与文件关联**　Windows 1.0.0.6 回归 61/62，PL-62 部分验证。FA-13 跨版本默认项保留通过。FA-14 已实测正式安装冲突回滚及卸载路径归属保护，保留静默卸载外层退出 0、子进程退出 10 的发现。当前产品已恢复。返回点为 FA-01，WHPX 已验，评估镜像下载后继续标准交互安装。原 `3MF-10` 返回点保留。[续验报告](../../.tmp/dev/evidence/file-assoc-final-20261206/report.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-model-file-association-20261205)
 

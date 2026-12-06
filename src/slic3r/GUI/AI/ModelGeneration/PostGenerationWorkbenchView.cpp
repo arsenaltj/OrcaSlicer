@@ -151,7 +151,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     auto* shell = new WorkbenchScrolledWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                              wxHSCROLL | wxBORDER_NONE | wxCLIP_CHILDREN);
     m_workbench_shell = shell;
-    // Preserve the viewport and rail widths; narrow windows scroll the body.
+    // Keep both rails visible at normal sizes; scroll only below the content minimum.
     shell->SetMinSize(wxSize(1, 1));
     shell->SetScrollRate(FromDIP(12), 0);
     shell->SetName("ai_workbench_surface");
@@ -392,51 +392,19 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     });
     {
         wxWeakRef<ModelGenerationPanel> weak(this);
-        m_model_preview->set_base_slot_changed_callback([weak](size_t slot) {
-            if (!weak || weak->m_shutdown || !weak->m_model_preview || weak->m_busy || weak->m_finishing_running ||
-                !weak->m_beauty_transactions || weak->m_beauty_transactions->processing()) return;
-            const auto binding = weak->m_model_preview->color_trial_state().base_binding;
-            if (!binding || !binding->valid() || binding->physical_slot == slot) return;
-            const auto path = weak->m_displayed_model_path;
-            const auto geometry = weak->m_model_preview->geometry_id();
-            const auto appearance = weak->m_model_preview->semantic_source_content_id();
-            const bool dirty = weak->m_beauty_manual_color_dirty;
-            if (!weak->m_model_preview->set_independent_base_slot(slot)) return;
-            weak->m_beauty_manual_color_dirty = true;
-            // A base-only transaction never reloads the mesh, colour regions,
-            // semantic evidence or printer match belonging to the portrait.
-            const auto restore = [weak, path, geometry, appearance](size_t target, bool was_dirty) {
-                if (!weak || weak->m_shutdown || !weak->m_model_preview ||
-                    weak->m_displayed_model_path != path || !weak->m_model_preview->showing_model(path) ||
-                    weak->m_model_preview->geometry_id() != geometry ||
-                    weak->m_model_preview->semantic_source_content_id() != appearance ||
-                    !weak->m_model_preview->set_independent_base_slot(target)) return false;
-                weak->m_beauty_manual_color_dirty = was_dirty;
-                weak->refresh_controls();
-                return true;
-            };
-            BeautyWorkbenchTransactionController::Entry entry;
-            entry.kind = BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor;
-            entry.label = "底座独立颜色";
-            entry.restore_undo = [restore, previous = binding->physical_slot, dirty] { return restore(previous, dirty); };
-            entry.restore_redo = [restore, slot] { return restore(slot, true); };
-            weak->m_beauty_transactions->record(std::move(entry));
-            weak->refresh_controls();
-        });
-        m_model_preview->set_honor_suite_application_callbacks([weak] {
+        m_model_preview->set_honor_suite_application_callbacks([weak](const HonorFilamentSuite& suite) {
             if (!weak || weak->m_shutdown || !weak->m_model_preview ||
-                !wxGetApp().preset_bundle || weak->m_workbench_honor_semantic_active) return false;
-            std::string error;
+                !wxGetApp().preset_bundle || weak->m_beauty_restore_running ||
+                weak->m_workbench_honor_semantic_active) return false;
             const auto compatibility = PrinterFilamentConfig::honor_suite_compatibility(
-                *wxGetApp().preset_bundle, honor_filament_suites().front());
+                *wxGetApp().preset_bundle, suite);
             if (!compatibility.compatible) {
-                error = compatibility.reason;
-                weak->m_workbench_operation_notice = error;
+                weak->m_workbench_operation_notice = compatibility.reason;
                 weak->refresh_post_generation_workbench();
                 return false;
             }
             const auto native_partition = weak->m_model_preview->native_portrait_partition();
-            if (workbench_honor_suite_requires_native_partition(
+            if (workbench_honor_suite_requires_native_partition(suite.id,
                     native_partition && native_partition->valid())) {
                 weak->m_honor_suite_partition_pending = true;
                 if (!weak->ensure_native_workbench_partition(
@@ -450,12 +418,13 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
                 }
                 return false;
             }
+            return true;
+        }, [weak] {
             weak->m_honor_suite_before = std::make_shared<BeautyCandidateSnapshot>(weak->capture_beauty_candidate());
             weak->m_honor_suite_before->project_config = std::make_shared<DynamicPrintConfig>(wxGetApp().preset_bundle->project_config);
             weak->m_honor_suite_before->project_presets = wxGetApp().preset_bundle->filament_presets;
             weak->m_honor_suite_edit_revision = weak->m_model_preview->leaf_edit_revision();
             weak->m_honor_suite_source_signature = PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature;
-            return true;
         }, [weak](bool colored) {
             if (!weak || weak->m_shutdown || !weak->m_model_preview || !weak->m_honor_suite_before) return;
             auto before = std::move(weak->m_honor_suite_before);
@@ -682,26 +651,12 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     view_tools_host->SetBackgroundColour(workspace->GetBackgroundColour());
     auto* view_tools = new wxBoxSizer(wxHORIZONTAL);
     view_tools_host->SetSizer(view_tools);
-    auto tool_region = [view_tools_host, view_tools] {
-        auto* region = new wxPanel(view_tools_host, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-            wxBORDER_NONE | wxCLIP_CHILDREN);
-        region->SetName("ai_content_color");
-        region->SetBackgroundColour(view_tools_host->GetBackgroundColour());
-        region->SetMinSize(view_tools_host->FromDIP(wxSize(220, -1)));
-        view_tools->Add(region, 1, wxEXPAND);
-        return region;
-    };
-    auto* switches_host = tool_region();
-    auto* icons_host = tool_region();
-
-    auto* switches = new wxBoxSizer(wxHORIZONTAL);
-    switches_host->SetSizer(switches);
-    auto add_switch = [this, switches_host, switches](const wxString& label) {
-        auto* text = new WorkbenchStaticText(switches_host, wxID_ANY, label);
+    auto add_switch = [this, view_tools_host, view_tools](const wxString& label) {
+        auto* text = new WorkbenchStaticText(view_tools_host, wxID_ANY, label);
         text->SetForegroundColour(wxColour(220, 220, 222));
-        switches->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
-        auto* toggle = new WorkbenchSwitch(switches_host, label);
-        switches->Add(toggle, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+        view_tools->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
+        auto* toggle = new WorkbenchSwitch(view_tools_host, label);
+        view_tools->Add(toggle, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
         return toggle;
     };
     auto* base = m_workbench_base = add_switch(_L("增加底座"));
@@ -732,18 +687,17 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
         m_model_preview->set_workbench_grid_visible(visible);
     });
 
-    auto* icons = new wxBoxSizer(wxHORIZONTAL);
-    icons_host->SetSizer(icons);
-    icons->AddStretchSpacer();
-    auto icon_command = [&command, this, icons_host, icons](const wxString& label, const wxString& icon, auto action) {
-        auto* button = command(icons_host, icons, wxEmptyString, action);
+    view_tools->AddSpacer(FromDIP(8));
+    view_tools->AddStretchSpacer();
+    auto icon_command = [&command, this, view_tools_host, view_tools](const wxString& label, const wxString& icon, auto action) {
+        auto* button = command(view_tools_host, view_tools, wxEmptyString, action);
         button->SetName(label);
         button->SetToolTip(label);
         button->SetIcon(icon);
         button->SetMinSize(FromDIP(wxSize(38, 38)));
         button->SetMaxSize(FromDIP(wxSize(38, 38)));
-        icons->GetItem(button)->SetFlag(wxALIGN_CENTER_VERTICAL | wxRIGHT);
-        icons->GetItem(button)->SetBorder(FromDIP(4));
+        view_tools->GetItem(button)->SetFlag(wxALIGN_CENTER_VERTICAL | wxRIGHT);
+        view_tools->GetItem(button)->SetBorder(FromDIP(4));
         return button;
     };
     icon_command(_L("正面视图"), "workbench_front", [this](wxCommandEvent&) { m_model_preview->front_view(); });
@@ -751,15 +705,11 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     m_workbench_model_info = icon_command(_L("模型信息"), "workbench_info",
         [this](wxCommandEvent&) { show_workbench_model_info(); });
     m_workbench_model_info->Disable();
-    icons->GetItem(m_workbench_model_info)->SetFlag(wxALIGN_CENTER_VERTICAL);
-    icons->GetItem(m_workbench_model_info)->SetBorder(0);
-    switches->AddStretchSpacer();
-    icons->AddStretchSpacer();
-    auto* view_footer = new wxBoxSizer(wxHORIZONTAL);
-    view_footer->Add(view_tools_host, 2, wxEXPAND);
-    // Reserve the last column without a native window painting through the navigator.
-    view_footer->Add(FromDIP(220), 0, 1, wxEXPAND);
-    workspace_sizer->Add(view_footer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
+    view_tools->GetItem(m_workbench_model_info)->SetFlag(wxALIGN_CENTER_VERTICAL);
+    view_tools->GetItem(m_workbench_model_info)->SetBorder(0);
+    view_tools->AddStretchSpacer();
+    // The navigator can sit inside the canvas. Keep it out of the footer minimum.
+    workspace_sizer->Add(view_tools_host, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
     m_workbench_footer = new WorkbenchPanel(m_finishing_panel);
     m_workbench_footer->SetBackgroundColour(wxColour(32, 32, 35));
     m_finishing_compare_model->GetContainingSizer()->Detach(m_finishing_compare_model);

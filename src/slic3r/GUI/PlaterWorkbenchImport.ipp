@@ -117,8 +117,8 @@ AI::ModelImportResult Plater::import_workbench_model(const AI::ModelImportReques
         std::unique_ptr<Model> prepared;
         size_t index = 0;
         if (!capture_local_print_placement(placement, result.error) ||
-            !LocalPrintModelImport::prepare_model(object, placement, prepared, result.error, request.apply_round_base_preparation,
-                request.base_binding, LocalPrintModelImport::workbench_front_yaw) ||
+            !LocalPrintModelImport::prepare_model(object, placement, prepared, result.error,
+                request.apply_round_base_preparation, LocalPrintModelImport::workbench_front_yaw) ||
             !commit_local_print_model(*prepared->objects.front(), staged.get(), index, result.error))
             return fail(result.error);
         result.outcome = AI::ModelImportOutcome::Imported;

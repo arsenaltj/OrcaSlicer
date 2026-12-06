@@ -1116,6 +1116,41 @@ TEST_CASE("A prime tower is rejected when the extruders share no printable area"
     }
 }
 
+TEST_CASE("An exactly fitted wipe tower passes post-slice validation", "[WipeTower][Regression]")
+{
+    auto config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({{"wipe_tower_x", "120"}, {"wipe_tower_y", "80"},
+                                  {"layer_change_gcode", "G92 E0\n"}});
+    const auto set_bed = [&config](double top) {
+        config.set_key_value("printable_area", new ConfigOptionPoints{{0., 0.}, {300., 0.}, {300., top}, {0., top}});
+    };
+    set_bed(300.);
+    TriangleMesh mesh = cube(20);
+    mesh.translate(40.f, 40.f, 0.f);
+    Print print;
+    Model model;
+    init_print({std::move(mesh)}, print, model, config, nullptr, false);
+    print.apply(model, config);
+    print.process();
+    const auto& tower = print.wipe_tower_data().wipe_tower_mesh_data;
+    REQUIRE(tower);
+    const coord_t edge = get_extents(tower->bottom).max.y();
+    auto* position = config.option<ConfigOptionFloats>("wipe_tower_y");
+    // Choose an anchor for which float round-trip moves the brim out by
+    // several internal coordinate units, as in the smart placement retry.
+    position->values[0] = 228.8;
+    const Point anchor(scale_(120.), scale_(position->values[0]));
+    const double top = unscale_(double(anchor.y() + edge) + 0.25);
+    set_bed(top);
+    print.apply(model, config);
+    print.process();
+    CHECK(print.validate().string.empty());
+
+    position->values[0] += 0.01;
+    print.apply(model, config);
+    CHECK_THAT(print.validate().string, Catch::Matchers::ContainsSubstring("partially outside"));
+}
+
 TEST_CASE("Only a cone wall gives the tower a stabilization cone", "[WipeTower]")
 {
     // The cone angle stays in the config for every wall type, but only a cone wall prints the

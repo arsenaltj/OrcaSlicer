@@ -37,6 +37,28 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
             self.assertNotIn("BRANCHING_RULE_EDIT_SENTINEL", api.build_geometry_reference_prompt("gear with tree engraving", "realistic"))
             self.assertNotIn("BRANCHING_RULE_EDIT_SENTINEL", api.build_geometry_reference_prompt("rabbit", "realistic"))
 
+    def test_portrait_source_lighting_reaches_only_eligible_image_edits(self):
+        rule = rules.PORTRAIT_RULES["source_lighting"]
+        cases = (
+            ("adult portrait", "realistic", True),
+            ("adult portrait", "portrait_sketch", True),
+            ("preserve the subject", "realistic", True),
+            ("adult portrait", "sculpture", False),
+            ("rabbit", "realistic", False),
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "reference.png"
+            destination = Path(temp) / "prepared.png"
+            Image.new("RGB", (160, 160), "gray").save(source)
+            with mock.patch.object(api, "edit_image", return_value=destination) as edit:
+                for instruction, style, applies in cases:
+                    with self.subTest(instruction=instruction, style=style):
+                        edit.reset_mock()
+                        api.preprocess_image(source, instruction, destination, (), style)
+                        edit.assert_called_once()
+                        self.assertEqual(edit.call_args.args[1].count(rule), int(applies))
+        self.assertNotIn(rule, api.build_text_geometry_reference_prompt("adult portrait", "realistic"))
+
     def test_layers_identify_the_actual_style_support_material_and_text_entry(self):
         layers = api.build_geometry_reference_prompt_layers("logo badge", "ink_relief")
         selected = {layer["id"]: layer["rule"] for layer in layers}
