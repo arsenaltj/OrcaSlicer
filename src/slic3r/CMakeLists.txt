@@ -856,7 +856,6 @@ set(SLIC3R_GUI_SOURCES
     Utils/QidiPrinterAgent.hpp
     Utils/SnapmakerPrinterAgent.cpp
     Utils/SnapmakerPrinterAgent.hpp
-    Utils/HonorForgeDiscovery.cpp Utils/HonorForgeDiscovery.hpp Utils/HonorForgePrinterAgent.cpp Utils/HonorForgePrinterAgent.hpp
     Utils/MoonrakerPrinterAgent.cpp
     Utils/MoonrakerPrinterAgent.hpp
     Utils/Moonraker.cpp
@@ -930,6 +929,7 @@ if (SLIC3R_CAD)
     )
 endif ()
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/plugin/PrinterIntegrationSources.cmake)
 add_subdirectory(GUI/DeviceCore)
 add_subdirectory(GUI/DeviceTab)
 

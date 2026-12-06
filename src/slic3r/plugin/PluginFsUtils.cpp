@@ -1,5 +1,6 @@
 #include "PluginFsUtils.hpp"
 
+#include "libslic3r/PrinterAssetRef.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 
@@ -37,6 +38,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include "slic3r/plugin/PluginDescriptor.hpp"
 #include <utility>
@@ -1431,20 +1433,36 @@ boost::filesystem::path find_installed_plugin_entry(const boost::filesystem::pat
     return {};
 }
 
-std::vector<std::string> collect_resource_texture_files(const std::string& dir,
-                                                        const std::string& plugin_root,
-                                                        std::string& error)
+namespace {
+
+// What a resource directory listing reports when it cannot be used.
+struct ResourceDirMessages
+{
+    std::string not_set;
+    std::string not_resolved;
+    std::string not_directory;
+    std::string outside_root;
+    std::string unreadable;
+};
+
+// Validated non-recursive regular files with one of `extensions` (lowercase, with the dot) directly
+// inside `dir`, every one contained in `plugin_root`, at most `max_files`. A file whose name
+// `accepts_name` (when set) rejects is left out before the cap, so it cannot take a slot.
+std::vector<std::string> collect_contained_resource_files(const std::string&              dir,
+                                                          const std::string&              plugin_root,
+                                                          const std::vector<std::string>& extensions,
+                                                          size_t                          max_files,
+                                                          bool                          (*accepts_name)(std::string_view),
+                                                          const ResourceDirMessages&      messages,
+                                                          std::string&                    error)
 {
     namespace fs = boost::filesystem;
-
-    // Picker sanity bound, not a security control: the popup draws every entry in its grid.
-    constexpr size_t kMaxResourceTextureFiles = 64;
 
     std::vector<std::string> files;
     error.clear();
 
     if (dir.empty()) {
-        error = _u8L("Resource texture directory is not set");
+        error = messages.not_set;
         return files;
     }
     if (plugin_root.empty()) {
@@ -1455,12 +1473,12 @@ std::vector<std::string> collect_resource_texture_files(const std::string& dir,
     boost::system::error_code ec;
     const fs::path resolved_dir = fs::weakly_canonical(fs::path(dir), ec);
     if (ec) {
-        error = _u8L("Resource texture directory could not be resolved");
+        error = messages.not_resolved;
         return files;
     }
 
     if (!fs::is_directory(resolved_dir, ec) || ec) {
-        error = _u8L("Resource texture path is not a directory");
+        error = messages.not_directory;
         return files;
     }
 
@@ -1471,36 +1489,60 @@ std::vector<std::string> collect_resource_texture_files(const std::string& dir,
     }
 
     if (!is_inside_allowed_root(resolved_dir, resolved_root)) {
-        error = _u8L("Resource texture directory is outside the plugin folder");
+        error = messages.outside_root;
         return files;
     }
 
+    std::vector<fs::path> candidates;
     for (fs::directory_iterator it(resolved_dir, ec), end; it != end && !ec; it.increment(ec)) {
         const fs::path& path = it->path();
-
-        if (!fs::is_regular_file(path, ec) || ec)
+        std::string extension = path.extension().string();
+        boost::algorithm::to_lower(extension);
+        if (std::find(extensions.begin(), extensions.end(), extension) == extensions.end())
             continue;
-
-        std::string ext = path.extension().string();
-        boost::algorithm::to_lower(ext);
-        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".bmp")
+        boost::system::error_code file_error;
+        if (!fs::is_regular_file(extended_path(path), file_error) || file_error)
             continue;
-
-        // Re-check per file: a symlink inside the pack must not resolve outside it.
         if (!is_inside_allowed_root(path, resolved_root))
             continue;
-
-        files.push_back(path.string());
-        if (files.size() >= kMaxResourceTextureFiles)
-            break;
+        if (accepts_name != nullptr && !accepts_name(path.filename().string()))
+            continue;
+        candidates.push_back(path);
     }
-
     if (ec) {
-        error = _u8L("Resource texture directory could not be read");
+        error = messages.unreadable;
         return {};
     }
-
+    std::sort(candidates.begin(), candidates.end());
+    for (const auto &path : candidates) {
+        files.push_back(path.string());
+        if (files.size() >= max_files)
+            break;
+    }
     return files;
+}
+
+} // namespace
+
+std::vector<std::string> collect_resource_texture_files(const std::string& dir, const std::string& plugin_root, std::string& error)
+{
+    const ResourceDirMessages messages{_u8L("Resource texture directory is not set"),
+                                       _u8L("Resource texture directory could not be resolved"),
+                                       _u8L("Resource texture path is not a directory"),
+                                       _u8L("Resource texture directory is outside the plugin folder"),
+                                       _u8L("Resource texture directory could not be read")};
+    return collect_contained_resource_files(dir, plugin_root, {".png", ".jpg", ".jpeg", ".bmp"}, 64, nullptr, messages, error);
+}
+
+std::vector<std::string> collect_printer_asset_files(const std::string& dir, const std::string& plugin_root, std::string& error)
+{
+    const ResourceDirMessages messages{_u8L("Printer asset directory is not set"),
+                                       _u8L("Printer asset directory could not be resolved"),
+                                       _u8L("Printer asset path is not a directory"),
+                                       _u8L("Printer asset directory is outside the plugin folder"),
+                                       _u8L("Printer asset directory could not be read")};
+    return collect_contained_resource_files(dir, plugin_root, {".stl", ".png", ".svg"}, 16,
+                                            &is_printer_asset_file_name, messages, error);
 }
 
 } // namespace Slic3r
