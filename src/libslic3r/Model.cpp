@@ -585,9 +585,10 @@ Model Model::read_from_archive(const std::string& input_file, DynamicPrintConfig
     bool is_orca_3mf = false;
     if (boost::algorithm::iends_with(input_file, ".3mf")) {
         PrusaFileParser prusa_file_parser;
-        if (prusa_file_parser.check_3mf_from_prusa(input_file)) {
+        if (!(options & LoadStrategy::DesktopProject) && prusa_file_parser.check_3mf_from_prusa(input_file)) {
             // for Prusa 3mf
-            result = load_3mf(input_file.c_str(), *config, *config_substitutions, &model, true);
+            result = load_3mf(input_file.c_str(), *config, *config_substitutions, &model, !(options & LoadStrategy::External3mfGeometry),
+                              options & LoadStrategy::External3mfGeometry);
             out_file_type = En3mfType::From_Prusa;
         } else {
             // BBS: add part plate related logic
@@ -1407,6 +1408,7 @@ ModelObject& ModelObject::assign_copy(const ModelObject &rhs)
     this->printable                   = rhs.printable;
     this->auto_drop                   = rhs.auto_drop;
     this->imported_parts_hidden       = rhs.imported_parts_hidden;
+    this->external_3mf_palette       = rhs.external_3mf_palette;
     this->origin_translation          = rhs.origin_translation;
     this->cut_id.copy(rhs.cut_id);
     this->copy_transformation_caches(rhs);
@@ -1449,6 +1451,7 @@ ModelObject& ModelObject::assign_copy(ModelObject &&rhs)
     this->printable                   = std::move(rhs.printable);
     this->auto_drop                   = rhs.auto_drop;
     this->imported_parts_hidden       = rhs.imported_parts_hidden;
+    this->external_3mf_palette       = std::move(rhs.external_3mf_palette);
     this->origin_translation          = std::move(rhs.origin_translation);
     this->copy_transformation_caches(rhs);
 
@@ -4602,6 +4605,13 @@ bool model_has_advanced_features(const Model &model)
 
 void remap_model_filament_slots(Model &model, const std::map<int, int> &slot_relocations)
 {
+    for (ModelObject* object : model.objects)
+        if (object->external_3mf_palette.empty())
+            remap_object_filament_slots(*object, slot_relocations);
+}
+
+void remap_object_filament_slots(ModelObject& object, const std::map<int, int>& slot_relocations)
+{
     if (slot_relocations.empty())
         return;
 
@@ -4615,9 +4625,9 @@ void remap_model_filament_slots(Model &model, const std::map<int, int> &slot_rel
     for (size_t state = 0; state < paint_state_map.size(); ++state)
         paint_state_map[state] = EnforcerBlockerType(state);
     for (const auto &[one_based_from, one_based_to] : one_based_slots) {
-        assert(one_based_from >= 0 && size_t(one_based_from) < paint_state_map.size());
-        assert(one_based_to > 0 && size_t(one_based_to) < paint_state_map.size());
-        paint_state_map[size_t(one_based_from)] = EnforcerBlockerType(one_based_to);
+        if (one_based_from > 0 && size_t(one_based_from) < paint_state_map.size() &&
+            one_based_to > 0 && size_t(one_based_to) < paint_state_map.size())
+            paint_state_map[size_t(one_based_from)] = EnforcerBlockerType(one_based_to);
     }
 
     auto remap_extruder_config = [&one_based_slots](ModelConfig &config) -> bool {
@@ -4628,12 +4638,10 @@ void remap_model_filament_slots(Model &model, const std::map<int, int> &slot_rel
         return true;
     };
 
-    for (ModelObject *object : model.objects) {
-        remap_extruder_config(object->config);
-        for (ModelVolume *volume : object->volumes) {
-            remap_extruder_config(volume->config);
-            volume->mmu_segmentation_facets.remap_states(*volume, paint_state_map);
-        }
+    remap_extruder_config(object.config);
+    for (ModelVolume* volume : object.volumes) {
+        remap_extruder_config(volume->config);
+        volume->mmu_segmentation_facets.remap_states(*volume, paint_state_map);
     }
 }
 

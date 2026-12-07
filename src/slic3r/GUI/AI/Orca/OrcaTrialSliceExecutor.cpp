@@ -1,4 +1,6 @@
 #include "OrcaTrialSliceExecutor.hpp"
+
+#include <tbb/task_arena.h>
 #include "OrcaParameterProposalAdapter.hpp"
 #include "SmartSliceApplier.hpp"
 
@@ -29,6 +31,19 @@ namespace Slic3r::GUI {
 namespace {
 
 using namespace AI::SmartSlicing;
+
+template <class Work>
+TrialSliceResult run_background_trial(Work&& work)
+{
+    // Limit the native mesh and G-code tasks, not just the caller thread.
+    constexpr int trial_threads = 2;
+    tbb::task_arena arena(trial_threads, 1, tbb::task_arena::priority::low);
+    return arena.execute([&] {
+        BOOST_LOG_TRIVIAL(info) << "[SmartSlicingTrial] compute_concurrency="
+            << tbb::this_task_arena::max_concurrency();
+        return work();
+    });
+}
 
 // Only compare a plate-only support candidate to the same process and pose.
 // An identical set of deposited interface paths on the same layers is a
@@ -488,7 +503,9 @@ TrialMetrics OrcaTrialSliceExecutor::extract_trial_metrics(
 
 TrialSliceResult OrcaTrialSliceExecutor::execute_trial_slice(const SliceCandidate& candidate)
 {
-    return execute_trial_slice_impl(candidate, nullptr, {}, nullptr, nullptr);
+    return run_background_trial([&] {
+        return execute_trial_slice_impl(candidate, nullptr, {}, nullptr, nullptr);
+    });
 }
 
 bool OrcaTrialSliceExecutor::prepare_orientation(OrcaTrialSliceInput& input, OrcaTrialSliceDetails& preview,
@@ -658,6 +675,49 @@ static bool prepare_recommendation_config(const OrcaTrialSliceInput& input,
     return true;
 }
 
+void OrcaTrialSliceExecutor::populate_print_details(const Print& print, OrcaTrialSliceDetails& details)
+{
+    details.effective_layer_height = 0.;
+    details.mixed_nominal_layer_heights = false;
+    details.support_type.clear();
+    details.support_angle.reset();
+    details.plate_only_support = false;
+    details.variable_layers = false;
+    details.layer_count = 0;
+    details.layer_range.reset();
+    details.mean_layer_height = 0.;
+
+    double minimum = std::numeric_limits<double>::max();
+    double maximum = 0.;
+    double total = 0.;
+    for (const auto* object : print.objects()) {
+        const auto& config = object->config();
+        const auto* model = object->model_object();
+        if (details.effective_layer_height == 0.) details.effective_layer_height = config.layer_height.value;
+        else if (!is_approx(details.effective_layer_height, config.layer_height.value))
+            details.mixed_nominal_layer_heights = true;
+        const std::string support = !config.enable_support.value ? "none" :
+            is_tree(config.support_type.value) ? "tree" : "normal";
+        if (details.support_type.empty()) details.support_type = support;
+        else if (details.support_type != support) details.support_type = "mixed";
+        if (print.objects().size() == 1 && config.enable_support.value) {
+            details.support_angle = config.support_threshold_angle.value;
+            details.plate_only_support = config.support_on_build_plate_only.value;
+        }
+        const auto profile = model->layer_height_profile.get();
+        details.variable_layers |= profile.size() >= 4 && profile.size() % 2 == 0 &&
+            profile.front() == 0. && !check_object_layers_fixed(object->slicing_parameters(), profile);
+        for (const auto* layer : object->layers()) {
+            minimum = std::min(minimum, double(layer->height));
+            maximum = std::max(maximum, double(layer->height));
+            total += layer->height;
+            ++details.layer_count;
+        }
+    }
+    if (maximum > 0.) details.layer_range = std::make_pair(minimum, maximum);
+    if (details.layer_count) details.mean_layer_height = total / details.layer_count;
+}
+
 bool OrcaTrialSliceExecutor::same_native_recommendation_input(const OrcaTrialSliceInput& input,
     const SliceRecommendation& lhs, const SliceRecommendation& rhs)
 {
@@ -689,9 +749,13 @@ TrialSliceResult OrcaTrialSliceExecutor::execute_recommendation_slice(
     SliceCandidate candidate;
     candidate.id = result.candidate_id;
     candidate.base_revision = base_revision;
-    return execute_trial_slice_impl(candidate, nullptr, {}, nullptr, nullptr,
-                                    std::move(input), std::move(effective_config), &details,
-                                    adaptive, control);
+    const auto execute = [&] {
+        return execute_trial_slice_impl(candidate, nullptr, {}, nullptr, nullptr,
+                                        std::move(input), std::move(effective_config), &details,
+                                        adaptive, control);
+    };
+    if (control.prepare_only) return execute();
+    return run_background_trial(execute);
 }
 
 TrialSliceResult OrcaTrialSliceExecutor::execute_trial_slice_impl(
@@ -906,6 +970,7 @@ TrialSliceResult OrcaTrialSliceExecutor::execute_trial_slice_impl(
         std::vector<StringObjectException> validation_warnings;
         auto validation_error = trial_print.validate(&validation_warnings);
         bool no_estimated_tower_position = false;
+        std::optional<Vec2d> estimated_tower_position;
         if (details && input.automatic_tower && control.allow_estimated_tower_relocation &&
             !validation_error.string.empty() && validation_error.opt_key == "wipe_tower_x") {
             // This correction only repeats preflight on the trial copy. The
@@ -922,6 +987,7 @@ TrialSliceResult OrcaTrialSliceExecutor::execute_trial_slice_impl(
                 trial_print.apply(input.model, effective_config);
                 validation_warnings.clear();
                 validation_error = trial_print.validate(&validation_warnings);
+                estimated_tower_position = position;
             }
         }
         if (!validation_error.string.empty()) {
@@ -930,6 +996,14 @@ TrialSliceResult OrcaTrialSliceExecutor::execute_trial_slice_impl(
             if (details && validation_error.opt_key == "wipe_tower_x")
                 result.diagnostic_code = no_estimated_tower_position ?
                     "trial_tower_no_clear_position" : "trial_tower_position";
+            return result;
+        }
+
+        if (control.prepare_only && details) {
+            if (cancellation_requested() || trial_print.canceled()) throw CanceledException();
+            details->tower_position = estimated_tower_position;
+            populate_print_details(trial_print, *details);
+            result.status = TrialSliceStatus::Succeeded;
             return result;
         }
 
@@ -963,37 +1037,9 @@ TrialSliceResult OrcaTrialSliceExecutor::execute_trial_slice_impl(
                 details->tower_position = current;
                 details->tower_geometry = std::move(geometry);
             }
-            double minimum = std::numeric_limits<double>::max();
-            double maximum = 0.;
-            double total = 0.;
-            for (const auto* object : trial_print.objects()) {
-                const auto& config = object->config();
-                const auto* model = object->model_object();
-                if (details->effective_layer_height == 0.) details->effective_layer_height = config.layer_height.value;
-                else if (!is_approx(details->effective_layer_height, config.layer_height.value))
-                    details->mixed_nominal_layer_heights = true;
-                const std::string support = !config.enable_support.value ? "none" :
-                    is_tree(config.support_type.value) ? "tree" : "normal";
-                if (details->support_type.empty()) details->support_type = support;
-                else if (details->support_type != support) details->support_type = "mixed";
-                if (trial_print.objects().size() == 1 && config.enable_support.value) {
-                    details->support_angle = config.support_threshold_angle.value;
-                    details->plate_only_support = config.support_on_build_plate_only.value;
-                }
-                const auto profile = model->layer_height_profile.get();
-                details->variable_layers |= profile.size() >= 4 && profile.size() % 2 == 0 &&
-                    profile.front() == 0. && !check_object_layers_fixed(object->slicing_parameters(), profile);
-                for (const auto* layer : object->layers()) {
-                    minimum = std::min(minimum, double(layer->height));
-                    maximum = std::max(maximum, double(layer->height));
-                    total += layer->height;
-                    ++details->layer_count;
-                }
-            }
+            populate_print_details(trial_print, *details);
             if (trial_print.objects().size() == 1 && details->support_type == "normal")
                 details->support_interface_signature = support_interface_signature(trial_print);
-            if (maximum > 0.) details->layer_range = std::make_pair(minimum, maximum);
-            if (details->layer_count) details->mean_layer_height = total / details->layer_count;
         }
         ScopedTrialGCode temporary_gcode;
         GCodeProcessorResult gcode_result;
@@ -1070,8 +1116,9 @@ VersionedTrialSliceResult OrcaTrialSliceExecutor::execute_versioned_trial_slice(
     candidate.parameters = task.parameters;
     TrialMetrics metrics;
     TrialEvaluationFacts facts;
-    const TrialSliceResult legacy = execute_trial_slice_impl(
-        candidate, &task, cancellation_token, &metrics, &facts);
+    const TrialSliceResult legacy = run_background_trial([&] {
+        return execute_trial_slice_impl(candidate, &task, cancellation_token, &metrics, &facts);
+    });
     result.status = legacy.status;
     result.evaluation_facts = std::move(facts);
     if (legacy.status == TrialSliceStatus::Succeeded) {

@@ -4028,3 +4028,87 @@ TEST_CASE("Large archived model parts retain geometry and recover from XML failu
             volume->mmu_segmentation_facets.get_triangle_as_string(static_cast<int>(face)));
     }
 }
+
+TEST_CASE("Desktop 3MF saves identify the product and retain native settings", "[3mf][Desktop3mf]")
+{
+    const auto desktop = GENERATE(false, true);
+    Model source;
+    auto* object = source.add_object();
+    object->add_volume(make_cube(16, 15, 14));
+    object->config.set("wall_loops", 7);
+    source.add_default_instances();
+    ScopedTemporaryDir backup("desktop-3mf-save");
+    source.set_backup_path(backup.string());
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", "0.24"}, {"filament_colour", "#AA5500"}});
+    PlateData plate;
+    plate.plate_index = 0;
+    plate.objects_and_instances.emplace_back(0, 0);
+    ScopedTemporaryFile file(".3mf");
+    const auto path = file.string();
+    StoreParams params;
+    params.path = path.c_str();
+    params.model = &source;
+    params.config = &config;
+    params.strategy = desktop ? SaveStrategy::SplitModel | SaveStrategy::DesktopProject : SaveStrategy::SplitModel;
+    params.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(params));
+    CHECK(probe_desktop_3mf_identity(path) == (desktop ? Desktop3mfIdentity::Supported : Desktop3mfIdentity::External));
+
+    const bool restore = GENERATE(false, true) && desktop;
+    auto strategy = LoadStrategy::LoadModel |
+        (restore ? LoadStrategy::LoadConfig | LoadStrategy::DesktopProject : LoadStrategy::External3mfGeometry);
+    DynamicPrintConfig loaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset*> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    Model loaded;
+    ScopedTemporaryDir loaded_backup("desktop-3mf-load");
+    loaded.set_backup_path(loaded_backup.string());
+    const bool result = load_bbs_3mf(path.c_str(), &loaded_config, &substitutions, &loaded,
+        &plates, &presets, &bbl, &orca, &version, nullptr, strategy);
+    const size_t plate_count = plates.size();
+    const auto members = plates.empty() ? std::vector<std::pair<int, int>>() : plates.front()->objects_and_instances;
+    release_PlateData_list(plates);
+    for (auto* preset : presets) delete preset;
+    REQUIRE(result);
+    REQUIRE(loaded.objects.size() == 1);
+    CHECK(loaded_config.opt_serialize("filament_colour") == config.opt_serialize("filament_colour"));
+    CHECK(loaded.objects.front()->config.has("wall_loops") == restore);
+    CHECK(loaded_config.has("layer_height") == restore);
+    CHECK(plate_count == 1);
+    if (!restore) {
+        REQUIRE(members.size() == 1);
+        CHECK(members.front() == std::make_pair(0, 0));
+    }
+}
+
+TEST_CASE("Desktop 3MF identity uses the root model's scoped namespace and version", "[3mf][Desktop3mf]")
+{
+    using Identity = Desktop3mfIdentity;
+    const auto [metadata, expected] = GENERATE(
+        std::make_pair(std::string("<metadata name=\"alias:ProjectVersion\">1</metadata>"), Identity::Supported),
+        std::make_pair(std::string("<metadata name=\"alias:ProjectVersion\">2</metadata>"), Identity::Unsupported),
+        std::make_pair(std::string("<metadata name=\"alias:ProjectVersion\">1</metadata><metadata name=\"alias:ProjectVersion\">2</metadata>"), Identity::Conflicting),
+        std::make_pair(std::string("<metadata xmlns:alias=\"urn:other\" name=\"alias:ProjectVersion\">1</metadata>"), Identity::External),
+        std::make_pair(std::string("<!-- <metadata name=\"alias:ProjectVersion\">1</metadata> --><metadata name=\"Application\">BambuStudio-02.08.01.55</metadata>"), Identity::External));
+    ScopedTemporaryFile file(".3mf");
+    const auto path = file.string();
+    const std::string relationships = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+        "<Relationship Id=\"root\" Target=\"/3D/root.model\" Type=\"http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel\"/>"
+        "</Relationships>";
+    const auto core_open = "<model xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:alias=\"urn:honorforge:studio:3mf:project\">";
+    const auto model = core_open + metadata + "<resources/><build/></model>";
+    const auto decoy = std::string(core_open) + "<metadata name=\"alias:ProjectVersion\">1</metadata><resources/><build/></model>";
+    mz_zip_archive archive;
+    mz_zip_zero_struct(&archive);
+    REQUIRE(mz_zip_writer_init_file(&archive, path.c_str(), 0));
+    REQUIRE(mz_zip_writer_add_mem(&archive, "_rels/.rels", relationships.data(), relationships.size(), 0));
+    REQUIRE(mz_zip_writer_add_mem(&archive, "3D/root.model", model.data(), model.size(), 0));
+    REQUIRE(mz_zip_writer_add_mem(&archive, "3D/3dmodel.model", decoy.data(), decoy.size(), 0));
+    REQUIRE(mz_zip_writer_finalize_archive(&archive));
+    REQUIRE(mz_zip_writer_end(&archive));
+    CHECK(probe_desktop_3mf_identity(path) == expected);
+}

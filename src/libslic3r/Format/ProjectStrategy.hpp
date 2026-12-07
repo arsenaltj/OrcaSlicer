@@ -21,6 +21,8 @@ enum class LoadStrategy
     // Geometry-import policies are opt-in; opening existing projects retains its defaults.
     KeepOriginalNames = 128,
     AssembleParts = 256,
+    External3mfGeometry = 512,
+    DesktopProject = 1024,
 
     Restore = 0x10000 | LoadModel | LoadConfig | LoadAuxiliary | Silence,
 };
@@ -57,6 +59,7 @@ enum class SaveStrategy
     MinimalPublished    = 1 << 13,
     // With WithGcode, also the G-code's statistics.
     WithStatistics      = 1 << 14,
+    DesktopProject      = 1 << 15,
 
     SplitModel = 0x1000 | ProductionExt,
     Encrypted  = SecureContentExt | SplitModel,

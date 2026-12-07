@@ -1,3 +1,280 @@
+namespace {
+
+bool valid_3mf_palette_color(std::string_view color)
+{
+    return color.size() == 7 && color.front() == '#' &&
+        std::all_of(color.begin() + 1, color.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
+}
+
+std::set<int> external_3mf_color_slots(const ModelObject& object)
+{
+    std::set<int> slots;
+    for (const ModelVolume* volume : object.volumes)
+        if (volume->is_model_part()) {
+            const auto used = volume->get_extruders();
+            slots.insert(used.begin(), used.end());
+        }
+    return slots;
+}
+
+}
+
+bool Plater::priv::import_external_3mf(const fs::path& path, bool show_notice, bool* has_colors)
+{
+    if (q->m_only_gcode || q->m_exported_file) {
+        show_info(q, _L("Unable to add models in preview mode"), _L("Add Models"));
+        return false;
+    }
+    PlateDataPtrs source_plates;
+    std::vector<Preset*> ignored_presets;
+    ScopeGuard release_outputs([&] {
+        release_PlateData_list(source_plates);
+        for (auto* preset : ignored_presets) delete preset;
+    });
+    DynamicPrintConfig palette_data;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    En3mfType file_type = En3mfType::From_Other;
+    Semver version;
+    Model imported;
+    bool cancelled = false;
+    try {
+        ProgressDialog progress(_L("Loading") + dots, "", 100, find_toplevel_parent(q), wxPD_CAN_ABORT | wxPD_APP_MODAL);
+        imported = Model::read_from_archive(path.string(), &palette_data, &substitutions, file_type,
+            LoadStrategy::LoadModel | LoadStrategy::KeepOriginalNames | LoadStrategy::External3mfGeometry,
+            &source_plates, &ignored_presets, &version, [&](int, int current, int total, bool& cancel) {
+                cancel = cancelled = cancelled || !progress.Update(total > 0 ? std::clamp(current * 100 / total, 0, 99) : 0);
+            });
+    } catch (const std::exception& error) {
+        if (!cancelled) GUI::show_error(q, from_u8(error.what()));
+        return false;
+    }
+    if (cancelled) return false;
+
+    using Instances = std::vector<ModelInstance*>;
+    Instances instances;
+    for (ModelObject* object : imported.objects) {
+        for (size_t v = object->volumes.size(); v > 0; --v) {
+            const auto type = object->volumes[v - 1]->type();
+            // Negative volumes contribute to the solid's shape. Other helper volumes are process settings.
+            if (type != ModelVolumeType::MODEL_PART && type != ModelVolumeType::NEGATIVE_VOLUME)
+                object->delete_volume(v - 1);
+        }
+        if (object->volumes.empty() || object->get_object_stl_stats().volume < 1e-10) {
+            GUI::show_error(q, _L("The file does not contain usable geometry for every model."));
+            return false;
+        }
+        for (ModelInstance* instance : object->instances) {
+            const auto bounds = object->instance_convex_hull_bounding_box(instance);
+            if (!bounds.defined || !bounds.min.allFinite() || !bounds.max.allFinite()) {
+                GUI::show_error(q, _L("The model has invalid bounds for placement."));
+                return false;
+            }
+            instances.push_back(instance);
+        }
+    }
+    if (instances.empty()) {
+        GUI::show_error(q, _L("The file does not contain any geometry data."));
+        return false;
+    }
+
+    std::vector<Instances> groups;
+    if (source_plates.size() <= 1) {
+        groups.push_back(instances);
+    } else {
+        std::set<ModelInstance*> assigned;
+        groups.resize(source_plates.size());
+        for (size_t plate = 0; plate < source_plates.size(); ++plate) {
+            for (const auto& [object, instance] : source_plates[plate]->objects_and_instances) {
+                const bool valid = object >= 0 && size_t(object) < imported.objects.size() && instance >= 0 &&
+                    size_t(instance) < imported.objects[object]->instances.size();
+                if (valid) {
+                    auto* member = imported.objects[object]->instances[instance];
+                    if (assigned.insert(member).second) {
+                        groups[plate].push_back(member);
+                        continue;
+                    }
+                }
+                GUI::show_error(q, _L("The external 3MF contains invalid or duplicate plate assignments."));
+                return false;
+            }
+        }
+        if (assigned.size() != instances.size()) {
+            GUI::show_error(q, _L("The external 3MF does not identify a plate for every model instance."));
+            return false;
+        }
+    }
+    const int original_count = partplate_list.get_plate_count();
+    std::vector<int> targets;
+    if (groups.size() == 1) {
+        targets.push_back(partplate_list.get_curr_plate_index());
+    } else if (model.objects.empty()) {
+        for (int plate = 0; plate < original_count; ++plate)
+            if (partplate_list.get_plate(plate)->empty() && !partplate_list.get_plate(plate)->is_locked()) {
+                targets.push_back(plate);
+                break;
+            }
+    }
+    const size_t additional_plates = groups.size() - targets.size();
+    if (original_count + additional_plates > PartPlateList::MAX_PLATES_COUNT) {
+        GUI::show_error(q, _L("There are not enough plates to import the external 3MF."));
+        return false;
+    }
+
+    bool any_color = false;
+    const auto* source_palette = palette_data.option<ConfigOptionStrings>("filament_colour");
+    const auto* local_palette = config->option<ConfigOptionStrings>("filament_colour");
+    for (ModelObject* object : imported.objects) {
+        const auto slots = external_3mf_color_slots(*object);
+        std::map<int, int> matches;
+        bool pending = false;
+        for (const int slot : slots) {
+            if (slot <= 0 || !source_palette || size_t(slot) > source_palette->size() ||
+                !valid_3mf_palette_color(source_palette->values[slot - 1]))
+                continue;
+            any_color = true;
+            const auto& color = source_palette->values[slot - 1];
+            int match = -1;
+            for (size_t i = 0; local_palette && i < local_palette->size(); ++i) {
+                if (boost::iequals(local_palette->values[i], color)) {
+                    if (match != -1 || i >= size_t(EnforcerBlockerType::ExtruderMax)) {
+                        match = -1;
+                        break;
+                    }
+                    match = int(i);
+                }
+            }
+            pending = pending || match < 0;
+            if (match >= 0) matches.emplace(slot - 1, match);
+        }
+        if (pending) {
+            object->external_3mf_palette = source_palette->values;
+        } else {
+            for (int slot : slots)
+                if (slot > 0 && slot <= int(EnforcerBlockerType::ExtruderMax)) matches.try_emplace(slot - 1, 0);
+            remap_object_filament_slots(*object, matches);
+        }
+    }
+
+    // No live project state is touched until all source geometry, colors and plate references are ready.
+    const std::string action = "Import 3MF models";
+    UndoRedo::ActionSnapshotIdentity identity;
+    bool parked = false;
+    std::string failure;
+    try {
+        Plater::TakeSnapshot snapshot(q, action);
+        if (!q->latest_main_snapshot_identity(action, identity)) {
+            GUI::show_error(q, _L("The file could not be imported."));
+            return false;
+        }
+        for (size_t plate = 0; plate < additional_plates; ++plate) {
+            const int created = partplate_list.create_plate();
+            if (created < 0)
+                throw std::runtime_error(_u8L("There are not enough plates to import the external 3MF."));
+            targets.push_back(created);
+        }
+
+        for (size_t group_index = 0; group_index < groups.size(); ++group_index) {
+            const auto& group = groups[group_index];
+            if (group.empty()) continue;
+            auto* plate = partplate_list.get_plate(targets[group_index]);
+            auto target = model_import_target(plate);
+            BoundingBoxf3 bounds;
+            for (const auto* instance : group)
+                bounds.merge(instance->get_object()->instance_convex_hull_bounding_box(instance));
+            // Preserve the original positions when they already fit. For a different plate grid or bed,
+            // first translate the group to the plate center, then apply the same clearance as other imports.
+            Vec2d translation = Vec2d::Zero();
+            if (!target.plate_bounds.overlap(ModelImportPlacement::xy_bounds(bounds)))
+                translation = target.plate_bounds.center() - bounds.center().head<2>();
+            bounds.min.head<2>() += translation;
+            bounds.max.head<2>() += translation;
+            const auto xy = ModelImportPlacement::xy_bounds(bounds);
+            arrangement::ArrangePolygon footprint;
+            footprint.poly.contour = Polygon(Points{{scaled(xy.min.x()), scaled(xy.min.y())},
+                {scaled(xy.max.x()), scaled(xy.min.y())}, {scaled(xy.max.x()), scaled(xy.max.y())},
+                {scaled(xy.min.x()), scaled(xy.max.y())}});
+            Vec2d delta;
+            std::string placement_error;
+            if (!target.place_footprint(bounds, footprint, delta, placement_error))
+                delta = ModelImportPlacement::outside_plate_displacement(target.plate_bounds, xy, target.occupied);
+            const BoundingBoxf placed(xy.min + delta, xy.max + delta);
+            parked = parked || !target.plate_bounds.overlap(placed);
+            const Vec3d shift(translation.x() + delta.x(), translation.y() + delta.y(), -bounds.min.z());
+            for (auto* instance : group)
+                instance->set_offset(instance->get_offset() + shift);
+            plate->update_slice_result_valid_state(false);
+        }
+        sidebar->obj_list()->reload_all_plates();
+        const auto added = load_model_objects(imported.objects, true, false, false);
+        if (added.size() != imported.objects.size())
+            throw std::runtime_error(_u8L("The file does not contain usable geometry for every model."));
+        partplate_list.reload_all_objects();
+        q->update();
+        wxGetApp().mainframe->update_title();
+    } catch (const std::exception& error) {
+        failure = error.what();
+        std::string rollback_error;
+        if (!q->rollback_main_snapshot_exact(identity, rollback_error))
+            failure += "\n" + rollback_error;
+        GUI::show_error(q, from_u8(failure));
+        return false;
+    }
+    if (has_colors) *has_colors = any_color;
+    if (show_notice)
+        notification_manager->push_notification(into_u8(any_color ?
+            _L("Imported external 3MF geometry and colors. Slicing will use the current printer, filament, and process presets.") :
+            _L("Imported external 3MF")));
+    if (parked)
+        notification_manager->push_notification(_u8L("Some imported models do not fit on the selected plate and were placed outside it."));
+    return true;
+}
+
+bool Plater::priv::has_pending_3mf_colors(bool all_plates) const
+{
+    auto* plate = q->get_partplate_list().get_curr_plate();
+    for (size_t obj = 0; obj < model.objects.size(); ++obj) {
+        const auto* object = model.objects[obj];
+        if (object->external_3mf_palette.empty()) continue;
+        if (all_plates || plate->contain_any_instance_totally(int(obj))) return true;
+    }
+    return false;
+}
+
+bool Plater::priv::resolve_pending_3mf_colors()
+{
+    if (!has_pending_3mf_colors(true)) return true;
+    const auto* colors = config->option<ConfigOptionStrings>("filament_colour");
+    if (!colors || colors->values.empty()) return false;
+    wxArrayString choices;
+    for (size_t i = 0; i < colors->size() && i < size_t(EnforcerBlockerType::ExtruderMax); ++i)
+        choices.Add(wxString::Format(_L("Filament %d"), int(i + 1)) + " " + from_u8(colors->values[i]));
+    std::vector<std::pair<ModelObject*, std::map<int, int>>> mappings;
+    for (auto* object : model.objects) {
+        const auto& palette = object->external_3mf_palette;
+        if (palette.empty()) continue;
+        std::map<int, int> mapping;
+        for (const int slot : external_3mf_color_slots(*object)) {
+            if (slot <= 0 || slot > int(EnforcerBlockerType::ExtruderMax)) continue;
+            if (size_t(slot) <= palette.size() && valid_3mf_palette_color(palette[slot - 1])) {
+                const wxString description = from_u8(object->name) + "\n" + from_u8(palette[slot - 1]);
+                wxSingleChoiceDialog dialog(q, description, _L("Map external 3MF colors to filaments"), choices);
+                if (dialog.ShowModal() != wxID_OK) return false;
+                mapping.emplace(slot - 1, dialog.GetSelection());
+            } else {
+                mapping.emplace(slot - 1, 0);
+            }
+        }
+        mappings.emplace_back(object, std::move(mapping));
+    }
+    Plater::TakeSnapshot snapshot(q, "Map external 3MF colors");
+    for (auto& [object, mapping] : mappings) {
+        remap_object_filament_slots(*object, mapping);
+        object->external_3mf_palette.clear();
+    }
+    q->update();
+    return true;
+}
+
 // BBS: backup & restore
 std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_files,
                                              LoadStrategy strategy,
@@ -8,7 +285,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                              bool* published_out,
                                              bool* config_loaded_out,
                                              const std::function<void()>& before_publish,
-                                             const std::function<bool(int)>& library_progress)
+                                             const std::function<bool(int)>& library_progress,
+                                             wxString* restore_error)
 {
     if (color_result != nullptr)
         *color_result = {};
@@ -34,7 +312,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         q->skip_thumbnail_invalid = previous_thumbnail_state;
     });
 
-    if ((strategy & LoadStrategy::LoadModel) && (strategy & LoadStrategy::LoadConfig) && !(strategy & LoadStrategy::Restore)) {
+    const bool desktop_restore = strategy & LoadStrategy::DesktopProject;
+    if (!desktop_restore && (strategy & LoadStrategy::LoadModel) && (strategy & LoadStrategy::LoadConfig) && !(strategy & LoadStrategy::Restore)) {
         const bool has_3mf = std::any_of(input_files.begin(), input_files.end(), [](const fs::path& file) {
             return boost::algorithm::iends_with(file.string(), ".3mf");
         });
@@ -48,10 +327,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         }
     }
     // New import dialogs run before any project path, calibration or material changes.
-    const bool stage_geometry = (strategy & LoadStrategy::LoadModel) && !(strategy & LoadStrategy::LoadConfig) &&
+    const bool stage_geometry = desktop_restore || ((strategy & LoadStrategy::LoadModel) && !(strategy & LoadStrategy::LoadConfig) &&
         (library_progress || std::any_of(input_files.begin(), input_files.end(), [](const fs::path& file) {
             return !geometry_import_format(file.string()).empty();
-        }));
+        })));
 
 
     // BBS
@@ -80,12 +359,14 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool publishing_library_model = false;
     auto update_progress = [&](int value, const wxString& label = wxEmptyString) {
         if (load_dialog) return load_dialog->Update(value, label);
+        if (desktop_restore) return true;
         if (!publishing_library_model) is_user_cancel = is_user_cancel || !library_progress(std::min(value, 98));
         return !is_user_cancel;
     };
     auto progress_was_cancelled = [&] { return is_user_cancel || (load_dialog && load_dialog->WasCancelled()); };
     auto report_error = [&](const wxString& message) {
-        if (library_progress) BOOST_LOG_TRIVIAL(warning) << "Model library import: " << into_u8(message);
+        if (desktop_restore && restore_error) *restore_error = message;
+        else if (library_progress) BOOST_LOG_TRIVIAL(warning) << "Model library import: " << into_u8(message);
         else GUI::show_error(q, message);
     };
     wxBusyCursor busy;
@@ -179,7 +460,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         bool visible_part_settings = false;
         try {
             auto file_options = [&](const StagedGeometryFile& file) -> GeometryImportOptions* {
-                return file.format.empty() ? nullptr : &import_options.at(file.format);
+                return desktop_restore || file.format.empty() ? nullptr : &import_options.at(file.format);
             };
             // Keep original names is applied by the readers, so every choice is made before a file is read.
             auto read_staged = [&](size_t index, StagedGeometryFile& target) {
@@ -259,7 +540,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     if (silence)
                         inserted.first->second.show_dialog = false;
                 }
-                staged->cad_3mf = staged->format == "3mf" && is_geometry_only_3mf(input_files[index].string());
+                staged->cad_3mf = !desktop_restore && staged->format == "3mf" && is_geometry_only_3mf(input_files[index].string());
                 // One AMF/3MF dialog per format, at its first file; a 3MF project has nothing to choose.
                 // The STEP dialog runs inside the reader, which needs the document for its triangle count.
                 if ((staged->format == "amf" || staged->cad_3mf) &&
@@ -300,6 +581,41 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         }
     }
 
+    if (desktop_restore) {
+        const auto& staged = *staged_files.front();
+        const auto& cfg = staged.config;
+        const auto* printer = cfg.option<ConfigOptionString>("printer_settings_id");
+        const auto* process = cfg.option<ConfigOptionString>("print_settings_id");
+        const auto* materials = cfg.option<ConfigOptionStrings>("filament_settings_id");
+        if (cfg.empty() || !printer || printer->value.empty() || !process || process->value.empty() ||
+            !materials || materials->values.empty()) {
+            report_error(_L("The Honor Forge project settings are missing or unreadable."));
+            return empty_result;
+        }
+        const auto& presets = *wxGetApp().preset_bundle;
+        const auto present = [&](const PresetCollection& library, Preset::Type type, const std::string& name) {
+            return !name.empty() && (library.find_preset(name) ||
+                std::any_of(staged.presets.begin(), staged.presets.end(), [&](const Preset* preset) {
+                    return preset->type == type && preset->name == name;
+                }));
+        };
+        const auto missing = [&](const std::string& name) {
+            report_error(_L("The Honor Forge project requires an unavailable preset:") + " " + from_u8(name));
+        };
+        if (!present(presets.printers, Preset::TYPE_PRINTER, printer->value)) { missing(printer->value); return empty_result; }
+        if (!present(presets.prints, Preset::TYPE_PRINT, process->value)) { missing(process->value); return empty_result; }
+        for (const auto& name : materials->values)
+            if (!present(presets.filaments, Preset::TYPE_FILAMENT, name)) { missing(name); return empty_result; }
+        DynamicPrintConfig resolved;
+        resolved.apply(FullPrintConfig::defaults());
+        resolved += cfg;
+        const auto invalid = resolved.validate();
+        if (!invalid.empty()) {
+            report_error(_L("The Honor Forge project contains invalid print settings:") + " " + from_u8(invalid.begin()->first));
+            return empty_result;
+        }
+    }
+
     // The new import dialogs and the staged reading are done: a deferred project replacement starts here.
     if (before_publish) {
         // A deferred geometry import must finish reading before changing the plate.
@@ -318,6 +634,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         if (library_progress) {
             if (!library_progress(99)) return empty_result;
             publishing_library_model = true;
+        }
+        if (desktop_restore) {
+            if (progress_was_cancelled()) return empty_result;
+            // Closing the staging dialog also releases its modal window disabler before the
+            // save/discard prompt. Applying a staged project is a non-cancellable operation.
+            load_dialog.reset();
         }
         before_publish();
     }
@@ -408,7 +730,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // no project_settings.config: its values travel in the published_config
                     // metadata payload, which must fill config_loaded before the chain decides
                     // whether to import geometry only.
-                    if (model.model_info != nullptr) {
+                    if (!desktop_restore && model.model_info != nullptr) {
                         auto published_it = model.model_info->metadata_items.find(ORCA_PUBLISHED_TAG);
                         if (published_it != model.model_info->metadata_items.end() && is_published_3mf_flag(published_it->second)) {
                             published_config.published = true;
@@ -580,7 +902,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     };
                     // Untagged files up to 2.3.2 may also come from OrcaSlicer, which only started tagging its 3MFs after it.
                     const bool is_bambu_studio_project = en_3mf_file_type == En3mfType::From_BBS && file_version > Semver(2, 3, 2);
-                    if (en_3mf_file_type == En3mfType::From_Prusa) {
+                    if (desktop_restore) {
+                        // Identity and compatibility were checked against the staged project above.
+                    } else if (en_3mf_file_type == En3mfType::From_Prusa) {
                         // do not reset the model config
                         skip_project_config(load_type != LoadType::LoadGeometry ? msg_unsupported_geometry : wxString());
                     }
@@ -1646,9 +1970,10 @@ bool Plater::import_library_model(const fs::path& path, const std::function<bool
         ObjImportColorFn{}, nullptr, nullptr, nullptr, nullptr, before_publish, progress).empty();
 }
 
-ModelImportPlacement::Target Plater::priv::model_import_target()
+ModelImportPlacement::Target Plater::priv::model_import_target(PartPlate* plate)
 {
-    auto* plate = partplate_list.get_curr_plate();
+    if (!plate)
+        plate = partplate_list.get_curr_plate();
     ModelImportPlacement::Target target;
     target.bed = plate->get_shared_printable_polygon();
     target.height = plate->get_build_volume(true).max.z();

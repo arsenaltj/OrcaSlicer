@@ -118,12 +118,28 @@ struct Target {
 
     bool place(ModelInstance& instance, std::string& error) const
     {
+        const auto bounds = instance.get_object()->instance_convex_hull_bounding_box(&instance);
+        arrangement::ArrangePolygon footprint;
+        instance.get_arrange_polygon(&footprint, config);
+        Vec2d displacement = Vec2d::Zero();
+        if (!place_footprint(bounds, footprint, displacement, error))
+            return false;
+        Vec3d offset = instance.get_offset();
+        offset.head<2>() += displacement;
+        instance.set_offset(offset);
+        return true;
+    }
+
+    // Compute a common translation for a single instance or an entire source plate.
+    bool place_footprint(const BoundingBoxf3& object_bounds, arrangement::ArrangePolygon polygon,
+                         Vec2d& displacement, std::string& error) const
+    {
         error.clear();
+        displacement.setZero();
         if (bed.points.size() < 3 || !std::isfinite(height) || height <= 0.) {
             error = "The target plate is unavailable for placement.";
             return false;
         }
-        const auto object_bounds = instance.get_object()->instance_convex_hull_bounding_box(&instance);
         if (!object_bounds.defined || !object_bounds.min.allFinite() || !object_bounds.max.allFinite()) {
             error = "The model has invalid bounds for placement.";
             return false;
@@ -132,8 +148,6 @@ struct Target {
             error = "The new model exceeds the target plate's printable height.";
             return false;
         }
-        arrangement::ArrangePolygon polygon;
-        instance.get_arrange_polygon(&polygon, config);
         if (polygon.poly.contour.points.size() < 3) {
             error = "The model has no usable footprint for placement.";
             return false;
@@ -201,16 +215,13 @@ struct Target {
             placed = fits(moving.front());
         }
 
-        Vec3d offset = instance.get_offset();
         if (placed) {
-            offset.x() = unscale<double>(moving.front().translation.x());
-            offset.y() = unscale<double>(moving.front().translation.y());
+            displacement = (moving.front().translation - polygon.translation).cast<double>() * SCALING_FACTOR;
         } else {
             const BoundingBoxf outer = plate_bounds.defined ? plate_bounds :
                 BoundingBoxf(bounds.min.cast<double>() * SCALING_FACTOR, bounds.max.cast<double>() * SCALING_FACTOR);
-            offset.head<2>() += outside_plate_displacement(outer, xy_bounds(object_bounds), occupied);
+            displacement = outside_plate_displacement(outer, xy_bounds(object_bounds), occupied);
         }
-        instance.set_offset(offset);
         return true;
     }
 };

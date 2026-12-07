@@ -1862,6 +1862,29 @@ TEST_CASE("every pending model operation blocks replacement even outside the edi
         blocker == 3, blocker == 4, blocker == 5) == (blocker == -1));
 }
 
+TEST_CASE("native slicing retains its failure after a verified rollback", "[SmartSlicing][UiRedesign]")
+{
+    using namespace Slic3r::AI::SmartSlicing;
+    NativeSliceSession session;
+    const WorkspaceRevision applied {1, 2, 3, "applied"};
+    const WorkspaceRevision restored {2, 3, 3, "restored"};
+    const WorkspaceRevision edited {3, 3, 3, "edited"};
+    const std::string diagnostic = GENERATE("official_slice_canceled", "official_slice_failed");
+    session.start(applied);
+    CHECK_FALSE(session.restore_failure(restored, {OfficialSlicePhase::Failed, diagnostic}));
+    session.complete(false, applied, diagnostic);
+    const auto failure = session.result();
+    session.refresh(restored);
+    CHECK(session.result().diagnostic_code == "workspace_changed");
+    REQUIRE(session.restore_failure(restored, failure));
+    session.refresh(restored);
+    CHECK(session.result().diagnostic_code == diagnostic);
+    CHECK_FALSE(session.result().can_print);
+    CHECK_FALSE(session.completed_for(restored));
+    session.refresh(edited);
+    CHECK(session.result().diagnostic_code == "workspace_changed");
+}
+
 TEST_CASE("native slicing rejects late completions and retains an active run until its callback", "[SmartSlicing][UiRedesign]")
 {
     using namespace Slic3r::AI::SmartSlicing;
@@ -1891,6 +1914,22 @@ TEST_CASE("native slicing rejects late completions and retains an active run unt
     CHECK_FALSE(session.completed_for(changed));
     CHECK(session.result().phase == OfficialSlicePhase::Failed);
     CHECK_FALSE(session.result().can_print);
+}
+
+TEST_CASE("replayed native completion does not replace the current successful result", "[SmartSlicing][UiRedesign]")
+{
+    using namespace Slic3r::AI::SmartSlicing;
+    NativeSliceSession session;
+    const WorkspaceRevision current {1, 2, 3, "current"};
+    session.start(current);
+    session.complete(true, current, {});
+    REQUIRE(session.completed_for(current));
+
+    session.complete(true, current, {});
+    session.complete(false, current, "official_slice_canceled");
+    CHECK_FALSE(session.pending());
+    CHECK(session.completed_for(current));
+    CHECK(session.result().diagnostic_code.empty());
 }
 
 TEST_CASE("Returning to AI waits for native slicing to drain after a workspace change", "[SmartSlicing][UiRedesign]")

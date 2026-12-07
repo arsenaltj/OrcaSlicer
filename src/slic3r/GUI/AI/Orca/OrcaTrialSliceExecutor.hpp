@@ -59,6 +59,8 @@ struct OrcaTrialSliceControl
     std::function<bool()> canceled;
     // A retry at an anchor derived from the generated base keeps that anchor fixed.
     bool allow_estimated_tower_relocation{true};
+    // Formal dispatch only needs the validated process, before toolpaths exist.
+    bool prepare_only{false};
 };
 
 struct OrcaTrialSliceDetails
@@ -108,6 +110,7 @@ public:
                              uint64_t maximum_temporary_disk_bytes);
 
     AI::SmartSlicing::TrialSliceResult execute_trial_slice(const AI::SmartSlicing::SliceCandidate& candidate) override;
+    static void populate_print_details(const Print& print, OrcaTrialSliceDetails& details);
     static bool same_native_recommendation_input(const OrcaTrialSliceInput& input,
         const AI::SmartSlicing::SliceRecommendation& lhs, const AI::SmartSlicing::SliceRecommendation& rhs);
     AI::SmartSlicing::TrialSliceResult execute_recommendation_slice(

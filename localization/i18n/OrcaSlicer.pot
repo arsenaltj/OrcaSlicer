@@ -32628,3 +32628,51 @@ msgstr ""
 #: resources/data/hints.ini: [hint:Avoid warping]
 msgid "Avoid warping\nDid you know that when printing materials that are prone to warping such as ABS, appropriately increasing the heatbed temperature can reduce the probability of warping?"
 msgstr ""
+
+msgid "Imported external 3MF geometry and colors. Slicing will use the current printer, filament, and process presets."
+msgstr ""
+
+msgid "Imported external 3MF"
+msgstr ""
+
+msgid "Map the external 3MF colors in Filament Mapping before slicing."
+msgstr ""
+
+msgid "Map the external 3MF colors in Filament Mapping before saving the project."
+msgstr ""
+
+msgid "Map external 3MF colors to filaments"
+msgstr ""
+
+msgid "Some imported models do not fit on the selected plate and were placed outside it."
+msgstr ""
+
+msgid "There are not enough plates to import the external 3MF."
+msgstr ""
+
+msgid "The external 3MF contains invalid or duplicate plate assignments."
+msgstr ""
+
+msgid "The external 3MF does not identify a plate for every model instance."
+msgstr ""
+
+msgid "The model has invalid bounds for placement."
+msgstr ""
+
+msgid "The file does not contain usable geometry for every model."
+msgstr ""
+
+msgid "This Honor Forge project uses an unsupported 3MF project version."
+msgstr ""
+
+msgid "This Honor Forge project contains conflicting 3MF project versions."
+msgstr ""
+
+msgid "The Honor Forge project settings are missing or unreadable."
+msgstr ""
+
+msgid "The Honor Forge project requires an unavailable preset:"
+msgstr ""
+
+msgid "The Honor Forge project contains invalid print settings:"
+msgstr ""

@@ -176,6 +176,7 @@ src/slic3r/GUI/IMEXModesCtrl.cpp
 src/slic3r/GUI/IMEXFilamentPickerPopover.cpp
 src/slic3r/GUI/PartPlate.cpp
 src/slic3r/GUI/Plater.cpp
+src/slic3r/GUI/PlaterFileImport.ipp
 src/slic3r/GUI/Preferences.cpp
 src/slic3r/GUI/PresetComboBoxes.cpp
 src/slic3r/GUI/PresetHints.cpp
