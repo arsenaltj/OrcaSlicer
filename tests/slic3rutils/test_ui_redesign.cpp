@@ -1063,7 +1063,62 @@ TEST_CASE("Preview camera fitting requires a later frame and old route callbacks
     CHECK(page.commit(*second));
 }
 
-TEST_CASE("Workbench preparation counts visible time and resumes with its remaining budget",
+TEST_CASE("Workbench first frames can commit after a slow load notice",
+          "[UiRedesign][WorkbenchPresentation]")
+{
+    using namespace std::chrono_literals;
+    for (const auto delay : {15s, 60s}) {
+        RedesignWorkbenchFrameWait wait;
+        RedesignPageTransition page;
+        const auto token = page.begin({2, 2}, {2, 3});
+        REQUIRE(token);
+        const auto start = RedesignWorkbenchFrameWait::Clock::now();
+        wait.begin(start);
+        CHECK_FALSE(wait.show_slow_notice(start + 14s, false));
+        CHECK(wait.show_slow_notice(start + 15s, false));
+        CHECK_FALSE(wait.show_slow_notice(start + delay, false));
+        CHECK(page.active());
+        REQUIRE(page.mark_ready(*token));
+        CHECK(page.commit(*token));
+    }
+}
+
+TEST_CASE("Workbench first frame notice excludes time under a file dialog",
+          "[UiRedesign][WorkbenchPresentation]")
+{
+    using namespace std::chrono_literals;
+    RedesignWorkbenchFrameWait wait;
+    const auto start = RedesignWorkbenchFrameWait::Clock::now();
+    wait.begin(start);
+    CHECK_FALSE(wait.show_slow_notice(start, true));
+    CHECK_FALSE(wait.show_slow_notice(start + 60s, true));
+    CHECK_FALSE(wait.show_slow_notice(start + 60s, false));
+    CHECK_FALSE(wait.show_slow_notice(start + 74s, false));
+    CHECK(wait.show_slow_notice(start + 75s, false));
+}
+
+TEST_CASE("Cancelling a slow workbench frame releases the page for the next model",
+          "[UiRedesign][WorkbenchPresentation]")
+{
+    using namespace std::chrono_literals;
+    RedesignWorkbenchFrameWait wait;
+    RedesignPageTransition page;
+    const auto old = page.begin({2, 2}, {2, 3});
+    REQUIRE(old);
+    const auto start = RedesignWorkbenchFrameWait::Clock::now();
+    wait.begin(start);
+    CHECK(wait.show_slow_notice(start + 20s, false));
+    REQUIRE(page.rollback(*old));
+    const auto next = page.begin({2, 2}, {2, 3});
+    REQUIRE(next);
+    wait.begin(start + 20s);
+    CHECK_FALSE(wait.show_slow_notice(start + 21s, false));
+    CHECK_FALSE(page.mark_ready(*old));
+    REQUIRE(page.mark_ready(*next));
+    CHECK(page.commit(*next));
+}
+
+TEST_CASE("A timed page transition counts visible time and resumes with its remaining budget",
           "[UiRedesign][WorkbenchPresentation]")
 {
     using Deadline = Slic3r::GUI::RedesignPresentationDeadline;

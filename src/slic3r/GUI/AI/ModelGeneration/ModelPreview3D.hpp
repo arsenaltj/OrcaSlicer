@@ -3384,7 +3384,7 @@ public:
         return {page, frame.generation, layout, frame.size.x, frame.size.y,
             int(std::lround(frame.dpi_scale * 1000.))};
     }
-    void observe_presentation_frame(std::function<void()> observer) {
+    void observe_presentation_frame(std::function<void(bool)> observer) {
         ++m_presentation_observer_sequence;
         m_presentation_frame_observer = std::move(observer);
         if (m_presentation_frame_observer) {
@@ -4526,6 +4526,21 @@ private:
         // cached full frame. The already queued paint owns both operations.
     }
 
+    void notify_presentation_frame(const ModelPreviewFrameState::Frame& frame, bool rendered)
+    {
+        if (!m_presentation_frame_observer || !m_has_model) return;
+        const auto sequence = m_presentation_observer_sequence;
+        const auto identity = m_model_sha256;
+        wxWeakRef<ModelPreview3D> weak(this);
+        CallAfter([weak, frame, sequence, identity, rendered] {
+            if (!weak || sequence != weak->m_presentation_observer_sequence ||
+                !weak->m_presentation_frame_observer || !weak->m_has_model ||
+                identity != weak->m_model_sha256 || !weak->preview_frame_current(frame)) return;
+            auto observer = weak->m_presentation_frame_observer;
+            observer(rendered);
+        });
+    }
+
     void on_paint(wxPaintEvent&)
     {
         wxPaintDC dc(m_canvas);
@@ -4544,6 +4559,10 @@ private:
         if (!preview_frame_current(frame)) return;
         m_in_paint = true;
         const Slic3r::ScopeGuard paint_guard([this] { m_in_paint = false; });
+        const auto fail_frame = [this, &frame] {
+            fail_model_installation_frame();
+            notify_presentation_frame(frame, false);
+        };
         const bool context_ok = m_context != nullptr && m_context->IsOK();
         const bool current_ok = context_ok && m_canvas->SetCurrent(*m_context);
         if (!m_paint_diagnostics_logged) {
@@ -4558,7 +4577,7 @@ private:
             return;
         }
         if (!current_ok || !wxGetApp().init_opengl()) {
-            fail_model_installation_frame();
+            fail_frame();
             return;
         }
 
@@ -4582,7 +4601,6 @@ private:
                 try { m_gpu_upload_pending = !step(); }
                 catch (const std::exception& error) {
                     m_gpu_upload_failed = true;
-                    fail_model_installation_frame();
                     BOOST_LOG_TRIVIAL(error) << "[UiUpload] failed: " << error.what();
                 }
             }
@@ -4597,7 +4615,8 @@ private:
             }
             if (m_gpu_upload_pending) {
                 present_resize_frame(frame, wxSize(width, height));
-                if (!m_gpu_upload_failed) m_canvas->Refresh(false);
+                if (m_gpu_upload_failed) fail_frame();
+                else m_canvas->Refresh(false);
                 return;
             }
         }
@@ -4637,7 +4656,7 @@ private:
                 if (!initialize_model_color_shader(*m_color_shader)) {
                     BOOST_LOG_TRIVIAL(error) << "AI model vertex-color shader could not be initialized";
                     m_color_shader.reset();
-                    fail_model_installation_frame();
+                    fail_frame();
                 }
             }
             GLShaderProgram* shader = m_color_shader.get();
@@ -4953,7 +4972,7 @@ private:
         } catch (const std::exception& failure) {
             BOOST_LOG_TRIVIAL(error) << "Model installation navigation frame failed: " << failure.what();
             if (m_context && preview_frame_current(frame)) m_canvas->SetCurrent(*m_context);
-            fail_model_installation_frame();
+            fail_frame();
             return;
         }
         if (!preview_frame_current(frame)) {
@@ -4961,8 +4980,8 @@ private:
             return;
         }
         if (m_context) m_canvas->SetCurrent(*m_context);
-        if (!frame_submitted || (m_navigator && m_navigator->presentation_failed()))
-            fail_model_installation_frame();
+        const bool frame_failed = !frame_submitted || (m_navigator && m_navigator->presentation_failed());
+        if (frame_failed) fail_frame();
         if (frame_submitted && navigation_submitted && m_has_model && m_color_shader &&
             !m_gpu_upload_pending && !m_gpu_upload_failed && m_installation_frame_completion.pending()) {
             const auto token = m_installation_frame_completion.token();
@@ -4986,19 +5005,8 @@ private:
                 weak->m_overlay_frame_completion.complete(token);
             });
         }
-        if (frame_submitted && navigation_submitted && m_has_model && m_color_shader && m_presentation_frame_observer) {
-            const auto sequence = m_presentation_observer_sequence;
-            const auto identity = m_model_sha256;
-            wxWeakRef<ModelPreview3D> weak(this);
-            CallAfter([weak, frame, sequence, identity] {
-                if (!weak || sequence != weak->m_presentation_observer_sequence ||
-                    !weak->m_presentation_frame_observer || !weak->m_has_model ||
-                    identity != weak->m_model_sha256 ||
-                    !weak->preview_frame_current(frame)) return;
-                auto observer = weak->m_presentation_frame_observer;
-                observer();
-            });
-        }
+        if (!frame_failed && navigation_submitted && m_color_shader && !m_gpu_upload_pending && !m_gpu_upload_failed)
+            notify_presentation_frame(frame, true);
         if (frame_submitted && navigation_submitted && m_has_model && m_color_shader &&
             !m_gpu_upload_pending && !m_gpu_upload_failed && m_diagnostic_frame_observer) {
             const auto sequence = m_diagnostic_frame_sequence;
@@ -5067,7 +5075,7 @@ private:
     std::array<unsigned int, 2> m_resize_frame_size {0, 0};
     bool m_resize_frame_valid {false};
     std::uint64_t m_after_preview_sequence {0};
-    std::function<void()> m_presentation_frame_observer;
+    std::function<void(bool)> m_presentation_frame_observer;
     ModelPreviewOverlayCompletion m_overlay_frame_completion;
     ModelPreviewInstallationCompletion m_installation_frame_completion;
     std::uint64_t m_presentation_observer_sequence {0};

@@ -1,3 +1,17 @@
+# WORKBENCH-IMPORT-20261207｜工作台导入等待与重试
+
+**主线**　后三笔回补本地候选 `task/upstream-backport-followups-20261205@f7ea1c779c1`。[主计划](../plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-import-20261207)
+
+**本轮**　修复工作台计时器绑定。两套 Windows Release 重建，73 项原生定向回归通过。新版隔离窗口的同一进程连续导入两份模型，两次均提交工作台。
+
+**未结**　原复现 OBJ 文件框重叠、取消和坏文件后重试，以及历史重开。
+
+**下一步**　从隔离入口完成剩余实窗用例。通过后更新原候选入口。[隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/打开导入修复隔离版.cmd)
+
+**计划变更**　首帧超过 15 秒显示慢加载提示，模态退出后继续当前请求。
+
+---
+
 # JOURNEY-BREAKPOINTS｜工作台到本地导出（2026-12-05）
 
 **主线**　复用 `task/mainline-bugfix` 向 `codex/team/integration` 提交，实窗基线为 `16337e566b`。[主计划与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#journey-breakpoints-20261205)

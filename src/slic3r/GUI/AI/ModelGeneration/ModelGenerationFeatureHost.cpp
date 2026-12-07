@@ -543,9 +543,9 @@ void ModelGenerationFeatureHost::present_workbench_restore_frame()
     if (m_impl->workbench) m_impl->workbench->present_workbench_restore_frame();
 }
 
-void ModelGenerationFeatureHost::prepare_workbench_presentation(std::function<void()> ready)
+void ModelGenerationFeatureHost::prepare_workbench_presentation(std::function<void(bool)> complete)
 {
-    m_impl->workbench->prepare_workbench_presentation(std::move(ready));
+    m_impl->workbench->prepare_workbench_presentation(std::move(complete));
 }
 
 void ModelGenerationFeatureHost::cancel_workbench_presentation()

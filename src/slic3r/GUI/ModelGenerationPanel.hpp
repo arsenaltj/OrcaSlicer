@@ -154,7 +154,7 @@ public:
     bool request_open_workbench();
     void set_workbench_presented(bool presented);
     void present_workbench_restore_frame();
-    void prepare_workbench_presentation(std::function<void()> ready);
+    void prepare_workbench_presentation(std::function<void(bool)> complete);
     void cancel_workbench_presentation();
     void raise_workbench_modal();
     bool request_enter_beauty();
@@ -321,7 +321,7 @@ private:
     bool m_workbench_check_card_visible {false};
     bool m_workbench_presented {false};
     bool m_workbench_preparing {false};
-    std::function<void()> m_workbench_preparation_ready;
+    std::function<void(bool)> m_workbench_preparation_complete;
     std::uint64_t m_workbench_surface_revision {0};
     std::uint64_t m_workbench_presentation_sequence {0};
     WorkbenchFloatingCardMode m_workbench_floating_card_mode {WorkbenchFloatingCardMode::None};

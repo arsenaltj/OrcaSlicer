@@ -897,7 +897,7 @@ void RedesignShell::build_model_workflow()
     m_history_cancel->Bind(wxEVT_BUTTON, [weak](wxCommandEvent&) {
         if (weak && weak->m_history_open_request && !weak->m_history_rollback_pending) {
             BOOST_LOG_TRIVIAL(info) << "[ModelPreviewLoad] user canceled request=" << weak->m_history_open_request;
-            weak->finish_workbench_presentation(false, false);
+            weak->finish_workbench_presentation(WorkbenchCompletion::Cancelled);
         }
     });
     m_history_loading->Bind(wxEVT_CLOSE_WINDOW, [weak](wxCloseEvent& event) {

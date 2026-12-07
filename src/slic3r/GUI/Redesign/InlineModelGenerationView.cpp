@@ -384,8 +384,8 @@ struct InlineModelGenerationView::Impl {
         render(); // Show the final-size GL canvas before requesting its first frame.
         deadline.begin(RedesignPresentationDeadline::Clock::now());
         wxWeakRef<InlineModelGenerationView> weak(&view);
-        preview->observe_presentation_frame([weak, generation = request->generation] {
-            if (!weak || weak->m_impl->closing) return;
+        preview->observe_presentation_frame([weak, generation = request->generation](bool rendered) {
+            if (!rendered || !weak || weak->m_impl->closing) return;
             auto& self = *weak->m_impl;
             if (!self.visible() || !self.state.advance(generation, InlinePreviewPhase::Ready)) return;
             self.preview->observe_presentation_frame({});

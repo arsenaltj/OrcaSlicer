@@ -19,6 +19,27 @@
 using namespace Slic3r;
 using namespace Slic3r::GUI;
 
+TEST_CASE("History loading preserves its terminal result while workbench presentation is deferred", "[ModelHistoryOpen][WorkbenchPresentation]")
+{
+    using Phase = ModelHistoryOpenEvent::Phase;
+    using Stage = ModelHistoryOpenEvent::Stage;
+    std::optional<ModelHistoryOpenEvent> pending;
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Progress, Stage::Preview}, 7, "asset"));
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Loaded, Stage::Displaying, "resolved"}, 7, "asset"));
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Progress, Stage::Reading}, 7, "asset"));
+    REQUIRE(pending);
+    CHECK(pending->phase == Phase::Loaded);
+    CHECK(pending->resolved_asset == "resolved");
+
+    CHECK_FALSE(defer_model_history_open_event(pending, {6, "asset", Phase::Failed}, 7, "asset"));
+    CHECK_FALSE(defer_model_history_open_event(pending, {7, "old-asset", Phase::Failed}, 7, "asset"));
+    CHECK(pending->phase == Phase::Loaded);
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Failed, Stage::Preview, {}, "read failed"}, 7, "asset"));
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Loaded, Stage::Displaying, "resolved"}, 7, "asset"));
+    CHECK(pending->phase == Phase::Failed);
+    CHECK(pending->error == "read failed");
+}
+
 TEST_CASE("A prepared file proof rejects a changed optional companion and stays failed after a bad digest", "[ModelHistoryOpen][UiLifecycle]")
 {
     ScopedTemporaryDir temporary {"orca-prepared-file-proof"};

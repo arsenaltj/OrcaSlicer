@@ -26,6 +26,19 @@ struct ModelHistoryOpenEvent {
 };
 using ModelHistoryOpenHandler = std::function<bool(const ModelHistoryOpenEvent&)>;
 
+// The parser can report several stages while the native dialog owns the main window.
+inline bool defer_model_history_open_event(std::optional<ModelHistoryOpenEvent>& pending,
+                                           const ModelHistoryOpenEvent& event, uint64_t request,
+                                           const std::string& asset)
+{
+    if (!event.matches(request, asset)) return false;
+    using Phase = ModelHistoryOpenEvent::Phase;
+    if (!pending || (pending->phase != Phase::Failed &&
+        (pending->phase != Phase::Loaded || event.phase == Phase::Failed)))
+        pending = event;
+    return true;
+}
+
 struct ModelHistoryScene {
     boost::filesystem::path model, record;
     std::string model_hash, record_hash, geometry, appearance;

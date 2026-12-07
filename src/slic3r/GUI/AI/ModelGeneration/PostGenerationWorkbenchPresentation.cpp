@@ -276,7 +276,7 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
         // Installing the observer invalidates the frame once. Sample afterwards
         // so the stamp describes the frame we are actually waiting for.
         auto stamp = std::make_shared<Presentation::PresentationStamp>();
-        weak->m_model_preview->observe_presentation_frame([weak, revision, model_path, stamp] {
+        weak->m_model_preview->observe_presentation_frame([weak, revision, model_path, stamp](bool rendered) {
             if (!weak || weak->m_shutdown || !weak->m_workbench_preparing) return;
             if (revision != weak->m_workbench_surface_revision ||
                 model_path != weak->m_displayed_model_path ||
@@ -287,8 +287,8 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
             }
             if (!weak->m_model_preview_ready || weak->m_preview_loading ||
                 !weak->m_model_preview->showing_model(model_path)) return;
-            auto ready = weak->m_workbench_preparation_ready;
-            if (ready) ready();
+            auto complete = weak->m_workbench_preparation_complete;
+            if (complete) complete(rendered);
         });
         *stamp = weak->m_model_preview->presentation_stamp(
             weak->m_workbench_presentation_sequence, revision);

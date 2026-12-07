@@ -1,3 +1,19 @@
+<a id="workbench-import-20261207"></a>
+
+# WORKBENCH-IMPORT-20261207｜工作台导入等待与重试
+
+在 `task/upstream-backport-followups-20261205@f7ea1c779c1` 本地候选修复，使用带现有美颜界面的隔离版本验收。安装版已复现模型读取完成后与选择参考图的文件框重叠，约 15 秒后首帧等待失败。此前回挂发生在主窗禁用期间，文件框关闭后历史栏仍禁用。[安装版复现](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/model-import-incident-20261207.md:52)
+
+模型读取和回滚继续由历史打开事务管理。主窗恢复输入后，工作台再处理当前请求的加载结果并等待带模型与视口标识的首帧。可绘制时间累计到 15 秒时更新加载卡，保留计时和取消。上传区通过匹配按下、松开打开文件框。取消和真实错误等待后台任务结束，再恢复页面、模型、历史和焦点。
+
+首轮隔离版在实窗成功归档和读入模型后卡住。计时器默认把事件发给自身，工作台未处理导入请求，加载卡未打开且导入按钮持续禁用。已在窗口构造时显式绑定计时器和事件。用户导入的 972,448 面模型已归档，历史记录的 SHA-256 核对一致。[首轮实窗反馈](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/model-import-incident-20261207.md#首轮导入修复的实窗反馈)
+
+计时器修复后，两套固定目录的 Windows Release 重建成功。候选 73 项原生定向回归通过，覆盖 15 秒和 60 秒、文件框期间暂停计时、读取及首帧中取消、失败和迟到回调。美颜隔离版通过原生启动和内置 Python 检查。用户手动重开后，同一进程连续导入两份模型，均已进入工作台，两个归档的 SHA-256 均与各自的历史记录一致。[更新后的回归](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-import-timer-ctest.log) · [运行身份](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/workbench-import-timer-runtime.json) · [连续导入日志](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/import-fix-profile/log/debug_Mon_Dec_07_14_36_59_46856.log.0:4083)
+
+原复现 OBJ 的双击和主动参考图框重叠、取消和坏文件后的再导入、从历史重开仍待新版实窗验收。通过后更新现有候选入口。[隔离实窗入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/打开导入修复隔离版.cmd)
+
+---
+
 <a id="journey-breakpoints-20261205"></a>
 
 # JOURNEY-BREAKPOINTS｜工作台到本地导出的断点（2026-12-05）

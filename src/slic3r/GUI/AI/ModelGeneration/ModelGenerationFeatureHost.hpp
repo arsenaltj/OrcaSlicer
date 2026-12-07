@@ -102,7 +102,7 @@ public:
     void present_existing_workbench();
     void set_workbench_presented(bool presented);
     void present_workbench_restore_frame();
-    void prepare_workbench_presentation(std::function<void()> ready);
+    void prepare_workbench_presentation(std::function<void(bool)> complete);
     void cancel_workbench_presentation();
     void raise_workbench_modal();
     bool request_enter_beauty();

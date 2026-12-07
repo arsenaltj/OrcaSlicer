@@ -540,11 +540,11 @@ void ModelGenerationPanel::set_workbench_presented(bool presented)
     publish_workbench_state();
 }
 
-void ModelGenerationPanel::prepare_workbench_presentation(std::function<void()> ready)
+void ModelGenerationPanel::prepare_workbench_presentation(std::function<void(bool)> complete)
 {
     set_workbench_presented(false);
     m_workbench_preparing = true;
-    m_workbench_preparation_ready = std::move(ready);
+    m_workbench_preparation_complete = std::move(complete);
     reveal_workbench_history();
     queue_workbench_surface_refresh();
 }
@@ -559,7 +559,7 @@ void ModelGenerationPanel::present_workbench_restore_frame()
 void ModelGenerationPanel::cancel_workbench_presentation()
 {
     m_workbench_preparing = false;
-    m_workbench_preparation_ready = {};
+    m_workbench_preparation_complete = {};
     ++m_workbench_surface_revision;
     if (m_model_preview) {
         m_model_preview->observe_presentation_frame({});

@@ -204,10 +204,19 @@ private:
     using ModelView = RedesignModelView;
     void build_model_workflow();
     bool open_model_workbench();
-    bool begin_workbench_presentation(bool history_loading = false);
+    enum class WorkbenchCompletion { Ready, Cancelled, LoadFailed, FrameFailed };
+    struct WorkbenchOutcome {
+        WorkbenchCompletion completion;
+        std::string error;
+    };
+    bool handle_history_model_open(const ModelHistoryOpenEvent& event);
+    bool workbench_owner_blocked();
+    void update_workbench_presentation(wxTimerEvent&);
+    bool begin_workbench_presentation();
     bool continue_workbench_presentation();
     void layout_workbench_transition_cover();
-    void finish_workbench_presentation(bool ready, bool report_failure = true, std::string error = {});
+    void finish_workbench_presentation(WorkbenchCompletion completion, std::string error = {});
+    void complete_workbench_presentation(WorkbenchOutcome outcome);
     void restore_workbench_source_page();
     void release_navigation_waits();
     void queue_navigation(Page page, ModelView view);
@@ -365,6 +374,10 @@ private:
     std::optional<RedesignWorkbenchRoute> m_queued_navigation;
     uint64_t m_history_open_request {0};
     std::string m_history_open_asset;
+    uint64_t m_history_open_page_epoch {0};
+    std::optional<ModelHistoryOpenEvent> m_pending_history_open_event;
+    std::optional<WorkbenchOutcome> m_pending_workbench_outcome;
+    bool m_workbench_frame_refresh_needed {false};
     wxDialog* m_history_loading {nullptr};
     WorkbenchLoadingCardAnchor m_history_loading_anchor;
     wxActivityIndicator* m_history_activity {nullptr};
@@ -379,7 +392,7 @@ private:
     std::unique_ptr<wxEventFilter> m_workbench_transition_input_filter;
     wxSize m_workbench_prepared_size;
     wxTimer m_workbench_transition_timer;
-    RedesignPresentationDeadline m_workbench_presentation_deadline;
+    RedesignWorkbenchFrameWait m_workbench_frame_wait;
     bool m_import_in_progress {false};
     bool m_import_target_staged {false};
     bool m_import_source_retained {false};
@@ -417,6 +430,7 @@ private:
     wxScrolledWindow* m_image_settings_scroll { nullptr };
     wxPanel* m_image_settings_content { nullptr };
     wxPanel* m_upload_surface { nullptr };
+    bool m_reference_image_picker_open {false};
     wxStaticText* m_upload_icon { nullptr };
     wxWindow* m_generate_button { nullptr };
     wxWindow* m_secondary_action_button { nullptr };

@@ -74,6 +74,7 @@
 #include <wx/tglbtn.h>
 #include <wx/toplevel.h>
 #include <wx/weakref.h>
+#include <utility>
 #include <wx/window.h>
 #include <wx/access.h>
 #include <wx/wupdlock.h>
@@ -1089,6 +1090,23 @@ private:
 
 }
 
+static void bind_upload_activation(wxWindow* window, std::function<void(wxMouseEvent&)> activate)
+{
+    auto pressed = std::make_shared<bool>(false);
+    window->Bind(wxEVT_LEFT_DOWN, [pressed](wxMouseEvent& event) {
+        *pressed = true;
+        event.Skip();
+    });
+    window->Bind(wxEVT_LEAVE_WINDOW, [pressed](wxMouseEvent& event) {
+        *pressed = false;
+        event.Skip();
+    });
+    window->Bind(wxEVT_LEFT_UP, [pressed, activate = std::move(activate)](wxMouseEvent& event) {
+        // The native model chooser can close between a mouse press and release.
+        if (std::exchange(*pressed, false)) activate(event);
+    });
+}
+
 // Draw image and badge in one control, avoiding native sibling overlap and square button chrome.
 class UploadThumbnail final : public RedesignPaintPanel
 {
@@ -1119,7 +1137,7 @@ public:
             gc->StrokeLine(centre.x - arm, centre.y - arm, centre.x + arm, centre.y + arm);
             gc->StrokeLine(centre.x + arm, centre.y - arm, centre.x - arm, centre.y + arm);
         });
-        Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& event) {
+        bind_upload_activation(this, [this](wxMouseEvent& event) {
             const wxPoint centre = close_centre(image_rect());
             const int radius = FromDIP(11);
             const int dx = event.GetX() - centre.x, dy = event.GetY() - centre.y;
@@ -1425,6 +1443,7 @@ RedesignShell::RedesignShell(wxWindow* parent, ModelGenerationFeatureHost* model
                              AITextFeatureHost* text_feature_host)
     : wxPanel(parent)
     , m_sizer(new wxBoxSizer(wxVERTICAL))
+    , m_workbench_transition_timer(this)
     , m_preview_resize_timer(this)
     , m_model_generation_host(model_generation_host)
     , m_text_feature_host(text_feature_host)
@@ -1434,6 +1453,7 @@ RedesignShell::RedesignShell(wxWindow* parent, ModelGenerationFeatureHost* model
     SetBackgroundStyle(wxBG_STYLE_ERASE);
     SetSizer(m_sizer);
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) { update_preview_bitmap(); }, m_preview_resize_timer.GetId());
+    Bind(wxEVT_TIMER, &RedesignShell::update_workbench_presentation, this, m_workbench_transition_timer.GetId());
     build_image_workspace();
     configure_page_lifecycle();
     connect_model_generation_host();
@@ -1568,6 +1588,8 @@ void RedesignShell::disconnect_model_generation_host()
     if (m_model_generation_host && m_history_open_request)
         m_model_generation_host->finish_history_model_open(true);
     m_history_open_request = 0;
+    m_pending_history_open_event.reset();
+    m_pending_workbench_outcome.reset();
     if (m_workbench_transition) {
         if (m_model_generation_host) m_model_generation_host->cancel_workbench_presentation();
         m_page_coordinator.transition().rollback(*m_workbench_transition);
@@ -2456,33 +2478,7 @@ void RedesignShell::connect_model_generation_host()
         if (!design) weak->show_model_view(ModelView::Workbench);
     });
     m_model_generation_host->set_history_model_open_handler([weak](const ModelHistoryOpenEvent& event) {
-        if (!weak || !weak->m_model_generation_host) return false;
-        if (event.phase == ModelHistoryOpenEvent::Phase::Begin) {
-            if (weak->m_history_open_request || weak->m_page_coordinator.transition().active()) return false;
-            if (weak->m_smart_creation && !weak->m_page_coordinator.advanced() &&
-                weak->m_page_coordinator.page() == Page::Image)
-                weak->cancel_prompt_polish(true);
-            weak->m_history_open_request = event.request;
-            weak->m_history_open_asset = event.asset;
-            if (weak->begin_workbench_presentation(true)) return true;
-            weak->m_history_open_request = 0;
-            weak->m_history_open_asset.clear();
-            return false;
-        }
-        if (!event.matches(weak->m_history_open_request, weak->m_history_open_asset) ||
-            !weak->m_workbench_transition || weak->m_history_rollback_pending) return false;
-        if (event.phase == ModelHistoryOpenEvent::Phase::Progress) {
-            if (weak->m_workbench_history_loading) weak->update_history_loading(event.stage);
-            return true;
-        }
-        if (event.phase == ModelHistoryOpenEvent::Phase::Failed) {
-            weak->finish_workbench_presentation(false, true, event.error);
-            return true;
-        }
-        if (!weak->m_workbench_history_loading) return true; // Duplicate completion.
-        const auto state = weak->m_model_generation_host->workbench_snapshot();
-        if (state.asset_id != event.resolved_asset || state.model_path.empty()) return false;
-        return weak->continue_workbench_presentation();
+        return weak && weak->handle_history_model_open(event);
     });
     m_model_generation_host->set_state_listener([weak](const ModelGenerationUIState& state) {
         if (!weak || weak->m_model_generation_host == nullptr)
@@ -3909,14 +3905,12 @@ wxString RedesignShell::active_tab_id() const
 }
 void RedesignShell::bind_upload_click(wxWindow* window)
 {
-    window->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) {
-        if (!m_prompt_polish_state.active() && m_image_state != ImageState::Loading && generation_input_editable())
-            choose_image();
-    });
+    bind_upload_activation(window, [this](wxMouseEvent&) { choose_image(); });
 }
 
 void RedesignShell::choose_image()
 {
+    if (m_reference_image_picker_open || m_history_open_request) return;
     if (m_prompt_polish_state.active() || !generation_input_editable()) {
         BOOST_LOG_TRIVIAL(info) << "[ImageUpload] stage=picker_ignored reason=input_not_editable";
         return;
@@ -3937,10 +3931,15 @@ void RedesignShell::choose_image()
     diagnostics = std::make_unique<ImagePickerDiagnostics>(dialog);
     diagnostics->log(dialog.SetCustomizeHook(*diagnostics) ? "hook_registered" : "hook_unavailable");
     diagnostics->log("show_modal_begin");
+    wxWeakRef<RedesignShell> weak(this);
+    m_reference_image_picker_open = true;
+    const Slic3r::ScopeGuard picker([weak] {
+        if (weak) weak->m_reference_image_picker_open = false;
+    });
     const int result = dialog.ShowModal();
     diagnostics->log(result == wxID_OK ? "returned_ok" : result == wxID_CANCEL ? "returned_cancel" : "returned_other");
-    if (result == wxID_OK)
-        accept_image(dialog.GetPath());
+    if (weak && !weak->m_presentation_stopping && result == wxID_OK)
+        weak->accept_image(dialog.GetPath());
 }
 
 void RedesignShell::accept_image(const wxString& path)
