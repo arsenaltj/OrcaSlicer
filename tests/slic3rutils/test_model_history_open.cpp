@@ -19,6 +19,28 @@
 using namespace Slic3r;
 using namespace Slic3r::GUI;
 
+TEST_CASE("Only the installed history request can hand its draft back to creation", "[ModelHistoryOpen][SmartCreationInput]")
+{
+    ModelHistoryOpenRequest request;
+    request.generation = 41;
+    request.selected_asset = "original-model";
+    request.selection.job_id = request.selected_asset;
+    request.entry.job_id = "resolved-repair";
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "resolved-repair"));
+    request.installed = true;
+    const auto* selection = request.original_selection_for_installed_asset(41, "resolved-repair");
+    REQUIRE(selection);
+    CHECK(selection->job_id == "original-model");
+    CHECK_FALSE(request.original_selection_for_installed_asset(0, "resolved-repair"));
+    CHECK_FALSE(request.original_selection_for_installed_asset(40, "resolved-repair"));
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "original-model"));
+    request.selection.job_id = "other-original";
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "resolved-repair"));
+    request.selection.job_id = request.selected_asset;
+    request.canceled = true;
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "resolved-repair"));
+}
+
 TEST_CASE("A prepared file proof rejects a changed optional companion and stays failed after a bad digest", "[ModelHistoryOpen][UiLifecycle]")
 {
     ScopedTemporaryDir temporary {"orca-prepared-file-proof"};

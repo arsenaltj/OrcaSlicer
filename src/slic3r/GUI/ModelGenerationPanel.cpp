@@ -150,6 +150,8 @@ std::string ModelGenerationPanel::smart_generation_rejection() const
     if (has_image_input()) input.image_path = wxString(m_selected_image_path.wstring()).ToStdString(wxConvUTF8);
     input.prompt = m_prompt->GetValue().ToStdString(wxConvUTF8);
     input.style = current_style(); input.custom_style = current_custom_style();
+    if (m_shell_smart_creation && smart_creation_has_mixed_input(input))
+        return "smart_mixed_input";
     const bool palette_ready = !use_printable_colors() || m_palette_source->GetSelection() == 2 || !m_palette.empty();
     if (auto reason = design_generation_rejection(input, true, false, post_generation_ui_state(), palette_ready);
         !reason.empty()) return reason;
@@ -625,6 +627,12 @@ void ModelGenerationPanel::show_input_hint(const wxString& message, wxWindow* fo
     m_status->GetParent()->Layout();
     publish_ui_state();
     if (focus != nullptr) focus->SetFocus();
+}
+
+void ModelGenerationPanel::note_smart_input_tab_changed()
+{
+    m_smart_restore_guard.input_changed();
+    m_smart_restore_pending = false;
 }
 
 void ModelGenerationPanel::set_smart_creation_presented(bool presented)

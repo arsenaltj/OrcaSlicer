@@ -127,6 +127,7 @@ public:
     void set_text_colour(const wxColour& colour) { m_text_colour = colour; Refresh(); }
     void set_generation_gradient(bool value) { m_generation_gradient = value; Refresh(); }
     void set_corner_radius(int radius) { m_corner_radius = radius; Refresh(); }
+    void show_keyboard_focus() { m_show_keyboard_focus = true; }
     // Opt in for the Figma completion pair; existing controls retain their style.
     void set_generation_completion_style(bool primary) {
         m_completion_style = true; m_generation_gradient = primary;
@@ -206,6 +207,13 @@ private:
             if (x >= 0)
                 dc.DrawBitmap(m_icon, x, (size.y - m_icon.GetLogicalHeight()) / 2, true);
         }
+        if (m_show_keyboard_focus && HasFocus() && IsEnabled()) {
+            const int inset = FromDIP(2);
+            dc.SetPen(wxPen(wxColour(120, 163, 255), 1, wxPENSTYLE_DOT));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.DrawRoundedRectangle(inset, inset, size.x - 2 * inset, size.y - 2 * inset,
+                FromDIP(std::max(1, m_corner_radius - 2)));
+        }
     }
 
     wxColour m_secondary_face { RedesignTheme::control_colour() };
@@ -219,6 +227,7 @@ private:
     bool m_primary { false };
     bool m_generation_gradient { false };
     bool m_completion_style {false};
+    bool m_show_keyboard_focus {false};
     bool m_icon_on_left { false };
     bool m_hovered { false };
     bool m_pressed { false };

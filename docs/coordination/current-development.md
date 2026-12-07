@@ -12,6 +12,16 @@
 
 ---
 
+# UX/N-WORKBENCH-STYLE-20261029｜智能模式输入 Tab（2026-12-07）
+
+**主线**　沿用原 AI 创作 UX 事项。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-creation-input-tabs-20261207)
+**本轮**　新候选 87 项定向回归通过。悬停提示、离线润色修复和高级 2D 实窗证据已保存。累计模型调用 5/20 次。
+**未结**　12 条场景合计 10 条通过。跨窗拖放待人工操作。高级 2D 的图文、套图恢复和原润色入口已补验，独立图像创作对应入口待确认。
+**下一步**　正常配置的修正版与验收样本窗口已并排摆放，图片上传区可见。等待人工分别向图文两页拖入本地样本，并确认独立图像创作入口。
+**计划变更**　追加新候选的离线润色、页签提示及旧壳入口证据。
+
+---
+
 # PORTRAIT-DELIGHTING-20261205｜人像参考照按需去光影
 
 **主线**　人像 2D 参考图，`codex/task/portrait-delighting-prompt`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#portrait-delighting-20261205)

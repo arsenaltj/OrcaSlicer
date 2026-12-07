@@ -34,6 +34,9 @@ inline const char* generation_rejection_message(const std::string& reason)
     if (reason == "image_model_unavailable") return "当前2D模型不可用，请更换模型或检查配置。";
     if (reason == "geometry_model_unavailable") return "当前3D模型不可用，请更换模型或检查配置。";
     if (reason == "empty_input") return "请上传参考图或填写模型描述。";
+    if (reason == "smart_missing_image") return "请先上传参考图";
+    if (reason == "smart_missing_description") return "请先填写模型描述";
+    if (reason == "smart_mixed_input") return "请选择图片或文字中的一种输入。";
     if (reason == "prompt_too_long") return "描述超过 2000 字符，请缩短后生成。";
     if (reason == "custom_style_empty") return "请填写自定义风格描述。";
     if (reason == "custom_style_too_long") return "自定义风格描述过长，请缩短后生成。";

@@ -1,6 +1,7 @@
 #include "ModelGenerationFeatureHost.hpp"
 #include "ModelWorkspaceFeatureHost.hpp"
 #include "ModelGenerationPresentation.hpp"
+#include "ModelHistoryOpen.hpp"
 #include "WorkbenchImportEligibility.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 
@@ -461,6 +462,12 @@ bool ModelGenerationFeatureHost::request_restore_latest()
     return m_impl->model_generation != nullptr && m_impl->model_generation->request_restore_latest();
 }
 
+void ModelGenerationFeatureHost::note_smart_input_tab_changed()
+{
+    if (m_impl->model_generation)
+        m_impl->model_generation->note_smart_input_tab_changed();
+}
+
 void ModelGenerationFeatureHost::set_smart_creation_presented(bool presented)
 {
     if (m_impl->model_generation) m_impl->model_generation->set_smart_creation_presented(presented);
@@ -499,6 +506,50 @@ bool ModelGenerationFeatureHost::request_open_history(const std::string& job_id)
 {
     if (creation_editing_locked()) return false;
     return m_impl->model_generation != nullptr && m_impl->model_generation->request_open_history(job_id);
+}
+
+std::optional<ModelGenerationUIInput> ModelGenerationFeatureHost::snapshot_smart_history_input(uint64_t request) const
+{
+    const auto* workbench = m_impl->workbench;
+    if (!workbench || !workbench->m_history_open) return std::nullopt;
+    const auto* selection = workbench->m_history_open->original_selection_for_installed_asset(
+        request, workbench->m_displayed_model_job_id);
+    if (!selection) return std::nullopt;
+
+    const auto& job_id = selection->job_id;
+    using namespace ModelGenerationPresentation;
+    const auto root = generated_models_root();
+    const auto record = read_json(library_metadata_path(job_id));
+    const auto field = [&record](const char* key) -> std::string {
+        const auto value = record.find(key);
+        return value != record.end() && value->is_string() ? value->get<std::string>() : std::string{};
+    };
+    const auto source = field("source");
+    if (source != "image" && source != "text_image" && source != "text") return std::nullopt;
+
+    ModelGenerationUIInput input;
+    input.prompt = field("prompt");
+    if (input.prompt == INTERNAL_DEFAULT_IMAGE_INSTRUCTION) input.prompt.clear();
+    input.style = field("style");
+    input.custom_style = field("custom_style");
+    if (source == "text") return input;
+
+    try {
+        auto original = library_image_path(record, "reference_image_path", root);
+        if (original.empty()) {
+            const auto directory = root / job_id;
+            if (path_is_inside(root, directory)) {
+                const auto saved_job = read_json(directory / "job.json");
+                const auto saved_id = saved_job.find("id");
+                if (saved_id != saved_job.end() && saved_id->is_string() && saved_id->get_ref<const std::string&>() == job_id)
+                    original = library_image_path(saved_job, "input_path", directory);
+            }
+        }
+        if (!original.empty()) input.image_path = wxString(original.wstring()).ToStdString(wxConvUTF8);
+    } catch (const boost::filesystem::filesystem_error&) {
+        // A removed reference still leaves the saved description available.
+    }
+    return input;
 }
 
 void ModelGenerationFeatureHost::set_smart_creation_presentation(bool smart)

@@ -89,10 +89,14 @@ namespace {
 constexpr int model_details_heading_point_size = 12;
 
 #if wxUSE_ACCESSIBILITY
-class AccountAvatarAccessible final : public wxAccessible
+class ShellIconActionAccessible final : public wxAccessible
 {
 public:
-    explicit AccountAvatarAccessible(wxWindow* window) : wxAccessible(window) {}
+    ShellIconActionAccessible(wxWindow* window, wxAccRole role, wxString default_action,
+                              std::function<bool()> selected = {})
+        : wxAccessible(window), m_role(role), m_default_action(std::move(default_action)), m_selected(std::move(selected))
+    {
+    }
     wxAccStatus GetName(int child, wxString* name) override
     {
         if (child != 0) return wxACC_NOT_IMPLEMENTED;
@@ -102,13 +106,25 @@ public:
     wxAccStatus GetRole(int child, wxAccRole* role) override
     {
         if (child != 0) return wxACC_NOT_IMPLEMENTED;
-        *role = wxROLE_SYSTEM_PUSHBUTTON;
+        *role = m_role;
+        return wxACC_OK;
+    }
+    wxAccStatus GetState(int child, long* state) override
+    {
+        if (!m_selected) return wxAccessible::GetState(child, state);
+        if (child != 0) return wxACC_NOT_IMPLEMENTED;
+        const auto* window = GetWindow();
+        *state = window->IsEnabled() ? wxACC_STATE_SYSTEM_FOCUSABLE : wxACC_STATE_SYSTEM_UNAVAILABLE;
+        if (window->HasFocus()) *state |= wxACC_STATE_SYSTEM_FOCUSED;
+        if (!window->IsShownOnScreen()) *state |= wxACC_STATE_SYSTEM_INVISIBLE;
+        *state |= wxACC_STATE_SYSTEM_SELECTABLE;
+        if (m_selected()) *state |= wxACC_STATE_SYSTEM_SELECTED;
         return wxACC_OK;
     }
     wxAccStatus GetDefaultAction(int child, wxString* action) override
     {
         if (child != 0) return wxACC_NOT_IMPLEMENTED;
-        *action = wxString::FromUTF8("打开账号");
+        *action = m_default_action;
         return wxACC_OK;
     }
     wxAccStatus DoDefaultAction(int child) override
@@ -119,8 +135,29 @@ public:
         wxPostEvent(GetWindow(), event);
         return wxACC_OK;
     }
+
+private:
+    wxAccRole m_role;
+    wxString m_default_action;
+    std::function<bool()> m_selected;
 };
 #endif
+
+void bind_smart_input_enter(wxWindow* control)
+{
+    // wxWidgets may handle Enter as a top-level dialog navigation key before
+    // the focused custom panel receives wxEVT_KEY_DOWN.
+    control->Bind(wxEVT_CHAR_HOOK, [control](wxKeyEvent& event) {
+        if (control->HasFocus() && control->IsEnabled() && event.GetModifiers() == wxMOD_NONE &&
+            (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER)) {
+            wxCommandEvent command(wxEVT_BUTTON, control->GetId());
+            command.SetEventObject(control);
+            control->ProcessWindowEvent(command);
+        } else {
+            event.Skip();
+        }
+    });
+}
 
 using ImageDiagnosticClock = std::chrono::steady_clock;
 
@@ -1773,7 +1810,8 @@ void RedesignShell::build_image_workspace()
             m_account_nav->set_icon(resource_bitmap(navigation, footer_icons[index], wxSize(32, 32)));
             m_account_nav->SetName(text("我的账号"));
 #if wxUSE_ACCESSIBILITY
-            m_account_nav->SetAccessible(new AccountAvatarAccessible(m_account_nav));
+            m_account_nav->SetAccessible(new ShellIconActionAccessible(m_account_nav,
+                wxROLE_SYSTEM_PUSHBUTTON, text("打开账号")));
 #endif
             m_account_nav->SetToolTip(text("我的账号 · 未登录"));
             m_account_nav->SetCursor(wxCursor(wxCURSOR_HAND));
@@ -1829,18 +1867,73 @@ void RedesignShell::build_image_workspace()
     settings_content_host->SetSizer(settings_content);
     settings_sizer->Add(settings_scroll, 1, wxEXPAND);
 
-    auto* heading = new wxStaticText(settings_content_host, wxID_ANY, text("上传图片"));
+    auto* heading = new wxStaticText(settings_content_host, wxID_ANY,
+        text(m_smart_creation ? "生成模型" : "上传图片"));
     style_text(heading, primary_text_colour(), 13, true);
-    if (m_smart_creation) style_smart_creation_text(heading, 14, wxColour(255, 255, 255, 230), wxFONTWEIGHT_MEDIUM);
-    settings_content->Add(heading, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(sidebar_padding));
-    m_upload_surface = new RoundedPanel(settings_content_host, wxSize(-1, FromDIP(m_smart_creation ? 130 : 160)), input_colour, panel_colour(), m_smart_creation ? 12 : 8);
-    m_upload_surface->SetMinSize(wxSize(-1, FromDIP(m_smart_creation ? 130 : 160)));
-    m_upload_surface->SetBackgroundColour(input_colour);
+    if (m_smart_creation) {
+        style_smart_creation_text(heading, 14, wxColour(255, 255, 255, 230), wxFONTWEIGHT_MEDIUM);
+        auto* title_row = new wxBoxSizer(wxHORIZONTAL);
+        title_row->SetMinSize(wxSize(-1, FromDIP(20)));
+        title_row->Add(heading, 0, wxALIGN_CENTER_VERTICAL);
+        auto* info = new wxStaticBitmap(settings_content_host, wxID_ANY,
+            create_scaled_bitmap("workbench_info", settings_content_host, 16));
+        info->SetToolTip(text("选择图片或文字作为生成模型的输入"));
+        title_row->Add(info, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+        settings_content->Add(title_row, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(sidebar_padding));
+    } else {
+        settings_content->Add(heading, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(sidebar_padding));
+    }
+    const wxColour card_colour = smart_creation_opaque_colour(wxColour(0, 0, 0, 77), panel_colour());
+    const wxColour tab_colour = smart_creation_opaque_colour(wxColour(0, 0, 0, 77), card_colour);
+    const wxColour section_colour = m_smart_creation ? tab_colour : input_colour;
+    wxPanel* input_parent = settings_content_host;
+    wxBoxSizer* card_sizer = nullptr;
+    if (m_smart_creation) {
+        auto* card = new RoundedPanel(settings_content_host, wxDefaultSize, card_colour, panel_colour(), 16);
+        card_sizer = new wxBoxSizer(wxVERTICAL);
+        card->SetSizer(card_sizer);
+        input_parent = card;
+        auto* card_row = new wxBoxSizer(wxHORIZONTAL);
+        card_row->Add(card, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(sidebar_padding));
+        settings_content->Add(card_row, 0, wxEXPAND | wxTOP, FromDIP(12));
+        auto* tabs = new RoundedPanel(card, wxSize(-1, FromDIP(32)), tab_colour, card_colour, 10);
+        auto* tabs_sizer = new wxBoxSizer(wxHORIZONTAL);
+        tabs->SetSizer(tabs_sizer);
+        const std::array<const char*, 2> names { "图片生成3D模型", "文字生成3D模型" };
+        const std::array<const char*, 2> tips { "图生3D模型", "文生3D模型" };
+        const std::array<const char*, 2> icons { "smart_input_image", "smart_input_text" };
+        for (size_t i = 0; i < m_smart_input_tabs.size(); ++i) {
+            auto* button = new RoundedActionButton(tabs, wxEmptyString, false, 28);
+            button->SetName(text(names[i]));
+#if wxUSE_ACCESSIBILITY
+            button->SetAccessible(new ShellIconActionAccessible(button, wxROLE_SYSTEM_PAGETAB,
+                text("选择"), [this, i] { return (i == 0) == smart_picture_input_selected(); }));
+#endif
+            bind_smart_input_enter(button);
+            button->SetToolTip(text(tips[i]));
+            button->SetBackgroundColour(tab_colour);
+            button->set_corner_radius(9);
+            button->show_keyboard_focus();
+            button->set_icon(create_scaled_bitmap(icons[i], button, 16));
+            button->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) {
+                select_smart_input_mode(i == 0 ? SmartCreationInputMode::Image : SmartCreationInputMode::Text);
+            });
+            m_smart_input_tabs[i] = button;
+            if (i != 0) tabs_sizer->AddSpacer(FromDIP(2));
+            tabs_sizer->Add(button, 1, wxEXPAND | wxTOP | wxBOTTOM |
+                (i == 0 ? wxLEFT : wxRIGHT), FromDIP(2));
+        }
+        card_sizer->Add(tabs, 0, wxEXPAND | wxALL, FromDIP(8));
+    }
+    m_upload_surface = new RoundedPanel(input_parent, wxSize(-1, FromDIP(m_smart_creation ? 120 : 160)),
+        section_colour, m_smart_creation ? card_colour : panel_colour(), m_smart_creation ? 10 : 8);
+    m_upload_surface->SetMinSize(wxSize(-1, FromDIP(m_smart_creation ? 120 : 160)));
+    m_upload_surface->SetBackgroundColour(section_colour);
     auto* upload_sizer = new wxBoxSizer(wxVERTICAL);
     m_upload_surface->SetSizer(upload_sizer);
     upload_sizer->AddStretchSpacer(1);
     wxPanel* upload_tile = m_smart_creation
-        ? static_cast<wxPanel*>(new SmartUploadTile(m_upload_surface, create_scaled_bitmap("redesign_upload", m_upload_surface, 13)))
+        ? static_cast<wxPanel*>(new SmartUploadTile(m_upload_surface, create_scaled_bitmap("redesign_upload", m_upload_surface, 16)))
         : static_cast<wxPanel*>(new RoundedPanel(m_upload_surface, FromDIP(wxSize(68, 68)), background_colour(), control_colour(), 6));
     upload_tile->SetMinSize(FromDIP(m_smart_creation ? wxSize(40, 40) : wxSize(68, 68)));
     auto* upload_tile_sizer = new wxBoxSizer(wxVERTICAL);
@@ -1876,9 +1969,13 @@ void RedesignShell::build_image_workspace()
     if (m_smart_creation) style_smart_creation_text(m_upload_hint, 12, wxColour(255, 255, 255, 102));
     upload_sizer->Add(m_upload_hint, 0, wxALIGN_CENTER | wxBOTTOM | wxTOP, FromDIP(2));
     upload_sizer->AddStretchSpacer(1);
-    auto* upload_row = new wxBoxSizer(wxHORIZONTAL);
-    upload_row->Add(m_upload_surface, 1, wxLEFT | wxRIGHT, FromDIP(sidebar_padding));
-    settings_content->Add(upload_row, 0, wxEXPAND | wxTOP, FromDIP(m_smart_creation ? 12 : sidebar_padding));
+    if (card_sizer) {
+        card_sizer->Add(m_upload_surface, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
+    } else {
+        auto* upload_row = new wxBoxSizer(wxHORIZONTAL);
+        upload_row->Add(m_upload_surface, 1, wxLEFT | wxRIGHT, FromDIP(sidebar_padding));
+        settings_content->Add(upload_row, 0, wxEXPAND | wxTOP, FromDIP(sidebar_padding));
+    }
     const std::array<wxWindow*, 8> upload_targets = {m_upload_surface, upload_tile, m_upload_icon, m_upload_status,
                                                       m_upload_hint, m_upload_filename, m_upload_thumbnail, m_upload_link};
     for (wxWindow* target : upload_targets) {
@@ -1887,35 +1984,40 @@ void RedesignShell::build_image_workspace()
         if (target != m_upload_thumbnail) bind_upload_click(target);
     }
 
-    auto* prompt_header = new wxBoxSizer(wxHORIZONTAL);
-    auto* prompt_label = new wxStaticText(settings_content_host, wxID_ANY, text(m_smart_creation ? "描述词" : "描述"));
-    style_text(prompt_label, primary_text_colour(), 13, true);
-    if (m_smart_creation) style_smart_creation_text(prompt_label, 14, wxColour(255, 255, 255, 230), wxFONTWEIGHT_MEDIUM);
-    prompt_header->Add(prompt_label, 0, wxALIGN_CENTER_VERTICAL);
-    prompt_header->AddSpacer(FromDIP(12));
-    m_prompt_polish_button = new RoundedActionButton(settings_content_host, text("AI润色"), true, 32);
-    m_prompt_polish_button->SetMinSize(wxSize(FromDIP(96), FromDIP(32)));
-    m_prompt_polish_button->set_horizontal_padding(10);
-    m_prompt_polish_button->set_icon(create_scaled_bitmap("redesign_ai_polish", m_prompt_polish_button, 14));
-    m_prompt_polish_button->set_icon_on_left(true);
-    if (m_smart_creation) {
-        style_smart_creation_text(m_prompt_polish_button, 13, wxColour(20, 20, 20), wxFONTWEIGHT_MEDIUM);
-        m_prompt_polish_button->SetMinSize(FromDIP(wxSize(96, 28)));
+    wxPanel* prompt_parent = settings_content_host;
+    wxBoxSizer* prompt_page_sizer = settings_content;
+    if (card_sizer) {
+        m_smart_text_page = new wxPanel(input_parent);
+        m_smart_text_page->SetBackgroundColour(card_colour);
+        prompt_parent = m_smart_text_page;
+        prompt_page_sizer = new wxBoxSizer(wxVERTICAL);
+        m_smart_text_page->SetSizer(prompt_page_sizer);
+        card_sizer->Add(m_smart_text_page, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
+        m_smart_text_page->Hide();
+    } else {
+        auto* prompt_header = new wxBoxSizer(wxHORIZONTAL);
+        auto* prompt_label = new wxStaticText(settings_content_host, wxID_ANY, text("描述"));
+        style_text(prompt_label, primary_text_colour(), 13, true);
+        prompt_header->Add(prompt_label, 0, wxALIGN_CENTER_VERTICAL);
+        prompt_header->AddSpacer(FromDIP(12));
+        m_prompt_polish_button = new RoundedActionButton(settings_content_host, text("AI润色"), true, 32);
+        m_prompt_polish_button->SetMinSize(FromDIP(wxSize(96, 32)));
+        m_prompt_polish_button->set_horizontal_padding(10);
+        m_prompt_polish_button->set_icon(create_scaled_bitmap("redesign_ai_polish", m_prompt_polish_button, 14));
+        m_prompt_polish_button->set_icon_on_left(true);
+        prompt_header->Add(m_prompt_polish_button, 0, wxALIGN_CENTER_VERTICAL);
+        prompt_header->AddStretchSpacer(1);
+        settings_content->Add(prompt_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(sidebar_padding));
     }
-    m_prompt_polish_button->SetToolTip(text("优化当前描述"));
-    m_prompt_polish_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_prompt_polish(); });
-    prompt_header->Add(m_prompt_polish_button, 0, wxALIGN_CENTER_VERTICAL);
-    prompt_header->AddStretchSpacer(1);
-    settings_content->Add(prompt_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(sidebar_padding));
 
     auto* polish_feedback = new wxBoxSizer(wxVERTICAL);
     if (!m_smart_creation) polish_feedback->AddSpacer(FromDIP(8));
-    m_prompt_polish_status = new wxStaticText(settings_content_host, wxID_ANY, wxEmptyString);
+    m_prompt_polish_status = new wxStaticText(prompt_parent, wxID_ANY, wxEmptyString);
     style_text(m_prompt_polish_status, secondary_text_colour(), 9);
     if (m_smart_creation) style_smart_creation_text(m_prompt_polish_status, 12, secondary_text_colour());
     m_prompt_polish_status->Hide();
     polish_feedback->Add(m_prompt_polish_status, 0, wxEXPAND);
-    m_restore_prompt = new wxStaticText(settings_content_host, wxID_ANY, text("恢复原文"));
+    m_restore_prompt = new wxStaticText(prompt_parent, wxID_ANY, text("恢复原文"));
     style_text(m_restore_prompt, accent_colour(), 9, true);
     if (m_smart_creation) style_smart_creation_text(m_restore_prompt, 12, accent_colour(), wxFONTWEIGHT_MEDIUM);
     m_restore_prompt->SetCursor(wxCursor(wxCURSOR_HAND));
@@ -1923,20 +2025,22 @@ void RedesignShell::build_image_workspace()
     m_restore_prompt->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) { restore_original_prompt(); });
     m_restore_prompt->Hide();
     polish_feedback->Add(m_restore_prompt, 0, wxTOP, FromDIP(4));
-    settings_content->Add(polish_feedback, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(sidebar_padding));
+    if (!m_smart_creation)
+        settings_content->Add(polish_feedback, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(sidebar_padding));
 
-    auto* prompt_surface = new RoundedPanel(settings_content_host, wxDefaultSize, input_colour, panel_colour(), m_smart_creation ? 12 : 8);
-    prompt_surface->SetBackgroundColour(input_colour);
+    auto* prompt_surface = new RoundedPanel(prompt_parent, wxDefaultSize, section_colour,
+        m_smart_creation ? card_colour : panel_colour(), m_smart_creation ? 12 : 8);
+    prompt_surface->SetBackgroundColour(section_colour);
     auto* prompt_sizer = new wxBoxSizer(wxVERTICAL);
     prompt_surface->SetSizer(prompt_sizer);
-    m_prompt = new PromptTextCtrl(prompt_surface, wxSize(-1, FromDIP(m_smart_creation ? 48 : 118)));
-    m_prompt->SetBackgroundColour(input_colour);
+    m_prompt = new PromptTextCtrl(prompt_surface, wxSize(-1, FromDIP(m_smart_creation ? 22 : 118)));
+    m_prompt->SetBackgroundColour(section_colour);
     style_text(m_prompt, wxColour(230, 230, 233), 10);
     if (m_smart_creation) {
-        prompt_surface->SetMinSize(wxSize(-1, FromDIP(100)));
+        prompt_surface->SetMinSize(wxSize(-1, FromDIP(120)));
         style_smart_creation_text(m_prompt, 13, wxColour(230, 230, 233));
         static_cast<PromptTextCtrl*>(m_prompt)->set_hint_colour(
-            smart_creation_opaque_colour(wxColour(255, 255, 255, 115), input_colour));
+            smart_creation_opaque_colour(wxColour(255, 255, 255, 115), section_colour));
     }
     // wx remembers this colour when emulating a multiline hint.
     m_prompt->SetHint(text(m_smart_creation ? "描述你想创建的3D模型，例如一只可爱的小猫" : "描述你想创作的内容，例如：一只可爱的小猫。"));
@@ -1948,23 +2052,49 @@ void RedesignShell::build_image_workspace()
         m_prompt_count->SetMinSize(wxSize(-1, FromDIP(22)));
         auto* count_row = new wxBoxSizer(wxHORIZONTAL);
         count_row->AddStretchSpacer();
-        count_row->Add(m_prompt_count, 0, wxRIGHT | wxBOTTOM, FromDIP(12));
+        count_row->Add(m_prompt_count, 0, wxRIGHT, FromDIP(12));
         prompt_sizer->Add(count_row, 0, wxEXPAND | wxTOP, FromDIP(6));
+        m_prompt_polish_button = new RoundedActionButton(prompt_surface, wxEmptyString, false, 20);
+        m_prompt_polish_button->SetName(text("AI润色"));
+#if wxUSE_ACCESSIBILITY
+        m_prompt_polish_button->SetAccessible(new ShellIconActionAccessible(m_prompt_polish_button,
+            wxROLE_SYSTEM_PUSHBUTTON, text("优化当前描述")));
+#endif
+        bind_smart_input_enter(m_prompt_polish_button);
+        m_prompt_polish_button->SetMinSize(FromDIP(wxSize(20, 20)));
+        m_prompt_polish_button->SetBackgroundColour(section_colour);
+        m_prompt_polish_button->set_secondary_face(section_colour);
+        m_prompt_polish_button->set_corner_radius(4);
+        m_prompt_polish_button->show_keyboard_focus();
+        m_prompt_polish_button->set_icon(create_scaled_bitmap("smart_input_polish", m_prompt_polish_button, 16));
+        auto* polish_toolbar = new wxBoxSizer(wxHORIZONTAL);
+        polish_toolbar->Add(m_prompt_polish_button, 0, wxALIGN_CENTER_VERTICAL);
+        m_prompt_polish_availability_hint = new wxStaticText(prompt_surface, wxID_ANY, text("AI 润色服务暂不可用"));
+        style_smart_creation_text(m_prompt_polish_availability_hint, 12, secondary_text_colour());
+        m_prompt_polish_availability_hint->Hide();
+        polish_toolbar->Add(m_prompt_polish_availability_hint, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
+        prompt_sizer->Add(polish_toolbar, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
     } else prompt_sizer->Add(m_prompt_count, 0, wxALIGN_RIGHT | wxRIGHT | wxBOTTOM, FromDIP(12));
+    m_prompt_polish_button->SetToolTip(text("优化当前描述"));
+    m_prompt_polish_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_prompt_polish(); });
     m_prompt->Bind(wxEVT_TEXT, [this](wxCommandEvent& event) {
         refresh_prompt_count();
         if (!m_applying_model_generation_state)
             synchronize_generation_input();
         event.Skip();
     });
-    auto* prompt_row = new wxBoxSizer(wxHORIZONTAL);
-    prompt_row->Add(prompt_surface, 1, wxLEFT | wxRIGHT, FromDIP(m_smart_creation ? sidebar_padding : 8));
-    settings_content->Add(prompt_row, 0, wxEXPAND | wxTOP, FromDIP(m_smart_creation ? 12 : 8));
     if (m_smart_creation) {
-        m_prompt_limit_warning = label(settings_content_host, "描述内容过长，请精简后再生成。", 9);
+        prompt_page_sizer->Add(prompt_surface, 0, wxEXPAND);
+        prompt_page_sizer->Add(polish_feedback, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
+        m_prompt_limit_warning = label(prompt_parent, "描述内容过长，请精简后再生成。", 9);
         style_smart_creation_text(m_prompt_limit_warning, 12, wxColour(255, 128, 112));
         m_prompt_limit_warning->Hide();
-        settings_content->Add(m_prompt_limit_warning, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(sidebar_padding));
+        prompt_page_sizer->Add(m_prompt_limit_warning, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
+        refresh_smart_input_tabs();
+    } else {
+        auto* prompt_row = new wxBoxSizer(wxHORIZONTAL);
+        prompt_row->Add(prompt_surface, 1, wxLEFT | wxRIGHT, FromDIP(8));
+        settings_content->Add(prompt_row, 0, wxEXPAND | wxTOP, FromDIP(8));
     }
 
     m_provider_label = new wxStaticText(settings_content_host, wxID_ANY, text("图像模型选择"));
@@ -2542,7 +2672,9 @@ void RedesignShell::apply_model_generation_state(const ModelGenerationUIState& s
     // Workbench assets have a separate host. The retained creator is the
     // authoritative source even after a history visit or a workbench handoff.
     const auto& displayed_input = state.input;
-    const bool restore_input = image_design_restores_input(state, m_model_generation_state);
+    // A smart submit advances the task session while retaining the editor's other draft.
+    const bool restore_input = image_design_restores_input(state, m_model_generation_state) &&
+        (!m_smart_creation || !m_submit_in_progress);
     const bool keep_input = m_smart_creation && image_design_preserves_edit(
         state, m_model_generation_state, m_generation_input_rejected, m_submit_in_progress);
     const bool keep_options = m_smart_creation && image_design_preserves_edit(
@@ -2574,7 +2706,7 @@ void RedesignShell::apply_model_generation_state(const ModelGenerationUIState& s
         m_submit_in_progress = false;
 
     m_applying_model_generation_state = true;
-    if (m_prompt != nullptr && !keep_input && !preserve_over_limit_prompt &&
+    if (m_prompt != nullptr && (m_smart_creation ? restore_input : !keep_input && !preserve_over_limit_prompt) &&
         m_prompt->GetValue().ToStdString(wxConvUTF8) != displayed_input.prompt)
         m_prompt->ChangeValue(wxString::FromUTF8(displayed_input.prompt.c_str()));
     refresh_prompt_count();
@@ -2945,6 +3077,8 @@ ModelGenerationUIInput RedesignShell::current_generation_input() const
     input.style = m_selected_style_id;
     if (m_custom_style != nullptr)
         input.custom_style = m_custom_style->GetValue().ToStdString(wxConvUTF8);
+    if (m_smart_creation)
+        input = smart_creation_submission_input(std::move(input), m_smart_input_mode, m_image_state == ImageState::Ready);
     return image_design_input_for_editing(std::move(input));
 }
 
@@ -3253,7 +3387,7 @@ void RedesignShell::request_prompt_polish()
 {
     if (m_text_feature_host == nullptr || m_prompt == nullptr || !m_prompt_polish_available ||
         m_prompt_polish_state.active() || m_image_state == ImageState::Loading ||
-        !generation_input_editable())
+        (m_smart_creation && smart_picture_input_selected()) || !generation_input_editable())
         return;
     const wxScopedCharBuffer encoded = m_prompt->GetValue().ToUTF8();
     const std::string prompt = encoded ? std::string(encoded.data(), encoded.length()) : std::string();
@@ -3266,7 +3400,7 @@ void RedesignShell::request_prompt_polish()
 
     const std::uint64_t sequence = m_prompt_polish_state.begin();
     const std::uint64_t image_generation = m_image_request_generation;
-    const bool has_reference_image = m_image_state == ImageState::Ready;
+    const bool has_reference_image = !m_smart_creation && m_image_state == ImageState::Ready;
     const boost::filesystem::path reference_image_path =
         has_reference_image ? m_selected_image_path : boost::filesystem::path();
     const std::string job_id = m_model_generation_state.job_id;
@@ -3376,7 +3510,8 @@ bool RedesignShell::prompt_polish_request_matches(
     const wxScopedCharBuffer encoded = m_prompt->GetValue().ToUTF8();
     const std::string current = encoded ? std::string(encoded.data(), encoded.length()) : std::string();
     return current == prompt && image_generation == m_image_request_generation &&
-        has_reference_image == (m_image_state == ImageState::Ready) &&
+        (!m_smart_creation || !smart_picture_input_selected()) &&
+        has_reference_image == (!m_smart_creation && m_image_state == ImageState::Ready) &&
         job_id == m_model_generation_state.job_id &&
         model_session == m_model_generation_state.model_generation_session;
 }
@@ -3428,13 +3563,20 @@ void RedesignShell::refresh_prompt_polish_controls()
     const std::string value = encoded ? std::string(encoded.data(), encoded.length()) : std::string();
     const bool valid_prompt = AITextClient::valid_description(value);
 
-    m_prompt_polish_button->SetLabel(active ? text("润色中...") : text("AI润色"));
-    m_prompt_polish_button->Enable(!active && editable && m_image_state != ImageState::Loading &&
+    if (!m_smart_creation)
+        m_prompt_polish_button->SetLabel(active ? text("润色中...") : text("AI润色"));
+    m_prompt_polish_button->Enable(!active && editable && (!m_smart_creation || !smart_picture_input_selected()) &&
                                    m_prompt_polish_available && valid_prompt);
-    m_prompt_polish_button->SetToolTip(m_prompt_polish_available ? text("优化当前描述") :
-        m_prompt_polish_unavailable_reason == "preferred_text_model_unavailable"
-            ? text("YOYOClaw 文本白名单中没有可用的 Auto、Qwen 或 GLM 模型")
-            : text("YOYOClaw 文本能力当前不可用"));
+    const auto unavailable_hint = m_prompt_polish_unavailable_reason == "preferred_text_model_unavailable"
+        ? text("YOYOClaw 文本白名单中没有可用的 Auto、Qwen 或 GLM 模型")
+        : text("YOYOClaw 文本能力当前不可用");
+    m_prompt_polish_button->SetToolTip(m_prompt_polish_available ? text("优化当前描述") : unavailable_hint);
+    if (m_prompt_polish_availability_hint) {
+        // Disabled native controls do not show their tooltips on Windows.
+        m_prompt_polish_availability_hint->SetToolTip(unavailable_hint);
+        m_prompt_polish_availability_hint->Show(editable && valid_prompt && !m_prompt_polish_available &&
+            m_prompt_polish_unavailable_reason != "checking");
+    }
     m_prompt->Enable(editable);
     m_prompt->SetEditable(editable && !active);
     if (m_upload_surface)
@@ -3456,6 +3598,7 @@ void RedesignShell::refresh_prompt_polish_controls()
         m_prompt_polish_status->InvalidateBestSize();
     }
     m_prompt_polish_button->Refresh(false);
+    if (m_smart_creation) refresh_smart_input_tabs();
     if (m_image_settings_content)
         m_image_settings_content->Layout();
     layout_image_settings();
@@ -3496,8 +3639,48 @@ void RedesignShell::restore_image_input(const ModelGenerationUIInput& input)
         } catch (const boost::filesystem::filesystem_error&) {
         }
     }
-    m_image_state = m_selected_image.IsOk() ? ImageState::Ready : ImageState::Empty;
+    m_image_state = m_selected_image.IsOk() ? ImageState::Ready :
+        (m_smart_creation && !m_selected_image_path.empty() ? ImageState::Failed : ImageState::Empty);
+    if (m_smart_creation)
+        m_smart_input_mode = smart_creation_history_mode(input, m_image_state == ImageState::Ready);
     m_last_preview_bounds = wxDefaultSize;
+}
+
+bool RedesignShell::smart_picture_input_selected() const
+{
+    return !m_smart_creation || m_smart_input_mode == SmartCreationInputMode::Image;
+}
+
+void RedesignShell::refresh_smart_input_tabs()
+{
+    if (!m_smart_text_page) return;
+    const bool picture = smart_picture_input_selected();
+    const bool editable = generation_input_editable() && !m_prompt_polish_state.active();
+    for (size_t i = 0; i < m_smart_input_tabs.size(); ++i) {
+        auto* button = m_smart_input_tabs[i];
+        const wxColour background = button->GetBackgroundColour();
+        button->set_secondary_face((i == 0) == picture ?
+            smart_creation_opaque_colour(wxColour(255, 255, 255, 51), background) : background);
+        button->Enable(editable);
+    }
+    if (m_upload_surface->IsShown() != picture) {
+        m_upload_surface->Show(picture);
+        m_smart_text_page->Show(!picture);
+    }
+    m_smart_text_page->Layout();
+    m_upload_surface->GetParent()->Layout();
+}
+
+void RedesignShell::select_smart_input_mode(SmartCreationInputMode mode)
+{
+    if (!m_smart_creation || mode == m_smart_input_mode || !generation_input_editable() || m_prompt_polish_state.active())
+        return;
+    m_smart_input_mode = mode;
+    if (m_model_generation_host) m_model_generation_host->note_smart_input_tab_changed();
+    show_generation_error({});
+    refresh_smart_input_tabs();
+    synchronize_generation_input();
+    update_image_state();
 }
 
 void RedesignShell::request_generate_design()
@@ -3522,8 +3705,12 @@ void RedesignShell::request_generate_design()
     }
     if (!m_model_generation_host || !m_model_generation_host->snapshot().can_click_generate_smart ||
         (m_smart_generation_view && m_smart_generation_view->loading())) return;
-    // Snapshot both controls before synchronization can publish old host input.
+    // Freeze the selected input before synchronization can publish a host snapshot.
     const auto input = current_generation_input();
+    if (const auto* reason = smart_creation_missing_input(input, m_smart_input_mode)) {
+        show_generation_error(reason);
+        return;
+    }
     const auto options = current_generation_options();
     std::string rejection;
     const auto rejected = [&rejection](const std::string& reason) { rejection = reason; };
@@ -3817,9 +4004,26 @@ bool RedesignShell::navigate_to_workbench()
 bool RedesignShell::navigate_to_image_view()
 {
     const bool navigated = navigate_to_impl(Page::Image, true);
-    if (navigated)
+    if (!navigated) return false;
+    if (m_smart_history_input && m_page_coordinator.page() == Page::Image && !m_page_coordinator.advanced() &&
+        generation_input_editable()) {
+        auto input = image_design_input_for_editing(std::move(*m_smart_history_input));
+        m_smart_history_input.reset();
+        cancel_prompt_polish(true);
+        restore_image_input(input);
+        m_prompt->ChangeValue(wxString::FromUTF8(input.prompt));
+        if (m_custom_style) m_custom_style->ChangeValue(wxString::FromUTF8(input.custom_style));
+        m_selected_style_id = input.style;
+        if (ModelGenerationPresentation::style_selection(input.style) == 2)
+            m_last_stylized_style = ModelGenerationPresentation::stylized_style_selection(input.style);
+        m_image_design_draft.begin(m_model_generation_state);
+        m_model_generation_host->note_smart_input_tab_changed();
+        synchronize_generation_input();
+        update_image_state();
+    } else {
         apply_model_generation_state(m_model_generation_state);
-    return navigated;
+    }
+    return true;
 }
 
 bool RedesignShell::navigate_to_tab(const wxString& id)
@@ -3920,7 +4124,7 @@ void RedesignShell::bind_upload_click(wxWindow* window)
 
 void RedesignShell::choose_image()
 {
-    if (m_prompt_polish_state.active() || !generation_input_editable()) {
+    if (!smart_picture_input_selected() || m_prompt_polish_state.active() || !generation_input_editable()) {
         BOOST_LOG_TRIVIAL(info) << "[ImageUpload] stage=picker_ignored reason=input_not_editable";
         return;
     }
@@ -3948,7 +4152,7 @@ void RedesignShell::choose_image()
 
 void RedesignShell::accept_image(const wxString& path)
 {
-    if (m_prompt_polish_state.active() || m_image_state == ImageState::Loading || !generation_input_editable()) {
+    if (!smart_picture_input_selected() || m_prompt_polish_state.active() || !generation_input_editable()) {
         BOOST_LOG_TRIVIAL(info) << "[ImageUpload] stage=load_ignored reason=input_not_editable"
             << " already_loading=" << (m_image_state == ImageState::Loading);
         return;
@@ -4027,7 +4231,7 @@ void RedesignShell::accept_image(const wxString& path)
 
 void RedesignShell::clear_image()
 {
-    if (m_prompt_polish_state.active() || !generation_input_editable())
+    if (!smart_picture_input_selected() || m_prompt_polish_state.active() || !generation_input_editable())
         return;
     ++m_image_request_generation;
     m_preview_resize_timer.Stop();
@@ -4151,7 +4355,7 @@ void RedesignShell::update_image_state()
     }
     // Preserve text-only designs and active placeholders while retaining
     // the responsive workspace after its first use.
-    const bool source_visible = ready || (loading && m_selected_image.IsOk());
+    const bool source_visible = smart_picture_input_selected() && (ready || (loading && m_selected_image.IsOk()));
     const bool show_preview = source_visible || (!m_smart_creation && (m_design_image_state == ImageState::Ready ||
         m_model_generation_state.stage != ModelGenerationUIStage::Input ||
         m_preview_host->IsShown()));
