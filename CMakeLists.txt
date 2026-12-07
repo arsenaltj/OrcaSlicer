@@ -1603,6 +1603,7 @@ if (WIN32 AND DEFINED ENV{ORCA_SIGN_KMS_KEY})
     set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "!include \\\"${_orca_sign_nsh_path}\\\"")
 endif ()
 
+include(cmake/WindowsModelFileAssociations.cmake)
 set(CPACK_WIX_UPGRADE_GUID "058245e8-20e0-4a95-9ab7-1acfe17ad511")
 set(CPACK_GENERATOR NSIS)
 include(CPack)

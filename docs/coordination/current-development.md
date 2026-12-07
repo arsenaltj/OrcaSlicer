@@ -64,6 +64,18 @@
 
 ---
 
+# 智能切片试切调度与参数日志（2026-12-05）
+
+**主线**　沿原审批范围实施 `SS-EST-01～08`、`SS-LOG-01～03`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-parameter-log-and-estimate-20261204)
+**本轮**　11 项原定用例与侧栏补充场景通过验收，390 项定向 C++ 测试通过。Windows 测试程序完成 19,619 个运行文件的校验。 [逐项验收](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-20261205-acceptance)
+**未结**　全仓 AI 集成检查仍报告既有 Plater 差异预算问题。
+**下一步**　经过验收的 Windows 测试程序可供本机试用，原开发事项返回点保留在下方。
+**计划变更**　试切调度、正式切片参数日志和侧栏连续显示一并归档到本地代码提交，验收证据及运行版本见主计划。
+
+**当前焦点**　侧栏连续显示通过 Windows 实窗验收。原马模型对照中，新版连续三次平移保留数据和位置，最后一次试切回填统计。正式切片交接、故障恢复与显示归属通过复验。 [.tmp/dev/run 测试版本、截图与结果](../../.tmp/dev/evidence/smart-slicing-sidebar-20261205/index.html)
+
+---
+
 # ai-commit-report｜聊天需求与代码变更核对（2026-12-03）
 
 **主线**　`codex/task/ai-commit-report` 已同步团队集成 `6dfdf873a6`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#ai-commit-report)
@@ -95,6 +107,14 @@
 **未结**　真实新建任务完成后的页内预览及故障态重载按钮待实窗补验。智能历史已验证交接到工作台。跨屏过渡记录了一帧局部未重绘，稳定后恢复。
 **下一步**　用下一次已授权的真实建模补验任务交付后的页内首帧。已有重现证据可用于重载按钮的专项回归。
 **计划变更**　左右视角、提示词和首帧修复已纳入当前分支的本地提交。原小节保留测试范围和覆盖缺口。前轮 v4 鼠标四图及一次 Tripo 建模证据已归入同一主计划。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-multiview-side-minimal-proposal-20261203)
+
+---
+
+**3MF 多盘显示**　`3MF-10` 已实施。工作台默认逐盘显示，16 项验收和 3 项 C++ 定向测试通过。最终 DLL `d9abb3ddc247`，本机可试用。全仓集成检查仍有既有 Plater 差异预算问题。[实窗报告](../../.tmp/dev/evidence/3mf-10-focus-20261205/report/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#desktop-3mf-turntable-plate-display-20261205)
+
+**团队集成候选**　`codex/task/windows-workbench-integration` 已同步集成 `d71721459ecb`，候选包含桌面 3MF 导入、智能切片侧栏、多盘工作台及模型文件关联。合并只需手动合并本页状态条目，相关行为在候选版本继续核对。
+
+**Plater 架构整改与文件关联**　Windows 1.0.0.6 回归 61/62，PL-62 部分验证。FA-13 跨版本默认项保留通过。FA-14 已实测正式安装冲突回滚及卸载路径归属保护，保留静默卸载外层退出 0、子进程退出 10 的发现。当前产品已恢复。返回点为 FA-01，WHPX 已验，评估镜像下载后继续标准交互安装。原 `3MF-10` 返回点保留。[续验报告](../../.tmp/dev/evidence/file-assoc-final-20261206/report.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-model-file-association-20261205)
 
 ---
 

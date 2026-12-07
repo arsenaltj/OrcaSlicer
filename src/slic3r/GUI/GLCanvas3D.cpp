@@ -9880,9 +9880,30 @@ void GLCanvas3D::_render_below_plate_volumes()
         glsafe(::glDisable(GL_CULL_FACE));
 }
 
+void GLCanvas3D::set_workbench_plate_focus(bool active)
+{
+    if (m_workbench_plate_focus == active)
+        return;
+    m_workbench_plate_focus = active;
+    m_scene_cache.invalidate();
+    set_as_dirty();
+}
+
+void GLCanvas3D::set_workbench_plate_callbacks(std::function<bool()> can_select,
+    std::function<void(ObjectID)> select, std::function<void(unsigned)> refresh_images)
+{
+    m_workbench_can_select_plate = std::move(can_select);
+    m_workbench_select_plate = std::move(select);
+    m_workbench_refresh_plate_images = std::move(refresh_images);
+}
+
 bool GLCanvas3D::_hides_inactive_plates() const
 {
-    return m_canvas_type == ECanvasType::CanvasView3D && !m_design_canvas && wxGetApp().focus_mode();
+    if (m_canvas_type != ECanvasType::CanvasView3D || m_design_canvas)
+        return false;
+    if (m_workbench_plate_focus)
+        return wxGetApp().plater()->get_partplate_list().get_plate_count() > 1;
+    return wxGetApp().focus_mode();
 }
 
 bool GLCanvas3D::_update_inactive_plates_visibility()
@@ -11783,10 +11804,14 @@ void GLCanvas3D::_render_plate_switcher()
 
     // The thumbnails are the ones of the Preview plate toolbar.
     const unsigned version = plater->plate_toolbar_image_version();
+    const bool workbench = workbench_preview || m_workbench_plate_focus;
+    const bool deferred_images = workbench && m_workbench_refresh_plate_images;
+    if (deferred_images && !plater->is_gcode_3mf())
+        m_workbench_refresh_plate_images(version);
     if (m_plate_switcher_version != version || m_plate_switcher_items.size() != size_t(plate_count)) {
-        // Only the current plate is edited here; the others are redrawn when their thumbnails go invalid.
-        for (int i = 0; i < plate_count && !plater->is_gcode_3mf(); ++i)
-            plater->update_plate_thumbnails(i, i == plate_list.get_curr_plate_index());
+        if (!deferred_images)
+            for (int i = 0; i < plate_count && !plater->is_gcode_3mf(); ++i)
+                plater->update_plate_thumbnails(i, i == plate_list.get_curr_plate_index());
         m_plate_switcher_items.clear();
         for (int i = 0; i < plate_count; ++i) {
             m_plate_switcher_items.push_back(std::make_unique<IMToolbarItem>());
@@ -11829,6 +11854,7 @@ void GLCanvas3D::_render_plate_switcher()
                                                 ImGuiWindowFlags_NoCollapse | (scroll ? 0 : ImGuiWindowFlags_NoScrollbar));
 
     const int curr_plate = plate_list.get_curr_plate_index();
+    const bool can_select = !workbench || !m_workbench_can_select_plate || m_workbench_can_select_plate();
     ImDrawList*  draw_list = ImGui::GetWindowDrawList();
     const ImU32  plate_bg  = m_is_dark ? IM_COL32(255, 255, 255, 10) : IM_COL32(0, 0, 0, 10);
     const ImU32  plate_dim = m_is_dark ? IM_COL32(30, 30, 30, 100) : IM_COL32(0, 0, 0, 50);
@@ -11837,7 +11863,9 @@ void GLCanvas3D::_render_plate_switcher()
         const bool current = i == curr_plate;
         const ImVec2 pos   = ImGui::GetCursorScreenPos();
         ImGui::PushID(i);
+        if (!can_select) ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
         const bool clicked = ImGui::InvisibleButton("##plate", btn_size);
+        if (!can_select) ImGui::PopItemFlag();
         ImGui::PopID();
         const bool hovered = ImGui::IsItemHovered();
 
@@ -11854,11 +11882,16 @@ void GLCanvas3D::_render_plate_switcher()
         }
         draw_list->AddText(pos + ImVec2(4.f, 2.f) * sc, ImGui::GetColorU32(plate->empty() ? empty_color : text_color), std::to_string(i + 1).c_str());
 
-        if (clicked && !current && (!workbench_preview || !m_process || !m_process->running()))
-            plater->CallAfter([i]() {
-                wxGetApp().plater()->select_plate(i);
-                wxGetApp().plater()->deselect_all();
-            });
+        if (clicked && !current && can_select) {
+            if (workbench && m_workbench_select_plate) {
+                m_workbench_select_plate(plate->id());
+            } else if (!workbench_preview || !m_process || !m_process->running()) {
+                plater->CallAfter([i]() {
+                    wxGetApp().plater()->select_plate(i);
+                    wxGetApp().plater()->deselect_all();
+                });
+            }
+        }
         if (hovered) {
             const std::string name = plate->get_plate_name();
             imgui.tooltip(_u8L("Plate") + " " + std::to_string(i + 1) + (name.empty() ? "" : " (" + name + ")"), ImGui::GetFontSize() * 20.f);

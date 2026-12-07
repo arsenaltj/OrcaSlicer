@@ -13,13 +13,13 @@ namespace Slic3r::GUI {
 namespace {
 
 template<class Option>
-bool set_if_present(DynamicPrintConfig& config, const DynamicPrintConfig& base,
-                    const char* key, std::unique_ptr<Option> value, std::string* diagnostic)
+void set_if_present(DynamicPrintConfig& config, const DynamicPrintConfig& base,
+                    const char* key, std::unique_ptr<Option> value, DynamicPrintConfig* recommended_options)
 {
     if (base.option(key) == nullptr)
-        return true; // A profile may legitimately omit an optional capability.
+        return; // A profile may legitimately omit an optional capability.
+    if (recommended_options) recommended_options->set_key_value(key, value->clone());
     config.set_key_value(key, value.release());
-    return true;
 }
 
 template<class Enum>
@@ -55,13 +55,15 @@ bool SmartSliceApplier::BuildConfig(
     const DynamicPrintConfig& base_config,
     const AI::SmartSlicing::SliceRecommendation& selected_plan,
     DynamicPrintConfig& output_config,
-    std::string* diagnostic)
+    std::string* diagnostic,
+    DynamicPrintConfig* recommended_options)
 {
     output_config = base_config;
+    if (recommended_options) *recommended_options = DynamicPrintConfig{};
     if (selected_plan.keep_current_process) {
         if (selected_plan.support_on_build_plate_only)
             set_if_present(output_config, base_config, "support_on_build_plate_only",
-                std::make_unique<ConfigOptionBool>(*selected_plan.support_on_build_plate_only), diagnostic);
+                std::make_unique<ConfigOptionBool>(*selected_plan.support_on_build_plate_only), recommended_options);
         return true;
     }
     if (!finite_positive(selected_plan.layer_height_mm) ||
@@ -89,24 +91,24 @@ bool SmartSliceApplier::BuildConfig(
     }
 
     set_if_present(output_config, base_config, "layer_height",
-                   std::make_unique<ConfigOptionFloat>(selected_plan.layer_height_mm), diagnostic);
+                   std::make_unique<ConfigOptionFloat>(selected_plan.layer_height_mm), recommended_options);
     set_if_present(output_config, base_config, "wall_loops",
-                   std::make_unique<ConfigOptionInt>(selected_plan.wall_loops), diagnostic);
+                   std::make_unique<ConfigOptionInt>(selected_plan.wall_loops), recommended_options);
     set_if_present(output_config, base_config, "sparse_infill_density",
-                   std::make_unique<ConfigOptionPercent>(selected_plan.sparse_infill_density_percent), diagnostic);
+                   std::make_unique<ConfigOptionPercent>(selected_plan.sparse_infill_density_percent), recommended_options);
     // Active nozzle limits constrain the recommendation's layer height.
     // Keep Orca's native line width on a mixed-diameter machine so a narrow
     // support nozzle does not replace the model's wall width.
     if (uniform_nozzles)
         set_if_present(output_config, base_config, "outer_wall_line_width",
-                       std::make_unique<ConfigOptionFloatOrPercent>(selected_plan.line_width_mm, false), diagnostic);
+                       std::make_unique<ConfigOptionFloatOrPercent>(selected_plan.line_width_mm, false), recommended_options);
     set_if_present(output_config, base_config, "outer_wall_speed",
-                   std::make_unique<ConfigOptionFloatsNullable>(1, selected_plan.outer_wall_speed_mm_s), diagnostic);
+                   std::make_unique<ConfigOptionFloatsNullable>(1, selected_plan.outer_wall_speed_mm_s), recommended_options);
     set_if_present(output_config, base_config, "enable_support",
-                   std::make_unique<ConfigOptionBool>(selected_plan.enable_support), diagnostic);
+                   std::make_unique<ConfigOptionBool>(selected_plan.enable_support), recommended_options);
     set_if_present(output_config, base_config, "support_threshold_angle",
                    std::make_unique<ConfigOptionInt>(static_cast<int>(std::lround(
-                       std::clamp(selected_plan.support_threshold_angle_deg, 25.0, 75.0)))), diagnostic);
+                       std::clamp(selected_plan.support_threshold_angle_deg, 25.0, 75.0)))), recommended_options);
 
     int pattern = 0;
     const auto& infill_id = selected_plan.sparse_infill_pattern;
@@ -115,7 +117,7 @@ bool SmartSliceApplier::BuildConfig(
         return false;
     }
     set_if_present(output_config, base_config, "sparse_infill_pattern",
-                   std::make_unique<ConfigOptionEnum<InfillPattern>>(static_cast<InfillPattern>(pattern)), diagnostic);
+                   std::make_unique<ConfigOptionEnum<InfillPattern>>(static_cast<InfillPattern>(pattern)), recommended_options);
 
     const std::string support_id = selected_plan.enable_support ? selected_plan.support_type : "none";
     int support = 0;
@@ -128,17 +130,18 @@ bool SmartSliceApplier::BuildConfig(
         }
     } else {
         set_if_present(output_config, base_config, "support_type",
-                       std::make_unique<ConfigOptionEnum<SupportType>>(static_cast<SupportType>(support)), diagnostic);
+                       std::make_unique<ConfigOptionEnum<SupportType>>(static_cast<SupportType>(support)), recommended_options);
     }
 
     if (base_config.option("wall_generator") != nullptr) {
         const auto generator = selected_plan.arachne_wall_generator ?
             PerimeterGeneratorType::Arachne : PerimeterGeneratorType::Classic;
-        output_config.set_key_value("wall_generator", new ConfigOptionEnum<PerimeterGeneratorType>(generator));
+        set_if_present(output_config, base_config, "wall_generator",
+                       std::make_unique<ConfigOptionEnum<PerimeterGeneratorType>>(generator), recommended_options);
     }
     if (selected_plan.support_on_build_plate_only)
         set_if_present(output_config, base_config, "support_on_build_plate_only",
-            std::make_unique<ConfigOptionBool>(*selected_plan.support_on_build_plate_only), diagnostic);
+            std::make_unique<ConfigOptionBool>(*selected_plan.support_on_build_plate_only), recommended_options);
     return true;
 }
 

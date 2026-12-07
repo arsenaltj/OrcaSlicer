@@ -140,6 +140,11 @@ Model current_plate_model_copy(const Plater& plater, PartPlate& plate)
 
 AI::SmartSlicing::WorkspaceRevision OrcaSmartSlicingAdapter::current_revision() const { return capture_context_impl(false).revision; }
 
+AI::SmartSlicing::WorkspaceRevision OrcaSmartSlicingAdapter::current_revision(std::string& sidebar_scope) const
+{
+    return capture_context_impl(false, nullptr, &sidebar_scope).revision;
+}
+
 OrcaSliceInputIdentity OrcaSmartSlicingAdapter::current_slice_input() const
 {
     OrcaSliceInputIdentity identity;
@@ -515,7 +520,8 @@ OrcaSmartSlicingAdapter::candidate_proposals(const AI::SmartSlicing::WorkspaceRe
     return candidates;
 }
 
-AI::SmartSlicing::WorkspaceContext OrcaSmartSlicingAdapter::capture_context_impl(bool include_diagnostics, OrcaSliceInputIdentity* slice_input) const
+AI::SmartSlicing::WorkspaceContext OrcaSmartSlicingAdapter::capture_context_impl(bool include_diagnostics,
+    OrcaSliceInputIdentity* slice_input, std::string* sidebar_scope) const
 {
     using namespace AI::SmartSlicing;
     if (m_plater == nullptr || wxGetApp().preset_bundle == nullptr)
@@ -647,6 +653,13 @@ AI::SmartSlicing::WorkspaceContext OrcaSmartSlicingAdapter::capture_context_impl
     model_stream.imbue(std::locale::classic());
     model_stream << std::setprecision(std::numeric_limits<double>::max_digits10);
     const Model& model = m_plater->model();
+    // Capture display ownership with the exact revision. Existing plate members
+    // keep the same display ownership while their transforms change.
+    std::ostringstream sidebar_members;
+    if (sidebar_scope) {
+        sidebar_members.imbue(std::locale::classic());
+        sidebar_members << model.id().id << ':' << plate->id().id << '\n';
+    }
     for (size_t object_index = 0; object_index < model.objects.size(); ++object_index) {
         ModelObject* object = model.objects[object_index];
         if (object == nullptr)
@@ -678,6 +691,8 @@ AI::SmartSlicing::WorkspaceContext OrcaSmartSlicingAdapter::capture_context_impl
             instance_lock.object_id = object->id().id;
             instance_lock.instance_id = instance->id().id;
             context.intent_constraints.records.push_back(std::move(instance_lock));
+            if (sidebar_scope)
+                sidebar_members << object->id().id << ':' << instance->id().id << ':' << instance->printable << '\n';
             model_stream << "instance:" << instance->id().id << ':' << instance->timestamp() << ':' << instance->printable << ':'
                          << object->auto_drop << ':' << instance->arrange_order << ':';
             append_matrix(model_stream, instance->get_matrix());
@@ -830,6 +845,8 @@ AI::SmartSlicing::WorkspaceContext OrcaSmartSlicingAdapter::capture_context_impl
         .append("\n");
     for (const MaterialSnapshot& material : context.materials)
         config_text.append("material_preset=").append(material.preset_id).append("\n");
+    if (sidebar_scope)
+        *sidebar_scope = hex_hash(fnv1a(sidebar_members.str() + config_text));
     const auto model_text = model_stream.str();
     const auto plate_text = plate_stream.str();
     context.revision.model_revision = fnv1a(model_text);

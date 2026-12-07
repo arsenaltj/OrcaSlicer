@@ -51,6 +51,11 @@ public:
     void cancel_workbench_analysis();
 
 private:
+    void advance_workbench_slice();
+    AI::SmartSlicing::OfficialSliceResult start_workbench_slice_now(
+        const SmartSlicingWorkbenchState& reviewed,
+        const std::vector<AI::SmartSlicing::RiskConfirmationKind>& confirmations,
+        const OrcaTrialSliceDetails* prepared);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
 };

@@ -231,6 +231,16 @@ public:
         }
     }
 
+    bool restore_failure(const AI::SmartSlicing::WorkspaceRevision& restored,
+                         const AI::SmartSlicing::OfficialSliceResult& failure)
+    {
+        if (m_pending || !restored.valid() || failure.phase != AI::SmartSlicing::OfficialSlicePhase::Failed ||
+            failure.diagnostic_code == "workspace_changed") return false;
+        m_revision = restored;
+        m_result = failure;
+        return true;
+    }
+
     bool reset()
     {
         if (m_pending) return false;
@@ -345,6 +355,7 @@ private:
 struct SmartSlicingWorkbenchState
 {
     AI::SmartSlicing::RecommendationSessionSnapshot session;
+    std::string sidebar_scope;
     AI::SmartSlicing::RecommendationGoal selected_goal {AI::SmartSlicing::RecommendationGoal::Balanced};
     bool has_selected_goal {false};
     std::optional<AI::SmartSlicing::RecommendationGoal> pending_slice_goal;
@@ -383,6 +394,8 @@ struct SmartSlicingWorkbenchState
     bool lightweight_analyzing {false};
     bool lightweight_stale {false};
     ExactEstimateView exact_estimate;
+    bool waiting_for_trial_exit{false};
+    bool preparing_official_process{false};
     bool orientation_running{false};
     std::string orientation_diagnostic;
     std::optional<ExactEstimateView> orientation_estimate;
