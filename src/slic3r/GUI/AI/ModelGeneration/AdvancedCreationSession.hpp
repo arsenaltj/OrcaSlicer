@@ -13,6 +13,7 @@ public:
     std::optional<InputMode> input_mode() const { return m_input_mode; }
     bool select_input_mode(InputMode mode);
     InputDraft design_input() const;
+    static InputDraft project_design_input(InputDraft input, std::optional<InputMode> mode);
     const std::optional<GroupSnapshot>& group() const { return m_group; }
     const std::array<bool, 4>& selection() const { return m_selected; }
     bool sidebar_expanded() const { return m_sidebar_expanded; }
@@ -28,6 +29,8 @@ public:
     void set_model_options(ModelOptions options);
     bool draft_dirty() const { return m_draft_dirty; }
     void mark_draft_saved(const DesignDraft& saved);
+    void defer_uploads_for_text(const std::string& operation, const std::array<std::uint64_t, 4>& revisions);
+    bool has_deferred_uploads() const;
     bool inputs_match_results() const;
     void arm_initial_design_guidance(const CallbackContext& context,
                                     std::vector<ViewId> targets = {}, std::string input_epoch = {});
@@ -81,6 +84,7 @@ private:
     std::string m_guidance_input_epoch;
     bool toggle_selection(ViewId view, SelectionContext context);
     bool model_view_usable(ViewId view) const;
+    bool upload_blocks_view(std::size_t slot, const DesignView& view) const;
     Eligibility eligibility_for(const Capabilities& capabilities, const HostGuards& guards,
                                 const std::array<bool, 4>& selected, bool selection_entry = false) const;
     struct PendingClick { ViewId view; std::uint64_t due; SelectionContext context; };
@@ -92,6 +96,7 @@ private:
     std::array<bool, 4> m_model_selected {};
     std::array<bool, 4> m_model_seen {};
     std::array<bool, 4> m_invalidated_uploads {};
+    std::array<std::string, 4> m_deferred_text_operations;
     std::array<std::string, 4> m_invalidated_versions;
     std::optional<PendingClick> m_pending_click;
     std::optional<ModelSelectionCandidate> m_model_candidate;

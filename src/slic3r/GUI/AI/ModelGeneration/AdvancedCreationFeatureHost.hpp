@@ -92,18 +92,20 @@ private:
     void poll();
     void ingest(Json group, AdvancedCreation::CallbackContext context, bool restore,
                 std::function<void()> done = {}, std::optional<AdvancedCreation::InputDraft> saved_input = {},
-                AdvancedMultiviewClient::Error failed = {}, std::string history_target = {});
+                AdvancedMultiviewClient::Error failed = {}, std::string history_target = {}, std::string submission = {});
     void save_draft(std::function<void()> done, AdvancedMultiviewClient::Error failed = {});
     bool save_local_draft(const AdvancedCreation::LocalDraft* candidate = nullptr);
-    void restore_local_draft(const std::string& group);
+    void restore_local_draft(const std::string& group, const Json* text_receipt = nullptr);
     void prepare(const std::string& group, Json request, Confirm confirm,
-                 AdvancedCreation::CommandContext context, bool new_group, std::function<void(bool)> submitted = {});
+                 AdvancedCreation::CommandContext context, bool new_group, std::function<void(bool)> submitted = {},
+                 std::optional<std::array<std::string, 4>> reference_assets = {});
     void run_plan(const std::string& group, Json plan, bool new_group, std::function<void(bool)> submitted = {});
     void submit_model_plan(const std::string& group, const Json& plan);
     AdvancedCreation::HostGuards command_guards(bool preparing_candidate = false) const;
     Json model_plan_request(const std::string& command) const;
     AdvancedMultiviewClient::Error single_design_error(std::function<void(bool)> submitted);
     bool save_pending_receipt(Json receipt);
+    bool finish_design_receipt(const std::string& operation);
     void clear_pending_receipt(const std::string& operation);
     bool receipt_is_current(const Json& receipt) const;
     void settle_receipt(const std::string& operation, bool announce);
