@@ -1,0 +1,55 @@
+#include "orca_mobile_slicing_sdk/source_material_plan_contract.hpp"
+#include "orca_mobile_slicing_sdk/textured_source_contract.hpp"
+#include <iostream>
+using namespace orca::mobile::slicing::detail;
+int main()
+{
+    int checked=0;auto check=[&](bool ok){if(!ok)throw std::runtime_error("source plan contract mismatch");++checked;};
+    const std::vector<std::string> colors{"#282629","#F6F7F9","#EA9A92","#F3DCD8","#A28F94"};
+    const std::vector<unsigned char> mixed{0,0,0,1,1};
+    const std::vector<std::string> components{"","","","2,3","3,1,2"};
+    const std::vector<std::string> ratios{"","","","0.750000,0.250000","0.300000,0.350000,0.350000"};
+    auto plan=source_logical_materials(colors,mixed,components,ratios);
+    check(plan.size()==5);check(plan[3]["components"]==SourcePlanJson::array({1,2}));
+    check(plan[4]["sourceRatioText"]==ratios[4]);
+    check(source_physical_closure(plan,{3,4})==std::set<unsigned int>({0,1,2}));
+    check(source_physical_closure(plan,{1})==std::set<unsigned int>({1}));
+    for(const auto& invalid:std::vector<std::string>{"nan,0.25","inf,0.25","-0.1,1.1","0,1","0.7,0.2","0.75,0.25,0.1","0.75x,0.25"}){
+        auto values=ratios;values[3]=invalid;bool rejected=false;
+        try{source_logical_materials(colors,mixed,components,values);}catch(const std::runtime_error&){rejected=true;}
+        check(rejected);
+    }
+    for(const auto& invalid:std::vector<std::string>{"4,3","0,3","6,3","2,2","-1,3","2x,3","2"}){
+        auto values=components;values[3]=invalid;bool rejected=false;
+        try{source_logical_materials(colors,mixed,values,ratios);}catch(const std::runtime_error&){rejected=true;}
+        check(rejected);
+    }
+    bool rejected=false;try{source_physical_closure(plan,{5});}catch(const std::runtime_error&){rejected=true;}check(rejected);
+    check(source_recipe_key("filament_mixed_gradient_range"));check(!source_recipe_key("filament_density"));
+    const SourcePlanJson cap{{"processOverrideKeys",{"layer_height","enable_support"}},{"machineOverrideKeys",{"nozzle_diameter"}}};
+    validate_source_plan_overrides({{"processOverrides",{{"layer_height",.2}}},{"machineOverrides",{{"nozzle_diameter",{.4}}}}},cap);check(true);
+    for(const auto& request:SourcePlanJson::array({{{"processOverrides",{{"filament_colour",{"#FFFFFF"}}}}},
+        {{"processOverrides",{{"filament_mixed_components",{"2,3"}}}}},{{"machineOverrides",{{"printer_settings_id","other"}}}},
+        {{"processOverrides",SourcePlanJson::array()}}})){
+        bool denied=false;try{validate_source_plan_overrides(request,cap);}catch(const std::runtime_error&){denied=true;}check(denied);
+    }
+    for(const auto& value:SourcePlanJson::array({1.5,1.0,-1,true,"1",nullptr,SourcePlanJson::array(),33})){
+        bool denied=false;try{source_plan_index(value,"invalid");}catch(const std::runtime_error&){denied=true;}check(denied);
+    }
+    check(source_plan_index(0,"invalid")==0);check(source_plan_index(31,"invalid")==31);
+    std::vector<unsigned char> png{137,80,78,71,13,10,26,10,0,0,0,13,'I','H','D','R',0,0,16,0,0,0,16,0};
+    check(texture_image_dimensions(png,"image/png")==std::make_pair(uint32_t(4096),uint32_t(4096)));
+    std::vector<unsigned char> jpeg{255,216,255,192,0,8,8,16,0,16,0,3};
+    check(texture_image_dimensions(jpeg,"image/jpeg")==std::make_pair(uint32_t(4096),uint32_t(4096)));
+    for(int variant=0;variant<6;++variant){
+        auto image=png;std::string mime="image/png";
+        if(variant==0)image[0]=0;
+        if(variant==1)image[16]=1;
+        if(variant==2)image.resize(23);
+        if(variant==3){image=jpeg;image[8]=0;image[7]=0;}
+        if(variant==4){image=jpeg;image[5]=255;}
+        if(variant==5)mime="image/webp";
+        bool denied=false;try{texture_image_dimensions(image,mime);}catch(const std::runtime_error&){denied=true;}check(denied);
+    }
+    std::cout<<checked<<" source material plan boundary checks passed; no Core runtime exercised\n";
+}

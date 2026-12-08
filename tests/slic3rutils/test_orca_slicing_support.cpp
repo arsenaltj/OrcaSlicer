@@ -1017,3 +1017,53 @@ TEST_CASE("Raw support and feature selectors cannot be silently clamped by Print
     orca::mobile::slicing::apply_project_commands(project,nlohmann::json::array({{{"type","singleMaterial"},{"filamentIndex",0}}}));
     CHECK_NOTHROW(orca::mobile::slicing::validate_material_assignments(project));
 }
+
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+TEST_CASE("Source material producer retains five logical colors and two ordered recipes over three physical tools", "[OrcaSlicingSupport][SourceMaterialPlan]")
+{
+    using namespace orca::mobile::slicing;
+    ScopedTemporaryDir temporary("source-material-plan");
+    const auto directory=std::filesystem::u8path(temporary.string());const auto input=directory/"mixed.3mf";
+    const Json colors=Json::array({"#282629","#F6F7F9","#EA9A92","#F3DCD8","#A28F94"});
+    const Json profile{{"filament_colour",colors},{"filament_density",{"1.24","1.24","1.24","1.24","1.24"}},
+        {"filament_diameter",{"1.75","1.75","1.75","1.75","1.75"}},{"filament_map",{"1","1","1","1","1"}},
+        {"filament_is_mixed",{"0","0","0","1","1"}},{"filament_mixed_components",{"","","","2,3","3,1,2"}},
+        {"filament_mixed_sublayer_ratios",{"","","","0.750000,0.250000","0.300000,0.350000,0.350000"}},
+        {"enable_mixed_color_sublayer","0"},{"nozzle_diameter",{"0.4"}},{"enable_prime_tower","0"},{"silent_mode","0"}};
+    write_3mf_fixture(input.u8string(),basic_3mf_model({},true),one_plate(),profile);
+    const auto sourceSha=file_sha256(input.u8string());Engine engine((directory/"workspace").u8string());
+    Json request{{"inputPath",input.u8string()},{"inputSha256",sourceSha},{"projectId","source-plan"},{"projectRevision",1},
+        {"operation","inspectSourceMaterials"}};
+    const auto descriptor=engine.execute(request,{});
+    REQUIRE(descriptor.at("kind")=="source-material-descriptor-v1");
+    REQUIRE(descriptor.at("requiredPhysicalLogicalIds")==Json::array({0,1,2}));
+    CHECK(descriptor.at("logicalMaterials").at(3).at("components")==Json::array({1,2}));
+    request["operation"]="prepareSourceMaterialPlan";request["sourceMaterialPlanVersion"]=1;
+    request["devicePresetId"]="honor/forge-6-head-0.4";request["physicalBindings"]=Json::array();
+    const std::array<int,3> tools{5,2,0};
+    for(size_t id=0;id<3;++id)request["physicalBindings"].push_back(Json{{"materialId",id},{"slot",id+1},{"tool",tools[id]},
+        {"materialPresetId","wondermaker/pla-basic"},{"color",colors.at(id)},{"purpose","model"}});
+    request["physicalOverrides"]=Json::array({{{"materialId",1},{"values",{{"nozzle_temperature",Json::array({215})}}}}});
+    request["processOverrides"]={{"layer_height",.2}};request["globalSnapshot"]={{"version",1}};
+    const auto plan=engine.execute(request,{});
+    REQUIRE(plan.at("kind")=="source-material-plan-v1");REQUIRE(plan.at("schemaVersion")==1);
+    REQUIRE(plan.at("logicalMaterials").size()==5);REQUIRE(plan.at("physicalBindings").size()==3);
+    CHECK(plan.at("logicalMaterials").at(4).at("sourceRatioText")=="0.300000,0.350000,0.350000");
+    Slic3r::DynamicPrintConfig config=Slic3r::DynamicPrintConfig::full_print_config();apply_config_overrides(config,plan.at("manufacturingConfig"));
+    CHECK(config.option<Slic3r::ConfigOptionStrings>("filament_colour")->values==colors.get<std::vector<std::string>>());
+    CHECK(config.option<Slic3r::ConfigOptionFloats>("filament_density")->size()==5);
+    CHECK(config.option<Slic3r::ConfigOptionInts>("filament_map")->values==std::vector<int>({6,3,1,3,1}));
+    CHECK(config.option<Slic3r::ConfigOptionInts>("nozzle_temperature")->values.at(1)==215);
+    CHECK(config.option<Slic3r::ConfigOptionInts>("nozzle_temperature")->values.at(3)==215);
+    request["globalSnapshot"]["version"]=2;const auto same=engine.execute(request,{});
+    CHECK(same.at("planSha256")==plan.at("planSha256"));CHECK(same.at("globalSnapshotSha256")!=plan.at("globalSnapshotSha256"));
+    auto forbidden=request;forbidden["processOverrides"]["filament_colour"]={"#FFFFFF"};CHECK_THROWS(engine.execute(forbidden,{}));
+    forbidden=request;forbidden["physicalBindings"][0]["materialId"]=3;CHECK_THROWS(engine.execute(forbidden,{}));
+    forbidden=request;forbidden["physicalBindings"][0]["materialId"]=0.5;CHECK_THROWS(engine.execute(forbidden,{}));
+    forbidden=request;forbidden["physicalOverrides"][0]["values"]["nozzle_temperature"]={-1};CHECK_THROWS(engine.execute(forbidden,{}));
+    auto stale=request;stale["operation"]="validateProject";stale["config"]=plan.at("manufacturingConfig");
+    stale["expectedPlanSha256"]=std::string(64,'0');stale["executeEffectiveConfig"]=true;stale["confirmMaterialMapping"]=true;
+    CHECK_THROWS_WITH(engine.execute(stale,{}),"SOURCE_MATERIAL_PLAN_CHANGED");
+    CHECK(file_sha256(input.u8string())==sourceSha);
+}
+#endif

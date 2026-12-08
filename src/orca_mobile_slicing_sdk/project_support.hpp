@@ -39,7 +39,8 @@ LoadedProject load_project(const std::string& inputPath,
                            const std::string& workspaceRoot = {},
                            const Json& projectCommands = Json::array(),
                            const std::string& selectedPlateId = {},
-                           const std::function<void()>& check = {});
+                           const std::function<void()>& check = {},
+                           const Json& texturedSource = Json::object());
 
 // Replay against the unchanged original, preserving deterministic object/instance IDs.
 void apply_project_commands(LoadedProject& project, const Json& commands,

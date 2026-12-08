@@ -41,6 +41,13 @@ const char* orca_mobile_slicing_capabilities(){
  metadata.update(orca::mobile::slicing::geometry_tools_capabilities());
  metadata.update(orca::mobile::slicing::detail::resource_limit_capabilities());
  metadata.update(orca::mobile::slicing::parameter_command_capabilities());
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+ metadata["sourceMaterialPlan"]=orca::mobile::slicing::source_material_plan_capabilities();
+#endif
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+ metadata["texturedSourceModel"]=orca::mobile::slicing::textured_source_model_capabilities();
+ metadata["formats"].push_back("glb");
+#endif
  return metadata.dump();
  }();
  return value.c_str();
@@ -65,7 +72,8 @@ int orca_mobile_slicing_execute(orca_mobile_slicing_context* handle,const char* 
    answer["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
    *result=copy(answer.dump()); return *result?ORCA_MOBILE_SLICING_INTERNAL:ORCA_MOBILE_SLICING_RESOURCE;
   }
-  answer["schemaVersion"]=2; answer["engineVersion"]=orca_mobile_slicing_version();
+  if(!answer.contains("schemaVersion"))answer["schemaVersion"]=2;
+  answer["engineVersion"]=orca_mobile_slicing_version();
   answer["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
   auto payload=std::move(answer);
   answer=orca::mobile::slicing::Json{{"ok",true},{"schemaVersion",2},{"engineVersion",orca_mobile_slicing_version()},

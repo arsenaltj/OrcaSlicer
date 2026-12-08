@@ -92,7 +92,7 @@ if(TARGET OrcaSlicer::MoonrakerTransport)
 endif()
 
 # Pure Slicing SDK input boundaries: no Core/SDK library or DLL is loaded.
-foreach(_name parameter_tokens resource_limits)
+foreach(_name parameter_tokens resource_limits source_material_plan)
     add_executable(mobile_slicing_${_name}_test test_${_name}_standalone.cpp)
     target_compile_features(mobile_slicing_${_name}_test PRIVATE cxx_std_17)
     target_include_directories(mobile_slicing_${_name}_test PRIVATE ../../src ../../deps_src)

@@ -21,6 +21,10 @@ else()
 endif()
 set(ORCA_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." CACHE PATH "OrcaSlicer source root")
 option(ORCA_MOBILE_REAL_TRIANGULATION "Compile existing shared Core CGAL constrained triangulation" OFF)
+option(ORCA_MOBILE_TEXTURE_IMPORT "Compile ordinary GLB UV/base-color manufacturing import" OFF)
+if(ORCA_MOBILE_TEXTURE_IMPORT AND NOT ORCA_MOBILE_REAL_TRIANGULATION)
+ message(FATAL_ERROR "Texture manufacturing import requires the existing real multi-material triangulation")
+endif()
 set(ORCA_MOBILE_CGAL_INCLUDE "" CACHE PATH "Verified CGAL 6.2.1 include root")
 set(ORCA_DEPS_SOURCE "${ORCA_SOURCE_ROOT}/deps_src")
 include(FetchContent)
@@ -174,6 +178,59 @@ set(ZLIB_INCLUDE_DIR "${zlib_SOURCE_DIR};${zlib_BINARY_DIR}" CACHE STRING "" FOR
 FetchContent_Declare(png URL https://github.com/glennrp/libpng/archive/refs/tags/v1.6.59.zip
  URL_HASH SHA256=6fd97a1e5e2ac55cec0a538a9800a351eb3844086736291844ebd12db72ba433)
 FetchContent_MakeAvailable(png)
+if(ORCA_MOBILE_TEXTURE_IMPORT)
+ if(DEFINED BUILD_SHARED_LIBS)
+  set(_orca_texture_restore_shared_defined TRUE)
+  set(_orca_texture_restore_shared "${BUILD_SHARED_LIBS}")
+ else()
+  set(_orca_texture_restore_shared_defined FALSE)
+ endif()
+ # Same immutable source pins as desktop deps. Only codec/processing Core is
+ # enabled: no GUI, camera, networking, video or platform UI dependencies.
+ set(ENABLE_SHARED OFF CACHE BOOL "" FORCE)
+ set(ENABLE_STATIC ON CACHE BOOL "" FORCE)
+ set(WITH_SIMD OFF CACHE BOOL "" FORCE)
+ FetchContent_Declare(jpeg URL https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.0.zip
+  URL_HASH SHA256=1b4c2cb6cba1ca5e53b9e85eeeab02154cab4b70894c96e97a9c747a26d19d63)
+ FetchContent_MakeAvailable(jpeg)
+ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ZLIB OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_GLTF_IMPORTER ON CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ALL_EXPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_NO_EXPORT ON CACHE BOOL "" FORCE)
+ FetchContent_Declare(assimp URL https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+  URL_HASH SHA256=66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb)
+ FetchContent_MakeAvailable(assimp)
+ set(BUILD_LIST core,imgcodecs,imgproc CACHE STRING "" FORCE)
+ set(JPEG_LIBRARY jpeg-static CACHE STRING "" FORCE)
+ set(JPEG_INCLUDE_DIR "${jpeg_SOURCE_DIR};${jpeg_BINARY_DIR}" CACHE STRING "" FORCE)
+ set(PNG_LIBRARY png_static CACHE STRING "" FORCE)
+ set(PNG_PNG_INCLUDE_DIR "${png_SOURCE_DIR};${png_BINARY_DIR}" CACHE STRING "" FORCE)
+ foreach(_option BUILD_TESTS BUILD_PERF_TESTS BUILD_EXAMPLES BUILD_JAVA BUILD_opencv_apps BUILD_opencv_python2 BUILD_opencv_python3
+   BUILD_opencv_java BUILD_opencv_highgui BUILD_PNG BUILD_JPEG BUILD_ZLIB BUILD_WEBP BUILD_TIFF BUILD_OPENEXR
+   WITH_IPP WITH_ITT WITH_FFMPEG WITH_GSTREAMER WITH_GTK WITH_GTK_2_X WITH_QT WITH_OPENGL WITH_OPENCL
+   WITH_OPENEXR WITH_OPENJPEG WITH_WEBP WITH_TIFF WITH_AVIF WITH_IMGCODEC_GIF WITH_KLEIDICV WITH_CAROTENE
+   WITH_CUDA WITH_EIGEN WITH_LAPACK WITH_PROTOBUF WITH_ADE WITH_VTK WITH_WIN32UI WITH_MSMF WITH_DSHOW
+   WITH_ANDROID_MEDIANDK WITH_ANDROID_CAMERA WITH_JASPER WITH_QUIRC ENABLE_PRECOMPILED_HEADERS OPENCV_DOWNLOAD_FFMPEG)
+  set(${_option} OFF CACHE BOOL "" FORCE)
+ endforeach()
+ set(WITH_JPEG ON CACHE BOOL "" FORCE)
+ set(WITH_PNG ON CACHE BOOL "" FORCE)
+ FetchContent_Declare(opencv URL https://github.com/opencv/opencv/archive/refs/tags/4.14.0.tar.gz
+  URL_HASH SHA256=ee8fb9b30eb60850431b4656447080e3737b56e45719c92b67f245950609f86e)
+ FetchContent_MakeAvailable(opencv)
+ if(_orca_texture_restore_shared_defined)
+  set(BUILD_SHARED_LIBS "${_orca_texture_restore_shared}" CACHE BOOL "" FORCE)
+ else()
+  unset(BUILD_SHARED_LIBS CACHE)
+  unset(BUILD_SHARED_LIBS)
+ endif()
+endif()
 # Expose the desktop libnoise/ include layout in this build directory.
 # Stage only public headers; dependency sources and shared core stay unchanged.
 FetchContent_GetProperties(libnoise)
@@ -269,6 +326,13 @@ set(_mobile_excludes
 foreach(_pattern IN LISTS _mobile_excludes)
     list(FILTER ORCA_LIBSLIC3R_CPP EXCLUDE REGEX "${_pattern}")
 endforeach()
+if(ORCA_MOBILE_TEXTURE_IMPORT)
+ list(APPEND ORCA_LIBSLIC3R_CPP
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/Format/AssimpImport.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TexturePainting.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/TextureToColor.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/ColorUtils.cpp")
+endif()
 if(ORCA_MOBILE_REAL_TRIANGULATION)
  find_package(Python3 COMPONENTS Interpreter REQUIRED)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ORCA_SOURCE_ROOT}/src/libslic3r/MeshBoolean.cpp")
@@ -325,6 +389,14 @@ if(MSVC)
 endif()
 target_sources(orca_slicer_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/nanosvg_impl.cpp")
 target_link_libraries(orca_slicer_core PRIVATE "$<LINK_ONLY:png_static>" "$<LINK_ONLY:zlibstatic>")
+if(ORCA_MOBILE_TEXTURE_IMPORT)
+ target_link_libraries(orca_slicer_core PRIVATE assimp jpeg-static opencv_core opencv_imgproc opencv_imgcodecs)
+ target_include_directories(orca_slicer_core PRIVATE "${jpeg_SOURCE_DIR}" "${jpeg_BINARY_DIR}"
+  "${opencv_SOURCE_DIR}/include" "${opencv_BINARY_DIR}"
+  "${opencv_SOURCE_DIR}/modules/core/include" "${opencv_SOURCE_DIR}/modules/imgproc/include"
+  "${opencv_SOURCE_DIR}/modules/imgcodecs/include" ${OpenCV_INCLUDE_DIRS})
+ target_compile_definitions(orca_slicer_core PUBLIC ORCA_MOBILE_TEXTURE_IMPORT=1)
+endif()
 # The mobile implementation is a platform-specific build of the same public
 # core target consumed by the desktop configure.
 add_library(OrcaSlicer::Core ALIAS orca_slicer_core)

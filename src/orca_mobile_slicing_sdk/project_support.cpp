@@ -3,11 +3,17 @@
 #include "three_mf_inspection.hpp"
 #include "parameter_tokens.hpp"
 #include "parameter_contract.hpp"
+#include "textured_source_contract.hpp"
 #include "geometry_tools_support.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/ModelPreparation.hpp"
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+#include "libslic3r/Format/AssimpImport.hpp"
+#include "libslic3r/TexturePainting.hpp"
+#include "libslic3r/TriangleSelector.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -36,6 +42,7 @@ namespace orca::mobile::slicing {
 namespace {
 
 using namespace Slic3r;
+#include "textured_source_model.inc"
 void orient_instance(ModelObject& object,size_t ii,const Json& command,const DynamicPrintConfig& config);
 const std::array<Vec3d,6>& cardinal_rotations();
 
@@ -251,7 +258,7 @@ Json inspect_three_mf(const std::string& inputPath) {return detail::inspect_arch
 
 LoadedProject load_project(const std::string& inputPath, const Json& configOverrides,
                            const Json& transforms, const std::string& workspaceRoot, const Json& projectCommands,
-                           const std::string& selectedPlateId, const std::function<void()>& check)
+                           const std::string& selectedPlateId, const std::function<void()>& check,const Json& texturedSource)
 {
     if(check) check();
     if (inputPath.empty())
@@ -264,6 +271,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     Model model;
     Json unsupported=Json::array();
     Json inspection;
+    Json texturedEvidence;
     PlateDataPtrs plates;std::vector<Preset*> presets;
     struct SourceData {PlateDataPtrs& plates;std::vector<Preset*>& presets;
         ~SourceData(){release_PlateData_list(plates);for(auto* preset:presets) delete preset;}
@@ -295,10 +303,16 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     if (!workspaceRoot.empty())
         set_temporary_dir((std::filesystem::u8path(workspaceRoot) / "native-temp").u8string());
     try {
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+        if(sourceExtension==".glb"){
+            auto policy=texturedSource;
+            policy["placementContext"]=Json{{"transforms",transforms},{"projectCommands",projectCommands}};
+            model=load_textured_source_model(inputPath,policy,config,texturedEvidence,check);
+        }
+        else
+#endif
 #ifdef ORCA_MOBILE_ANDROID
-        std::string extension=std::filesystem::u8path(inputPath).extension().u8string();
-        std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-        if (extension==".obj") model=load_mobile_obj(inputPath,unsupported);
+        if (sourceExtension==".obj") model=load_mobile_obj(inputPath,unsupported);
         else
 #endif
         model = Model::read_from_file(inputPath, &config, &substitutions,
@@ -411,7 +425,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     DynamicPrintConfig complete = DynamicPrintConfig::full_print_config();
     std::string extension=std::filesystem::u8path(inputPath).extension().u8string();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-    const bool offlinePreset=extension==".stl" || extension==".obj";
+    const bool offlinePreset=extension==".stl" || extension==".obj" || extension==".glb";
     if (offlinePreset) {
         // The generated bundle and catalog metadata have identical versioned sources.
         apply_config_overrides(complete, offline_presets()["devices"][1]["config"]);
@@ -425,6 +439,10 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
 
     LoadedProject project{std::move(model), std::move(config), inputPath, sha256_file(inputPath), Json::object()};
     project.sourceConfig=sourceConfig;
+    if(!texturedEvidence.is_null()){
+        project.metadata["texturedSourceCandidate"]=texturedEvidence;
+        project.metadata["texturedSource"]=texturedSource;
+    }
     if (offlinePreset) {
         const Json catalog=offline_presets();
         project.metadata["basePreset"]=catalog["devices"][1];
@@ -462,6 +480,15 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     project.metadata["colors"] = colors_json(project.config);
     project.metadata["filamentMap"] = filament_map_json(project.config);
     apply_project_commands(project, projectCommands, check);
+    if(project.metadata.contains("texturedSourceCandidate")){
+        auto& candidate=project.metadata["texturedSourceCandidate"];
+        candidate.erase("candidateSha256");candidate.erase("accepted");
+        // Include actual final world bounds after every explicit placement,
+        // scale and command. A previous acceptance cannot approve stale sizes.
+        candidate["boundsMm"]=bounds_json(project.model.bounding_box_exact());
+        candidate["candidateSha256"]=json_sha256(candidate);
+        candidate["accepted"]=texturedSource.value("acceptedCandidateSha256",std::string())==candidate.at("candidateSha256");
+    }
     for(const char* key:{"post_process","plugins","slicing_pipeline_plugin","print_plugin_config_overrides","printer_plugin_config_overrides","filament_plugin_config_overrides"}) {
         bool active=false;
         const ConfigOption* rawOption=project.config.option(key);

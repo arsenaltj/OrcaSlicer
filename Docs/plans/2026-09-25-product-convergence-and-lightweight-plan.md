@@ -1,3 +1,13 @@
+<a id="source-model-slicing-sdk-20261208"></a>
+
+# 源3MF混色与GLB普通切片（2026-12-08）
+
+用户要求参考桌面机制使两个原3MF/GLB正常切片。新关联任务task-20261208-source-model-slicing-sdk基于移动批准b1 SDK独立现场，保原3MF五逻辑/三实体+两mixed的配方/paint；新增Native source plan、global physical参数投影、实际G-code物理用量证据。GLB通过桌面Assimp世界变换和UV颜色采样，明确单位/配色误差与最终尺寸确认，不默认丢纹理或暗缩。契约见[Source material plan v1](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。
+
+工作顺序为唯一dev→独立review→第三QA；源码边界与TU检查、完整构建/正式derived composition制品批准、移动消费和两原件实机G-code分别验证。无未获授权的真实发送、打印、付费或部署。历史同家族修复/仲裁计数保留，当前完整目标未完成，以任务控制面为唯一进度源。
+
+---
+
 <a id="sdk-desktop-parity-20261203"></a>
 
 # SDK-DESKTOP-PARITY-001｜桌面切片 SDK 基础（2026-12-03）

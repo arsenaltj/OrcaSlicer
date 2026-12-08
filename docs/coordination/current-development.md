@@ -1,3 +1,9 @@
+# SOURCE-MODEL-SLICING｜源3MF混色与GLB纹理制造（2026-12-08）
+
+独立 task-20261208-source-model-slicing-sdk，自当前移动批准 SDK 的 b1a96fce 基准实现 source logical/recipe 与 physical inventory 分域、原生重算证据和普通GLB纹理制造候选。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。当前源码/定向边界验证阶段，尚无完整链接、正式新SDK摄入及两个原模型的真实G-code通过声明。总体状态以控制面task.json为准。
+
+---
+
 # SDK-DESKTOP-PARITY-001｜桌面切片 SDK 基础（2026-12-03）
 
 **主线**　独立 task-20261203-sdk-desktop-slicing-parity，分支 task/task-20261203-sdk-desktop-slicing-parity；不接管历史主线或旧 producer 恢复。
