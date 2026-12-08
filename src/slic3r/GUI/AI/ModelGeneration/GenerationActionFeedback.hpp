@@ -34,12 +34,16 @@ inline const char* generation_rejection_message(const std::string& reason)
     if (reason == "image_model_unavailable") return "当前2D模型不可用，请更换模型或检查配置。";
     if (reason == "geometry_model_unavailable") return "当前3D模型不可用，请更换模型或检查配置。";
     if (reason == "empty_input") return "请上传参考图或填写模型描述。";
+    if (reason == "smart_missing_image") return "请先上传参考图";
+    if (reason == "smart_missing_description") return "请先填写模型描述";
+    if (reason == "smart_mixed_input") return "请选择图片或文字中的一种输入。";
     if (reason == "prompt_too_long") return "描述超过 2000 字符，请缩短后生成。";
     if (reason == "custom_style_empty") return "请填写自定义风格描述。";
     if (reason == "custom_style_too_long") return "自定义风格描述过长，请缩短后生成。";
     if (reason == "unsupported_style") return "当前风格不可用，请重新选择。";
     if (reason == "invalid_image") return "参考图无法使用，请重新上传有效图片。";
     if (reason == "missing_front") return "请先上传主视角图片。";
+    if (reason == "missing_description") return "请先填写模型描述";
     if (reason == "missing_current_view") return "请先生成可用的主视角及所选设计图。";
     if (reason == "design_regeneration_required") return "图片或风格已修改，请先重新生成对应设计图。";
     if (reason == "draft_changed") return "输入已修改，请先生成对应设计图。";

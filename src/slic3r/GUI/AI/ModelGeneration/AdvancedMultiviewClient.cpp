@@ -19,7 +19,23 @@ bool AdvancedMultiviewClient::design_plan_matches(const Json& plan, const Json& 
         if (plan.at("id") != request.at("command_id") || plan.at("group_id") != group ||
             plan.at("kind") != request.at("kind") || plan.at("expected_group_revision") != request.at("expected_group_revision") ||
             plan.at("design_request") != intent || plan.at("targets") != expected) return false;
-        if (intent.at("scope") != "single_view") return intent.at("scope") == "all_inputs";
+        if (intent.at("scope") != "single_view") {
+            if (intent.at("scope") != "all_inputs") return false;
+            if (!intent.contains("input_mode")) return true;
+            const auto& mode = intent.at("input_mode");
+            const auto& frozen = plan.at("frozen");
+            const auto& uploads = frozen.at("uploads");
+            if (!uploads.is_object() || plan.at("draft").at("prompt") != request.at("prompt")) return false;
+            if (mode == "text")
+                return frozen.at("source") == "text" && std::all_of(uploads.begin(), uploads.end(), [](const Json& upload) { return upload.is_null(); });
+            if ((mode != "image" && mode != "image_text") || frozen.at("source") != "image") return false;
+            for (auto view : AdvancedCreation::AllViews) {
+                const char* name = AdvancedCreation::view_name(view);
+                const bool included = std::find(targets.begin(), targets.end(), view) != targets.end();
+                if (uploads.at(name).is_object() != included) return false;
+            }
+            return true;
+        }
         const auto target = intent.at("target_view").get<std::string>();
         const auto& modes = plan.at("target_modes"); const auto& bases = plan.at("base_versions");
         return expected == Json::array({target}) && plan.at("dependency_views").is_array() &&
@@ -304,6 +320,8 @@ std::optional<AdvancedCreation::GroupSnapshot> AdvancedMultiviewClient::parse_gr
         result.initial_input = parse_draft(value.at("initial_input"));
         result.saved_draft = parse_draft(value.at("saved_draft"));
         if (!value.at("latest_submitted_draft").is_null()) result.latest_submitted_draft = parse_draft(value.at("latest_submitted_draft"));
+        if (auto mode = value.find("latest_submitted_input_mode"); mode != value.end() && mode->is_string())
+            result.latest_submitted_input_mode = mode->get<std::string>();
         if (!value.at("active_operation_id").is_null()) {
             result.active_operation_id = value.at("active_operation_id").get<std::string>();
             if (!valid_id(result.active_operation_id)) return {};

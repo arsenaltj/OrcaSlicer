@@ -105,9 +105,6 @@ class AdvancedMultiviewApplication:
             check_revision(group, request.get("expected_group_revision"))
             if group["active_operation_id"] or self.model_busy(group_id):
                 raise RequestError("group_busy", "The group already has an active operation.", 409)
-            allowed = design_targets(group)
-            if group["source"] == "image" and "front" not in allowed:
-                raise RequestError("missing_front", "A front reference is required before generating.", 400)
             intent = design_request_fields(request["design_request"]) if "design_request" in request else None
             old = None
             if kind == "retry":
@@ -119,6 +116,36 @@ class AdvancedMultiviewApplication:
                     raise RequestError("revision_conflict", "A retry must preserve its original design scope.", 409)
                 intent = old_intent
             single = intent is not None and intent["scope"] == "single_view"
+            input_mode = intent.get("input_mode") if intent is not None else None
+            reuse_frozen = (old is not None and
+                            (not old["initial"] or group["input_epoch"] == old["frozen"]["input_epoch"]))
+            uploads = group["uploads"]
+            source = group["source"]
+            projected_draft = None
+            if input_mode:
+                if reuse_frozen:
+                    projected_draft = deepcopy(old["draft"])
+                    uploads = old["frozen"]["uploads"]
+                elif kind == "retry":
+                    projected_draft = deepcopy(group["saved_draft"])
+                else:
+                    projected_draft = draft_fields(request)
+                if input_mode == "text":
+                    uploads = dict.fromkeys(VIEWS)
+                    source = "text"
+                else:
+                    source = "image"
+                    if not uploads.get("front"):
+                        raise RequestError("missing_front", "A front reference is required before generating.", 400)
+                if input_mode == "image":
+                    projected_draft["prompt"] = ""
+                elif not projected_draft["prompt"].strip():
+                    raise RequestError("empty_input", "Enter a description before generating.", 400)
+                allowed = design_targets({"source": source, "uploads": uploads, "saved_draft": projected_draft})
+            else:
+                allowed = design_targets(group)
+            if source == "image" and "front" not in allowed:
+                raise RequestError("missing_front", "A front reference is required before generating.", 400)
             if not allowed and not single:
                 raise RequestError("invalid_request", "An image or description is required before generating.", 400)
             if intent is not None:
@@ -141,14 +168,14 @@ class AdvancedMultiviewApplication:
             if kind == "initial":
                 if group["published"]:
                     raise RequestError("invalid_group_state", "This group already has an initial operation.", 409)
-                draft = deepcopy(group["saved_draft"])
+                draft = projected_draft if input_mode else deepcopy(group["saved_draft"])
                 selected = allowed
                 bases = dict.fromkeys(selected)
                 retry_of = None
                 initial = True
                 reusable = {}
             elif kind == "edit":
-                draft = draft_fields(request)
+                draft = projected_draft if input_mode else draft_fields(request)
                 if single:
                     # A local edit is authorized by its current card or failed attempt.
                     # Uploaded directions still determine the bulk generation scope.
@@ -190,7 +217,8 @@ class AdvancedMultiviewApplication:
                         raise RequestError("invalid_request", "Only unsuccessful targets can be retried.", 409)
                 initial = old["initial"]
                 retry_uses_current_input = initial and group["input_epoch"] != old["frozen"]["input_epoch"]
-                draft = deepcopy(group["saved_draft"] if retry_uses_current_input else old["draft"])
+                draft = (projected_draft if input_mode else
+                         deepcopy(group["saved_draft"] if retry_uses_current_input else old["draft"]))
                 if retry_uses_current_input:
                     # A failed-card retry may use newly supplied source content,
                     # but it remains bound to the original paid provider/model.
@@ -223,17 +251,17 @@ class AdvancedMultiviewApplication:
                                  (view != "front" and (group["uploads"].get("front") or context.get("front"))))
                 if not has_reference and not (draft["prompt"].strip() or intent["local_prompt"].strip()):
                     raise RequestError("empty_input", "Enter a description for this direction or provide a reference.", 400)
-            elif kind == "edit" and not group["uploads"].get("front") and not context.get("front"):
-                if any(not bases[v] and v != "front" and not group["uploads"].get(v) for v in selected):
+            elif kind == "edit" and not uploads.get("front") and not context.get("front"):
+                if any(not bases[v] and v != "front" and not uploads.get(v) for v in selected):
                     if "front" not in selected:
                         dependencies.append("front")
                     selected = tuple(v for v in VIEWS if v == "front" or v in selected)
                     bases["front"] = None
             modes = {v: "initial" if initial or not bases[v] else "edit" for v in selected}
-            frozen = {"input_epoch": group["input_epoch"], "uploads": deepcopy(group["uploads"]),
-                      "source": group["source"], "context": context,
+            frozen = {"input_epoch": group["input_epoch"], "uploads": deepcopy(uploads),
+                      "source": source, "context": context,
                       "pending_views": list(group["pending_views"]),
-                      "changed_upload_views": list(group["changed_upload_views"]),
+                      "changed_upload_views": [] if input_mode == "text" else list(group["changed_upload_views"]),
                       "view_contract": view_contract_snapshot(), "design_targets": list(allowed)}
             if kind == "retry" and not retry_uses_current_input:
                 frozen = deepcopy(old["frozen"])
@@ -251,7 +279,7 @@ class AdvancedMultiviewApplication:
             if intent is not None:
                 plan["design_request"] = intent
         capability = self.capabilities(draft["design_provider"], draft["design_model"])
-        self._check_capability(capability, modes.values(), group["source"])
+        self._check_capability(capability, modes.values(), frozen["source"])
         if capability.get("model"):
             draft["design_model"] = capability["model"]
         with self.repository.transaction():
@@ -337,7 +365,8 @@ class AdvancedMultiviewApplication:
                 if capability is None:
                     return plan["draft"]["design_provider"], plan["draft"]["design_model"]
                 self._check_capability(capability, plan.get("target_modes", {v: "initial" if plan["initial"] else "edit"
-                                                                           for v in plan["targets"]}).values(), group["source"])
+                                                                           for v in plan["targets"]}).values(),
+                                       plan["frozen"]["source"])
             operation = {**deepcopy(plan), "schema": OPERATION_SCHEMA, "state": "stopped" if stopped else "queued",
                          "new_image_calls": 0, "stop_intent": stopped, "created_at": time.time(),
                          "attempts": {v: {"id": new_id(), "view": v, "base_version_id": plan["base_versions"][v],
@@ -351,8 +380,13 @@ class AdvancedMultiviewApplication:
             group["published"] = True
             group["stop_intent"] = False
             if not single:
+                input_mode = intent.get("input_mode") if intent is not None else None
+                saved_prompt = group["saved_draft"]["prompt"]
                 group["saved_draft"] = deepcopy(plan["draft"])
+                if input_mode == "image":
+                    group["saved_draft"]["prompt"] = saved_prompt
                 group["latest_submitted_draft"] = deepcopy(plan["draft"])
+                group["latest_submitted_input_mode"] = input_mode
             for view, attempt in operation["attempts"].items():
                 group["views"][view]["latest_attempt"] = {"operation_id": command_id,
                     "attempt_id": attempt["id"], "state": "queued", "error": None}

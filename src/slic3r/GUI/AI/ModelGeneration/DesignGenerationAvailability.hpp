@@ -13,6 +13,11 @@ inline bool design_generation_clickable(bool busy, const PostGenerationUiState& 
     return !busy && post_generation_return_to_design_allowed(workbench);
 }
 
+inline bool smart_creation_has_mixed_input(const ModelGenerationUIInput& input)
+{
+    return !input.image_path.empty() && !input.prompt.empty();
+}
+
 inline std::string design_generation_rejection(const ModelGenerationUIInput& input,
     bool service_available, bool busy, const PostGenerationUiState& workbench,
     bool palette_ready)

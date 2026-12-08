@@ -38,6 +38,77 @@
 
 using namespace Slic3r::GUI;
 
+TEST_CASE("Smart creation submits only the input selected by its tab", "[UiRedesign][SmartCreationInput]")
+{
+    ModelGenerationUIInput draft;
+    draft.image_path = "reference.png";
+    draft.prompt = "a small cat";
+    draft.style = "custom";
+    draft.custom_style = "smooth surface";
+
+    const auto picture = smart_creation_submission_input(draft, SmartCreationInputMode::Image, true);
+    CHECK(picture.image_path == draft.image_path);
+    CHECK(picture.prompt.empty());
+    CHECK(picture.style == draft.style);
+    CHECK(picture.custom_style == draft.custom_style);
+    CHECK(smart_creation_missing_input(picture, SmartCreationInputMode::Image) == nullptr);
+    CHECK_FALSE(smart_creation_has_mixed_input(picture));
+
+    const auto words = smart_creation_submission_input(draft, SmartCreationInputMode::Text, true);
+    CHECK(words.image_path.empty());
+    CHECK(words.prompt == draft.prompt);
+    CHECK(words.style == draft.style);
+    CHECK(words.custom_style == draft.custom_style);
+    CHECK(smart_creation_missing_input(words, SmartCreationInputMode::Text) == nullptr);
+    CHECK_FALSE(smart_creation_has_mixed_input(words));
+    CHECK(smart_creation_has_mixed_input(draft));
+    CHECK(smart_creation_submission_input(draft, SmartCreationInputMode::Image, true) == picture);
+    CHECK(draft.image_path == "reference.png");
+    CHECK(draft.prompt == "a small cat");
+}
+
+TEST_CASE("Smart creation validates the selected draft even if the other tab has content", "[UiRedesign][SmartCreationInput]")
+{
+    ModelGenerationUIInput draft;
+    draft.image_path = "missing.png";
+    draft.prompt = std::string(" \t\r\n") + "\xE3\x80\x80";
+    const auto picture = smart_creation_submission_input(draft, SmartCreationInputMode::Image, false);
+    const auto* picture_error = smart_creation_missing_input(picture, SmartCreationInputMode::Image);
+    REQUIRE(picture_error != nullptr);
+    CHECK(std::string(picture_error) == "smart_missing_image");
+    const auto words = smart_creation_submission_input(draft, SmartCreationInputMode::Text, true);
+    const auto* text_error = smart_creation_missing_input(words, SmartCreationInputMode::Text);
+    REQUIRE(text_error != nullptr);
+    CHECK(std::string(text_error) == "smart_missing_description");
+    CHECK(smart_creation_has_description(" \tcat "));
+    CHECK(smart_creation_has_description("\xE3\x80\x80" "cat"));
+
+    const auto max_bytes = ModelGenerationPresentation::MAX_MODEL_INPUT_BYTES;
+    for (const auto bytes : {max_bytes - 1, max_bytes, max_bytes + 1}) {
+        draft.prompt = "\xE7\x8C\xAB" + std::string(bytes - 3, 'x');
+        const auto with_image = smart_creation_submission_input(draft, SmartCreationInputMode::Image, true);
+        const auto text_only = smart_creation_submission_input(draft, SmartCreationInputMode::Text, true);
+        CHECK(smart_creation_missing_input(with_image, SmartCreationInputMode::Image) == nullptr);
+        CHECK(with_image.prompt.empty());
+        CHECK(text_only.prompt == draft.prompt);
+        CHECK(design_generation_rejection(text_only, true, false, {}, true) ==
+            (bytes > max_bytes ? "prompt_too_long" : ""));
+    }
+}
+
+TEST_CASE("Smart creation selects the original input on opening history", "[UiRedesign][SmartCreationInput]")
+{
+    ModelGenerationUIInput record;
+    CHECK(smart_creation_history_mode(record, false) == SmartCreationInputMode::Image);
+    record.image_path = "reference.png";
+    CHECK(smart_creation_history_mode(record, true) == SmartCreationInputMode::Image);
+    record.prompt = "old description";
+    CHECK(smart_creation_history_mode(record, true) == SmartCreationInputMode::Image);
+    CHECK(smart_creation_history_mode(record, false) == SmartCreationInputMode::Text);
+    record.image_path.clear();
+    CHECK(smart_creation_history_mode(record, false) == SmartCreationInputMode::Text);
+}
+
 TEST_CASE("Creation bitmaps invalidate on content size and DPI instead of file paths", "[UiRedesign][CreationPreview]")
 {
     CreationBitmapCache cache;

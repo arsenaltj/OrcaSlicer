@@ -9,6 +9,17 @@
 namespace Slic3r::GUI::AdvancedCreation {
 
 enum class ViewId : std::size_t { Front, Left, Back, Right };
+enum class InputMode { Image, Text, ImageText };
+inline const char* input_mode_name(InputMode mode)
+{
+    switch (mode) {
+    case InputMode::Image: return "image";
+    case InputMode::Text: return "text";
+    case InputMode::ImageText: return "image_text";
+    }
+    return "image";
+}
+
 enum class SelectionContext { Design, Model, DesignForNextModel };
 inline constexpr std::array<ViewId, 4> AllViews {ViewId::Front, ViewId::Left, ViewId::Back, ViewId::Right};
 inline constexpr std::size_t index(ViewId view) { return static_cast<std::size_t>(view); }
@@ -77,6 +88,7 @@ struct GroupSnapshot {
     DesignDraft initial_input;
     DesignDraft saved_draft;
     std::optional<DesignDraft> latest_submitted_draft;
+    std::string latest_submitted_input_mode;
     std::array<DesignView, 4> views;
     std::string active_operation_id;
     std::string execution_state;

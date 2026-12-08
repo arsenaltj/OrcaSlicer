@@ -8,11 +8,12 @@
 
 namespace Slic3r::GUI {
 
-inline wxSize fit_design_preview(wxSize space, wxSize preferred)
+inline wxSize fit_design_preview(wxSize space, wxSize aspect)
 {
-    if (space.x <= 0 || space.y <= 0 || preferred.x <= 0 || preferred.y <= 0) return {0, 0};
-    const double scale = std::min({1.0, double(space.x) / preferred.x, double(space.y) / preferred.y});
-    return {std::max(1, int(std::lround(preferred.x * scale))), std::max(1, int(std::lround(preferred.y * scale)))};
+    if (space.x <= 0 || space.y <= 0 || aspect.x <= 0 || aspect.y <= 0) return {0, 0};
+    const double scale = std::min(double(space.x) / aspect.x, double(space.y) / aspect.y);
+    return {std::clamp(int(std::lround(aspect.x * scale)), 1, space.x),
+            std::clamp(int(std::lround(aspect.y * scale)), 1, space.y)};
 }
 
 inline wxRect center_design_preview(wxSize viewport, wxSize content)
@@ -20,10 +21,22 @@ inline wxRect center_design_preview(wxSize viewport, wxSize content)
     return {(viewport.x - content.x) / 2, (viewport.y - content.y) / 2, content.x, content.y};
 }
 
-inline std::array<wxRect, 4> design_preview_grid(wxSize viewport, int fit_height, wxSize preferred, int gap)
+inline int design_preview_fit_height(wxSize viewport, int vertical_inset)
 {
+    const int inset = std::clamp(vertical_inset, 0, std::max(0, (viewport.y - 2) / 2));
+    return std::max(0, viewport.y - 2 * inset);
+}
+
+inline wxRect design_preview_single(wxSize viewport, wxSize aspect, int vertical_inset)
+{
+    return center_design_preview(viewport, fit_design_preview({viewport.x, design_preview_fit_height(viewport, vertical_inset)}, aspect));
+}
+
+inline std::array<wxRect, 4> design_preview_grid(wxSize viewport, wxSize aspect, int vertical_inset, int gap)
+{
+    const int fit_height = design_preview_fit_height(viewport, vertical_inset);
     gap = std::clamp(gap, 0, std::max(0, std::min(viewport.x, fit_height) - 2));
-    const auto card = fit_design_preview({(viewport.x - gap) / 2, (fit_height - gap) / 2}, preferred);
+    const auto card = fit_design_preview({(viewport.x - gap) / 2, (fit_height - gap) / 2}, aspect);
     const auto block = center_design_preview(viewport, {2 * card.x + gap, 2 * card.y + gap});
     std::array<wxRect, 4> result;
     for (int i = 0; i < 4; ++i)

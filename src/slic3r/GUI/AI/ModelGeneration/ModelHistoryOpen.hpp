@@ -72,6 +72,21 @@ struct ModelHistoryOpenRequest {
     std::function<void()> drained;
     std::function<void()> restored, restore_presentation;
 
+    bool matches_installed_asset(uint64_t expected_request, const std::string& displayed_asset) const {
+        return expected_request != 0 && generation == expected_request && installed && !canceled &&
+            !entry.job_id.empty() && entry.job_id == displayed_asset;
+    }
+
+    const ModelLibraryEntry* original_selection_for_installed_asset(
+        uint64_t expected_request, const std::string& displayed_asset) const
+    {
+        // The resolved entry can be a certified repair of the selected model.
+        if (!matches_installed_asset(expected_request, displayed_asset) ||
+            selected_asset.empty() || selection.job_id != selected_asset)
+            return nullptr;
+        return &selection;
+    }
+
     // Cancellation keeps the request/busy gate until its parser has returned.
     // Both methods run on the GUI thread; canceled is the worker's stop token.
     bool cancel_after_drain(std::function<void()> resume) {

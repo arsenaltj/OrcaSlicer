@@ -587,6 +587,11 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
     m_history_rollback_pending = false;
     m_pending_history_open_event.reset();
     m_pending_workbench_outcome.reset();
+    if (ready && history_request) {
+        m_smart_history_input.reset();
+        if (!detached && m_smart_creation && source.page == int(Page::Image) && !m_page_coordinator.advanced())
+            m_smart_history_input = m_model_generation_host->snapshot_smart_history_input(history_request);
+    }
     if (ready) m_model_generation_host->finish_history_model_open(true);
     if (ready && !detached) {
         m_image_page_view_only = false;
