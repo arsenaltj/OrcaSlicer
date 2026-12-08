@@ -477,12 +477,24 @@ endif()
 target_sources(orca_slicer_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/nanosvg_impl.cpp")
 target_link_libraries(orca_slicer_core PRIVATE "$<LINK_ONLY:png_static>" "$<LINK_ONLY:zlibstatic>")
 if(ORCA_MOBILE_TEXTURE_IMPORT)
+ if(NOT EXISTS "${OPENCV_CONFIG_FILE_INCLUDE_DIR}/opencv2/opencv_modules.hpp"
+    OR NOT EXISTS "${OPENCV_CONFIG_FILE_INCLUDE_DIR}/opencv2/cvconfig.h")
+  message(FATAL_ERROR "Pinned OpenCV generated headers are unavailable")
+ endif()
+ if(NOT EXISTS "${ORCA_MOBILE_CGAL_INCLUDE}/CGAL/Exact_predicates_inexact_constructions_kernel.h")
+  message(FATAL_ERROR "Texture import requires verified CGAL 6.2.1 public headers")
+ endif()
  target_link_libraries(orca_slicer_core PRIVATE assimp jpeg-static opencv_core opencv_imgproc opencv_imgcodecs)
  add_dependencies(orca_slicer_core orca_mobile_jpeg_external)
  target_include_directories(orca_slicer_core PRIVATE "${_orca_jpeg_source_include}" "${jpeg_BINARY_DIR}"
-  "${opencv_SOURCE_DIR}/include" "${opencv_BINARY_DIR}"
+  "${opencv_SOURCE_DIR}/include" "${opencv_BINARY_DIR}" "${OPENCV_CONFIG_FILE_INCLUDE_DIR}"
   "${opencv_SOURCE_DIR}/modules/core/include" "${opencv_SOURCE_DIR}/modules/imgproc/include"
-  "${opencv_SOURCE_DIR}/modules/imgcodecs/include" ${OpenCV_INCLUDE_DIRS})
+  "${opencv_SOURCE_DIR}/modules/imgcodecs/include" "${ORCA_MOBILE_CGAL_INCLUDE}" ${OpenCV_INCLUDE_DIRS})
+ set_source_files_properties(
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/TextureToColor.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/ColorUtils.cpp"
+  PROPERTIES COMPILE_DEFINITIONS "CGAL_DISABLE_GMP=1;CGAL_NO_CORE=1"
+  SKIP_PRECOMPILE_HEADERS ON)
  target_compile_definitions(orca_slicer_core PUBLIC ORCA_MOBILE_TEXTURE_IMPORT=1)
 endif()
 # The mobile implementation is a platform-specific build of the same public
