@@ -192,7 +192,51 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
  set(WITH_SIMD OFF CACHE BOOL "" FORCE)
  FetchContent_Declare(jpeg URL https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.0.zip
   URL_HASH SHA256=1b4c2cb6cba1ca5e53b9e85eeeab02154cab4b70894c96e97a9c747a26d19d63)
- FetchContent_MakeAvailable(jpeg)
+ # Upstream libjpeg-turbo deliberately rejects add_subdirectory(), which is
+ # what FetchContent_MakeAvailable() would use. Keep the pinned source but
+ # build it with the same Android toolchain in its own CMake project.
+ FetchContent_GetProperties(jpeg)
+ if(NOT jpeg_POPULATED)
+  FetchContent_Populate(jpeg)
+ endif()
+ if(NOT EXISTS "${jpeg_SOURCE_DIR}/jpeglib.h")
+  message(FATAL_ERROR "Pinned libjpeg-turbo source is missing jpeglib.h")
+ endif()
+ include(ExternalProject)
+ file(MAKE_DIRECTORY "${jpeg_BINARY_DIR}")
+ if(MSVC)
+  set(_orca_jpeg_archive "${jpeg_BINARY_DIR}/jpeg-static.lib")
+ else()
+  set(_orca_jpeg_archive "${jpeg_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}jpeg${CMAKE_STATIC_LIBRARY_SUFFIX}")
+ endif()
+ ExternalProject_Add(orca_mobile_jpeg_external
+  SOURCE_DIR "${jpeg_SOURCE_DIR}"
+  BINARY_DIR "${jpeg_BINARY_DIR}"
+  DOWNLOAD_COMMAND ""
+  UPDATE_COMMAND ""
+  PATCH_COMMAND ""
+  CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+  CMAKE_ARGS
+   "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+   "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+   "-DANDROID_ABI=${ANDROID_ABI}"
+   "-DANDROID_PLATFORM=${ANDROID_PLATFORM}"
+   "-DANDROID_STL=${ANDROID_STL}"
+   "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+   "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
+   "-DENABLE_SHARED=OFF"
+   "-DENABLE_STATIC=ON"
+   "-DWITH_SIMD=OFF"
+   "-DWITH_TURBOJPEG=OFF"
+   "-DWITH_TOOLS=OFF"
+   "-DWITH_TESTS=OFF"
+  BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target jpeg-static --parallel 1
+  INSTALL_COMMAND ""
+  BUILD_BYPRODUCTS "${_orca_jpeg_archive}")
+ add_library(jpeg-static STATIC IMPORTED GLOBAL)
+ set_target_properties(jpeg-static PROPERTIES IMPORTED_LOCATION "${_orca_jpeg_archive}"
+  INTERFACE_INCLUDE_DIRECTORIES "${jpeg_SOURCE_DIR};${jpeg_BINARY_DIR}")
+ add_dependencies(jpeg-static orca_mobile_jpeg_external)
  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
  set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
  set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
@@ -207,8 +251,8 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
   URL_HASH SHA256=66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb)
  FetchContent_MakeAvailable(assimp)
  set(BUILD_LIST core,imgcodecs,imgproc CACHE STRING "" FORCE)
- set(JPEG_LIBRARY jpeg-static CACHE STRING "" FORCE)
- set(JPEG_INCLUDE_DIR "${jpeg_SOURCE_DIR};${jpeg_BINARY_DIR}" CACHE STRING "" FORCE)
+ set(JPEG_LIBRARY "${_orca_jpeg_archive}" CACHE FILEPATH "" FORCE)
+ set(JPEG_INCLUDE_DIR "${jpeg_SOURCE_DIR}" CACHE PATH "" FORCE)
  set(PNG_LIBRARY png_static CACHE STRING "" FORCE)
  set(PNG_PNG_INCLUDE_DIR "${png_SOURCE_DIR};${png_BINARY_DIR}" CACHE STRING "" FORCE)
  foreach(_option BUILD_TESTS BUILD_PERF_TESTS BUILD_EXAMPLES BUILD_JAVA BUILD_opencv_apps BUILD_opencv_python2 BUILD_opencv_python3
@@ -225,6 +269,11 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
  FetchContent_Declare(opencv URL https://github.com/opencv/opencv/archive/refs/tags/4.14.0.tar.gz
   URL_HASH SHA256=ee8fb9b30eb60850431b4656447080e3737b56e45719c92b67f245950609f86e)
  FetchContent_MakeAvailable(opencv)
+ if(NOT TARGET opencv_imgcodecs)
+  message(FATAL_ERROR "Pinned OpenCV imgcodecs target is unavailable")
+ endif()
+ add_dependencies(opencv_imgcodecs orca_mobile_jpeg_external)
+ target_include_directories(opencv_imgcodecs PRIVATE "${jpeg_BINARY_DIR}")
  if(_orca_texture_restore_shared_defined)
   set(BUILD_SHARED_LIBS "${_orca_texture_restore_shared}" CACHE BOOL "" FORCE)
  else()
@@ -392,6 +441,7 @@ target_sources(orca_slicer_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/nanosvg_impl.
 target_link_libraries(orca_slicer_core PRIVATE "$<LINK_ONLY:png_static>" "$<LINK_ONLY:zlibstatic>")
 if(ORCA_MOBILE_TEXTURE_IMPORT)
  target_link_libraries(orca_slicer_core PRIVATE assimp jpeg-static opencv_core opencv_imgproc opencv_imgcodecs)
+ add_dependencies(orca_slicer_core orca_mobile_jpeg_external)
  target_include_directories(orca_slicer_core PRIVATE "${jpeg_SOURCE_DIR}" "${jpeg_BINARY_DIR}"
   "${opencv_SOURCE_DIR}/include" "${opencv_BINARY_DIR}"
   "${opencv_SOURCE_DIR}/modules/core/include" "${opencv_SOURCE_DIR}/modules/imgproc/include"

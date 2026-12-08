@@ -64,6 +64,9 @@ consumer checks requested and normalized effective hashes separately.
 
 `ORCA_MOBILE_TEXTURE_IMPORT=ON` additionally requires real triangulation and builds
 the desktop Assimp/TexturePainting/Core sampling path without GUI dependencies.
+The pinned libjpeg-turbo source is built as a separate CMake ExternalProject
+because its upstream build rejects `add_subdirectory()`; the SDK links the
+static codec output from the same Android toolchain and build configuration.
 `texturedSourceModel` capability v1 advertises `prepareTexturedSourceModel`, GLB,
 embedded PNG/JPEG only, no external resources, and exact image/file limits.
 
