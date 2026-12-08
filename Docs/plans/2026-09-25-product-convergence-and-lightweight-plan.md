@@ -135,6 +135,41 @@ Windows 实窗 7/7 通过，定向 C++ 123/123 通过。用相同宽度、200% �
 
 构建并部署到 `.tmp/dev/run`，源码身份 `f9933cf7efc1c73faf6ed4115d1da34c7e88d7d41ba80eefeedd2bb3af28ed04`。构建收据 `.tmp/dev/logs/20261208-105109-026/result.json`，定向测试收据 `.tmp/dev/logs/20261208-110126-735/result.json`，验收证据 `.tmp/dev/evidence/creation-input-layout-20261208/index.html`。临时缩放和本机服务测试条件已恢复，匹配运行树已正常重启。
 
+<a id="advanced-preview-sizing-20261208"></a>
+### 高级模式四格和单图预览等比放大
+
+同一事项的显示调整在 `codex/team/integration` 本机会话完成。两种预览保留原卡片宽高比，以状态提示和底部切换组之间的实际空间等比缩放。高度预算上下各留 12 DIP，四格间距 8 DIP，窄窗优先缩放适配宽度。切换组底边对齐左栏面板。改动在 `AdvancedCreationWorkspace` 和 `AdvancedPreviewLayout`，由现有预览控件消费布局矩形。
+
+Windows Release 源码身份 `b23b30598b67e5e1d682f4f08ff40794026427b515f1c4443f1a810c840ed289`。保留原运行实例，使用独立运行树和历史套图副本对照。Windows 200% 实窗通过空态、普通及窄窗口、最大化、历史栏收展、缩略图切换、局部浮层随缩放、双击详情和 3D 阶段选图。最大化时同一套图的图片显示边长，四格由 472 增至 544 像素，单图由 1048 增至 1145 像素。C++ 高级创作 113/113 通过，模型调用 0/10。实窗证据 `.tmp/dev/evidence/advanced-preview-sizing-20261208/index.html`。
+
+<a id="advanced-mode-button-background-20261208"></a>
+### 高级页顶部模式按钮圆角底色
+
+用户确认方案后，在 `codex/team/integration` 本机会话修改 `AdvancedCreationWorkspace` 的两个顶部按钮实例。背景擦除和圆角绘制共用中央父容器的画布色，原按钮事件继续处理页面切换。
+
+Windows Release 源码身份 `328dacd53502af50a1584a1c38ffff2d521e7127d38e62b0e445b83be2f8a460`。独立配置实窗验收 6/6 通过，覆盖四角采样、悬停与按下、移出松开、Tab/Space、往返切页 5 次、100%/150%/200% 窗口恢复和相邻预览／输入页签。旧版四角 RGB(35,35,38)，新版与画布同为 RGB(49,49,53)。已恢复原 200% 缩放，模型调用 0 次。构建收据 `.tmp/dev/logs/20261208-142954-607/result.json`，实窗证据 `.tmp/dev/evidence/creation-mode-button-fix-20261208/index.html`。
+
+<a id="creation-mode-appearance-20261208"></a>
+### 统一智能页和高级页顶部模式按钮
+
+`codex/team/integration` 本机会话完成。两页复用顶部模式按钮的尺寸、布局和绘制规则。每个按钮 150 × 40 DIP，间距 6 DIP，圆角半径 10 DIP。智能页移除深色底座。`RedesignShell` 的切页入口继续控制导航，智能页的 `Button` 继续承接焦点、鼠标和辅助功能。
+
+Windows Release 源码身份 `57d927ff2669e8a18c5fb5e3573e65729fc2a56113903dd8552f9b809680f3bc`，独立配置实窗 7/7 通过。两页在 100%、150%、200% 缩放和窗口恢复后保持居中，按钮间距和四角与画布同色。鼠标往返 5 次和双向空格切页正常。参考图、描述草稿和单图预览在往返后保留，测试进程退出码 0，已恢复原 200% 缩放。模型调用 0 次。验收报告 `.tmp/dev/evidence/creation-mode-appearance-20261208/index.html`，构建收据 `.tmp/dev/logs/20261208-151721-735/result.json`。
+
+<a id="advanced-image-text-hint-20261208"></a>
+### 高级模式图文页描述框占位文案
+
+`codex/team/integration` 本机会话完成。图文页的空描述框显示「结合已上传的参考图，描述希望保留或调整的细节」。共享描述框按高级模式的当前输入页签更新占位文案。程序清空草稿时在输入值同步后恢复占位文案。图与描述的提交校验仍由 `AdvancedCreationSession` 处理。
+
+Windows Release 源码身份 `91ea0ec2b7ba78c1c05bcaa9c4e1e1face70b7560e22105a5e009811ffed8fe6`。使用独立配置实窗验收 5/5，通过主图上传前后、三页往返、草稿保留与清空、图文缺项 Tip、普通与窄窗口及 100%/200% 缩放。模型调用 0 次，原 200% 缩放已恢复。实窗证据 `.tmp/dev/evidence/advanced-image-text-hint-20261208/index.html`，构建收据 `.tmp/dev/logs/20261208-163104-062/result.json`。
+
+<a id="advanced-sidebar-heading-20261208"></a>
+### 高级模式左栏标题合并与内容上移
+
+`codex/team/integration` 本机会话完成。左栏以阶段切换条开头，2D 阶段把「生成模型」放到「新建创作」同一行并保留上传说明。3D 阶段的第一个内容项为「3D模型选择」。改动落在 `AdvancedCreationWorkspace` 的左栏布局与标题初始化。
+
+Windows Release 源码身份 `2b2fa670c300dc56129e1b42330d66ac96842c7388cb60702f1e9234a60cb66f`。同窗口 200% 缩放实测阶段切换条、标题行和页签均上移 36 DIP。Windows 实窗 5/5 通过，覆盖三页签、上传说明、2D/3D 切换、草稿和新建、100%/200% 短窗口滚动及固定底部按钮。模型调用 0 次，已恢复原 200% 缩放。验收证据 `.tmp/dev/evidence/advanced-sidebar-heading-20261208/index.html`，构建收据 `.tmp/dev/logs/20261208-165648-930/result.json`。
+
 ---
 
 <a id="smart-creation-input-tabs-20261207"></a>

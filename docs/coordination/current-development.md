@@ -12,6 +12,51 @@
 
 ---
 
+# UX/ADVANCED-MULTIVIEW-20261107｜左栏标题合并（2026-12-08）
+
+**主线**　[高级模式左栏标题合并与内容上移](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-sidebar-heading-20261208)。
+**本轮**　阶段切换和标题行上移 36 DIP，Windows 实窗 5/5 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已部署到 `.tmp/dev/run`，可在独立测试窗口查看。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜图文页占位文案（2026-12-08）
+
+**主线**　[高级模式图文页描述框文案](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-image-text-hint-20261208)。
+**本轮**　图文页显示指定占位文案，Windows 实窗 5/5 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已部署到 `.tmp/dev/run`，独立测试窗口停在高级图文页。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜统一顶部模式按钮（2026-12-08）
+
+**主线**　[两页顶部模式按钮统一](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-mode-appearance-20261208)。
+**本轮**　智能页移除深色底座，两页复用尺寸和绘制规则。Windows 实窗 7/7 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已安装到 `.tmp/dev/run`，测试实例正常退出。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜顶部模式按钮圆角（2026-12-08）
+
+**主线**　[高级页顶部模式按钮底色](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-mode-button-background-20261208)。
+**本轮**　高级页顶部两按钮使用父容器画布色，Windows 实窗 6/6 通过。
+**未结**　本轮验收结清，模型调用 0 次，恢复原 200% 缩放。
+**下一步**　可在新版主窗口查看高级页顶部圆角。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜四格和单图预览（2026-12-08）
+
+**主线**　[高级模式中央预览布局](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-preview-sizing-20261208)。
+**本轮**　等比放大两种预览并对齐切换组。Windows 实窗及 C++ 高级创作 113/113 通过。
+**未结**　本轮验收结清，模型调用 0/10。
+**下一步**　候选实窗停留在已保存套图的四格预览，保留原运行实例。
+
+---
+
 # UX/ADVANCED-MULTIVIEW-20261107｜高级模式输入 Tab（2026-12-08）
 
 **主线**　[高级模式三页签](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-creation-input-tabs-20261208)及[智能描述框底行和高级上传区微调](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-layout-20261208)。

@@ -422,57 +422,57 @@ private:
 
 class ShellModeButton final : public Button {
 public:
-    ShellModeButton(wxWindow* parent, const wxString& caption) : Button(parent, caption)
+    ShellModeButton(wxWindow* parent, const wxString& caption, bool selected) : Button(parent, caption)
     {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetName(caption);
         SetPaddingSize(wxSize(0, 0));
-        SetMinSize(FromDIP(wxSize(0, 34)));
         SetCursor(wxCursor(wxCURSOR_HAND));
-        style_text(this, primary_text_colour(), 10);
+        SetValue(selected);
+        style_text(this, selected ? wxColour(20, 20, 20) : primary_text_colour(), 11, selected);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
-            dc.SetBackground(wxBrush(wxColour(28, 28, 30)));
-            dc.Clear();
-            const auto size = GetClientSize();
-            dc.SetPen(*wxTRANSPARENT_PEN);
-            dc.SetBrush(wxBrush(GetValue() ? accent_colour() : wxColour(28, 28, 30)));
-            dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(10));
-            dc.SetFont(GetFont());
-            dc.SetTextForeground(!IsEnabled() ? wxColour(111, 111, 115) :
-                GetValue() ? wxColour(20, 20, 20) : wxColour(180, 180, 187));
-            dc.DrawLabel(GetLabel(), GetClientRect(), wxALIGN_CENTER);
-            if (HasFocus() && IsEnabled()) {
-                dc.SetPen(wxPen(wxColour(37, 111, 255), 1, wxPENSTYLE_DOT));
-                dc.SetBrush(*wxTRANSPARENT_BRUSH);
-                dc.DrawRoundedRectangle(GetClientRect().Deflate(FromDIP(2)), FromDIP(8));
-            }
+            CreationModeButtonStyle::paint(*this, GetValue(), m_hovered, m_pressed);
         });
-        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
-            SetMinSize(FromDIP(wxSize(0, 34)));
+        Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent& event) {
+            m_hovered = true;
+            Refresh(false);
             event.Skip();
         });
+        Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event) {
+            m_hovered = m_pressed = false;
+            Refresh(false);
+            event.Skip();
+        });
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+            m_pressed = IsEnabled();
+            Refresh(false);
+            event.Skip();
+        });
+        Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& event) {
+            m_pressed = false;
+            Refresh(false);
+            event.Skip();
+        });
+        Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent& event) {
+            m_pressed = false;
+            Refresh(false);
+            event.Skip();
+        });
+        Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
+        Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
     }
+private:
+    bool m_hovered {false};
+    bool m_pressed {false};
 };
 
-wxPanel* build_workspace_modes(wxWindow* parent, std::function<void()> show_advanced)
+wxBoxSizer* build_workspace_modes(wxWindow* parent, std::function<void()> show_advanced)
 {
-    auto* modes = new RoundedPanel(parent, wxDefaultSize,
-        wxColour(28, 28, 30), background_colour(), 12);
-    modes->SetMinSize(parent->FromDIP(wxSize(312, 40)));
-    auto* sizer = new wxBoxSizer(wxHORIZONTAL);
-    modes->SetSizer(sizer);
-    auto* smart = new ShellModeButton(modes, text("智能模式"));
-    smart->SetValue(true);
-    // The enabled mode retains the current page and all workflow state.
+    auto* smart = new ShellModeButton(parent, text("智能模式"), true);
+    auto* advanced = new ShellModeButton(parent, text("高级模式"), false);
     smart->Bind(wxEVT_BUTTON, [](wxCommandEvent&) {});
-    sizer->Add(smart, 1, wxALL, parent->FromDIP(3));
-    auto* advanced = new ShellModeButton(modes, text("高级模式"));
-    advanced->SetValue(false);
-    advanced->SetCursor(wxCursor(wxCURSOR_HAND));
     advanced->Bind(wxEVT_BUTTON, [show_advanced](wxCommandEvent&) { if (show_advanced) show_advanced(); });
-    sizer->Add(advanced, 1, wxALL, parent->FromDIP(3));
-    return modes;
+    return CreationModeButtonStyle::layout(*parent, smart, advanced);
 }
 
 class ImageDropTarget final : public wxFileDropTarget

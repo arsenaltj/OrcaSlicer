@@ -211,32 +211,6 @@ private:
     UploadInfoPopup* m_popup {nullptr};
 };
 
-class AdvancedTitleHeading final : public wxPanel {
-public:
-    explicit AdvancedTitleHeading(wxWindow* parent) : wxPanel(parent)
-    {
-        SetMinSize(FromDIP(wxSize(312, 20))); SetBackgroundStyle(wxBG_STYLE_PAINT);
-        SetToolTip(t("分别配置多视角2D设计图和四视角3D模型生成。"));
-        m_info_bg = create_scaled_bitmap("advanced_upload_info_bg", this, 16);
-        m_info_outline = create_scaled_bitmap("advanced_upload_info_outline", this, 12);
-        m_info_stem = create_scaled_bitmap("advanced_upload_info_stem", this, 5);
-        m_info_dot = create_scaled_bitmap("advanced_upload_info_dot", this, 1);
-        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this); dc.SetBackground(wxBrush(panel_colour())); dc.Clear();
-            dc.SetFont(logical_font(14, wxFONTWEIGHT_MEDIUM));
-            dc.SetTextForeground(wxColour(255, 255, 255, 230));
-            dc.DrawText(t("生成模型"), 0, 0);
-            const int icon_x = FromDIP(60);
-            dc.DrawBitmap(m_info_bg, icon_x, FromDIP(2), true);
-            dc.DrawBitmap(m_info_outline, icon_x + FromDIP(2), FromDIP(4), true);
-            dc.DrawBitmap(m_info_stem, icon_x + FromDIP(7), FromDIP(7), true);
-            dc.DrawBitmap(m_info_dot, icon_x + FromDIP(7), FromDIP(13), true);
-        });
-    }
-private:
-    wxBitmap m_info_bg, m_info_outline, m_info_stem, m_info_dot;
-};
-
 class AdvancedPromptTextCtrl final : public wxTextCtrl {
 public:
     explicit AdvancedPromptTextCtrl(wxWindow* parent, const wxSize& size)
@@ -1990,8 +1964,6 @@ struct AdvancedCreationWorkspace::Impl {
         sidebar->SetWindowStyleFlag(sidebar->GetWindowStyleFlag() | wxCLIP_CHILDREN);
         sidebar->SetMinSize(page.FromDIP(wxSize(344, -1))); outer->Add(sidebar, 0, wxEXPAND | wxRIGHT, page.FromDIP(16));
         auto* left = new wxBoxSizer(wxVERTICAL); sidebar->SetSizer(left);
-        auto* title_heading = new AdvancedTitleHeading(sidebar);
-        left->Add(title_heading, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
         stage_tabs = new AdvancedStageTabs(sidebar, [this](bool selected_model) { switch_stage(selected_model); });
         stage_tabs->SetName("advanced-creation-stage-tabs");
         left->Add(stage_tabs, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
@@ -2006,15 +1978,15 @@ struct AdvancedCreationWorkspace::Impl {
         model_inputs = new wxPanel(scroll); model_inputs->SetBackgroundColour(panel_colour());
         input_pages->Add(design_inputs, 0, wxEXPAND); input_pages->Add(model_inputs, 0, wxEXPAND);
         auto* inputs = new wxBoxSizer(wxVERTICAL); design_inputs->SetSizer(inputs);
-        auto* upload_header = new wxBoxSizer(wxHORIZONTAL);
-        auto* upload_title = new wxStaticText(design_inputs, wxID_ANY, t("上传多视角图片"));
-        upload_title->SetBackgroundColour(panel_colour());
-        upload_title->SetForegroundColour(wxColour(255, 255, 255, 230));
-        upload_title->SetFont(logical_font(14, wxFONTWEIGHT_MEDIUM));
-        upload_header->Add(upload_title, 0, wxALIGN_CENTER_VERTICAL);
+        auto* creation_header = new wxBoxSizer(wxHORIZONTAL);
+        auto* creation_title = new wxStaticText(design_inputs, wxID_ANY, t("生成模型"));
+        creation_title->SetBackgroundColour(panel_colour());
+        creation_title->SetForegroundColour(wxColour(255, 255, 255, 230));
+        creation_title->SetFont(logical_font(14, wxFONTWEIGHT_MEDIUM));
+        creation_header->Add(creation_title, 0, wxALIGN_CENTER_VERTICAL);
         auto* upload_info = new UploadInfoIcon(design_inputs);
-        upload_header->Add(upload_info, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, page.FromDIP(4));
-        upload_header->AddStretchSpacer();
+        creation_header->Add(upload_info, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, page.FromDIP(4));
+        creation_header->AddStretchSpacer();
         auto* fresh = new RoundedActionButton(design_inputs, t("新建创作"), true, 32);
         fresh_button = fresh;
         fresh->SetName("advanced-design-new-creation");
@@ -2030,8 +2002,8 @@ struct AdvancedCreationWorkspace::Impl {
             reset_preview();
             switch_stage(false, true);
         });
-        upload_header->Add(fresh, 0, wxALIGN_CENTER_VERTICAL);
-        inputs->Add(upload_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
+        creation_header->Add(fresh, 0, wxALIGN_CENTER_VERTICAL);
+        inputs->Add(creation_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
         inputs->AddSpacer(page.FromDIP(12));
         const auto card_face = upload_outer_colour();
         const auto input_face = black_overlay(card_face, 77);
@@ -2098,7 +2070,6 @@ struct AdvancedCreationWorkspace::Impl {
         style_smart_creation_text(prompt, 13, wxColour(230, 230, 233));
         static_cast<AdvancedPromptTextCtrl*>(prompt)->set_hint_colour(
             smart_creation_opaque_colour(wxColour(255, 255, 255, 115), input_face));
-        prompt->SetHint(t("描述你想创建的3D模型，例如一只可爱的小猫"));
         prompt_sizer->Add(prompt, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(12));
         auto* prompt_footer = new wxBoxSizer(wxHORIZONTAL);
         polish = new RoundedActionButton(prompt_box, wxEmptyString, false, 22);
@@ -2317,20 +2288,19 @@ struct AdvancedCreationWorkspace::Impl {
         model_inputs->Hide(); model->Hide(); stop->Hide(); reconcile->Hide();
         auto* center = new wxPanel(creation); center->SetBackgroundColour(background_colour()); center->SetMinSize(wxSize(0, 0));
         auto* center_sizer = new wxBoxSizer(wxVERTICAL); center->SetSizer(center_sizer); outer->Add(center, 1, wxEXPAND);
-        auto* modes = new wxBoxSizer(wxHORIZONTAL);
-        auto* smart = new RoundedActionButton(center, t("智能模式"), false, 40);
+        auto* smart = new RoundedActionButton(center, t("智能模式"), false, CreationModeButtonStyle::height);
+        auto* advanced = new RoundedActionButton(center, t("高级模式"), true, CreationModeButtonStyle::height);
+        smart->use_creation_mode_style();
+        advanced->use_creation_mode_style();
         smart->Bind(wxEVT_BUTTON, [show_smart](wxCommandEvent&) { if (show_smart) show_smart(); });
-        auto* advanced = new RoundedActionButton(center, t("高级模式"), true, 40);
-        smart->SetMinSize(page.FromDIP(wxSize(150, 40))); advanced->SetMinSize(page.FromDIP(wxSize(150, 40)));
-        modes->Add(smart, 0, wxRIGHT, page.FromDIP(6)); modes->Add(advanced);
-        center_sizer->Add(modes, 0, wxALIGN_CENTER | wxBOTTOM, page.FromDIP(8));
+        center_sizer->Add(CreationModeButtonStyle::layout(*center, smart, advanced),
+                          0, wxALIGN_CENTER | wxBOTTOM, page.FromDIP(8));
         status = new wxStaticText(center, wxID_ANY, wxEmptyString); style_text(status, secondary_text_colour(), 10);
-        status->SetMinSize(wxSize(0, -1)); center_sizer->Add(status, 0, wxEXPAND | wxBOTTOM, page.FromDIP(6));
+        status->SetMinSize(wxSize(0, -1)); center_sizer->Add(status, 0, wxEXPAND);
         grid = new wxPanel(center);
         grid->SetBackgroundColour(background_colour()); grid->SetMinSize(wxSize(0, 0));
         center_sizer->Add(grid, 1, wxEXPAND);
         preview_navigation = new wxPanel(center); preview_navigation->SetBackgroundColour(background_colour());
-        preview_navigation->SetMinSize(page.FromDIP(wxSize(0,52)));
         auto* preview_footer = new wxBoxSizer(wxVERTICAL); preview_navigation->SetSizer(preview_footer);
         auto* preview_modes = new RoundedPanel(preview_navigation,page.FromDIP(wxSize(68,36)),wxColour(31,31,31),background_colour(),8);
         preview_modes->SetMinSize(page.FromDIP(wxSize(68,36))); preview_modes->SetMaxSize(page.FromDIP(wxSize(68,36)));
@@ -2351,7 +2321,6 @@ struct AdvancedCreationWorkspace::Impl {
         preview_single_button->set_activation_guard(accept_preview_click);
         preview_grid_button->set_activation_guard(accept_preview_click);
         preview_footer->Add(preview_modes, 0, wxALIGN_CENTER_HORIZONTAL);
-        preview_footer->AddSpacer(page.FromDIP(16));
         center_sizer->Add(preview_navigation, 0, wxEXPAND);
         single_card = new ViewCard(grid, title(preview_view));
         single_card->SetName("advanced-design-single");
@@ -3110,16 +3079,14 @@ struct AdvancedCreationWorkspace::Impl {
     {
         const auto size = grid->GetClientSize();
         const bool single = preview_single;
-        // Keep the original sizing budget, then center the fitted preview in the viewport.
-        const int height_reserve = std::clamp(size.y - page.FromDIP(single ? 740 : 708), page.FromDIP(8), page.FromDIP(single ? 76 : 108));
-        const wxSize available(size.x, std::max(0, size.y - height_reserve));
+        const int vertical_inset = page.FromDIP(12);
         if (single) {
-            const auto preferred = page.FromDIP(wxSize(548, 740));
-            const auto bounds = center_design_preview(size, fit_design_preview(available, preferred));
+            const auto bounds = design_preview_single(size, {548, 740}, vertical_inset);
             if (single_card->GetRect() != bounds) single_card->SetSize(bounds);
         }
         show(single_card, single);
-        const auto design = design_preview_grid(size, available.y, page.FromDIP(wxSize(260, 350)), page.FromDIP(8));
+        const auto design = single ? std::array<wxRect, 4>{} :
+            design_preview_grid(size, {260, 350}, vertical_inset, page.FromDIP(8));
         for (auto view : AllViews) {
             const auto i = index(view);
             show(cards[i], !single);
@@ -3396,7 +3363,16 @@ struct AdvancedCreationWorkspace::Impl {
             else { local_pending = false; local_popover->set_busy(false); }
             local_popover->Raise();
         }
-        const auto value = t(draft.design.prompt.c_str()); if (prompt->GetValue() != value) prompt->ChangeValue(value);
+        const auto value = t(draft.design.prompt.c_str());
+        const bool prompt_changed = prompt->GetValue() != value;
+        if (prompt_changed)
+            prompt->ChangeValue(value);
+        const auto hint = input_mode == InputMode::ImageText
+            ? t("结合已上传的参考图，描述希望保留或调整的细节")
+            : t("描述你想创建的3D模型，例如一只可爱的小猫");
+        // The multiline hint can be cleared by ChangeValue even if its text is unchanged.
+        if (prompt->GetHint() != hint || (prompt_changed && value.empty()))
+            prompt->SetHint(hint);
         enable(prompt, input_editable()); enable(provider, input_editable());
         const bool yoyo_image = draft.design.provider == "yoyoclaw";
         show(image_model_label, yoyo_image); show(image_model, yoyo_image);
