@@ -1,3 +1,31 @@
+<a id="workspace-tabs-20261208"></a>
+
+# WORKSPACE-TABS｜工作台、切片与打印
+
+在 `task/upstream-backport-followups-20261205@5e90b84a2a` 拆分工作台、切片和打印入口。工作台保留总览、美颜和右侧模型历史。按 12 月 8 日实窗反馈，切片和打印沿用原有画布宽度。切片恢复已有工程和有效预览。打印提供设备、当前盘刀路及监控，缺刀路时引导回切片。工作台模型由「去切片」显式交接。导航采用 Figma 线框图标，选中时描边、文字及左侧指示条变蓝。 [Figma 导航](https://www.figma.com/design/RT3UGdgNumKCUfWKJ2hhLO?node-id=4683-37024)
+
+页面协调器管理切片准备与预览的路由。原生 Plater 持有工程、盘位、预设和刀路。准备切片首帧期间沿用来源 Tab 的高亮。工程暂存后的回滚使用本次原生导入的撤销记录，替换工程确认窗的取消直接结束本次交接。打印页通过现有画布挂载租约显示只读预览。
+
+固定目录 Windows Release 与 AI 集成检查通过。定向回归 226 项通过，2 项 Windows 符号链接用例跳过。200% 隔离主窗核对了切片和打印的全宽布局、工作台历史栏开合、蓝色线框图标、双盘交接及第 2 盘刀路往返。取消替换工程后留在工作台，直接点击「切片」仍显示第 2 盘和原刀路。100% 与 125% 缩放、工程暂存后的首帧失败及取消仍待实窗复测。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/verification.md)
+
+## 2026-12-08 打印机发现与切片预览修复
+
+双盘 Bambu Lab P1S 3MF 载入后使用通用 Orca 适配器。打印机选择窗沿用活动适配器发现，同时在非 Honor Forge 适配器下独立只读发现并按设备去重。荣耀发现结果随请求和工程校验。选择需换机的设备时进入现有打印机设置并预选 `Honor Forge 0.4 nozzle`。应用成功后保留当前盘，清除旧刀路，回到切片准备，并通过活动适配器重新发现所选设备。切片面板已移除游离的导出按钮，打印确认继续提供本地 G-code 导出。
+
+固定 Windows Release、AI 集成和 47 项定向回归通过。原双盘工程与本机虚拟打印机实窗覆盖刷新去重、取消换机、确认后回第 2 盘、重切、连接和导出。100%、125%、200% 已核对智能和原生预览左上角及切片、打印全宽布局。运行中切换到 125% 时已有预览一度偏移，重新切片后取景恢复。工程暂存后的首帧失败与取消仍待实窗复测。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/printer-discovery-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
+
+<a id="workbench-3mf-policy-20261208"></a>
+
+## 2026-12-08 工作台与原生打开共用 3MF 导入规则
+
+归档原件的 Honor Forge 工程版本标记决定导入方式。外部和无标记 3MF 在工作台按盘预览，「去切片」沿用原生几何导入，将模型按原尺寸和盘组追加到当前工程，使用当前打印机、耗材和工艺预设。旧历史在交接时重新识别原件。美颜子面的槽位按对象和部件映射写入，已编辑的实例优先于同一部件的未编辑实例。
+
+受支持的 Honor Forge 工程按原生方式恢复盘位、预设和已保存涂色。版本不兼容或预设不可恢复时，沿用「仅导入模型数据」和「取消」。外部 3MF 的信息提示复用生成完成 Toast，在工作台首帧就绪或原生追加成功后于窗口顶部显示 3 秒。历史重开和切盘沿用已有提示状态。
+
+第三方工程加载和主动选择第三方机型仍可能启用通用 Orca 适配器。打印页继续通过独立 Honor Forge 发现获取设备，确认换机后返回原盘重新切片。
+
+定向回归覆盖标记识别、盘组去重、涂色优先级和取消。双盘 Bambu 与无标记文件的追加、有效标记工程恢复、缺预设回退和虚拟打印机发现均有隔离实窗记录。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-3mf-policy-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
+
 <a id="beauty-overview-sync-20261207"></a>
 
 # BEAUTY-OVERVIEW-SYNC｜同步美颜总览与 3MF 分盘

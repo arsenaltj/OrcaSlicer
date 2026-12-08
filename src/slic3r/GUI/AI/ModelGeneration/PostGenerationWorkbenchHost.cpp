@@ -534,6 +534,7 @@ void ModelGenerationPanel::set_workbench_listener(PostGenerationWorkbenchListene
 
 void ModelGenerationPanel::publish_workbench_state()
 {
+    if (!m_save_and_return && m_workbench_editing) m_after_beauty_save = {};
     if (!m_shutdown && m_workbench_listener) m_workbench_listener(workbench_snapshot());
 }
 
@@ -651,7 +652,7 @@ bool ModelGenerationPanel::request_enter_beauty()
     return request_beauty_color_gate(true);
 }
 
-bool ModelGenerationPanel::request_return_overview()
+bool ModelGenerationPanel::request_return_overview(std::function<void()> after_return)
 {
     if (m_shutdown) return false;
     if (m_workbench_editing && m_beauty_overlay_bar) m_model_preview->cancel_beauty_edit_input();
@@ -672,14 +673,14 @@ bool ModelGenerationPanel::request_return_overview()
     // to do with it so Save always operates on the edited version.
     if (m_workbench_editing && m_finishing_before) {
         wxWeakRef<ModelGenerationPanel> weak(this);
-        auto restored = [weak](bool ok) {
+        auto restored = [weak, after_return = std::move(after_return)](bool ok) mutable {
             if (!weak || weak->m_shutdown) return;
             if (!ok) {
                 weak->m_workbench_operation_notice = "无法恢复修改后预览，已留在美颜工作台。";
                 weak->refresh_model_finishing(); return;
             }
             weak->m_beauty_compare_draft.reset(); weak->m_finishing_before = false;
-            weak->request_return_overview();
+            weak->request_return_overview(std::move(after_return));
         };
         if (m_beauty_compare_draft) restore_beauty_candidate_async(*m_beauty_compare_draft, std::move(restored));
         else if (!m_finishing_candidate.empty()) show_finishing_version_async(m_finishing_candidate, std::move(restored));
@@ -705,21 +706,32 @@ bool ModelGenerationPanel::request_return_overview()
                 ? _L("当前修改尚未保存。保存会生成新版本，原模型不会被覆盖。")
                 : _L("当前耗材配置与模型配色不兼容，无法保存。可以放弃修改并返回，或留在此处恢复兼容配置。"),
             _L("返回模型总览"), options);
-        if (can_save && answer == wxID_YES) return request_save_and_return();
+        if (can_save && answer == wxID_YES) {
+            const bool accepted = request_save_and_return();
+            if (accepted && m_save_and_return)
+                m_after_beauty_save = std::move(after_return);
+            else if (accepted && !m_workbench_editing && after_return)
+                CallAfter(std::move(after_return));
+            return accepted;
+        }
         if (answer != wxID_NO) return false;
         wxWeakRef<ModelGenerationPanel> weak(this);
-        discard_model_finishing_async([weak](bool restored) {
-            if (weak && !weak->m_shutdown && restored && !weak->beauty_session_has_changes())
+        discard_model_finishing_async([weak, after_return = std::move(after_return)](bool restored) {
+            if (weak && !weak->m_shutdown && restored && !weak->beauty_session_has_changes()) {
                 weak->complete_return_overview();
+                if (after_return) weak->CallAfter(after_return);
+            }
         });
         return false;
     }
     complete_return_overview();
+    if (after_return) CallAfter(std::move(after_return));
     return true;
 }
 
 void ModelGenerationPanel::complete_return_overview()
 {
+    auto after_save = std::exchange(m_after_beauty_save, {});
     m_beauty_entry_pending = false;
     m_beauty_compare_draft.reset();
     if (m_workbench_editing && m_beauty_overlay_bar) m_beauty_session->close_manual_history();
@@ -729,6 +741,7 @@ void ModelGenerationPanel::complete_return_overview()
     update_finishing_selection();
     refresh_model_finishing();
     refresh_post_generation_workbench();
+    if (after_save) CallAfter(std::move(after_save));
 }
 
 bool ModelGenerationPanel::request_workbench_color_matching()

@@ -8,6 +8,7 @@
 #include "../AI/MainFrameWorkspaceSupport.hpp"
 #include "../I18N.hpp"
 #include "../BBLTopbar.hpp"
+#include "../GeometryImportDialog.hpp"
 #include <wx/dcclient.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcmemory.h>
@@ -107,7 +108,7 @@ void RedesignShell::queue_navigation(Page page, ModelView view)
         if (!weak || weak->m_presentation_stopping || !weak->m_queued_navigation) return;
         const auto route = *weak->m_queued_navigation;
         weak->m_queued_navigation.reset();
-        if (route.page == Page::Model) weak->show_model_view(route.view);
+        if (route.page == Page::Model || route.page == Page::Slice) weak->show_model_view(route.view);
         else weak->navigate_to(route.page);
     });
 }
@@ -136,13 +137,12 @@ void RedesignShell::release_navigation_waits()
     }
     if (m_import_in_progress && !m_import_navigation_detached) {
         m_import_navigation_detached = true;
-        if (m_import_session && m_import_session->phase() == WorkbenchImportPhase::CheckingFilaments)
-            m_import_session->cancel();
+        if (m_import_session) m_import_session->cancel();
         rollback_import_target_view();
         if (m_import_transition) m_page_coordinator.transition().rollback(*m_import_transition);
         if (m_import_loading) m_import_loading->Hide();
         release_import_source_page();
-        if (m_import_project_committed) finish_import_loading(true);
+        if (m_import_project_committed) finish_import_loading();
     }
 }
 
@@ -276,6 +276,7 @@ void RedesignShell::update_workbench_presentation(wxTimerEvent&)
                     finish_workbench_presentation(WorkbenchCompletion::LoadFailed, "workbench model identity changed");
                     return;
                 }
+                m_history_open_external_3mf_notice = event->external_3mf_import;
                 continue_workbench_presentation();
                 return;
             }
@@ -572,6 +573,7 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
     const auto token = m_workbench_transition;
     const bool detached = m_workbench_presentation_detached;
     const bool local_import = m_history_open_local_import;
+    const bool show_external_3mf = std::exchange(m_history_open_external_3mf_notice, false);
     const auto history_request = m_history_open_request;
     m_workbench_transition_timer.Stop();
     const auto source = m_page_coordinator.transition().source();
@@ -590,15 +592,12 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
         m_image_page_view_only = false;
         if (m_advanced_workspace && m_advanced_workspace != m_workbench_transition_source)
             m_advanced_workspace->Hide();
-        m_page_coordinator.select_page(Page::Model);
-        m_last_workbench_page = Page::Model;
-        m_page_coordinator.select_view(ModelView::Workbench);
+        m_page_coordinator.select_route(Page::Model);
         m_active_tab_id = TAB_ID_GENERATE_3D;
         for (auto* page : m_pages) if (page && page != m_workbench_transition_source) page->Hide();
     } else if (token && !detached) {
         m_workbench_page->Hide();
-        m_page_coordinator.select_page(static_cast<Page>(source.page));
-        m_page_coordinator.select_view(static_cast<ModelView>(source.view));
+        m_page_coordinator.select_route(static_cast<Page>(source.page), static_cast<ModelView>(source.view));
     }
     restore_workbench_source_page();
     if (!ready && token && !detached) {
@@ -629,6 +628,8 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
                 std::chrono::steady_clock::now() - m_history_started).count();
     finish_history_loading();
     refresh_creation_workflow();
+    if (ready && !detached && local_import && show_external_3mf)
+        show_external_3mf_import_notice(wxGetTopLevelParent(this));
     BOOST_LOG_TRIVIAL(info) << "[WorkbenchPresentation] " << (ready ? "committed" : "rolled back")
         << " request=" << history_request << " token=" << token.value_or(0);
     if (outcome.completion == WorkbenchCompletion::LoadFailed || outcome.completion == WorkbenchCompletion::FrameFailed) {

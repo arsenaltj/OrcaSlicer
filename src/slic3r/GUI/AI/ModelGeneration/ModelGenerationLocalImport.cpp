@@ -8,11 +8,14 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Format/ExternalModelFileTypes.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "slic3r/GUI/GUI.hpp"
+#include "slic3r/GUI/GeometryImportDialog.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include <boost/filesystem.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <nlohmann/json.hpp>
 #include <wx/filedlg.h>
 #include <wx/msgdlg.h>
@@ -45,6 +48,16 @@ void ModelGenerationPanel::choose_local_model() {
 void ModelGenerationPanel::import_local_model(const boost::filesystem::path& source)
 {
     if (!can_replace_model_asset()) return;
+    std::optional<Desktop3mfIdentity> confirmed_geometry_fallback;
+    const auto source_name = AI::model_io_string(source);
+    if (boost::iends_with(source_name, ".3mf")) {
+        const auto identity = probe_desktop_3mf_identity(source_name);
+        const auto reason = desktop_3mf_version_error(identity);
+        if (!reason.empty()) {
+            if (!confirm_external_3mf_geometry(wxGetTopLevelParent(this), reason) || !can_replace_model_asset()) return;
+            confirmed_geometry_fallback = identity;
+        }
+    }
     const auto id = "finish-import-" + new_request_id();
     const auto destination = temp_path(id, "glb");
     const auto metadata_path = library_metadata_path(id);
@@ -72,11 +85,12 @@ void ModelGenerationPanel::import_local_model(const boost::filesystem::path& sou
     const auto usable = std::find_if(palette.physical_channels.begin(), palette.physical_channels.end(),
         [](const auto& channel) { return channel.compatible; });
     const auto default_color = usable == palette.physical_channels.end() ? std::string{} : usable->display_color;
-    request->before_parse = [source, destination, metadata_path, root, id, title = into_u8(title), default_color, owned, remove_archive]
+    request->before_parse = [source, destination, metadata_path, root, id, title = into_u8(title), default_color,
+                            confirmed_geometry_fallback, owned, remove_archive]
         (const std::function<bool()>& canceled) {
         if (boost::filesystem::exists(AI::model_io_path(metadata_path)))
             throw std::runtime_error("This model archive already exists.");
-        auto external = archive_external_workbench_model(source, destination, root, canceled, default_color);
+        auto external = archive_external_workbench_model(source, destination, root, canceled, default_color, confirmed_geometry_fallback);
         bool saved = false;
         ScopeGuard cleanup([&] { if (!saved) remove_archive(); });
         external["job"] = id;

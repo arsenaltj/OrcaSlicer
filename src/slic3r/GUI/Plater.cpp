@@ -12804,6 +12804,11 @@ std::vector<size_t> Plater::physical_filament_config_indices() const
 }
 
 #include "PlaterTextureImport.ipp"
+
+namespace {
+struct ProjectOpenCancelled {};
+}
+
 #include "PlaterWorkbenchImport.ipp"
 #include "PlaterWorkbenchImportAsync.ipp"
 

@@ -371,8 +371,11 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
         if (m_history_open == request) m_history_open.reset();
         if (request->restored) request->restored();
     } else if (direct_history && m_history_open == request) {
-        m_history_model_open({request->generation, request->selected_asset, ModelHistoryOpenEvent::Phase::Loaded,
-            ModelHistoryOpenEvent::Stage::Displaying, job_id});
+        ModelHistoryOpenEvent loaded {request->generation, request->selected_asset, ModelHistoryOpenEvent::Phase::Loaded,
+            ModelHistoryOpenEvent::Stage::Displaying, job_id};
+        loaded.external_3mf_import = importing && external_workbench_is_3mf(m_external_workbench_model) &&
+            !m_external_workbench_model.value("project", false);
+        m_history_model_open(loaded);
     }
     const uint64_t sequence = m_sequence;
     wxWeakRef<ModelGenerationPanel> weak(this);

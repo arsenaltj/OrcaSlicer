@@ -86,10 +86,6 @@ int Plater::new_project(bool skip_confirm, bool silent, const wxString& project_
 
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
 
-namespace {
-struct DesktopProjectOpenCancelled {};
-}
-
 bool Plater::load_project(const wxString& filename, const wxString& originfile, wxString* restore_error)
 {
     return load_project_impl(filename, originfile, {}, {}, restore_error);
@@ -123,8 +119,11 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     // BSS: save project, force close
     // Desktop project opening waits until the archive and its settings have been staged.
     std::function<void()> close_project;
-    if (!desktop_project && close_with_confirm(check, &close_project) == wxID_CANCEL)
+    if (!desktop_project && close_with_confirm(check, &close_project) == wxID_CANCEL) {
+        if (staged_model)
+            throw ProjectOpenCancelled{};
         return false;
+    }
 
     // BBS
     if (m_loading_project) {
@@ -161,7 +160,12 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     std::optional<Plater::TakeSnapshot> snapshot;
     auto replace_project = [&]() {
         if (desktop_project && close_with_confirm(check, &close_project) == wxID_CANCEL)
-            throw DesktopProjectOpenCancelled{};
+            throw ProjectOpenCancelled{};
+        // A workbench handoff can still fail while preparing the target frame.
+        // Retain the source project as one undo action before replacing it.
+        if (staged_model) {
+            snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
+        }
         // close_with_confirm() sets it on every path that does not cancel.
         assert(close_project);
         close_project();
@@ -179,7 +183,8 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
         m_exported_file = false;
         reset();
         // Take the Undo / Redo snapshot.
-        snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
+        if (!snapshot)
+            snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
     };
     // A CAD 3MF passes its import dialogs first: the project is replaced only once the file is ready,
     // so a Cancel there keeps the current project.
@@ -200,7 +205,7 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
             ? p->load_files(input_paths, strategy, false, {}, nullptr, nullptr, &loaded_published, nullptr,
                 publish, progress, restore_error, staged_model)
             : load_files(input_paths, strategy, false, &loaded_published, publish, restore_error);
-    } catch (const DesktopProjectOpenCancelled&) {
+    } catch (const ProjectOpenCancelled&) {
         return false;
     }
     // The import was cancelled or failed before the project was replaced.

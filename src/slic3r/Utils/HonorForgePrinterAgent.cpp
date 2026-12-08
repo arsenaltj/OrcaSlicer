@@ -1,5 +1,6 @@
 #include "HonorForgePrinterAgent.hpp"
 
+#include "Http.hpp"
 #include "NetworkAgentFactory.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
@@ -142,13 +143,26 @@ AgentInfo HonorForgePrinterAgent::get_agent_info_static()
 bool HonorForgePrinterAgent::start_discovery(bool start, bool sending)
 {
     (void) sending;
-    const uint64_t generation = ++m_generation;
+    return queue_discovery(start, false) != 0;
+}
+
+uint64_t HonorForgePrinterAgent::start_read_only_discovery()
+{
+    return queue_discovery(true, true);
+}
+
+uint64_t HonorForgePrinterAgent::queue_discovery(bool start, bool read_only)
+{
+    uint64_t generation;
     {
         std::lock_guard<std::mutex> lock(m_discovery_mutex);
         if (m_shutdown)
-            return false;
+            return 0;
+        generation = ++m_generation;
         m_request_pending = start;
+        m_read_only_request = read_only;
         m_discovery_status = {};
+        m_discovered_devices.clear();
         m_discovery_status.request_id = generation;
         m_discovery_status.phase = start ? PrinterDiscoveryBackendPhase::Running : PrinterDiscoveryBackendPhase::Cancelled;
     }
@@ -157,7 +171,7 @@ bool HonorForgePrinterAgent::start_discovery(bool start, bool sending)
         BOOST_LOG_TRIVIAL(info) << "[PrinterDiscovery] request_cancelled request=" << generation
                                 << " agent=" << HONOR_FORGE_PRINTER_AGENT_ID << " reason=caller_stop";
     }
-    return true;
+    return generation;
 }
 
 PrinterDiscoveryBackendStatus HonorForgePrinterAgent::discovery_status() const
@@ -166,19 +180,27 @@ PrinterDiscoveryBackendStatus HonorForgePrinterAgent::discovery_status() const
     return m_discovery_status;
 }
 
+HonorForgePrinterAgent::DiscoverySnapshot HonorForgePrinterAgent::discovery_snapshot() const
+{
+    std::lock_guard<std::mutex> lock(m_discovery_mutex);
+    return {m_discovery_status, m_discovered_devices};
+}
+
 void HonorForgePrinterAgent::worker_loop()
 {
     while (true) {
         uint64_t generation = 0;
+        bool read_only = false;
         {
             std::unique_lock<std::mutex> lock(m_discovery_mutex);
             m_discovery_changed.wait(lock, [&] { return m_shutdown || m_request_pending; });
             if (m_shutdown)
                 return;
             generation = m_generation.load();
+            read_only = m_read_only_request;
             m_request_pending = false;
         }
-        run_discovery(generation);
+        run_discovery(generation, read_only);
     }
 }
 
@@ -323,7 +345,7 @@ HonorForgePrinterAgent::ProbeBatchResult HonorForgePrinterAgent::probe_candidate
     return batch;
 }
 
-void HonorForgePrinterAgent::run_discovery(uint64_t generation)
+void HonorForgePrinterAgent::run_discovery(uint64_t generation, bool read_only)
 {
     const auto started = std::chrono::steady_clock::now();
     const auto superseded = [this, generation] {
@@ -427,7 +449,13 @@ void HonorForgePrinterAgent::run_discovery(uint64_t generation)
             info.model_id = "Honor Forge";
             info.version = device.version;
             info.klippy_state = device.klippy_state;
-            if (emit_discovered_device(info, printer_discovery_source_name(device.candidate.source))) {
+            if (read_only || emit_discovered_device(info, printer_discovery_source_name(device.candidate.source))) {
+                {
+                    std::lock_guard<std::mutex> lock(m_discovery_mutex);
+                    if (m_discovery_status.request_id != generation)
+                        break;
+                    m_discovered_devices.push_back({info.dev_id, info.dev_name, Http::get_host_header_value(info.base_url)});
+                }
                 emitted_identities.insert(host);
                 ++total_emitted;
                 BOOST_LOG_TRIVIAL(info) << "[PrinterDiscovery] device_emitted request=" << generation

@@ -24,6 +24,7 @@
 #include "slic3r/GUI/Redesign/ModelGenerationStarfield.hpp"
 #include "slic3r/GUI/Redesign/GenerationCompletionToast.hpp"
 #include "slic3r/GUI/Redesign/PrinterWorkspaceState.hpp"
+#include "slic3r/GUI/Redesign/RedesignPageCoordinator.hpp"
 #include "slic3r/GUI/CanvasNotificationLayout.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/WorkbenchImportPresentation.hpp"
 
@@ -926,40 +927,59 @@ TEST_CASE("Leaving an import blocks late presentation and a view retry needs new
     CHECK(route.commit(*retry));
 }
 
-TEST_CASE("Model and printer pages share workbench navigation without taking the account route",
+TEST_CASE("Workspace navigation exposes Workbench, Slice and Print as separate tabs",
           "[UiRedesign][WorkbenchNavigation]")
 {
     using Page = RedesignWorkspacePage;
-    CHECK(redesign_navigation_page(Page::Model) == Page::Model);
-    CHECK(redesign_navigation_page(Page::Print) == Page::Model);
-    CHECK(redesign_navigation_page(Page::Assets) == Page::Assets);
-    CHECK(redesign_navigation_page(Page::Image) == Page::Image);
-    CHECK(redesign_navigation_page(Page::Account) == Page::Account);
-    for (const auto& entry : redesign_navigation_items) {
-        CHECK(entry.page != Page::Print);
-        CHECK(entry.page != Page::Account);
-    }
+    REQUIRE(redesign_navigation_items.size() == 5);
+    CHECK(redesign_navigation_items[0].page == Page::Assets);
+    CHECK(redesign_navigation_items[1].page == Page::Image);
+    CHECK(redesign_navigation_items[2].page == Page::Model);
+    CHECK(redesign_navigation_items[3].page == Page::Slice);
+    CHECK(redesign_navigation_items[4].page == Page::Print);
 }
 
-TEST_CASE("Reentering the workbench retains its stage and sends invalid print preparation back to slicing",
+TEST_CASE("Visiting Workbench and Print preserves the retained Slice view",
           "[UiRedesign][WorkbenchNavigation]")
 {
     using Page = RedesignWorkspacePage;
     using View = RedesignModelView;
-    for (auto view : {View::Workbench, View::Slicing, View::Preview}) {
-        const auto route = workbench_resume_route({Page::Model, view}, false, true);
-        CHECK(route.page == Page::Model);
-        CHECK(route.view == view);
-    }
-    const auto print = workbench_resume_route({Page::Print, View::Preview}, false, true);
-    CHECK(print.page == Page::Print);
-    CHECK(print.view == View::Preview);
-    const auto invalid_print = workbench_resume_route({Page::Print, View::Preview}, false, false);
-    CHECK(invalid_print.page == Page::Model);
-    CHECK(invalid_print.view == View::Slicing);
-    CHECK(workbench_resume_route({Page::Model, View::Preview}, false, false).view == View::Slicing);
-    CHECK(workbench_resume_route({Page::Model, View::Workbench}, false, false).view == View::Workbench);
-    CHECK(workbench_resume_route({Page::Print, View::Preview}, true, false).page == Page::Print);
+    RedesignPageCoordinator coordinator;
+    CHECK(retained_slice_view(coordinator.slice_view(), false) == View::Slicing);
+    coordinator.select_route(Page::Slice, View::Preview);
+    coordinator.select_route(Page::Model);
+    CHECK(coordinator.view() == View::Workbench);
+    coordinator.select_route(Page::Print);
+    CHECK(coordinator.navigation_page() == Page::Print);
+    CHECK(retained_slice_view(coordinator.slice_view(), true) == View::Preview);
+    CHECK(retained_slice_view(coordinator.slice_view(), false) == View::Slicing);
+}
+
+TEST_CASE("A staged slice handoff highlights Workbench until its first frame commits",
+          "[UiRedesign][WorkbenchNavigation]")
+{
+    using Page = RedesignWorkspacePage;
+    using View = RedesignModelView;
+    RedesignPageCoordinator coordinator;
+    coordinator.select_route(Page::Model);
+    const RedesignPageRoute source {int(Page::Model), int(View::Workbench)};
+    const RedesignPageRoute target {int(Page::Slice), int(View::Slicing)};
+    auto pending = coordinator.transition().begin(source, target);
+    REQUIRE(pending);
+    coordinator.select_route(Page::Slice, View::Slicing);
+    CHECK(coordinator.navigation_page() == Page::Model);
+    coordinator.select_route(Page::Model);
+    REQUIRE(coordinator.transition().rollback(*pending));
+    CHECK(coordinator.navigation_page() == Page::Model);
+
+    const auto retry = coordinator.transition().begin(source, target);
+    REQUIRE(retry);
+    coordinator.select_route(Page::Slice, View::Slicing);
+    CHECK_FALSE(coordinator.transition().mark_ready(*pending));
+    CHECK(coordinator.navigation_page() == Page::Model);
+    REQUIRE(coordinator.transition().mark_ready(*retry));
+    REQUIRE(coordinator.transition().commit(*retry));
+    CHECK(coordinator.navigation_page() == Page::Slice);
 }
 
 TEST_CASE("Print preparation requires a valid result and returns to the matching slicing stage",
@@ -977,8 +997,8 @@ TEST_CASE("Print preparation waits for an active preview transition to commit or
           "[UiRedesign][WorkbenchNavigation]")
 {
     RedesignPageTransition page;
-    const RedesignPageRoute slicing {int(RedesignWorkspacePage::Model), int(RedesignModelView::Slicing)};
-    const RedesignPageRoute preview {int(RedesignWorkspacePage::Model), int(RedesignModelView::Preview)};
+    const RedesignPageRoute slicing {int(RedesignWorkspacePage::Slice), int(RedesignModelView::Slicing)};
+    const RedesignPageRoute preview {int(RedesignWorkspacePage::Slice), int(RedesignModelView::Preview)};
     const auto pending = page.begin(slicing, preview);
     REQUIRE(pending);
     CHECK_FALSE(workbench_print_preparation_allowed(true, false, page.active()));

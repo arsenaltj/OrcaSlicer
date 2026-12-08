@@ -246,8 +246,7 @@ private:
     void stage_import_target_view();
     void rollback_import_target_view();
     void commit_import_target_view();
-    bool retry_import_target_view();
-    void finish_import_loading(bool retain_view_retry = false);
+    void finish_import_loading();
     void layout_import_loading();
     void layout_import_transition_cover();
     void retain_import_source_page();
@@ -259,6 +258,7 @@ private:
     bool update_print_preview(bool active, bool layers, bool support);
     void return_to_slice_preview();
     bool navigate_to_workbench();
+    bool navigate_to_slice();
     void refresh_navigation();
     bool prepare_preview_transition();
     void check_preview_first_frame(RedesignPageTransition::Token token);
@@ -277,7 +277,7 @@ private:
     void refresh_native_theme();
     void mount_custom_process(bool visible);
     bool slicing_mode_switch_allowed() const;
-    bool block_workbench_navigation(bool leaves_workbench = true);
+    bool block_workbench_navigation(bool leaves_workbench = true, std::function<void()> resume = {});
     bool navigate_to_impl(Page page, bool allow_locked_image_view);
     wxWindow* page_route_root(Page page, ModelView view) const;
     wxWindow* active_page_focus_root() const;
@@ -314,15 +314,14 @@ private:
     wxPanel* m_custom_process_content { nullptr };
     Presentation::WindowMountLease m_custom_process_mount;
     int m_custom_process_level{0};
-    wxWindow* m_ai_slicing_tab { nullptr };
-    wxWindow* m_native_slicing_tab { nullptr };
+    WorkbenchPaletteChoice* m_slicing_mode {nullptr};
+    wxPanel* m_slice_empty {nullptr};
     wxPanel* m_slice_recommendation_source { nullptr };
     wxWindow* m_slice_start { nullptr };
     wxWindow* m_slice_analyze { nullptr };
     wxWindow* m_slice_orientation { nullptr };
     wxWindow* m_slice_cancel { nullptr };
     wxWindow* m_slice_keep_mesh { nullptr };
-    wxWindow* m_slice_export { nullptr };
     wxWindow* m_slice_save { nullptr };
     wxWindow* m_slice_print { nullptr };
     std::array<wxWindow*, 3> m_slice_goals { nullptr, nullptr, nullptr };
@@ -379,6 +378,7 @@ private:
     std::string m_history_open_asset;
     uint64_t m_history_open_page_epoch {0};
     bool m_history_open_local_import {false};
+    bool m_history_open_external_3mf_notice {false};
     std::optional<ModelHistoryOpenEvent> m_pending_history_open_event;
     std::optional<WorkbenchOutcome> m_pending_workbench_outcome;
     bool m_workbench_frame_refresh_needed {false};
@@ -402,7 +402,6 @@ private:
     bool m_import_source_retained {false};
     bool m_import_frame_paused {false};
     bool m_import_project_committed {false};
-    std::size_t m_import_committed_object_id {0};
     std::uint64_t m_import_layout_generation {0};
     WorkbenchImportFrameGate m_import_frame_gate;
     std::size_t m_plate_image_project {0};
@@ -423,8 +422,8 @@ private:
     int m_slice_camera_retry_attempts {0};
     std::chrono::steady_clock::time_point m_import_started;
     RedesignPresentationDeadline m_import_presentation_deadline;
-    boost::filesystem::path m_import_committed_model_path;
-    std::string m_import_committed_model_sha256;
+    std::function<bool(std::string&)> m_import_rollback;
+    bool m_restoring_import_project {false};
     RedesignPageCoordinator m_page_coordinator;
     Presentation::RefreshScheduler m_surface_refresh;
     bool m_presentation_stopping {false};
@@ -483,9 +482,9 @@ private:
     GenerationCompletionActions* m_smart_completion_actions {nullptr};
     wxSizerItem* m_smart_action_bottom_padding {nullptr};
     GenerationCompletionToast* m_generation_toast {nullptr};
-    std::array<wxWindow*, 3> m_nav_buttons {};
-    std::array<wxPanel*, 5> m_pages {};
-    std::array<wxWeakRef<wxWindow>, 5> m_page_focus;
+    std::array<wxWindow*, redesign_navigation_items.size()> m_nav_buttons {};
+    std::array<wxPanel*, static_cast<std::size_t>(Page::Count)> m_pages {};
+    std::array<wxWeakRef<wxWindow>, static_cast<std::size_t>(Page::Count)> m_page_focus;
     std::shared_ptr<PlatformAccountService> m_platform_account;
     std::shared_ptr<LibraryWorkspaceService> m_asset_service;
     bool m_account_return_assets {false};
@@ -524,7 +523,6 @@ private:
     std::string m_provider_catalog_provider;
     bool m_generation_geometry_mode { true };
     int m_last_service_status { 0 };
-    Page m_last_workbench_page { Page::Model };
     // Keep the semantic workspace request, not only the visual host. Several
     // legacy requests (Prepare, Preview, Monitor and Multi-device) currently
     // share the Print host while their business meaning still differs.

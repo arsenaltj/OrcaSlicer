@@ -2,12 +2,14 @@
 
 #include <boost/filesystem/path.hpp>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
 
 namespace Slic3r {
 class Model;
+enum class Desktop3mfIdentity;
 namespace GUI {
 
 // The original file and self-contained preview plates belong to one history
@@ -16,12 +18,14 @@ boost::filesystem::path external_workbench_archive(const boost::filesystem::path
 
 nlohmann::json archive_external_workbench_model(const boost::filesystem::path& source,
     const boost::filesystem::path& preview, const boost::filesystem::path& root,
-    const std::function<bool()>& canceled, const std::string& default_color = {});
+    const std::function<bool()>& canceled, const std::string& default_color = {},
+    std::optional<Desktop3mfIdentity> confirmed_geometry_fallback = {});
 
 boost::filesystem::path external_workbench_path(const boost::filesystem::path& root,
     const std::string& relative);
 
 bool external_workbench_model(const nlohmann::json& document);
+bool external_workbench_is_3mf(const nlohmann::json& document);
 bool external_workbench_has_texture(const nlohmann::json& document, size_t plate);
 size_t external_workbench_plate(const nlohmann::json& document, const boost::filesystem::path& root,
     const boost::filesystem::path& preview);

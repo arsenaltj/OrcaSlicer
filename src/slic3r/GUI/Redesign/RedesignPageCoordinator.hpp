@@ -19,21 +19,34 @@ public:
         Lifetime lifetime {Lifetime::Uncreated};
     };
     Page page() const { return m_page; }
-    View view() const { return m_view; }
+    View view() const { return m_page == Page::Slice ? m_slice_view : View::Workbench; }
+    View slice_view() const { return m_slice_view; }
+    Page navigation_page() const {
+        return m_transition.active() && !m_transition.ready()
+            ? static_cast<Page>(m_transition.source().page) : m_page;
+    }
     bool advanced() const { return m_advanced; }
     std::uint64_t epoch() const { return m_epoch; }
     RedesignPageTransition& transition() { return m_transition; }
     const RedesignPageTransition& transition() const { return m_transition; }
-    void select_page(Page page) { if (m_page != page) { m_page = page; changed(); } }
-    void select_view(View view) { if (m_view != view) { m_view = view; changed(); } }
+    void select_route(Page page, View view = View::Workbench) {
+        const View target = view == View::Preview ? View::Preview : View::Slicing;
+        const bool view_changed = page == Page::Slice && m_slice_view != target;
+        if (page == m_page && !view_changed) return;
+        m_page = page;
+        if (page == Page::Slice) m_slice_view = target;
+        changed();
+    }
     void select_mode(bool advanced) { if (m_advanced != advanced) { m_advanced = advanced; changed(); } }
     static std::size_t key(Page page, View view = View::Workbench, bool advanced = false) {
         switch (page) {
         case Page::Assets: return 0;
         case Page::Image: return advanced ? 2 : 1;
-        case Page::Model: return 3 + static_cast<std::size_t>(view);
+        case Page::Model: return 3;
+        case Page::Slice: return view == View::Preview ? 5 : 4;
         case Page::Print: return 6;
         case Page::Account: return 7;
+        case Page::Count: break;
         }
         return 7;
     }
@@ -90,9 +103,9 @@ private:
             }
         }
     }
-    std::size_t current_key() const { return key(m_page, m_view, m_advanced); }
+    std::size_t current_key() const { return key(m_page, view(), m_advanced); }
     Page m_page {Page::Account};
-    View m_view {View::Workbench};
+    View m_slice_view {View::Slicing};
     bool m_advanced {false};
     std::uint64_t m_epoch {0};
     std::array<Adapter, 8> m_pages;

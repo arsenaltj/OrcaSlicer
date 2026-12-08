@@ -88,7 +88,7 @@
         "src/slic3r/GUI/Redesign",
         "src/slic3r/GUI/Presentation"
       ],
-      "purpose": "组合主窗口、功能入口与本地服务；PageCoordinator唯一持有页面，Presentation统一GUI分发、挂载租约、刷新和任务排空，业务真值留在既有Session"
+      "purpose": "组合主窗口、功能入口与本地服务；PageCoordinator 管理工作台、切片和打印路由以及保留的切片子页，Presentation 管理刷新与挂载租约，工程和刀路由 Plater 持有"
     },
     {
       "id": "generation",
@@ -238,7 +238,7 @@
       "id": "portrait_print_preview",
       "path": "src/slic3r/GUI/Redesign/RedesignModelWorkflow.cpp",
       "needle": "bool RedesignShell::update_print_preview(",
-      "detail": "Print preparation mounts the existing Plater read-only for final filament colors and native layer/support preview, bound to valid official G-code and workspace revision; leaving restores the native host."
+      "detail": "Print is a separate tab. Preparation mounts the existing Plater read-only for native layer and support preview, bound to valid current-plate G-code and workspace revision. Leaving restores the Slice host, and missing toolpaths are handled in the Slice tab."
     },
     {
       "id": "smart_generation_flow",
@@ -430,7 +430,7 @@
       "id": "printer_settings_switch",
       "path": "src/slic3r/GUI/Redesign/PrinterSettingsService.cpp",
       "needle": "Plan prepare(const PresetBundle& live, const AppConfig& config, const Choice& target,",
-      "detail": "Draft and confirmation stay in the settings dialog. Orca owns the active machine, per-preset memory and project references."
+      "detail": "Draft and confirmation stay in the settings dialog. The printer picker can preselect an Honor Forge preset after read-only discovery. Orca owns the active machine, per-preset memory and project references."
     },
     {
       "id": "model_workflow_shell",
@@ -884,7 +884,7 @@
     {
       "id": "workbench_page_presentation",
       "path": "src/slic3r/GUI/Redesign/RedesignWorkbenchPresentation.cpp",
-      "needle": "bool RedesignShell::begin_workbench_presentation(bool history_loading)",
+      "needle": "bool RedesignShell::begin_workbench_presentation()",
       "detail": "The existing page-transition token retains the completed source page for result entry and direct history entry, including in-workbench model changes. Layout and current model frames gate reveal; checks run only afterwards. History notifications are generation/asset bound and ordinary state publication cannot reroute preparation. Failure, cancellation and timeout restore the previous model, route and AI settings before uncovering. The retained source includes settings and content but excludes fixed navigation; target settings visibility and final width precede frame validation. The loading card uses the source viewport captured at operation start and follows main window movement and resizing."
     },
     {
@@ -1031,7 +1031,7 @@
       "id": "generation_completion_toast",
       "path": "src/slic3r/GUI/Redesign/GenerationCompletionToast.cpp",
       "needle": "GenerationCompletionToast::GenerationCompletionToast(wxWindow* owner)",
-      "detail": "页内当前新生成成果首次有效呈现后的非模态提示；窗口位置／尺寸／DPI变化重定位，隐藏／最小化／切来源或进入工作台时消失，不拥有导航或任务状态。"
+      "detail": "新生成成果和新导入外部 3MF 有效呈现后共享顶部非模态提示。窗口位置、尺寸及 DPI 变化时重新定位。通知计时与导航、任务状态独立。"
     },
     {
       "id": "virtual_printer_session",
@@ -2610,7 +2610,7 @@
           "tests/libslic3r/test_config*"
         ],
         "state_owner": "原生工程文件与 preset/config",
-        "contract": "原生工程保存自定义工艺及人工覆盖，3MF 工作台扩展恢复智能工艺和擦料塔来源",
+        "contract": "原生工程保存自定义工艺及人工覆盖，3MF 工作台扩展恢复智能工艺和擦料塔来源。桌面和工作台依据相同的 Honor Forge 标记恢复工程或按盘追加几何并沿用当前预设",
         "note": "账号会话和 AI 任务诊断不混入 3MF。",
         "build_boundary": "OrcaSlicer::Core（orca_slicer_core STATIC）；3MF、配置和预设不是独立进程。"
       },

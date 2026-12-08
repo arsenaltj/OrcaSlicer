@@ -1,3 +1,18 @@
+# WORKSPACE-TABS｜工作台、切片与打印
+
+**主线**　`task/upstream-backport-followups-20261205@5e90b84a2a`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-20261208)
+
+**本轮**　工作台和原生打开共用 3MF 版本标记识别。外部和无标记 3MF 追加原尺寸、盘组和可读颜色，沿用当前预设。带有效标记的工程按原生流程恢复。外部导入在就绪后显示 3 秒顶部提示。213 项定向回归通过。
+
+**未结**　运行中切换到 125% 时已有预览一度偏移，重切后恢复。工程暂存后的首帧失败与取消、工作台和导航的完整缩放走查仍待实窗复测。
+
+**下一步**　从隔离入口试用。样本、版本和实窗覆盖见本轮验证。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-3mf-policy-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
+
+**计划变更**　旧历史在去切片前按归档原件重新判定。通用 Orca 适配器下继续独立发现荣耀设备，换机后回原盘重切。 [3MF 导入规则](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-3mf-policy-20261208)
+
+
+---
+
 # BEAUTY-OVERVIEW-SYNC｜美颜总览与 3MF 分盘
 
 **主线**　本地候选 `3be93fb097` 已合入团队集成 `430fe958a17`，包含远端开发主线 `12c4f82d594`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#beauty-overview-sync-20261207)

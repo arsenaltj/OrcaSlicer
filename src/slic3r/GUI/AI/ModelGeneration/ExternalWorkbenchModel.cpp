@@ -3,7 +3,6 @@
 #include "ModelGenerationPresentation.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 #include "slic3r/GUI/AI/Model/ModelFilePath.hpp"
-#include "slic3r/GUI/GeometryImportDialog.hpp"
 #include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
 #include "libslic3r/Format/ExternalModelFileTypes.hpp"
 #include "libslic3r/Format/ResourcePathUtils.hpp"
@@ -69,7 +68,7 @@ struct NativeSource {
     bool project = false;
 };
 
-NativeSource read_source(const fs::path& path, const std::function<bool()>& canceled)
+NativeSource read_source(const fs::path& path, Desktop3mfIdentity identity, const std::function<bool()>& canceled)
 {
     NativeSource result;
     const auto name = AI::model_io_string(path);
@@ -79,11 +78,12 @@ NativeSource read_source(const fs::path& path, const std::function<bool()>& canc
         PlateDataPtrs plates;
         ScopeGuard release([&] { release_PlateData_list(plates); });
         DynamicPrintConfig config;
-        ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::EnableSilent);
+        result.project = identity == Desktop3mfIdentity::Supported;
+        ConfigSubstitutionContext substitutions(result.project ? ForwardCompatibilitySubstitutionRule::EnableSilent :
+            ForwardCompatibilitySubstitutionRule::Disable);
         En3mfType type = En3mfType::From_BBS;
-        result.project = !is_geometry_only_3mf(name);
-        result.model = Model::read_from_archive(name, &config, &substitutions, type,
-            result.project ? strategy | LoadStrategy::LoadConfig : strategy, &plates, nullptr, nullptr,
+        const auto policy = result.project ? LoadStrategy::LoadConfig | LoadStrategy::DesktopProject : LoadStrategy::External3mfGeometry;
+        result.model = Model::read_from_archive(name, &config, &substitutions, type, strategy | policy, &plates, nullptr, nullptr,
             [&](int, int, int, bool& stop) { stop = canceled && canceled(); });
         if (const auto* colors = config.option<ConfigOptionStrings>("filament_colour"))
             result.colors = colors->values;
@@ -431,6 +431,14 @@ bool external_workbench_has_texture(const Json& document, size_t plate)
         document["plates"][plate].value("has_texture", false);
 }
 
+bool external_workbench_is_3mf(const Json& document)
+{
+    if (!document.is_object()) return false;
+    const auto source = document.find("source");
+    return source != document.end() && source->is_string() &&
+        boost::iends_with(source->get_ref<const std::string&>(), ".3mf");
+}
+
 size_t external_workbench_plate(const Json& document, const fs::path& root, const fs::path& preview)
 {
     if (external_workbench_model(document)) {
@@ -445,7 +453,8 @@ size_t external_workbench_plate(const Json& document, const fs::path& root, cons
 }
 
 Json archive_external_workbench_model(const fs::path& source, const fs::path& preview,
-    const fs::path& root, const std::function<bool()>& canceled, const std::string& default_color)
+    const fs::path& root, const std::function<bool()>& canceled, const std::string& default_color,
+    std::optional<Desktop3mfIdentity> confirmed_geometry_fallback)
 {
     const auto name = AI::model_io_string(source);
     if (!is_external_model_file(name) || !fs::is_regular_file(AI::model_io_path(source)))
@@ -464,8 +473,14 @@ Json archive_external_workbench_model(const fs::path& source, const fs::path& pr
     const auto archived = archive_source_files(source, directory);
     // Decode the original so absolute or parent-relative color textures can be
     // embedded in the preview, while the source file itself remains byte exact.
-    const auto native = read_source(source, canceled);
-    const bool expand_native_paint = native.project && !native.colors.empty();
+    const bool is_3mf = boost::iends_with(name, ".3mf");
+    const auto identity = is_3mf ? probe_desktop_3mf_identity(AI::model_io_string(archived)) :
+        Desktop3mfIdentity::External;
+    const bool needs_confirmation = identity == Desktop3mfIdentity::Unsupported || identity == Desktop3mfIdentity::Conflicting;
+    if (needs_confirmation && confirmed_geometry_fallback != identity)
+        throw std::runtime_error("The 3MF project version changed before model import.");
+    const auto native = read_source(is_3mf ? archived : source, identity, canceled);
+    const bool expand_native_paint = is_3mf && !native.colors.empty();
     Json plates = Json::array();
     for (size_t i = 0; i < native.plates.size(); ++i) {
         const auto& plate = native.plates[i];
@@ -508,8 +523,11 @@ Json archive_external_workbench_model(const fs::path& source, const fs::path& pr
     if (hash.empty() || hash != AI::model_artifact_sha256(source))
         throw std::runtime_error("The model changed during archival.");
     published = true;
-    return {{"source", relative_name(archived, root)}, {"sha256", hash},
-            {"project", native.project}, {"native_paint_preview", expand_native_paint}, {"plates", std::move(plates)}};
+    Json document = {{"source", relative_name(archived, root)}, {"sha256", hash},
+        {"project", native.project}, {"native_paint_preview", expand_native_paint}, {"plates", std::move(plates)}};
+    if (needs_confirmation)
+        document["geometry_fallback_confirmed"] = true;
+    return document;
 }
 
 
@@ -590,6 +608,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
     if (palette.empty()) palette.push_back(parse_color({}));
 
     PaintVolumes paint;
+    std::map<std::pair<size_t, size_t>, std::set<size_t>> edited_volume_faces;
     for (const auto& plate : document.at("plates")) {
         const auto edited = plate.value("edited", std::string());
         if (project && edited.empty()) continue;
@@ -649,6 +668,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         std::vector<MappedFace> mapped;
         mapped.reserve(geometry->indices.size());
         std::vector<std::set<size_t>> changed(native.ranges.size());
+        std::set<std::pair<size_t, size_t>> edited_faces;
         for (size_t face = 0; face < geometry->indices.size(); ++face) {
             if ((face & 4095) == 0) check_canceled(canceled);
             size_t parent = face;
@@ -672,13 +692,16 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
             const auto color = preview_face_color(*geometry, *appearance, face);
             int slot = nearest_filament(color, palette);
             const auto configured = binding ? configured_slots.find(binding->face_slots[face]) : configured_slots.end();
-            const bool appearance_unchanged = same_color(color, preview_face_color(base.its, base_appearance, parent));
+            const auto base_color = preview_face_color(base.its, base_appearance, parent);
+            const bool appearance_unchanged = same_color(color, base_color);
             if (configured != configured_slots.end())
                 slot = configured->second;
             else if (project && appearance_unchanged)
                 slot = old_slot;
             if (!project || slot != old_slot)
                 changed[index].insert(native_face);
+            if (!project && !edited.empty() && (!appearance_unchanged || slot != nearest_filament(base_color, palette)))
+                edited_faces.emplace(index, native_face);
             mapped.push_back({index, native_face, EnforcerBlockerType(slot)});
         }
         // Native painting belongs to a volume shared by its instances.
@@ -699,7 +722,15 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         for (auto& [key, parts] : instance_paint) {
             const auto& [range, face] = key;
             const auto& address = native.ranges[range];
-            paint[{address.object, address.volume}][face] = std::move(parts);
+            const auto volume = std::make_pair(address.object, address.volume);
+            // A replica of a shared volume contributes source colors, but must not
+            // replace a partition edited on another instance or plate.
+            if (edited_faces.count(key))
+                edited_volume_faces[volume].insert(face);
+            else if (const auto it = edited_volume_faces.find(volume);
+                it != edited_volume_faces.end() && it->second.count(face))
+                continue;
+            paint[volume][face] = std::move(parts);
         }
     }
     check_canceled(canceled);

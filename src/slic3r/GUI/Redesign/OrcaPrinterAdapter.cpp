@@ -1,5 +1,7 @@
 #include "OrcaPrinterAdapter.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/HonorForgePrinterAgent.hpp"
+#include "slic3r/Utils/UndoRedo.hpp"
 
 #include "../GUI_App.hpp"
 #include "../DeviceManager.hpp"
@@ -25,6 +27,7 @@
 #include <iomanip>
 #include <sstream>
 #include <wx/msgdlg.h>
+#include <wx/weakref.h>
 
 namespace Slic3r::GUI {
 namespace {
@@ -373,6 +376,36 @@ std::string OrcaPrinterAdapter::active_agent_id() const
     return manager ? manager->get_current_printer_agent_id() : std::string();
 }
 
+bool OrcaPrinterAdapter::honor_forge_preset_active() const
+{
+    const auto* bundle = wxGetApp().preset_bundle;
+    return bundle && active_agent_id() == HONOR_FORGE_PRINTER_AGENT_ID &&
+           bundle->printers.get_edited_preset().config.opt_string("printer_model") == "Honor Forge";
+}
+
+std::function<bool()> OrcaPrinterAdapter::capture_discovery_scope() const
+{
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (!m_plater || !bundle)
+        return {};
+
+    const wxWeakRef<Plater> plater(m_plater);
+    const auto model = m_plater->model().id();
+    const auto undo_time = m_plater->undo_redo_stack_main().active_snapshot_time();
+    const auto plate = m_plater->get_partplate_list().get_curr_plate_index();
+    const auto filename = m_plater->get_project_filename();
+    const auto preset = bundle->printers.get_edited_preset().name;
+    const auto agent = active_agent_id();
+    return [plater, model, undo_time, plate, filename, preset, agent] {
+        const auto* bundle = wxGetApp().preset_bundle;
+        return plater && bundle && !plater->is_loading_project() && plater->model().id() == model &&
+            plater->undo_redo_stack_main().active_snapshot_time() == undo_time &&
+            plater->get_partplate_list().get_curr_plate_index() == plate && plater->get_project_filename() == filename &&
+            bundle->printers.get_edited_preset().name == preset &&
+            OrcaPrinterAdapter(plater.get()).active_agent_id() == agent;
+    };
+}
+
 PrinterDiscoveryStartResult OrcaPrinterAdapter::request_discovery() const
 {
     PrinterDiscoveryStartResult result;
@@ -433,6 +466,28 @@ bool OrcaPrinterAdapter::select_device(const std::string& id) const
     if (std::none_of(list.begin(), list.end(), [&](const auto& device) { return device.id == id; })) return false;
     wxGetApp().mark_printer_connection_user_initiated(id);
     return manager->set_selected_machine(id);
+}
+
+bool OrcaPrinterAdapter::select_rediscovered_honor_device(const std::string& id, std::uint64_t request_id) const
+{
+    auto* network = wxGetApp().getAgent();
+    if (!request_id || !network || !honor_forge_preset_active())
+        return false;
+    const auto honor = std::dynamic_pointer_cast<HonorForgePrinterAgent>(network->get_printer_agent());
+    if (!honor)
+        return false;
+    const auto scan = honor->discovery_snapshot();
+    if (scan.status.request_id != request_id ||
+        std::none_of(scan.devices.begin(), scan.devices.end(), [&](const auto& device) { return device.id == id; }))
+        return false;
+
+    const auto inventory = devices();
+    const auto found = std::find_if(inventory.begin(), inventory.end(), [&](const auto& device) {
+        return device.agent_id == HONOR_FORGE_PRINTER_AGENT_ID && device.id == id && device.discovered_on_network;
+    });
+    if (found == inventory.end())
+        return false;
+    return (found->selected && (found->connecting || found->connected)) || select_device(id);
 }
 
 OrcaPrintTargetSnapshot OrcaPrinterAdapter::print_target_snapshot() const

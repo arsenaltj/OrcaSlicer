@@ -21,6 +21,7 @@
 #include <wx/textctrl.h>
 #include <wx/tglbtn.h>
 #include <wx/toplevel.h>
+#include <wx/weakref.h>
 #include <wx/window.h>
 
 #include "GUI.hpp"
@@ -28,6 +29,7 @@
 #include "GUI_Utils.hpp"
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
+#include "Redesign/GenerationCompletionToast.hpp"
 #include "slic3r/GUI/format.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
@@ -39,6 +41,7 @@
 #include "Widgets/TextInput.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/ImportNames.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/miniz_extension.hpp"
@@ -209,6 +212,37 @@ bool is_geometry_only_3mf(const std::string& path)
         has_model = has_model || (boost::algorithm::istarts_with(name, "3D/") && boost::algorithm::iends_with(name, ".model"));
     }
     return has_model;
+}
+
+wxString desktop_3mf_version_error(Desktop3mfIdentity identity)
+{
+    if (identity == Desktop3mfIdentity::Unsupported)
+        return _L("This Honor Forge project uses an unsupported 3MF project version.");
+    if (identity == Desktop3mfIdentity::Conflicting)
+        return _L("This Honor Forge project contains conflicting 3MF project versions.");
+    return {};
+}
+
+bool confirm_external_3mf_geometry(wxWindow* parent, const wxString& reason)
+{
+    MessageDialog choice(parent, reason, _L("Load 3MF"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    choice.SetButtonLabel(wxID_YES, _L("Import geometry only"));
+    choice.SetButtonLabel(wxID_NO, _L("Cancel"));
+    return choice.ShowModal() == wxID_YES;
+}
+
+void show_external_3mf_import_notice(wxWindow* owner)
+{
+    if (!owner || !owner->IsShownOnScreen()) return;
+    static wxWeakRef<GenerationCompletionToast> toast;
+    if (toast && toast->GetParent() != owner) {
+        toast->dismiss();
+        toast->Destroy();
+        toast = {};
+    }
+    if (!toast)
+        toast = wxWeakRef<GenerationCompletionToast>(new GenerationCompletionToast(owner));
+    toast->present_info(_L("已导入外部 3MF，切片沿用当前预设。"));
 }
 
 GeometryImportNamePolicy geometry_import_name_policy(const AppConfig& config)

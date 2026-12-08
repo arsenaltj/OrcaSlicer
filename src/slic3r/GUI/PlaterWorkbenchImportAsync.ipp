@@ -15,12 +15,20 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                 session->advance(WorkbenchImportPhase::Reading);
                 if (progress) progress(WorkbenchImportPhase::Reading, {});
                 result = import_external_workbench_source(request, [&](int percent) {
-                    if (percent >= 99)
-                        return !session->cancelled() && asset_current() && session->advance(WorkbenchImportPhase::Committing);
+                    if (percent >= 99) {
+                        if (session->cancelled() || !asset_current()) return false;
+                        if (session->phase() == WorkbenchImportPhase::Committing) return true;
+                        if (!session->advance(WorkbenchImportPhase::Committing)) return false;
+                        if (progress) progress(WorkbenchImportPhase::Committing, {});
+                    }
                     return !session->cancelled() && asset_current();
                 });
-                if (session->cancelled()) result.outcome = AI::ModelImportOutcome::Cancelled;
-                else if (!result.imported()) session->advance(WorkbenchImportPhase::Failed);
+                if (session->cancelled() || result.outcome == AI::ModelImportOutcome::Cancelled) {
+                    session->cancel();
+                    result.outcome = AI::ModelImportOutcome::Cancelled;
+                } else if (!result.imported()) {
+                    session->advance(WorkbenchImportPhase::Failed);
+                }
             }
             if (completion) completion(result);
         });

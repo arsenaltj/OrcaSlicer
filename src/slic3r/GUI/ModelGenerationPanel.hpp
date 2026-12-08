@@ -161,7 +161,7 @@ public:
     void cancel_workbench_presentation();
     void raise_workbench_modal();
     bool request_enter_beauty();
-    bool request_return_overview();
+    bool request_return_overview(std::function<void()> after_return = {});
     bool request_workbench_color_matching();
     bool request_enable_portrait(bool enabled);
     bool request_semantic_mode(SemanticMode mode);
@@ -432,6 +432,7 @@ private:
     void invalidate_printer_filament_trial_for_model_change();
     wxTimer m_workbench_sync_timer;
     bool m_save_and_return {false};
+    std::function<void()> m_after_beauty_save;
     std::string m_workbench_operation_notice;
     bool m_apply_filaments_saving {false};
     bool m_apply_filaments_continue_to_slice {false};

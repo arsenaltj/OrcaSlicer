@@ -20,6 +20,7 @@ struct ModelHistoryOpenEvent {
     std::string resolved_asset;
     std::string error; // Internal diagnostic; the existing failure dialog owns presentation.
     bool local_import {false}; // Begin opens the workbench before reading an external file.
+    bool external_3mf_import {false}; // A newly archived geometry-only 3MF, reported in Loaded.
 
     bool matches(uint64_t generation, const std::string& selected_asset) const {
         return request != 0 && request == generation && asset == selected_asset;

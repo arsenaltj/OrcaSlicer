@@ -18,6 +18,7 @@ void open_files_from_other_instance(const std::vector<boost::filesystem::path>& 
 AI::ModelImportResult import_external_workbench_source(const AI::ModelImportRequest& request,
     const std::function<bool(int)>& progress = {});
 AI::ModelImportResult import_workbench_model(const AI::ModelImportRequest& request);
+std::function<bool(std::string&)> capture_workbench_import_rollback(const AI::ModelImportRequest& request);
 bool capture_local_print_placement(ModelImportPlacement::Target& placement, std::string& error);
 bool commit_local_print_model(const ModelObject& object, const PresetBundle* staged,
     size_t& index, std::string& error);

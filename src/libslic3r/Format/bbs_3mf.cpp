@@ -2709,7 +2709,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     continue;
                 }
                 obj->instances[inst_index]->loaded_id = identify_id;
-                if (plate_id <= 0)
+                // External geometry already copied the raw plate members above,
+                // including invalid or duplicate assignments for caller validation.
+                if (plate_id <= 0 && !m_external_geometry)
                     current_plate_data->objects_and_instances.emplace_back(obj_index, inst_index);
                 if (const auto curve = archive_profiles.find(obj_id); curve != archive_profiles.end())
                     current_plate_data->workbench_layer_profiles.emplace(obj->id().id, curve->second);

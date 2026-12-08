@@ -302,7 +302,8 @@ struct Plater::priv
                                    wxString* restore_error = nullptr,
                                    const std::function<void(Model&, const DynamicPrintConfig&)>& staged_model = {});
     ModelImportPlacement::Target model_import_target(PartPlate* plate = nullptr);
-    bool import_external_3mf(const fs::path& path, bool show_notice = true, bool* has_colors = nullptr);
+    bool import_external_3mf(const fs::path& path, const std::function<bool(int)>& progress = {},
+        const std::function<void(Model&)>& stage_workbench_colors = {}, wxString* import_error = nullptr);
     bool has_pending_3mf_colors(bool all_plates) const;
     bool resolve_pending_3mf_colors();
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false,

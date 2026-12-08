@@ -96,9 +96,11 @@ bool switch_restore_required = false;
 
 class RedesignSettingsDialog final : public DPIDialog {
 public:
-    explicit RedesignSettingsDialog(MainFrame& frame)
+    explicit RedesignSettingsDialog(MainFrame& frame, std::string requested_preset = {},
+                                    std::function<bool()> project_current = {})
         : DPIDialog(&frame, wxID_ANY, _L("Settings"), wxDefaultPosition, wxDefaultSize, printer_transfer_dialog_style(true)),
-          m_frame(frame), m_config(*wxGetApp().app_config)
+          m_frame(frame), m_config(*wxGetApp().app_config),
+          m_requested_preset(std::move(requested_preset)), m_project_current(std::move(project_current))
     {
         SetBackgroundColour(RedesignTheme::panel_colour());
         auto* layout = new wxBoxSizer(wxVERTICAL);
@@ -161,7 +163,9 @@ public:
         });
         resize_to_display();
         CentreOnParent();
-        m_tabs->SelectItem(0);
+        const int initial_page = m_requested_preset.empty() ? 0 : 1;
+        m_tabs->SelectItem(initial_page);
+        select(initial_page);
         m_tabs->SetFocus();
     }
 
@@ -170,6 +174,8 @@ public:
 private:
     MainFrame& m_frame;
     AppConfig& m_config;
+    std::string m_requested_preset;
+    std::function<bool()> m_project_current;
     wxSimplebook* m_book = nullptr;
     TabCtrl* m_tabs = nullptr;
     struct Page {
@@ -432,10 +438,13 @@ private:
             m_models.emplace_back(model);
             m_model->Append(utf8(model));
         }
-        if (active_model) {
-            const auto current = std::find(m_models.begin(), m_models.end(), active_model->value);
-            if (current != m_models.end()) m_model->SetSelection(int(current - m_models.begin()));
-        }
+        const auto requested = std::find_if(m_choices.begin(), m_choices.end(), [&](const auto& choice) {
+            return !m_requested_preset.empty() && choice.preset == m_requested_preset;
+        });
+        const std::string model = requested != m_choices.end() ? requested->model :
+            active_model ? active_model->value : std::string();
+        const auto current = std::find(m_models.begin(), m_models.end(), model);
+        if (current != m_models.end()) m_model->SetSelection(int(current - m_models.begin()));
         choose_model();
     }
 
@@ -453,9 +462,13 @@ private:
         m_variant->Enable(!m_variants.empty());
         if (!m_variants.empty()) {
             const auto current = Printer::describe(wxGetApp().preset_bundle->printers.get_edited_preset());
-            auto match = std::find_if(m_variants.begin(), m_variants.end(), [&](const Printer::Choice& option) {
-                return !current.diameters.empty() && option.diameter == current.diameters.front();
+            auto match = std::find_if(m_variants.begin(), m_variants.end(), [&](const auto& option) {
+                return !m_requested_preset.empty() && option.preset == m_requested_preset;
             });
+            if (match == m_variants.end())
+                match = std::find_if(m_variants.begin(), m_variants.end(), [&](const auto& option) {
+                    return !current.diameters.empty() && option.diameter == current.diameters.front();
+                });
             if (match == m_variants.end())
                 match = std::find_if(m_variants.begin(), m_variants.end(), [](const Printer::Choice& option) { return option.diameter == 0.4; });
             m_variant->SetSelection(match == m_variants.end() ? 0 : int(match - m_variants.begin()));
@@ -532,6 +545,10 @@ private:
         m_applying = true;
         auto& app = wxGetApp();
         auto* plater = app.plater();
+        if (m_project_current && !m_project_current()) {
+            show(_L("工程已变化，请重新选择打印机。"));
+            return;
+        }
         if (switch_busy(m_frame, plater)) {
             show(_L("工程或工作台正在处理，请在当前操作结束后重试。"));
             return;
@@ -564,7 +581,8 @@ private:
         }
         if (!confirm(wxString::Format(_L("应用 %s 的打印机配置？"), utf8(target.preset)) + details + "\n\n" +
                      _L("应用后，依赖旧打印机的耗材匹配和切片需重新确认。"))) return;
-        if (switch_busy(m_frame, plater) || app.has_unsaved_preset_changes()) {
+        if (switch_busy(m_frame, plater) || app.has_unsaved_preset_changes() ||
+            (m_project_current && !m_project_current())) {
             show(_L("当前状态已变化，请完成当前操作后重新检查。"));
             return;
         }
@@ -603,15 +621,15 @@ private:
 
 } // namespace
 
-void open_redesign_settings()
+bool open_redesign_printer_settings(const std::string& preset, std::function<bool()> project_current)
 {
     auto& app = wxGetApp();
     auto* frame = app.mainframe;
-    if (!frame || !app.app_config || !app.preset_bundle) return;
+    if (!frame || !app.app_config || !app.preset_bundle) return false;
     wxWeakRef<wxWindow> focus(wxWindow::FindFocus());
     bool applied;
     {
-        RedesignSettingsDialog dialog(*frame);
+        RedesignSettingsDialog dialog(*frame, preset, std::move(project_current));
         dialog.ShowModal();
         applied = dialog.did_apply();
     }
@@ -620,6 +638,12 @@ void open_redesign_settings()
         if (frame_ref && applied) frame_ref->settings_printer_switch_applied();
         if (focus && focus->IsShownOnScreen()) focus->SetFocus();
     });
+    return applied;
+}
+
+void open_redesign_settings()
+{
+    open_redesign_printer_settings({}, {});
 }
 
 } // namespace Slic3r::GUI

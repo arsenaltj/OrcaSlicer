@@ -1,4 +1,56 @@
 // Included by Plater.cpp after the private loader and native color helpers.
+std::function<bool(std::string&)> Plater::capture_workbench_import_rollback(const AI::ModelImportRequest& request)
+{
+    const bool external = request.external_workbench_source.is_object();
+    const bool source_3mf = external_workbench_is_3mf(request.external_workbench_source);
+    const auto& stack = undo_redo_stack_main();
+    const auto before = stack.active_snapshot_time();
+    const auto& snapshots = stack.snapshots();
+    const auto source = snapshots.empty() ? before : snapshots.back().timestamp;
+    const auto filename = get_project_filename();
+    const auto name = get_project_name();
+    const bool dirty = is_project_dirty();
+    const bool only_gcode = m_only_gcode;
+    const bool exported = m_exported_file;
+    auto presets = source_3mf ? std::make_shared<PresetBundle>(*wxGetApp().preset_bundle) : nullptr;
+    const std::string action = source_3mf ? "Import 3MF models" : external ? "Import Objects" : "Apply local print colors";
+    return [this, before, source, filename, name, dirty, only_gcode, exported, source_3mf,
+            presets = std::move(presets), action](std::string& error) {
+        if (undo_redo_stack_main().active_snapshot_time() == before) return true;
+        UndoRedo::ActionSnapshotIdentity identity;
+        const auto matches = [&](const std::string& name) {
+            return latest_main_snapshot_identity(name, identity) && identity.action_snapshot_time == source &&
+                main_snapshot_identity_is_current(identity);
+        };
+        // A supported archive can still be imported as models if restoration is declined.
+        const bool replaced = source_3mf && matches("Load Project");
+        if (!replaced && !matches(action)) {
+            error = "The active project no longer matches the import transaction.";
+            return false;
+        }
+        SuppressSnapshots suppress(this);
+        if (replaced) {
+            auto& bundle = *wxGetApp().preset_bundle;
+            p->sidebar->obj_list()->unselect_objects();
+            bundle = *presets;
+            bundle.export_selections(*wxGetApp().app_config);
+            wxGetApp().load_current_presets();
+            m_only_gcode = only_gcode;
+            m_exported_file = exported;
+        }
+        if (!rollback_main_snapshot_exact(identity, error)) return false;
+        if (replaced) {
+            if (filename.empty()) p->set_project_name(name);
+            else set_project_filename(filename);
+            enable_sidebar(!m_only_gcode);
+            wxGetApp().app_config->update_last_backup_dir(model().get_backup_path());
+        }
+        if (!dirty) reset_project_dirty_after_save();
+        update_project_dirty_from_presets();
+        return true;
+    };
+}
+
 AI::ModelImportResult Plater::import_external_workbench_source(const AI::ModelImportRequest& request,
     const std::function<bool(int)>& progress)
 {
@@ -10,31 +62,91 @@ AI::ModelImportResult Plater::import_external_workbench_source(const AI::ModelIm
         const auto root = ModelGenerationPresentation::generated_models_root();
         const auto path = external_workbench_path(root, document.at("source").get<std::string>());
         const auto source_hash = document.at("sha256").get<std::string>();
-        if (source_hash.empty() || AI::model_artifact_sha256(path) != source_hash)
-            throw std::runtime_error("The archived source changed or could not be read.");
-        const bool project = document.value("project", false);
-        std::function<void(Model&, const DynamicPrintConfig&)> staged = [&](Model& model, const DynamicPrintConfig& config) {
-            if (AI::model_artifact_sha256(path) != source_hash)
-                throw std::runtime_error("The archived model changed during loading.");
-            const auto full = project ? config : wxGetApp().preset_bundle->full_config();
-            const auto* colors = full.option<ConfigOptionStrings>("filament_colour");
-            apply_external_workbench_edits(model, document, root, colors ? colors->values : std::vector<std::string>{},
-                [&] { return progress && !progress(88); });
-            if (!project) model.center_instances_around_point(p->model_import_target().preferred_position);
+        const auto verify_source = [&] {
+            if (source_hash.empty() || AI::model_artifact_sha256(path) != source_hash)
+                throw std::runtime_error("The archived model changed or could not be read.");
         };
-        bool imported = false;
-        if (project) {
-            imported = load_project_impl(from_path(path), "<loadall>", staged, progress);
-        } else {
-            std::optional<TakeSnapshot> snapshot;
-            const auto publish = [&] { snapshot.emplace(this, "Import Objects"); };
-            imported = !p->load_files({path}, LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | LoadStrategy::Silence,
-                false, {}, nullptr, nullptr, nullptr, nullptr, publish, progress, nullptr, staged).empty();
+        verify_source();
+        const auto working = [&](int percent) { return !progress || progress(percent); };
+        const auto stop_requested = [&] { return !working(88); };
+        const auto local_colors = [&] {
+            const auto full = wxGetApp().preset_bundle->full_config();
+            const auto* colors = full.option<ConfigOptionStrings>("filament_colour");
+            return colors ? colors->values : std::vector<std::string>{};
+        };
+        const auto parent = find_toplevel_parent(this);
+        if (external_workbench_is_3mf(document)) {
+            // Legacy history used "project" for any 3MF containing common print metadata.
+            const auto identity = probe_desktop_3mf_identity(AI::model_io_string(path));
+            wxString reason = desktop_3mf_version_error(identity);
+            if (identity == Desktop3mfIdentity::Supported) {
+                std::exception_ptr edit_error;
+                const auto restore_edits = [&](Model& model, const DynamicPrintConfig& config) {
+                    try {
+                        verify_source();
+                        auto project = document;
+                        project["project"] = true;
+                        const auto* colors = config.option<ConfigOptionStrings>("filament_colour");
+                        apply_external_workbench_edits(model, project, root,
+                            colors ? colors->values : std::vector<std::string>{}, stop_requested);
+                    } catch (...) {
+                        edit_error = std::current_exception();
+                        throw;
+                    }
+                };
+                if (load_project_impl(from_path(path), "<desktop>", restore_edits, working, &reason)) {
+                    result.outcome = AI::ModelImportOutcome::Imported;
+                    return result;
+                }
+                if (edit_error) std::rethrow_exception(edit_error);
+                if (reason.empty() || !working(88)) throw ProjectOpenCancelled{};
+            }
+            if (!reason.empty() && (identity == Desktop3mfIdentity::Supported ||
+                    !document.value("geometry_fallback_confirmed", false))) {
+                if (!confirm_external_3mf_geometry(parent, reason) || !working(88))
+                    throw ProjectOpenCancelled{};
+                verify_source();
+            }
+            std::function<void(Model&)> apply_colors;
+            const auto& plates = document.at("plates");
+            if (std::any_of(plates.begin(), plates.end(), [](const auto& plate) {
+                    return !plate.value("edited", std::string{}).empty();
+                })) {
+                apply_colors = [&](Model& model) {
+                    auto geometry = document;
+                    geometry["project"] = false;
+                    apply_external_workbench_edits(model, geometry, root, local_colors(), stop_requested);
+                    verify_source();
+                };
+            }
+            wxString import_error;
+            const auto prepare = [&](int percent) {
+                if (percent == 99) verify_source();
+                return working(percent);
+            };
+            if (p->import_external_3mf(path, prepare, apply_colors, &import_error))
+                result.outcome = AI::ModelImportOutcome::Imported;
+            else if (import_error.empty())
+                result.outcome = AI::ModelImportOutcome::Cancelled;
+            else
+                result.error = into_u8(import_error);
+            return result;
         }
+        const auto staged = [&](Model& model, const DynamicPrintConfig&) {
+            verify_source();
+            apply_external_workbench_edits(model, document, root, local_colors(), stop_requested);
+            model.center_instances_around_point(p->model_import_target().preferred_position);
+        };
+        std::optional<TakeSnapshot> snapshot;
+        const auto publish = [&] { snapshot.emplace(this, "Import Objects"); };
+        const bool imported = !p->load_files({path}, LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | LoadStrategy::Silence,
+            false, {}, nullptr, nullptr, nullptr, nullptr, publish, progress, nullptr, staged).empty();
         if (imported)
             result.outcome = AI::ModelImportOutcome::Imported;
         else
             result.error = "模型未导入切片页。请检查源文件、工程设置和耗材配置。";
+    } catch (const ProjectOpenCancelled&) {
+        result.outcome = AI::ModelImportOutcome::Cancelled;
     } catch (const std::exception& error) {
         result.error = error.what();
     }

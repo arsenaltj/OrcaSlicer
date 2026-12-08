@@ -603,7 +603,10 @@ void ModelGenerationFeatureHost::set_color_matching_handler(std::function<void(c
     m_impl->workbench->set_color_matching_handler(std::move(handler));
 }
 bool ModelGenerationFeatureHost::request_enter_beauty() { return m_impl->workbench->request_enter_beauty(); }
-bool ModelGenerationFeatureHost::request_return_overview() { return m_impl->workbench->request_return_overview(); }
+bool ModelGenerationFeatureHost::request_return_overview(std::function<void()> after_return)
+{
+    return m_impl->workbench->request_return_overview(std::move(after_return));
+}
 bool ModelGenerationFeatureHost::request_workbench_color_matching() { return m_impl->workbench->request_workbench_color_matching(); }
 bool ModelGenerationFeatureHost::request_enable_portrait(bool enabled) { return m_impl->workbench->request_enable_portrait(enabled); }
 

@@ -414,10 +414,10 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetName(caption);
         SetPaddingSize(wxSize(0, 0));
-        SetMinSize(FromDIP(wxSize(60, 70)));
+        SetMinSize(FromDIP(wxSize(60, 60)));
         SetCursor(wxCursor(wxCURSOR_HAND));
         style_text(this, secondary_text_colour(), 9);
-        m_icon = resource_bitmap(this, m_icon_name, wxSize(27, 27));
+        load_icon();
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
             wxAutoBufferedPaintDC dc(this);
             const auto size = GetClientSize();
@@ -432,26 +432,68 @@ public:
                 dc.SetBrush(wxBrush(wxColour(37, 111, 255)));
                 dc.DrawRoundedRectangle(0, 0, FromDIP(2), size.y, FromDIP(1));
             }
-            if (m_icon.IsOk())
-                dc.DrawBitmap(m_icon, (size.x - m_icon.GetLogicalWidth()) / 2, FromDIP(12), true);
+            const auto& icon = GetValue() ? m_selected_icon : m_icon;
+            if (icon.IsOk())
+                dc.DrawBitmap(icon, (size.x - icon.GetLogicalWidth()) / 2,
+                    FromDIP(22) - icon.GetLogicalHeight() / 2, true);
             dc.SetFont(GetFont());
             dc.SetTextForeground(GetValue() ? wxColour(37, 111, 255) : wxColour(140, 140, 143));
-            dc.DrawLabel(GetLabel(), wxRect(0, FromDIP(43), size.x, FromDIP(20)), wxALIGN_CENTER);
-            if (HasFocus()) {
+            dc.DrawLabel(GetLabel(), wxRect(0, FromDIP(35), size.x, FromDIP(16)), wxALIGN_CENTER);
+            if (HasFocus() && m_keyboard_focus) {
                 dc.SetPen(wxPen(wxColour(37, 111, 255), 1, wxPENSTYLE_DOT));
                 dc.SetBrush(*wxTRANSPARENT_BRUSH);
                 dc.DrawRectangle(GetClientRect().Deflate(FromDIP(3)));
             }
         });
         Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
-            m_icon = resource_bitmap(this, m_icon_name, wxSize(27, 27));
-            SetMinSize(FromDIP(wxSize(60, 70)));
+            load_icon();
+            SetMinSize(FromDIP(wxSize(60, 60)));
+            event.Skip();
+        });
+        Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& event) {
+            m_keyboard_focus = false;
+            Refresh(false);
+            event.Skip();
+        });
+        Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
+            m_keyboard_focus = true;
+            Refresh(false);
+            event.Skip();
+        });
+        Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) {
+            m_keyboard_focus = true;
             event.Skip();
         });
     }
 private:
+    void load_icon()
+    {
+        const std::string name(m_icon_name);
+        const bool vector_icon = name.compare(name.size() - 4, 4, ".svg") == 0;
+        if (vector_icon)
+            m_icon = create_scaled_bitmap(name.substr(0, name.size() - 4), this, 20);
+        else
+            m_icon = resource_bitmap(this, m_icon_name, wxSize(24, 24));
+        if (!m_icon.IsOk()) {
+            m_selected_icon = wxNullBitmap;
+            return;
+        }
+        const auto recolor = [](const wxBitmap& source, const wxColour& color) {
+            auto image = source.ConvertToImage();
+            if (!image.HasAlpha()) image.InitAlpha();
+            image.SetRGB(wxRect(wxPoint(0, 0), image.GetSize()), color.Red(), color.Green(), color.Blue());
+            wxBitmap bitmap(image);
+            bitmap.SetScaleFactor(source.GetScaleFactor());
+            return bitmap;
+        };
+        m_selected_icon = recolor(m_icon, wxColour(37, 111, 255));
+        if (vector_icon)
+            m_icon = recolor(m_icon, wxColour(196, 196, 198));
+    }
+
     const char* m_icon_name;
-    wxBitmap m_icon;
+    wxBitmap m_icon, m_selected_icon;
+    bool m_keyboard_focus {true};
 };
 
 class ShellModeButton final : public Button {
@@ -1531,10 +1573,9 @@ void RedesignShell::configure_page_lifecycle()
         }
         m_page_coordinator.register_page(page, ModelView::Workbench, false, std::move(adapter));
     }
-    for (const auto view : {ModelView::Workbench, ModelView::Slicing, ModelView::Preview}) {
-        Adapter adapter;
-        m_page_coordinator.register_page(Page::Model, view, false, std::move(adapter));
-    }
+    m_page_coordinator.register_page(Page::Model, ModelView::Workbench, false, {});
+    for (const auto view : {ModelView::Slicing, ModelView::Preview})
+        m_page_coordinator.register_page(Page::Slice, view, false, {});
     Adapter advanced;
     advanced.presented = [this] { if (m_advanced_workspace) m_advanced_workspace->set_presented(true); };
     advanced.hidden = [this] {
@@ -1759,20 +1800,20 @@ void RedesignShell::build_image_workspace()
     navigation_sizer->Add(logo, 0, wxALIGN_CENTER | wxTOP, FromDIP(16));
     navigation_sizer->AddStretchSpacer(1);
 
-    const std::array<const char*, 3> navigation_items = {"模型库", "AI创作", "工作台"};
-    const std::array<const char*, 3> navigation_icons = {"honor_navigation_library.png",
-        "honor_navigation_creation.png", "honor_navigation_workbench.png"};
-    const std::array<Page, 3> navigation_pages = {Page::Assets, Page::Image, Page::Model};
-    for (std::size_t index = 0; index < navigation_items.size(); ++index) {
-        auto* item = new ShellNavigationButton(navigation, text(navigation_items[index]), navigation_icons[index]);
+    for (std::size_t index = 0; index < redesign_navigation_items.size(); ++index) {
+        const auto& navigation_item = redesign_navigation_items[index];
+        auto* item = new ShellNavigationButton(navigation, text(navigation_item.label), navigation_item.icon);
         m_nav_buttons[index] = item;
-        navigation_sizer->Add(item, 0, wxEXPAND | wxBOTTOM, FromDIP(index == 2 ? 0 : 12));
-        const Page page = navigation_pages[index];
+        navigation_sizer->Add(item, 0, wxEXPAND | wxBOTTOM,
+            FromDIP(index + 1 == redesign_navigation_items.size() ? 0 : 4));
+        const Page page = navigation_item.page;
         item->Bind(wxEVT_BUTTON, [this, page](wxCommandEvent&) {
             if (page == Page::Image)
                 navigate_to_image_view();
             else if (page == Page::Model)
                 navigate_to_workbench();
+            else if (page == Page::Slice)
+                navigate_to_slice();
             else
                 navigate_to(page);
         });
@@ -3636,14 +3677,15 @@ void RedesignShell::clear_design_image()
 
 bool RedesignShell::navigate_to(Page page)
 {
+    if (page == Page::Model && owns_model_workflow()) return navigate_to_workbench();
+    if (page == Page::Slice) return navigate_to_slice();
     return navigate_to_impl(page, false);
 }
 
 void RedesignShell::update_navigation()
 {
-    const bool workbench = m_page_coordinator.page() == Page::Model || m_page_coordinator.page() == Page::Print;
-    const bool overview = m_page_coordinator.page() == Page::Model &&
-        m_page_coordinator.view() == ModelView::Workbench && m_workbench_page;
+    const bool overview = (m_page_coordinator.page() == Page::Model || m_page_coordinator.page() == Page::Slice ||
+        m_page_coordinator.page() == Page::Print) && m_workbench_page;
     if (auto* sizer = m_navigation_rail ? m_navigation_rail->GetContainingSizer() : nullptr) {
         if (auto* item = sizer->GetItem(m_navigation_rail)) {
             const int gap = FromDIP(overview ? 8 : 12);
@@ -3653,24 +3695,18 @@ void RedesignShell::update_navigation()
             }
         }
     }
-    const std::array<bool, 3> selected = {
-        m_page_coordinator.page() == Page::Assets, m_page_coordinator.page() == Page::Image, workbench};
+    const auto selected = m_page_coordinator.navigation_page();
     for (std::size_t i = 0; i < m_nav_buttons.size(); ++i)
-        if (m_nav_buttons[i]) static_cast<Button*>(m_nav_buttons[i])->SetValue(selected[i]);
+        if (m_nav_buttons[i])
+            static_cast<Button*>(m_nav_buttons[i])->SetValue(redesign_navigation_items[i].page == selected);
 }
 
-wxWindow* RedesignShell::page_route_root(Page page, ModelView view) const
+wxWindow* RedesignShell::page_route_root(Page page, ModelView) const
 {
     if (page == Page::Image && m_page_coordinator.advanced()) return m_advanced_workspace;
     const auto index = static_cast<std::size_t>(page);
     if (index >= m_pages.size()) return nullptr;
-    if (page != Page::Model) return m_pages[index];
-    switch (view) {
-    case ModelView::Workbench: return m_workbench_page;
-    case ModelView::Slicing:
-    case ModelView::Preview: return m_slicing_page;
-    }
-    return nullptr;
+    return m_pages[index];
 }
 
 wxWindow* RedesignShell::active_page_focus_root() const
@@ -3683,7 +3719,7 @@ void RedesignShell::remember_active_page_focus()
     auto* root = active_page_focus_root();
     auto* focus = wxWindow::FindFocus();
     if (!root || !focus || (focus != root && !root->IsDescendant(focus))) return;
-    if (m_page_coordinator.page() == Page::Model)
+    if (m_page_coordinator.page() == Page::Slice)
         m_model_view_focus[static_cast<std::size_t>(m_page_coordinator.view())] = focus;
     else
         m_page_focus[static_cast<std::size_t>(m_page_coordinator.page())] = focus;
@@ -3692,7 +3728,7 @@ void RedesignShell::remember_active_page_focus()
 void RedesignShell::restore_active_page_focus()
 {
     auto* root = active_page_focus_root();
-    auto* focus = m_page_coordinator.page() == Page::Model
+    auto* focus = m_page_coordinator.page() == Page::Slice
         ? m_model_view_focus[static_cast<std::size_t>(m_page_coordinator.view())].get()
         : m_page_focus[static_cast<std::size_t>(m_page_coordinator.page())].get();
     if (root && focus && focus->IsEnabled() && focus->IsShownOnScreen() &&
@@ -3706,7 +3742,10 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
     if (m_page_coordinator.advanced() && m_advanced_workspace && !m_advanced_workspace->navigation_allowed()) return false;
     const bool keeps_presented_workbench = page == Page::Model &&
         m_page_coordinator.page() == Page::Model && m_page_coordinator.view() == ModelView::Workbench;
-    if (block_workbench_navigation(!keeps_presented_workbench)) return false;
+    wxWeakRef<RedesignShell> weak(this);
+    if (block_workbench_navigation(!keeps_presented_workbench, [weak, page, allow_locked_image_view] {
+            if (weak) weak->navigate_to_impl(page, allow_locked_image_view);
+        })) return false;
     release_navigation_waits();
     if (m_page_coordinator.transition().active()) {
         queue_navigation(page, m_page_coordinator.view());
@@ -3719,16 +3758,15 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
 
     // Orca may select preview directly when a native slice completes. Remember
     // the visible native subview before hiding it, including that automatic path.
-    if (page != Page::Model && m_native_slicing && native_workspace_visible() &&
-        (m_page_coordinator.view() == ModelView::Slicing || m_page_coordinator.view() == ModelView::Preview)) {
+    if (m_native_slicing && native_workspace_visible()) {
         const auto* plate = m_plater->get_partplate_list().get_curr_plate();
-        m_page_coordinator.select_view(m_plater->is_preview_shown() && plate && plate->is_slice_result_valid()
+        m_page_coordinator.select_route(Page::Slice, m_plater->is_preview_shown() && plate && plate->is_slice_result_valid()
             ? ModelView::Preview : ModelView::Slicing);
     }
     remember_active_page_focus();
     const auto transition = m_page_coordinator.transition().begin(
-        {int(m_page_coordinator.page()), m_page_coordinator.page() == Page::Model ? int(m_page_coordinator.view()) : -1},
-        {int(page), page == Page::Model ? int(m_page_coordinator.view()) : -1});
+        {int(m_page_coordinator.page()), int(m_page_coordinator.view())},
+        {int(page), int(ModelView::Workbench)});
     if (!transition) return false;
     // Retained pages own their business state. A completed hidden layout (or
     // its already-painted empty/error placeholder) is enough to commit.
@@ -3747,7 +3785,7 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
     {
         wxWindowUpdateLocker lock(this);
         m_image_page_view_only = page == Page::Image && m_model_generation_host && m_model_generation_host->creation_editing_locked();
-        m_page_coordinator.select_page(page);
+        m_page_coordinator.select_route(page);
         switch (page) {
         case Page::Assets:
             m_active_tab_id = wxString::FromUTF8(kRedesignAssetsTabId);
@@ -3757,8 +3795,10 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
             m_active_tab_id = TAB_ID_HOME;
             break;
         case Page::Model:
-            m_active_tab_id = owns_model_workflow() && m_page_coordinator.view() == ModelView::Preview ? TAB_ID_PREVIEW :
-                owns_model_workflow() && m_page_coordinator.view() == ModelView::Slicing ? TAB_ID_PREPARE : TAB_ID_GENERATE_3D;
+            m_active_tab_id = TAB_ID_GENERATE_3D;
+            break;
+        case Page::Slice:
+        case Page::Count:
             break;
         case Page::Print:
             m_active_tab_id = TAB_ID_MONITOR;
@@ -3767,14 +3807,10 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
             m_active_tab_id = "honor-account";
             break;
         }
-        const auto model_index = static_cast<std::size_t>(Page::Model);
         for (std::size_t i = 0; i < m_pages.size(); ++i) {
-            const bool active = i == index;
-            const bool show_page = active && (i != model_index || m_page_coordinator.view() == ModelView::Workbench);
-            if (m_pages[i] != nullptr) m_pages[i]->Show(show_page);
+            if (m_pages[i] != nullptr) m_pages[i]->Show(i == index);
         }
         refresh_navigation();
-        if (page == Page::Model || page == Page::Print) m_last_workbench_page = page;
         if (m_advanced_workspace) m_advanced_workspace->Show(page == Page::Image && m_page_coordinator.advanced());
         if (m_page_coordinator.advanced()) m_image_page->Hide();
         sync_page_settings_visibility(page);
@@ -3785,13 +3821,12 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
         Layout();
         refresh_workflow_layout();
     }
-    if (m_print_page != nullptr)
-        m_print_page->set_active(page == Page::Print);
-    present_active_page();
     if (!m_page_coordinator.transition().commit(*transition)) {
         m_page_coordinator.transition().rollback(*transition);
         return false;
     }
+    if (m_print_page) m_print_page->set_active(page == Page::Print);
+    present_active_page();
     if (native_workspace_visible()) refresh_print_preparation_action();
     ++m_creation_navigation_epoch;
     if (m_model_generation_host)
@@ -3817,8 +3852,7 @@ void RedesignShell::refresh_navigation()
 
 bool RedesignShell::navigate_to_workbench()
 {
-    if (m_last_workbench_page == Page::Print) return navigate_to(Page::Print);
-    return show_model_view(m_page_coordinator.view());
+    return show_model_view(ModelView::Workbench);
 }
 
 bool RedesignShell::navigate_to_image_view()
@@ -3833,8 +3867,8 @@ bool RedesignShell::navigate_to_tab(const wxString& id)
 {
     // Native preset updates replay the current route while publishing the
     // project. The workbench import owns the transition to the slicing view.
-    if (m_import_in_progress && m_import_session && m_plater && m_plater->is_loading_project() &&
-        m_import_session->phase() == WorkbenchImportPhase::Committing &&
+    if ((m_restoring_import_project || (m_import_in_progress && m_import_session &&
+        m_import_session->phase() == WorkbenchImportPhase::Committing)) &&
         (id.empty() || id == m_active_tab_id || id == TAB_ID_PREPARE || id == TAB_ID_PREVIEW))
         return true;
     release_navigation_waits();

@@ -276,8 +276,9 @@ TEST_CASE("Workbench retains OBJ vertex colors without enabling texture coloring
     CHECK_THAT(appearance.vertex_colors[0][1], Catch::Matchers::WithinAbs(0.0, 0.001));
 }
 
-TEST_CASE("Workbench plate previews restore the native 3MF project and its untouched paint", "[GeometryImport][ExternalModelImport]")
+TEST_CASE("Workbench 3MF previews distinguish marked projects from external archives with print settings", "[GeometryImport][ExternalModelImport]")
 {
+    const bool desktop_project = GENERATE(true, false);
     ScopedSlic3rTemporaryDir folder;
     Model source;
     auto* first = source.add_object();
@@ -314,10 +315,12 @@ TEST_CASE("Workbench plate previews restore the native 3MF project and its untou
     store.config = &project;
     store.plate_data_list = {&plate_a, &plate_b};
     store.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    if (desktop_project) store.strategy = store.strategy | SaveStrategy::DesktopProject;
     REQUIRE(store_bbs_3mf(store));
 
     auto asset = archive_external_workbench_model(path, folder.path() / "preview.glb", folder.path(), {});
-    CHECK(asset["project"].get<bool>());
+    CHECK(asset["project"].get<bool>() == desktop_project);
+    CHECK(external_workbench_is_3mf(asset));
     REQUIRE(asset["plates"].size() == 2);
     CHECK(asset["plates"][0]["members"] == nlohmann::json::array({nlohmann::json::array({0, 0})}));
     CHECK(asset["plates"][1]["members"] == nlohmann::json::array({{1, 0}, {1, 1}}));
@@ -332,8 +335,9 @@ TEST_CASE("Workbench plate previews restore the native 3MF project and its untou
     DynamicPrintConfig settings;
     ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::EnableSilent};
     En3mfType type = En3mfType::From_BBS;
+    const auto policy = desktop_project ? LoadStrategy::LoadConfig | LoadStrategy::DesktopProject : LoadStrategy::External3mfGeometry;
     auto loaded = Model::read_from_archive(original.string(), &settings, &substitutions, type,
-        LoadStrategy::LoadModel | LoadStrategy::LoadConfig | LoadStrategy::AddDefaultInstances, &plates);
+        LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances | policy, &plates);
     REQUIRE(loaded.objects.size() == 2);
     REQUIRE(plates.size() == 2);
     const auto first_paint = loaded.objects[0]->volumes[0]->mmu_segmentation_facets.get_data();
@@ -383,7 +387,7 @@ TEST_CASE("Workbench plate previews restore the native 3MF project and its untou
     const auto* target = loaded.objects[1]->volumes[0];
     const auto target_mesh = target->mesh().its;
     apply_external_workbench_edits(loaded, asset, folder.path(), project_palette, {});
-    CHECK(loaded.objects[0]->volumes[0]->mmu_segmentation_facets.get_data() == first_paint);
+    if (desktop_project) CHECK(loaded.objects[0]->volumes[0]->mmu_segmentation_facets.get_data() == first_paint);
     CHECK(target->mesh().its.indices == target_mesh.indices);
     CHECK(target->mesh().its.vertices == target_mesh.vertices);
     TriangleSelector refined(target->mesh());
@@ -397,7 +401,12 @@ TEST_CASE("Workbench plate previews restore the native 3MF project and its untou
     EnforcerBlockerType color = EnforcerBlockerType::NONE;
     REQUIRE(painted.facet_state(0, color));
     CHECK(color == EnforcerBlockerType::Extruder2);
-    CHECK_THAT(settings.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.24, 0.00001));
+    if (desktop_project) {
+        CHECK_THAT(settings.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.24, 0.00001));
+    } else {
+        CHECK_FALSE(settings.has("layer_height"));
+        CHECK_FALSE(settings.has("printer_settings_id"));
+    }
 }
 
 TEST_CASE("Workbench preserves extensively alternating native paint in a compact preview", "[GeometryImport][ExternalModelImport]")
@@ -446,7 +455,7 @@ TEST_CASE("Workbench preserves extensively alternating native paint in a compact
     const auto hash = AI::model_artifact_sha256(source_path);
     const auto preview_path = folder.path() / "preview.glb";
     const auto asset = archive_external_workbench_model(source_path, preview_path, folder.path(), {});
-    CHECK(asset["project"].get<bool>());
+    CHECK_FALSE(asset["project"].get<bool>());
     CHECK_FALSE(external_workbench_has_texture(asset, 0));
     CHECK(AI::model_artifact_sha256(source_path) == hash);
     CHECK(AI::model_artifact_sha256(external_workbench_path(folder.path(), asset["source"].get<std::string>())) == hash);

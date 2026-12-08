@@ -19,34 +19,43 @@ std::set<int> external_3mf_color_slots(const ModelObject& object)
 
 }
 
-bool Plater::priv::import_external_3mf(const fs::path& path, bool show_notice, bool* has_colors)
+bool Plater::priv::import_external_3mf(const fs::path& path, const std::function<bool(int)>& progress,
+    const std::function<void(Model&)>& stage_workbench_colors, wxString* import_error)
 {
+    const auto fail = [&](const wxString& message) {
+        if (import_error)
+            *import_error = message;
+        else
+            GUI::show_error(q, message);
+        return false;
+    };
     if (q->m_only_gcode || q->m_exported_file) {
+        if (import_error) return fail(_L("Unable to add models in preview mode"));
         show_info(q, _L("Unable to add models in preview mode"), _L("Add Models"));
         return false;
     }
     PlateDataPtrs source_plates;
-    std::vector<Preset*> ignored_presets;
-    ScopeGuard release_outputs([&] {
-        release_PlateData_list(source_plates);
-        for (auto* preset : ignored_presets) delete preset;
-    });
+    ScopeGuard release_outputs([&] { release_PlateData_list(source_plates); });
     DynamicPrintConfig palette_data;
     ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
     En3mfType file_type = En3mfType::From_Other;
-    Semver version;
     Model imported;
     bool cancelled = false;
     try {
-        ProgressDialog progress(_L("Loading") + dots, "", 100, find_toplevel_parent(q), wxPD_CAN_ABORT | wxPD_APP_MODAL);
-        imported = Model::read_from_archive(path.string(), &palette_data, &substitutions, file_type,
-            LoadStrategy::LoadModel | LoadStrategy::KeepOriginalNames | LoadStrategy::External3mfGeometry,
-            &source_plates, &ignored_presets, &version, [&](int, int current, int total, bool& cancel) {
-                cancel = cancelled = cancelled || !progress.Update(total > 0 ? std::clamp(current * 100 / total, 0, 99) : 0);
+        std::unique_ptr<ProgressDialog> dialog;
+        if (!progress)
+            dialog = std::make_unique<ProgressDialog>(_L("Loading") + dots, "", 100, find_toplevel_parent(q),
+                wxPD_CAN_ABORT | wxPD_APP_MODAL);
+        auto strategy = LoadStrategy::LoadModel | LoadStrategy::KeepOriginalNames | LoadStrategy::External3mfGeometry;
+        if (progress) strategy = strategy | LoadStrategy::PreserveMesh | LoadStrategy::AddDefaultInstances;
+        imported = Model::read_from_archive(AI::model_io_string(path), &palette_data, &substitutions, file_type,
+            strategy, &source_plates, nullptr, nullptr, [&](int, int current, int total, bool& cancel) {
+                const int percent = total > 0 ? std::clamp(current * 100 / total, 0, 98) : 0;
+                cancel = cancelled = cancelled || !(dialog ? dialog->Update(percent) : progress(percent));
             });
     } catch (const std::exception& error) {
-        if (!cancelled) GUI::show_error(q, from_u8(error.what()));
-        return false;
+        if (cancelled) return false;
+        return fail(from_u8(error.what()));
     }
     if (cancelled) return false;
 
@@ -59,23 +68,20 @@ bool Plater::priv::import_external_3mf(const fs::path& path, bool show_notice, b
             if (type != ModelVolumeType::MODEL_PART && type != ModelVolumeType::NEGATIVE_VOLUME)
                 object->delete_volume(v - 1);
         }
-        if (object->volumes.empty() || object->get_object_stl_stats().volume < 1e-10) {
-            GUI::show_error(q, _L("The file does not contain usable geometry for every model."));
-            return false;
-        }
+        const bool usable = progress
+            ? std::any_of(object->volumes.begin(), object->volumes.end(), [](const ModelVolume* volume) {
+                return volume->is_model_part() && !volume->mesh().empty();
+            })
+            : !object->volumes.empty() && object->get_object_stl_stats().volume >= 1e-10;
+        if (!usable) return fail(_L("The file does not contain usable geometry for every model."));
         for (ModelInstance* instance : object->instances) {
             const auto bounds = object->instance_convex_hull_bounding_box(instance);
-            if (!bounds.defined || !bounds.min.allFinite() || !bounds.max.allFinite()) {
-                GUI::show_error(q, _L("The model has invalid bounds for placement."));
-                return false;
-            }
+            if (!bounds.defined || !bounds.min.allFinite() || !bounds.max.allFinite())
+                return fail(_L("The model has invalid bounds for placement."));
             instances.push_back(instance);
         }
     }
-    if (instances.empty()) {
-        GUI::show_error(q, _L("The file does not contain any geometry data."));
-        return false;
-    }
+    if (instances.empty()) return fail(_L("The file does not contain any geometry data."));
 
     std::vector<Instances> groups;
     if (source_plates.size() <= 1) {
@@ -94,14 +100,11 @@ bool Plater::priv::import_external_3mf(const fs::path& path, bool show_notice, b
                         continue;
                     }
                 }
-                GUI::show_error(q, _L("The external 3MF contains invalid or duplicate plate assignments."));
-                return false;
+                return fail(_L("The external 3MF contains invalid or duplicate plate assignments."));
             }
         }
-        if (assigned.size() != instances.size()) {
-            GUI::show_error(q, _L("The external 3MF does not identify a plate for every model instance."));
-            return false;
-        }
+        if (assigned.size() != instances.size())
+            return fail(_L("The external 3MF does not identify a plate for every model instance."));
     }
     const int original_count = partplate_list.get_plate_count();
     std::vector<int> targets;
@@ -115,57 +118,55 @@ bool Plater::priv::import_external_3mf(const fs::path& path, bool show_notice, b
             }
     }
     const size_t additional_plates = groups.size() - targets.size();
-    if (original_count + additional_plates > PartPlateList::MAX_PLATES_COUNT) {
-        GUI::show_error(q, _L("There are not enough plates to import the external 3MF."));
-        return false;
-    }
+    if (original_count + additional_plates > PartPlateList::MAX_PLATES_COUNT)
+        return fail(_L("There are not enough plates to import the external 3MF."));
 
-    bool any_color = false;
-    const auto* source_palette = palette_data.option<ConfigOptionStrings>("filament_colour");
-    const auto* local_palette = config->option<ConfigOptionStrings>("filament_colour");
-    for (ModelObject* object : imported.objects) {
-        const auto slots = external_3mf_color_slots(*object);
-        std::map<int, int> matches;
-        bool pending = false;
-        for (const int slot : slots) {
-            if (slot <= 0 || !source_palette || size_t(slot) > source_palette->size() ||
-                !valid_3mf_palette_color(source_palette->values[slot - 1]))
-                continue;
-            any_color = true;
-            const auto& color = source_palette->values[slot - 1];
-            int match = -1;
-            for (size_t i = 0; local_palette && i < local_palette->size(); ++i) {
-                if (boost::iequals(local_palette->values[i], color)) {
-                    if (match != -1 || i >= size_t(EnforcerBlockerType::ExtruderMax)) {
-                        match = -1;
-                        break;
+    if (stage_workbench_colors) {
+        stage_workbench_colors(imported);
+    } else {
+        const auto* source_palette = palette_data.option<ConfigOptionStrings>("filament_colour");
+        const auto* local_palette = config->option<ConfigOptionStrings>("filament_colour");
+        for (ModelObject* object : imported.objects) {
+            const auto slots = external_3mf_color_slots(*object);
+            std::map<int, int> matches;
+            bool pending = false;
+            for (const int slot : slots) {
+                if (slot <= 0 || !source_palette || size_t(slot) > source_palette->size() ||
+                    !valid_3mf_palette_color(source_palette->values[slot - 1]))
+                    continue;
+                const auto& color = source_palette->values[slot - 1];
+                int match = -1;
+                for (size_t i = 0; local_palette && i < local_palette->size(); ++i) {
+                    if (boost::iequals(local_palette->values[i], color)) {
+                        if (match != -1 || i >= size_t(EnforcerBlockerType::ExtruderMax)) {
+                            match = -1;
+                            break;
+                        }
+                        match = int(i);
                     }
-                    match = int(i);
                 }
+                pending = pending || match < 0;
+                if (match >= 0) matches.emplace(slot - 1, match);
             }
-            pending = pending || match < 0;
-            if (match >= 0) matches.emplace(slot - 1, match);
-        }
-        if (pending) {
-            object->external_3mf_palette = source_palette->values;
-        } else {
-            for (int slot : slots)
-                if (slot > 0 && slot <= int(EnforcerBlockerType::ExtruderMax)) matches.try_emplace(slot - 1, 0);
-            remap_object_filament_slots(*object, matches);
+            if (pending) {
+                object->external_3mf_palette = source_palette->values;
+            } else {
+                for (int slot : slots)
+                    if (slot > 0 && slot <= int(EnforcerBlockerType::ExtruderMax)) matches.try_emplace(slot - 1, 0);
+                remap_object_filament_slots(*object, matches);
+            }
         }
     }
 
     // No live project state is touched until all source geometry, colors and plate references are ready.
+    if (progress && !progress(99)) return false;
     const std::string action = "Import 3MF models";
     UndoRedo::ActionSnapshotIdentity identity;
     bool parked = false;
     std::string failure;
     try {
         Plater::TakeSnapshot snapshot(q, action);
-        if (!q->latest_main_snapshot_identity(action, identity)) {
-            GUI::show_error(q, _L("The file could not be imported."));
-            return false;
-        }
+        if (!q->latest_main_snapshot_identity(action, identity)) return fail(_L("The file could not be imported."));
         for (size_t plate = 0; plate < additional_plates; ++plate) {
             const int created = partplate_list.create_plate();
             if (created < 0)
@@ -216,14 +217,8 @@ bool Plater::priv::import_external_3mf(const fs::path& path, bool show_notice, b
         std::string rollback_error;
         if (!q->rollback_main_snapshot_exact(identity, rollback_error))
             failure += "\n" + rollback_error;
-        GUI::show_error(q, from_u8(failure));
-        return false;
+        return fail(from_u8(failure));
     }
-    if (has_colors) *has_colors = any_color;
-    if (show_notice)
-        notification_manager->push_notification(into_u8(any_color ?
-            _L("Imported external 3MF geometry and colors. Slicing will use the current printer, filament, and process presets.") :
-            _L("Imported external 3MF")));
     if (parked)
         notification_manager->push_notification(_u8L("Some imported models do not fit on the selected plate and were placed outside it."));
     return true;
@@ -362,7 +357,6 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     auto update_progress = [&](int value, const wxString& label = wxEmptyString) {
         if (publishing_library_model && preserve_mesh) return true;
         if (load_dialog) return load_dialog->Update(value, label);
-        if (desktop_restore) return true;
         if (!publishing_library_model) is_user_cancel = is_user_cancel || !library_progress(std::min(value, 98));
         return !is_user_cancel;
     };
