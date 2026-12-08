@@ -67,6 +67,9 @@ the desktop Assimp/TexturePainting/Core sampling path without GUI dependencies.
 The pinned libjpeg-turbo source is built as a separate CMake ExternalProject
 because its upstream build rejects `add_subdirectory()`; the SDK links the
 static codec output from the same Android toolchain and build configuration.
+OpenCV core and imgcodecs use the pinned zlib/libpng static archives from the
+same SDK build, with explicit target dependencies so its generated export does
+not capture another dependency's CMake target set.
 `texturedSourceModel` capability v1 advertises `prepareTexturedSourceModel`, GLB,
 embedded PNG/JPEG only, no external resources, and exact image/file limits.
 
