@@ -59,6 +59,32 @@ int main(int argc,char** argv)
         {"meshes",SourcePlanJson::array({{{"primitives",SourcePlanJson::array({{{"attributes",{{"POSITION",0},{"TEXCOORD_0",1}}},{"material",0}}})}}})},
         {"nodes",SourcePlanJson::array({{{"mesh",0}}})}};
     validate_glb_expansion(glb,{{4096,4096}},{100});check(true);
+    auto graphError=[&](SourcePlanJson nodes){
+        auto candidate=glb;candidate["nodes"]=std::move(nodes);
+        try{validate_glb_expansion(candidate,{{4096,4096}},{100});return std::string();}
+        catch(const std::exception& error){return std::string(error.what());}
+    };
+    auto chain=[&](const std::vector<size_t>& order){
+        SourcePlanJson nodes=SourcePlanJson::array();
+        for(size_t i=0;i<order.size();++i)nodes.push_back(SourcePlanJson::object());
+        for(size_t i=1;i<order.size();++i)nodes[order[i-1]]["children"]=SourcePlanJson::array({order[i]});
+        nodes[order.back()]["mesh"]=0;
+        return nodes;
+    };
+    // The same 256-edge limit must hold regardless of serialized node order.
+    for(const size_t count:{size_t(257),size_t(258)}){
+        std::vector<size_t> rootFirst(count),reverse(count),permuted(count);
+        for(size_t i=0;i<count;++i){rootFirst[i]=i;reverse[i]=count-1-i;permuted[i]=(i*37)%count;}
+        for(const auto& order:{rootFirst,reverse,permuted})
+            check(graphError(chain(order))==(count==257?"":"TEXTURED_SOURCE_NODE_GRAPH_INVALID"));
+    }
+    check(graphError(SourcePlanJson::array({{{"mesh",0}},{{"mesh",0}}})).empty());
+    // A shallow root cannot mask a separate component over the depth bound.
+    std::vector<size_t> detachedOrder(258);for(size_t i=0;i<258;++i)detachedOrder[i]=257-i;
+    auto disconnected=chain(detachedOrder);disconnected.push_back({{"mesh",0}});
+    check(graphError(disconnected)=="TEXTURED_SOURCE_NODE_GRAPH_INVALID");
+    check(graphError(SourcePlanJson::array({{{"children",SourcePlanJson::array({1})}},{{"children",SourcePlanJson::array({0})}},{{"mesh",0}}}))=="TEXTURED_SOURCE_NODE_GRAPH_INVALID");
+    check(graphError(SourcePlanJson::array({{{"children",SourcePlanJson::array({2})}},{{"children",SourcePlanJson::array({2})}},{{"mesh",0}}}))=="TEXTURED_SOURCE_NODE_GRAPH_INVALID");
     auto fourShared=glb;for(int i=0;i<3;++i)fourShared["materials"].push_back(glb["materials"][0]);
     validate_glb_expansion(fourShared,{{4096,4096}},{100});check(true);
     auto fiveDistinct=glb;
@@ -84,6 +110,13 @@ int main(int argc,char** argv)
     check(canceled && cancellations==1);
     // Actual source JSON admission can be exercised without allocating pixels.
     if(argc==2){std::ifstream source(argv[1]);SourcePlanJson original;source>>original;validate_glb_expansion(original,{{4096,4096}},{17000000});check(true);}
+    if(argc==3 && std::string(argv[1])=="--expect-graph-reject"){
+        std::ifstream source(argv[2]);SourcePlanJson rejectedGraph;source>>rejectedGraph;
+        bool graphDenied=false;
+        try{validate_glb_expansion(rejectedGraph,{{4096,4096}},{100});}
+        catch(const std::runtime_error& error){graphDenied=std::string(error.what())=="TEXTURED_SOURCE_NODE_GRAPH_INVALID";}
+        check(graphDenied);
+    }
     const SourcePlanJson geometry{{"transforms",SourcePlanJson::array({{{"objectIndex",0},{"translation",{100.0,0.0,1e-7}},{"scale",{0.4,1.0,1.0}}}})},{"projectCommands",SourcePlanJson::array()}};
     check(SourcePlanJson::parse(geometry.dump())==geometry);
     if(argc==3 && std::string(argv[1])=="--canonical")std::ofstream(argv[2],std::ios::binary)<<geometry.dump();

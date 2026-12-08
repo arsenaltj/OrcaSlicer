@@ -94,17 +94,22 @@ inline void validate_glb_expansion(const nlohmann::json& doc,
     for(const auto& node:nodes)for(const auto& child:node.value("children",Json::array())){
         const auto id=glb_unsigned(child);if(id>=nodes.size() || ++parents[id]>1)throw std::runtime_error("TEXTURED_SOURCE_NODE_GRAPH_INVALID");
     }
+    // Traverse from graph roots rather than array order. A child visited first
+    // with depth zero would otherwise hide a longer path through its parent.
     std::function<void(size_t,size_t)> visit=[&](size_t id,size_t depth){
         if(check)check();
-        if(id>=nodes.size() || depth>256 || state[id]==1)throw std::runtime_error("TEXTURED_SOURCE_NODE_GRAPH_INVALID");
-        if(state[id]==2)return;state[id]=1;
+        if(id>=nodes.size() || depth>256 || state[id]!=0)throw std::runtime_error("TEXTURED_SOURCE_NODE_GRAPH_INVALID");
+        state[id]=1;
         const auto& node=nodes.at(id);if(node.contains("mesh"))add(glb_unsigned(node.at("mesh")));
         for(const auto& child:node.value("children",Json::array())){
             visit(glb_unsigned(child),depth+1);
         }
         state[id]=2;
     };
-    for(size_t i=0;i<nodes.size();++i)if(!state[i])visit(i,0);
+    for(size_t i=0;i<nodes.size();++i)if(!parents[i])visit(i,0);
+    // Every component must have a root. With at most one parent per node,
+    // anything left unvisited is a disconnected cycle.
+    for(const auto mark:state)if(mark!=2)throw std::runtime_error("TEXTURED_SOURCE_NODE_GRAPH_INVALID");
 }
 // Header-only admission before any decoder allocates a pixel surface.
 inline std::pair<uint32_t,uint32_t> texture_image_dimensions(const std::vector<unsigned char>& bytes,const std::string& mime)
