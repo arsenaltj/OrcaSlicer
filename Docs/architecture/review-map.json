@@ -471,7 +471,13 @@
       "id": "external_workbench_archive",
       "path": "src/slic3r/GUI/AI/ModelGeneration/ExternalWorkbenchModel.cpp",
       "needle": "Json archive_external_workbench_model(",
-      "detail": "The workbench history transaction owns source archival and preview plates. Explicit slicing verifies the archive and applies versioned paint to detached native volumes before publication."
+      "detail": "The workbench history transaction owns the source archive and per-plate previews. Detached import applies versioned paint per native instance, groups matching variants, and rebinds plate membership and layer profiles before publication."
+    },
+    {
+      "id": "external_workbench_handoff",
+      "path": "src/slic3r/GUI/PlaterWorkbenchImportAsync.ipp",
+      "needle": "bool Plater::import_workbench_model_async(",
+      "detail": "The native job queue verifies and decodes detached external assets. The UI owns restoration choices and project publication, guarded by request, asset and project identity."
     },
     {
       "id": "workbench_check",

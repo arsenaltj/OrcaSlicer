@@ -753,8 +753,10 @@ bool ModelGenerationPanel::request_workbench_color_matching()
         request.artifact.local_path = m_displayed_model_path.string();
         request.artifact.job_id = m_displayed_model_job_id;
         request.external_workbench_source = m_external_workbench_model;
+        request.external_workbench_source["selected_plate"] = m_external_workbench_plate;
         request.topology_check_sha256 = m_model_preview->model_sha256();
-        request.apply_round_base_preparation = m_model_preview->round_base_preview_enabled();
+        request.apply_round_base_preparation = m_model_preview->round_base_preview_enabled() &&
+            external_workbench_supports_base(m_external_workbench_model, m_external_workbench_plate);
         m_model_preview->close_workbench_palette_popups();
         return m_workbench_import([request = std::move(request)](const auto&, WorkbenchImportPrepared prepared) {
             prepared(request);

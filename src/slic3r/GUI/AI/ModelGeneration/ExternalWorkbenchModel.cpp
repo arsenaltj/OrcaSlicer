@@ -3,6 +3,7 @@
 #include "ModelGenerationPresentation.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 #include "slic3r/GUI/AI/Model/ModelFilePath.hpp"
+#include "slic3r/GUI/AI/Orca/OrcaModelPreparation.hpp"
 #include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
 #include "libslic3r/Format/ExternalModelFileTypes.hpp"
 #include "libslic3r/Format/ResourcePathUtils.hpp"
@@ -153,7 +154,7 @@ int face_slot(const ModelVolume& volume, size_t face)
 }
 
 struct FaceRange {
-    size_t object, volume, first, count;
+    size_t object, instance, volume, first, count;
     Transform3d to_native;
 };
 
@@ -195,10 +196,14 @@ PlatePreview preview_plate(const Model& model, const PlateMembers& members, bool
             const int offset = int(mesh.vertices.size());
             const Transform3d placement = instance.get_matrix() * volume.get_matrix();
             const bool mirrored = placement.linear().determinant() < 0.0;
-            for (const auto& vertex : part.vertices)
-                mesh.vertices.push_back((placement * vertex.cast<double>()).cast<float>());
-            preview.ranges.push_back({size_t(object_id), volume_id, mesh.indices.size(), part.indices.size(), placement.inverse()});
+            for (size_t vertex = 0; vertex < part.vertices.size(); ++vertex) {
+                if ((vertex & 4095) == 0) check_canceled(canceled);
+                mesh.vertices.push_back((placement * part.vertices[vertex].cast<double>()).cast<float>());
+            }
+            preview.ranges.push_back({size_t(object_id), size_t(instance_id), volume_id, mesh.indices.size(),
+                part.indices.size(), placement.inverse()});
             for (size_t face_id = 0; face_id < part.indices.size(); ++face_id) {
+                if ((face_id & 4095) == 0) check_canceled(canceled);
                 Vec3i32 face = part.indices[face_id];
                 if (mirrored) std::swap(face[1], face[2]);
                 mesh.indices.push_back(face + Vec3i32::Constant(offset));
@@ -216,15 +221,18 @@ PlatePreview preview_plate(const Model& model, const PlateMembers& members, bool
     return preview;
 }
 
-bool same_ordered_faces(const indexed_triangle_set& lhs, const indexed_triangle_set& rhs)
+bool same_ordered_faces(const indexed_triangle_set& lhs, const indexed_triangle_set& rhs,
+    const std::function<bool()>& canceled)
 {
     if (lhs.indices.size() != rhs.indices.size()) return false;
-    for (size_t face = 0; face < lhs.indices.size(); ++face)
+    for (size_t face = 0; face < lhs.indices.size(); ++face) {
+        if ((face & 4095) == 0) check_canceled(canceled);
         for (int corner = 0; corner < 3; ++corner)
             if (!lhs.vertices[lhs.indices[face][corner]].isApprox(rhs.vertices[rhs.indices[face][corner]], 0.00001f)) {
                 const Vec3f diff = lhs.vertices[lhs.indices[face][corner]] - rhs.vertices[rhs.indices[face][corner]];
                 if (diff.cwiseAbs().maxCoeff() > 0.00001f) return false;
             }
+    }
     return true;
 }
 
@@ -452,6 +460,13 @@ size_t external_workbench_plate(const Json& document, const fs::path& root, cons
     return 0;
 }
 
+bool external_workbench_supports_base(const Json& document, size_t plate)
+{
+    if (!external_workbench_model(document) || plate >= document["plates"].size()) return false;
+    const auto& entry = document["plates"][plate];
+    return entry.at("members").size() == 1 && entry.value("round_base_supported", true);
+}
+
 Json archive_external_workbench_model(const fs::path& source, const fs::path& preview,
     const fs::path& root, const std::function<bool()>& canceled, const std::string& default_color,
     std::optional<Desktop3mfIdentity> confirmed_geometry_fallback)
@@ -494,20 +509,28 @@ Json archive_external_workbench_model(const fs::path& source, const fs::path& pr
         AI::ModelArtifactTextureSurface appearance;
         const bool use_original = boost::iends_with(name, ".glb") &&
             AI::load_model_artifact(source, verified, sampled, error, canceled, &appearance) &&
-            same_ordered_faces(geometry.mesh, verified.its);
+            same_ordered_faces(geometry.mesh, verified.its, canceled);
         if (use_original)
             fs::copy_file(AI::model_io_path(archived), AI::model_io_path(path));
         else {
             write_preview(native, geometry, path, default_color, canceled);
             if (!AI::load_model_artifact(path, verified, sampled, error, canceled, &appearance) ||
-                !same_ordered_faces(geometry.mesh, verified.its))
+                !same_ordered_faces(geometry.mesh, verified.its, canceled))
                 throw std::runtime_error(error.empty() ? "The preview face order could not be verified." : error);
         }
-        const auto digest = AI::model_artifact_sha256(path);
+        const auto digest = AI::model_artifact_sha256(path, canceled);
+        check_canceled(canceled);
         if (digest.empty()) throw std::runtime_error("The model preview could not be verified.");
         Json entry = {{"index", plate.index}, {"members", plate.members}, {"preview", relative_name(path, root)},
             {"sha256", digest}, {"has_texture", referenced_texture(appearance)},
             {"has_colors", bool(native.model.texture_mesh) || !native.colors.empty()}};
+        if (plate.members.size() == 1) {
+            const auto& object = *native.model.objects[plate.members.front().first];
+            entry["round_base_supported"] = !object.is_cut() &&
+                std::none_of(object.volumes.begin(), object.volumes.end(), [](const ModelVolume* volume) {
+                    return volume->name == "AI round base" || volume->name == "AI oval base" || volume->name == "AI rectangle base";
+                });
+        }
         if (expand_native_paint && !geometry.slots.empty()) {
             std::vector<std::pair<size_t, int>> slot_runs;
             for (int slot : geometry.slots) {
@@ -519,8 +542,10 @@ Json archive_external_workbench_model(const fs::path& source, const fs::path& pr
         plates.push_back(std::move(entry));
     }
     check_canceled(canceled);
-    const auto hash = AI::model_artifact_sha256(archived);
-    if (hash.empty() || hash != AI::model_artifact_sha256(source))
+    const auto hash = AI::model_artifact_sha256(archived, canceled);
+    const auto original_hash = AI::model_artifact_sha256(source, canceled);
+    check_canceled(canceled);
+    if (hash.empty() || hash != original_hash)
         throw std::runtime_error("The model changed during archival.");
     published = true;
     Json document = {{"source", relative_name(archived, root)}, {"sha256", hash},
@@ -545,7 +570,10 @@ RGBA preview_face_color(const indexed_triangle_set& mesh, const ObjInfo& appeara
 }
 
 using PaintPartition = std::vector<TriangleSelector::PaintedFacet>;
-using PaintVolumes = std::map<std::pair<size_t, size_t>, std::map<size_t, PaintPartition>>;
+using FacePaint = std::map<size_t, PaintPartition>;
+using InstanceAddress = std::pair<size_t, size_t>;
+using VolumePaint = std::map<size_t, TriangleSelector::TriangleSplittingData>;
+using InstancePaint = std::map<InstanceAddress, VolumePaint>;
 
 int nearest_filament(const RGBA& color, const std::vector<RGBA>& palette)
 {
@@ -570,35 +598,154 @@ bool same_color(const RGBA& lhs, const RGBA& rhs)
     return true;
 }
 
-void apply_native_paint(Model& model, const PaintVolumes& paint)
+TriangleSelector::TriangleSplittingData encode_native_paint(const ModelVolume& volume, const FacePaint& faces,
+    const std::function<bool()>& canceled)
 {
-    for (const auto& [address, faces] : paint) {
-        auto& volume = *model.objects[address.first]->volumes[address.second];
-        TriangleSelector selector(volume.mesh());
-        selector.deserialize(volume.mmu_segmentation_facets.get_data());
-        for (const auto& [face, parts] : faces) {
-            if (parts.size() == 1) {
-                selector.set_facet(int(face), parts.front().state);
-                continue;
-            }
-            const auto& mesh = volume.mesh().its;
-            const auto& corners = mesh.indices[face];
-            auto encoded = TriangleSelector::encode_facet_paint(
-                {mesh.vertices[corners[0]], mesh.vertices[corners[1]], mesh.vertices[corners[2]]}, parts);
-            if (!encoded || encoded->triangles_to_split.size() != 1)
-                throw std::runtime_error("The saved subface assignments do not form a native paint partition.");
-            encoded->triangles_to_split.front().triangle_idx = int(face);
-            selector.set_facet(int(face), EnforcerBlockerType::NONE);
-            selector.deserialize(*encoded, false);
+    TriangleSelector selector(volume.mesh());
+    selector.deserialize(volume.mmu_segmentation_facets.get_data());
+    size_t processed = 0;
+    for (const auto& [face, parts] : faces) {
+        if ((processed++ & 4095) == 0) check_canceled(canceled);
+        if (parts.size() == 1) {
+            selector.set_facet(int(face), parts.front().state);
+            continue;
         }
-        volume.mmu_segmentation_facets.set(selector);
+        const auto& mesh = volume.mesh().its;
+        const auto& corners = mesh.indices[face];
+        auto encoded = TriangleSelector::encode_facet_paint(
+            {mesh.vertices[corners[0]], mesh.vertices[corners[1]], mesh.vertices[corners[2]]}, parts);
+        if (!encoded || encoded->triangles_to_split.size() != 1)
+            throw std::runtime_error("The saved subface assignments do not form a native paint partition.");
+        encoded->triangles_to_split.front().triangle_idx = int(face);
+        selector.set_facet(int(face), EnforcerBlockerType::NONE);
+        selector.deserialize(*encoded, false);
+    }
+    return selector.serialize();
+}
+
+InstanceAddress base_instance(const Model& model, const Json& document, size_t plate)
+{
+    if (!external_workbench_supports_base(document, plate))
+        throw std::runtime_error("当前预览盘需只有一个可用的模型实例才能添加圆形底座。");
+    const auto members = document.at("plates").at(plate).at("members").get<PlateMembers>();
+    if (!valid_members(model, members)) throw std::runtime_error("The base model no longer matches its preview plate.");
+    return {size_t(members.front().first), size_t(members.front().second)};
+}
+
+void apply_instance_edits(Model& model, InstancePaint& paint, std::optional<InstanceAddress> base,
+    const PlateDataPtrs& plates, const std::function<bool()>& canceled)
+{
+    struct Variant {
+        VolumePaint paint;
+        bool has_base;
+        std::vector<size_t> instances;
+    };
+    struct InstanceChange {
+        std::pair<int, int> member;
+        bool changed;
+    };
+    std::map<std::pair<int, int>, InstanceChange> updated_instances;
+    const size_t original_count = model.objects.size();
+    for (size_t object_index = 0; object_index < original_count; ++object_index) {
+        check_canceled(canceled);
+        auto* object = model.objects[object_index];
+        std::vector<Variant> variants;
+        for (size_t instance_index = 0; instance_index < object->instances.size(); ++instance_index) {
+            const InstanceAddress address{object_index, instance_index};
+            auto found = paint.find(address);
+            VolumePaint instance_paint;
+            if (found != paint.end()) instance_paint = std::move(found->second);
+            const bool has_base = base && *base == address;
+            auto same = std::find_if(variants.begin(), variants.end(), [&](const Variant& variant) {
+                return variant.has_base == has_base && variant.paint == instance_paint;
+            });
+            if (same != variants.end())
+                same->instances.push_back(instance_index);
+            else
+                variants.push_back({std::move(instance_paint), has_base, {instance_index}});
+        }
+        // The original object keeps its first group. All copies start with the original geometry and settings.
+        auto install = [&](ModelObject& target, size_t target_index, Variant& variant) {
+            if (variants.size() > 1) {
+                for (size_t i = target.instances.size(); i-- > 0;)
+                    if (!std::binary_search(variant.instances.begin(), variant.instances.end(), i))
+                        target.delete_instance(i);
+            }
+            const bool changed = !variant.paint.empty() || variant.has_base;
+            if (changed || variants.size() > 1)
+                for (size_t i = 0; i < variant.instances.size(); ++i)
+                    updated_instances.emplace(std::make_pair(int(object_index), int(variant.instances[i])),
+                        InstanceChange{{int(target_index), int(i)}, changed});
+            for (auto& [volume, annotation] : variant.paint)
+                target.volumes[volume]->mmu_segmentation_facets.set_data(std::move(annotation));
+            if (variant.has_base) {
+                try {
+                    apply_model_preparation(target, prepare_workbench_round_base(target));
+                } catch (const std::invalid_argument&) {
+                    throw std::runtime_error("无法为当前模型添加 3 mm 圆形底座。");
+                }
+            }
+        };
+        for (size_t i = 1; i < variants.size(); ++i) {
+            check_canceled(canceled);
+            const size_t target_index = model.objects.size();
+            install(*model.add_object(*object), target_index, variants[i]);
+        }
+        if (!variants.empty()) install(*object, object_index, variants.front());
+    }
+    for (auto* plate : plates) {
+        check_canceled(canceled);
+        if (!plate) continue;
+        bool changed = false;
+        std::set<uint64_t> replaced_profiles, retained_profiles;
+        for (auto& member : plate->objects_and_instances) {
+            const auto edit = updated_instances.find(member);
+            if (edit != updated_instances.end()) {
+                const auto old_id = model.objects[member.first]->id().id;
+                member = edit->second.member;
+                const auto new_id = model.objects[member.first]->id().id;
+                const auto profile = plate->workbench_layer_profiles.find(old_id);
+                if (profile != plate->workbench_layer_profiles.end() && old_id != new_id) {
+                    plate->workbench_layer_profiles.try_emplace(new_id, profile->second);
+                    replaced_profiles.insert(old_id);
+                }
+                changed = changed || edit->second.changed;
+            }
+            if (member.first >= 0 && size_t(member.first) < model.objects.size())
+                retained_profiles.insert(model.objects[member.first]->id().id);
+        }
+        for (const auto id : replaced_profiles)
+            if (!retained_profiles.count(id))
+                plate->workbench_layer_profiles.erase(id);
+        if (changed) {
+            // A saved toolpath and its statistics describe the pre-edit print.
+            plate->is_sliced_valid = false;
+            plate->gcode_file.clear();
+            plate->gcode_file_md5.clear();
+            plate->statistics.clear();
+            plate->gcode_prediction.clear();
+            plate->gcode_weight.clear();
+            plate->first_layer_time.clear();
+            plate->slice_filaments_info.clear();
+            plate->mixed_filaments_info.clear();
+            plate->filament_maps.clear();
+            plate->filament_change_sequence.clear();
+            plate->nozzle_change_sequence.clear();
+            plate->optimal_assignment.clear();
+            plate->warnings.clear();
+            plate->toolpath_outside = false;
+            plate->is_support_used = false;
+            plate->is_label_object_enabled = false;
+            plate->timelapse_warning_code = 0;
+        }
     }
 }
 
 } // namespace
 
 void apply_external_workbench_edits(Model& model, const Json& document, const fs::path& root,
-    const std::vector<std::string>& filament_colors, const std::function<bool()>& canceled)
+    const std::vector<std::string>& filament_colors, const std::function<bool()>& canceled,
+    const PlateDataPtrs& plates, std::optional<size_t> base_plate)
 {
     const bool project = document.value("project", false);
     const bool expand_native_paint = document.value("native_paint_preview", false);
@@ -607,8 +754,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
     for (size_t slot = 0; slot < limit; ++slot) palette.push_back(parse_color(filament_colors[slot]));
     if (palette.empty()) palette.push_back(parse_color({}));
 
-    PaintVolumes paint;
-    std::map<std::pair<size_t, size_t>, std::set<size_t>> edited_volume_faces;
+    InstancePaint paint;
     for (const auto& plate : document.at("plates")) {
         const auto edited = plate.value("edited", std::string());
         if (project && edited.empty()) continue;
@@ -619,9 +765,9 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         TriangleMesh base;
         ObjInfo base_appearance;
         std::string error;
-        if (AI::model_artifact_sha256(base_path) != plate.at("sha256").get<std::string>() ||
+        if (AI::model_artifact_sha256(base_path, canceled) != plate.at("sha256").get<std::string>() ||
             !AI::load_model_artifact(base_path, base, base_appearance, error, canceled) ||
-            !same_ordered_faces(native.mesh, base.its))
+            !same_ordered_faces(native.mesh, base.its, canceled))
             throw std::runtime_error("The archived source and workbench face order differ.");
         if (edited.empty() && !plate.value("has_colors", false)) continue;
 
@@ -634,7 +780,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         if (!edited.empty()) {
             const auto edit_path = external_workbench_path(root, edited);
             const auto hash = plate.at("edited_sha256").get<std::string>();
-            if (AI::model_artifact_sha256(edit_path) != hash ||
+            if (AI::model_artifact_sha256(edit_path, canceled) != hash ||
                 !AI::load_model_artifact(edit_path, edited_mesh, edited_appearance, error, canceled))
                 throw std::runtime_error("A saved workbench version could not be read.");
             geometry = &edited_mesh.its;
@@ -658,7 +804,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
             }
         }
 
-        const bool ordered = same_ordered_faces(base.its, *geometry);
+        const bool ordered = same_ordered_faces(base.its, *geometry, canceled);
         const auto tree = ordered ? AABBTreeIndirect::Tree<3, float>{} :
             AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(base.its.vertices, base.its.indices);
         struct MappedFace {
@@ -668,7 +814,6 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         std::vector<MappedFace> mapped;
         mapped.reserve(geometry->indices.size());
         std::vector<std::set<size_t>> changed(native.ranges.size());
-        std::set<std::pair<size_t, size_t>> edited_faces;
         for (size_t face = 0; face < geometry->indices.size(); ++face) {
             if ((face & 4095) == 0) check_canceled(canceled);
             size_t parent = face;
@@ -686,6 +831,8 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
             if (range == native.ranges.begin()) throw std::runtime_error("Unknown native source triangle.");
             const auto index = size_t(std::distance(native.ranges.begin(), range) - 1);
             const auto& address = native.ranges[index];
+            if (parent >= address.first + address.count)
+                throw std::runtime_error("Unknown native source triangle.");
             const auto native_face = expand_native_paint ? size_t(native.native_faces[parent]) : parent - address.first;
             const auto& volume = *model.objects[address.object]->volumes[address.volume];
             const int old_slot = expand_native_paint ? native.slots[parent] : face_slot(volume, native_face);
@@ -700,14 +847,13 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
                 slot = old_slot;
             if (!project || slot != old_slot)
                 changed[index].insert(native_face);
-            if (!project && !edited.empty() && (!appearance_unchanged || slot != nearest_filament(base_color, palette)))
-                edited_faces.emplace(index, native_face);
             mapped.push_back({index, native_face, EnforcerBlockerType(slot)});
         }
         // Native painting belongs to a volume shared by its instances.
         // A preview instance contributes its own full facet partition.
-        std::map<std::pair<size_t, size_t>, PaintPartition> instance_paint;
+        std::vector<FacePaint> instance_paint(native.ranges.size());
         for (size_t face = 0; face < mapped.size(); ++face) {
+            if ((face & 4095) == 0) check_canceled(canceled);
             const auto& item = mapped[face];
             const auto& address = native.ranges[item.range];
             if (!changed[item.range].count(item.native_face)) continue;
@@ -717,24 +863,26 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
                 part.corners[corner] = (address.to_native * point.cast<double>()).cast<float>();
             }
             part.state = item.state;
-            instance_paint[{item.range, item.native_face}].push_back(part);
+            instance_paint[item.range][item.native_face].push_back(part);
         }
-        for (auto& [key, parts] : instance_paint) {
-            const auto& [range, face] = key;
-            const auto& address = native.ranges[range];
-            const auto volume = std::make_pair(address.object, address.volume);
-            // A replica of a shared volume contributes source colors, but must not
-            // replace a partition edited on another instance or plate.
-            if (edited_faces.count(key))
-                edited_volume_faces[volume].insert(face);
-            else if (const auto it = edited_volume_faces.find(volume);
-                it != edited_volume_faces.end() && it->second.count(face))
-                continue;
-            paint[volume][face] = std::move(parts);
+        for (size_t i = 0; i < instance_paint.size(); ++i) {
+            if (instance_paint[i].empty()) continue;
+            const auto& address = native.ranges[i];
+            const auto& volume = *model.objects[address.object]->volumes[address.volume];
+            auto annotation = encode_native_paint(volume, instance_paint[i], canceled);
+            if (annotation != volume.mmu_segmentation_facets.get_data())
+                paint[{address.object, address.instance}].emplace(address.volume, std::move(annotation));
         }
     }
-    check_canceled(canceled);
-    apply_native_paint(model, paint);
+    const auto base = base_plate ? std::make_optional(base_instance(model, document, *base_plate)) : std::nullopt;
+    apply_instance_edits(model, paint, base, plates, canceled);
+}
+
+void apply_external_workbench_base(Model& model, const Json& document, size_t plate,
+    const PlateDataPtrs& plates, const std::function<bool()>& canceled)
+{
+    InstancePaint paint;
+    apply_instance_edits(model, paint, base_instance(model, document, plate), plates, canceled);
 }
 
 } // namespace Slic3r::GUI

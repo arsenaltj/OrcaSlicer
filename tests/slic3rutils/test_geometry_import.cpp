@@ -7,6 +7,7 @@
 #include "slic3r/GUI/AI/ModelGeneration/ExternalWorkbenchModel.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 #include "slic3r/GUI/AI/Model/SurfaceSelectionState.hpp"
+#include "slic3r/GUI/AI/ModelGeneration/WorkbenchImportSession.hpp"
 #include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Semver.hpp"
@@ -386,7 +387,13 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
     REQUIRE(metadata.good());
     const auto* target = loaded.objects[1]->volumes[0];
     const auto target_mesh = target->mesh().its;
-    apply_external_workbench_edits(loaded, asset, folder.path(), project_palette, {});
+    apply_external_workbench_edits(loaded, asset, folder.path(), project_palette, {}, plates);
+    REQUIRE(loaded.objects.size() == 3);
+    REQUIRE(plates[1]->objects_and_instances.size() == 2);
+    CHECK(plates[1]->objects_and_instances[0] == std::make_pair(1, 0));
+    CHECK(plates[1]->objects_and_instances[1] == std::make_pair(2, 0));
+    const auto& replica = *loaded.objects[2]->volumes[0];
+    CHECK_FALSE(replica.mmu_segmentation_facets.has_facets(replica, EnforcerBlockerType::Extruder3));
     if (desktop_project) CHECK(loaded.objects[0]->volumes[0]->mmu_segmentation_facets.get_data() == first_paint);
     CHECK(target->mesh().its.indices == target_mesh.indices);
     CHECK(target->mesh().its.vertices == target_mesh.vertices);
@@ -407,6 +414,195 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
         CHECK_FALSE(settings.has("layer_height"));
         CHECK_FALSE(settings.has("printer_settings_id"));
     }
+}
+
+TEST_CASE("Workbench preserves different subface paints and the selected base across shared instances",
+          "[GeometryImport][ExternalModelImport]")
+{
+    const bool desktop_project = GENERATE(true, false);
+    ScopedSlic3rTemporaryDir folder;
+    Model source;
+    source.set_backup_path((folder.path() / "source_backup").string());
+    auto* object = source.add_object();
+    object->add_volume(make_cube(10., 10., 10.))->config.set_key_value("extruder", new ConfigOptionInt(2));
+    std::array<PlateData, 3> source_plates;
+    const std::vector<double> layer_profile{0., .2, 10., .2};
+    for (int i = 0; i < int(source_plates.size()); ++i) {
+        object->add_instance()->set_offset(Vec3d(20. + i * 100., 24., 0.));
+        auto& plate = source_plates[i];
+        plate.plate_index = i;
+        plate.objects_and_instances.emplace_back(0, i);
+        plate.workbench_slicing = R"({"automatic_tower":false,"smart_active":false,"smart_process":{}})";
+        plate.workbench_layer_profiles.emplace(object->id().id, layer_profile);
+    }
+    const std::vector<std::string> colors{"#EEEEEE", "#FF8800", "#FF8800"};
+    DynamicPrintConfig config;
+    config.set_key_value("filament_colour", new ConfigOptionStrings(colors));
+    const auto source_path = folder.path() / "shared-instances.3mf";
+    const auto source_name = source_path.string();
+    StoreParams store;
+    store.path = source_name.c_str();
+    store.model = &source;
+    store.config = &config;
+    store.plate_data_list = {&source_plates[0], &source_plates[1], &source_plates[2]};
+    store.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    if (desktop_project) store.strategy = store.strategy | SaveStrategy::DesktopProject;
+    REQUIRE(store_bbs_3mf(store));
+
+    auto asset = archive_external_workbench_model(source_path, folder.path() / "preview.glb", folder.path(), {});
+    REQUIRE(asset["plates"].size() == 3);
+    CHECK(external_workbench_supports_base(asset, 1));
+    boost::filesystem::create_directory(folder.path() / "downloads");
+    std::array<Vec3f, 2> painted_centers;
+    for (size_t i = 0; i < painted_centers.size(); ++i) {
+        auto& edit = asset["plates"][i];
+        const auto preview = external_workbench_path(folder.path(), edit["preview"].get<std::string>());
+        TriangleMesh mesh;
+        ObjInfo appearance;
+        std::string error;
+        REQUIRE(AI::load_model_artifact(preview, mesh, appearance, error));
+        const auto face = mesh.its.indices.front();
+        const Vec3f a = mesh.its.vertices[face[0]];
+        const Vec3f b = mesh.its.vertices[face[1]];
+        const Vec3f c = mesh.its.vertices[face[2]];
+        const Vec3f mid = (b + c) / 2.f;
+        const std::array<std::array<Vec3f, 3>, 2> halves{{{a, b, mid}, {mid, c, a}}};
+        painted_centers[i] = (halves[i][0] + halves[i][1] + halves[i][2]) / 3.f;
+        mesh.its.indices.erase(mesh.its.indices.begin());
+        const auto orange = RGBA{1.f, 136.f / 255.f, 0.f, 1.f};
+        std::vector<RGBA> tint(mesh.its.vertices.size(), orange);
+        for (const auto& corners : halves) {
+            const int vertex = int(mesh.its.vertices.size());
+            mesh.its.vertices.insert(mesh.its.vertices.end(), corners.begin(), corners.end());
+            tint.insert(tint.end(), 3, orange);
+            mesh.its.indices.emplace_back(vertex, vertex + 1, vertex + 2);
+        }
+        const auto job = "paint-" + std::to_string(i);
+        const auto path = folder.path() / (job + ".obj");
+        REQUIRE(AI::write_model_artifact(path, mesh.its, tint, error));
+        edit["edited"] = path.filename().string();
+        edit["edited_sha256"] = AI::model_artifact_sha256(path);
+        edit["edit_job"] = job;
+        AI::ModelMatchedColors binding;
+        binding.source_sha256 = edit["edited_sha256"].get<std::string>();
+        binding.geometry_id = AI::SurfaceSelectionPersistence::geometry_fingerprint(mesh.its);
+        for (size_t slot = 0; slot < colors.size(); ++slot)
+            binding.palette.push_back({slot, colors[slot], "PLA", true});
+        binding.face_slots.assign(mesh.its.indices.size(), 1);
+        binding.face_slots[binding.face_slots.size() - 2 + i] = 2;
+        REQUIRE(binding.valid());
+        boost::filesystem::ofstream metadata(folder.path() / "downloads" / ("orcaslicer-ai-" + job + ".json"));
+        metadata << nlohmann::json{{"applied_printer_filament_match", AI::encode_model_matched_colors(binding)}}.dump();
+        metadata.close();
+        REQUIRE(metadata.good());
+    }
+
+    const auto policy = desktop_project ? LoadStrategy::DesktopProject | LoadStrategy::LoadConfig : LoadStrategy::External3mfGeometry;
+    const auto read = [&](const std::string& file, PlateDataPtrs& plates) {
+        En3mfType type = En3mfType::From_Other;
+        ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::EnableSilent};
+        DynamicPrintConfig settings;
+        return Model::read_from_archive(file, &settings, &substitutions, type,
+            LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | policy, &plates);
+    };
+    PlateDataPtrs plates;
+    ScopeGuard release([&] { release_PlateData_list(plates); });
+    auto loaded = read(source_name, plates);
+    REQUIRE(loaded.objects.size() == 1);
+    REQUIRE(plates.size() == source_plates.size());
+    std::array<Transform3d, 3> original_transforms;
+    for (size_t i = 0; i < plates.size(); ++i) {
+        original_transforms[i] = loaded.objects[0]->instances[i]->get_matrix();
+        plates[i]->is_sliced_valid = true;
+        plates[i]->gcode_file = "saved.gcode";
+    }
+    apply_external_workbench_edits(loaded, asset, folder.path(), colors, {}, plates, 1);
+    REQUIRE(loaded.objects.size() == 3);
+    const auto check_plates = [&](const Model& model, const PlateDataPtrs& plate_data) {
+        REQUIRE(plate_data.size() == source_plates.size());
+        for (size_t i = 0; i < plate_data.size(); ++i) {
+            CAPTURE(i);
+            const auto& plate = *plate_data[i];
+            REQUIRE(plate.objects_and_instances.size() == 1);
+            const auto [obj, inst] = plate.objects_and_instances[0];
+            const auto& target = *model.objects.at(obj);
+            REQUIRE(target.instances.size() == 1);
+            const auto& transform = target.instances.at(inst)->get_matrix();
+            CHECK_THAT(transform.translation().x(), Catch::Matchers::WithinAbs(original_transforms[i].translation().x(), 1e-5));
+            CHECK_THAT(transform.translation().y(), Catch::Matchers::WithinAbs(original_transforms[i].translation().y(), 1e-5));
+            const auto& volume = *target.volumes[0];
+            CHECK(volume.mesh().its.indices == loaded.objects[0]->volumes[0]->mesh().its.indices);
+            if (i < painted_centers.size()) {
+                const Vec3f sample = ((original_transforms[i] * volume.get_matrix()).inverse() *
+                    painted_centers[i].cast<double>()).cast<float>();
+                TriangleSelector selector(volume.mesh());
+                selector.deserialize(volume.mmu_segmentation_facets.get_data());
+                CHECK(selector.facet_state_at(0, sample) == EnforcerBlockerType::Extruder3);
+                const auto& mesh = volume.mesh().its;
+                const auto face = mesh.indices[0];
+                const Vec3f midpoint = (mesh.vertices[face[1]] + mesh.vertices[face[2]]) / 2.f;
+                const Vec3f other = (mesh.vertices[face[0]] + midpoint + mesh.vertices[face[2 - i]]) / 3.f;
+                CHECK(selector.facet_state_at(0, other) == EnforcerBlockerType::Extruder2);
+            } else {
+                CHECK_FALSE(volume.mmu_segmentation_facets.has_facets(volume, EnforcerBlockerType::Extruder3));
+            }
+            REQUIRE(target.volumes.size() == (i == 1 ? 2 : 1));
+            if (i == 1) {
+                const auto& base = *target.volumes[1];
+                CHECK(base.name == "AI round base");
+                CHECK(base.extruder_id() == volume.extruder_id());
+                CHECK_THAT(base.mesh().transformed_bounding_box(transform * base.get_matrix()).size().z(),
+                    Catch::Matchers::WithinAbs(3., 1e-5));
+            }
+            if (desktop_project) {
+                const auto profile = plate.workbench_layer_profiles.find(target.id().id);
+                REQUIRE(profile != plate.workbench_layer_profiles.end());
+                CHECK(profile->second == layer_profile);
+            }
+        }
+    };
+    CHECK_FALSE(plates[0]->is_sliced_valid);
+    CHECK(plates[0]->gcode_file.empty());
+    CHECK_FALSE(plates[1]->is_sliced_valid);
+    CHECK(plates[1]->gcode_file.empty());
+    if (desktop_project) {
+        CHECK(plates[2]->is_sliced_valid);
+        CHECK(plates[2]->gcode_file == "saved.gcode");
+    }
+    check_plates(loaded, plates);
+
+    plates[2]->gcode_file.clear();
+    plates[2]->is_sliced_valid = false;
+    const auto saved_name = (folder.path() / "restored.3mf").string();
+    store.path = saved_name.c_str();
+    store.model = &loaded;
+    store.plate_data_list = plates;
+    REQUIRE(store_bbs_3mf(store));
+    PlateDataPtrs saved_plates;
+    ScopeGuard release_saved([&] { release_PlateData_list(saved_plates); });
+    const auto reloaded = read(saved_name, saved_plates);
+    check_plates(reloaded, saved_plates);
+    CHECK(AI::model_artifact_sha256(source_path) == asset.at("sha256").get<std::string>());
+}
+
+TEST_CASE("Cancelling an archived source digest prevents import and permits retry", "[GeometryImport][ExternalModelImport]")
+{
+    ScopedTemporaryFile source(".obj");
+    boost::filesystem::ofstream(source.string()) << std::string(3 * 65536, '#');
+    WorkbenchImportSession session;
+    int chunks = 0;
+    const auto partial = AI::model_artifact_sha256(source.string(), [&] {
+        if (++chunks == 2) session.cancel();
+        return session.cancelled();
+    });
+    CHECK(partial.empty());
+    CHECK(session.cancelled());
+    CHECK_FALSE(session.advance(WorkbenchImportPhase::Committing));
+    WorkbenchImportSession retry;
+    const auto full = AI::model_artifact_sha256(source.string(), [&] { return retry.cancelled(); });
+    REQUIRE_FALSE(full.empty());
+    CHECK(full == AI::model_artifact_sha256(source.string()));
+    CHECK(retry.advance(WorkbenchImportPhase::Committing));
 }
 
 TEST_CASE("Workbench preserves extensively alternating native paint in a compact preview", "[GeometryImport][ExternalModelImport]")

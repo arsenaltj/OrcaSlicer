@@ -1,6 +1,7 @@
 #include "slic3r/GUI/ModelGenerationPanel.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "ModelGenerationPresentation.hpp"
+#include "ExternalWorkbenchModel.hpp"
 #include "ModelPreview3D.hpp"
 #include "BeautyWorkbenchControls.hpp"
 #include "BeautyWorkbenchTransactionController.hpp"
@@ -388,10 +389,13 @@ void ModelGenerationPanel::refresh_workbench_view_tools(bool can_edit, bool orig
     const wxString original_tip = original_available ? _L("原色对照") : original_reason;
     if (original_tip != original->GetToolTipText()) original->SetToolTip(original_tip);
     std::string base_reason;
-    const bool base_available = m_model_preview->round_base_preview_available(&base_reason);
+    const bool plate_supports_base = !has_external_workbench_model() ||
+        external_workbench_supports_base(m_external_workbench_model, m_external_workbench_plate);
+    const bool base_available = plate_supports_base && m_model_preview->round_base_preview_available(&base_reason);
     set_state(ViewTool::Base, m_model_preview->round_base_preview_enabled(), can_edit && base_available);
     auto* base = m_workbench_view_buttons[static_cast<size_t>(ViewTool::Base)];
-    const wxString tip = base_available ? _L("增加或移除 3 mm 圆形底座") : from_u8(base_reason);
+    const wxString tip = !plate_supports_base ? _L("当前预览盘需只有一个可用的模型实例才能添加圆形底座") :
+        base_available ? _L("增加或移除 3 mm 圆形底座") : from_u8(base_reason);
     if (tip != base->GetToolTipText()) base->SetToolTip(tip);
 }
 

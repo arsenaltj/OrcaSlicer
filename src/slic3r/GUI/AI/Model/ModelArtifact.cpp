@@ -164,12 +164,14 @@ std::string model_artifact_format(const boost::filesystem::path& path) {
     return extension == ".glb" ? "glb" : extension == ".obj" ? "obj" : "";
 }
 
-std::string model_artifact_sha256(const boost::filesystem::path& path) {
+std::string model_artifact_sha256(const boost::filesystem::path& path,
+                                  const std::function<bool()>& canceled) {
     boost::filesystem::ifstream input(model_io_path(path), std::ios::binary);
     if (!input) return {};
     Sha256Digest digest;
     std::array<char, 65536> buffer;
     while (input) {
+        if (canceled && canceled()) return {};
         input.read(buffer.data(), buffer.size());
         if (input.gcount() && !digest.update(buffer.data(), size_t(input.gcount()))) return {};
     }

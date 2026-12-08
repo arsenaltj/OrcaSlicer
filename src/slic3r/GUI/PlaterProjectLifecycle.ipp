@@ -92,7 +92,7 @@ bool Plater::load_project(const wxString& filename, const wxString& originfile, 
 }
 
 bool Plater::load_project_impl(const wxString& filename2, const wxString& originfile,
-    const std::function<void(Model&, const DynamicPrintConfig&)>& staged_model,
+    StagedGeometryFile* prepared,
     const std::function<bool(int)>& progress, wxString* restore_error)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
@@ -120,7 +120,7 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     // Desktop project opening waits until the archive and its settings have been staged.
     std::function<void()> close_project;
     if (!desktop_project && close_with_confirm(check, &close_project) == wxID_CANCEL) {
-        if (staged_model)
+        if (prepared)
             throw ProjectOpenCancelled{};
         return false;
     }
@@ -154,16 +154,18 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
             default: return false; // User cancelled
         }
     }
-    if (staged_model) strategy = strategy | LoadStrategy::PreserveMesh;
+    if (prepared) strategy = strategy | LoadStrategy::PreserveMesh;
     const bool load_restore = strategy & LoadStrategy::Restore;
 
     std::optional<Plater::TakeSnapshot> snapshot;
     auto replace_project = [&]() {
         if (desktop_project && close_with_confirm(check, &close_project) == wxID_CANCEL)
             throw ProjectOpenCancelled{};
+        if (prepared && progress && !progress(99))
+            throw ProjectOpenCancelled{};
         // A workbench handoff can still fail while preparing the target frame.
         // Retain the source project as one undo action before replacing it.
-        if (staged_model) {
+        if (prepared) {
             snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
         }
         // close_with_confirm() sets it on every path that does not cancel.
@@ -188,7 +190,7 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     };
     // A CAD 3MF passes its import dialogs first: the project is replaced only once the file is ready,
     // so a Cancel there keeps the current project.
-    const bool replace_when_ready = desktop_project || bool(staged_model) || (!load_restore && is_geometry_only_3mf(path.string()));
+    const bool replace_when_ready = desktop_project || bool(prepared) || (!load_restore && is_geometry_only_3mf(path.string()));
     if (!replace_when_ready)
         replace_project();
 
@@ -201,9 +203,9 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     std::vector<size_t> res;
     try {
         const auto publish = replace_when_ready ? std::function<void()>(replace_project) : std::function<void()>();
-        res = staged_model
+        res = prepared
             ? p->load_files(input_paths, strategy, false, {}, nullptr, nullptr, &loaded_published, nullptr,
-                publish, progress, restore_error, staged_model)
+                publish, progress, restore_error, prepared)
             : load_files(input_paths, strategy, false, &loaded_published, publish, restore_error);
     } catch (const ProjectOpenCancelled&) {
         return false;
@@ -217,7 +219,7 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
 
     // if res is empty no data has been loaded
-    if (!staged_model && !res.empty() && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
+    if (!prepared && !res.empty() && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << (load_restore ? originfile : filename);
         p->set_project_filename(load_restore ? originfile : filename);
         if (load_restore && originfile.IsEmpty()) {
@@ -253,7 +255,7 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     if (!m_exported_file) {
         p->select_view("topfront");
         p->camera.requires_zoom_to_plate = REQUIRES_ZOOM_TO_ALL_PLATE;
-        if (!staged_model) wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+        if (!prepared) wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     }
     else {
         p->partplate_list.select_plate_view();
@@ -282,11 +284,11 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     sidebar().set_flushing_volume_warning(has_modify);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
-    if (staged_model && !res.empty()) {
+    if (prepared && !res.empty()) {
         p->set_project_filename(_L("Untitled"));
         reset_project_dirty_initial_presets();
     }
-    return !res.empty() || (staged_model && using_exported_file());
+    return !res.empty() || (prepared && using_exported_file());
 }
 
 // BBS: save logic

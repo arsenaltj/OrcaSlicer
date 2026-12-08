@@ -47,7 +47,8 @@ std::vector<RGBA> remap_model_vertex_colors(const indexed_triangle_set& original
     const std::vector<RGBA>& colors, const indexed_triangle_set& target);
 bool is_model_artifact(const boost::filesystem::path& path);
 std::string model_artifact_format(const boost::filesystem::path& path);
-std::string model_artifact_sha256(const boost::filesystem::path& path);
+std::string model_artifact_sha256(const boost::filesystem::path& path,
+                                  const std::function<bool()>& canceled = {});
 // A single process-local, verified GLB import copy. Persistent OBJ files are
 // never trusted as a decoding shortcut until this process checks the GLB.
 struct VerifiedGlbImportCopy {

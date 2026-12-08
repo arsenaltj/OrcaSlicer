@@ -4,35 +4,85 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
     WorkbenchImportCompletion completion, std::function<bool()> asset_current)
 {
     if (!session || !asset_current || !asset_current() || !wxGetApp().preset_bundle ||
-        !get_ui_job_worker().is_idle() || is_background_process_slicing()) return false;
+        !get_ui_job_worker().is_idle() || !p->can_begin_project_config_change() ||
+        is_background_process_slicing()) return false;
     if (request.external_workbench_source.is_object()) {
-        CallAfter([this, request, session, progress = std::move(progress), completion = std::move(completion),
-                   asset_current = std::move(asset_current)] {
+        struct Prepared {
+            std::unique_ptr<priv::ExternalWorkbenchSource> source;
             AI::ModelImportResult result;
-            if (session->cancelled() || !asset_current()) {
-                result.outcome = AI::ModelImportOutcome::Cancelled;
-            } else {
-                session->advance(WorkbenchImportPhase::Reading);
-                if (progress) progress(WorkbenchImportPhase::Reading, {});
-                result = import_external_workbench_source(request, [&](int percent) {
-                    if (percent >= 99) {
-                        if (session->cancelled() || !asset_current()) return false;
-                        if (session->phase() == WorkbenchImportPhase::Committing) return true;
+        };
+        const auto prepared = std::make_shared<Prepared>();
+        const auto root = ModelGenerationPresentation::generated_models_root();
+        const auto full = wxGetApp().preset_bundle->full_config();
+        const auto* palette = full.option<ConfigOptionStrings>("filament_colour");
+        auto colors = palette ? palette->values : std::vector<std::string>{};
+        const Vec2d position = p->model_import_target().preferred_position;
+        const auto undo_time = p->undo_redo_stack_main().active_snapshot_time();
+        const auto ui_guard = std::make_shared<WorkbenchImportUiGuard<Plater>>(this,
+            [this, undo_time, asset_current = std::move(asset_current),
+                workspace = OrcaWorkspaceAdapter(this, {}).capture_import_guard()] {
+                return asset_current() && p->can_begin_project_config_change() &&
+                    !is_background_process_slicing() && workspace() &&
+                    p->undo_redo_stack_main().active_snapshot_time() == undo_time;
+            });
+        if (!session->advance(WorkbenchImportPhase::Reading)) return false;
+        if (progress) progress(WorkbenchImportPhase::Reading, {});
+        return queue_job(get_ui_job_worker(),
+            [ui_guard, request, root, colors = std::move(colors), position, session, prepared](Job::Ctl& ctl) {
+                const auto started = std::chrono::steady_clock::now();
+                const auto stopped = [&] { return ctl.was_canceled() || session->cancelled(); };
+                const auto choose = [&](Desktop3mfIdentity identity, const StagedGeometryFile* file, const std::string& error) {
+                    auto choice = priv::Workbench3mfChoice::Cancel;
+                    std::exception_ptr choice_error;
+                    ctl.call_on_main_thread([&] {
+                        try {
+                            if (stopped() || !session->can_cancel() || !ui_guard->current()) return;
+                            const auto selected = ui_guard->window()->p->choose_workbench_3mf(identity, file, error);
+                            if (!stopped() && session->can_cancel() && ui_guard->current()) choice = selected;
+                        } catch (...) {
+                            choice_error = std::current_exception();
+                        }
+                    }).get();
+                    if (choice_error) std::rethrow_exception(choice_error);
+                    return choice;
+                };
+                try {
+                    prepared->source = priv::prepare_external_workbench_source(request, root, colors, position, stopped, choose);
+                } catch (const ProjectOpenCancelled&) {
+                } catch (const std::exception& error) {
+                    if (!stopped()) prepared->result.error = error.what();
+                }
+                BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] external preparation_ms=" <<
+                    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()
+                    << " cancelled=" << stopped() << " prepared=" << bool(prepared->source);
+            },
+            [ui_guard, session, prepared, progress, completion](bool cancelled, std::exception_ptr& error) {
+                if (!ui_guard->window() || !session->valid()) { error = nullptr; return; }
+                if (error) {
+                    try { std::rethrow_exception(error); } catch (const std::exception& e) { prepared->result.error = e.what(); }
+                    error = nullptr;
+                }
+                auto& result = prepared->result;
+                if (cancelled || session->cancelled()) {
+                    result.outcome = AI::ModelImportOutcome::Cancelled;
+                } else if (!ui_guard->current()) {
+                    result.error = "The model, materials or project changed during import.";
+                } else if (prepared->source) {
+                    result = ui_guard->window()->p->commit_external_workbench_source(*prepared->source, [&](int percent) {
+                        if (session->phase() == WorkbenchImportPhase::Committing) return session->valid();
+                        if (session->cancelled() || !ui_guard->current()) return false;
+                        if (percent < 99) return true;
                         if (!session->advance(WorkbenchImportPhase::Committing)) return false;
                         if (progress) progress(WorkbenchImportPhase::Committing, {});
-                    }
-                    return !session->cancelled() && asset_current();
-                });
-                if (session->cancelled() || result.outcome == AI::ModelImportOutcome::Cancelled) {
-                    session->cancel();
+                        return session->valid();
+                    });
+                } else if (result.error.empty()) {
                     result.outcome = AI::ModelImportOutcome::Cancelled;
-                } else if (!result.imported()) {
-                    session->advance(WorkbenchImportPhase::Failed);
                 }
-            }
-            if (completion) completion(result);
-        });
-        return true;
+                if (result.outcome == AI::ModelImportOutcome::Cancelled) session->cancel();
+                else session->advance(result.imported() ? WorkbenchImportPhase::UpdatingView : WorkbenchImportPhase::Failed);
+                if (completion) completion(result);
+            });
     }
     struct PreparedImport {
         AI::ModelImportResult result;
