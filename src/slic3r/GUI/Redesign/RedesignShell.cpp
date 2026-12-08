@@ -1,4 +1,5 @@
 #include "RedesignShell.hpp"
+#include "CreationIconAction.hpp"
 #include "InlineModelGenerationView.hpp"
 #include "GenerationCompletionToast.hpp"
 #include <wx/frame.h>
@@ -87,77 +88,6 @@ namespace Slic3r::GUI {
 namespace {
 
 constexpr int model_details_heading_point_size = 12;
-
-#if wxUSE_ACCESSIBILITY
-class ShellIconActionAccessible final : public wxAccessible
-{
-public:
-    ShellIconActionAccessible(wxWindow* window, wxAccRole role, wxString default_action,
-                              std::function<bool()> selected = {})
-        : wxAccessible(window), m_role(role), m_default_action(std::move(default_action)), m_selected(std::move(selected))
-    {
-    }
-    wxAccStatus GetName(int child, wxString* name) override
-    {
-        if (child != 0) return wxACC_NOT_IMPLEMENTED;
-        *name = GetWindow()->GetName();
-        return wxACC_OK;
-    }
-    wxAccStatus GetRole(int child, wxAccRole* role) override
-    {
-        if (child != 0) return wxACC_NOT_IMPLEMENTED;
-        *role = m_role;
-        return wxACC_OK;
-    }
-    wxAccStatus GetState(int child, long* state) override
-    {
-        if (!m_selected) return wxAccessible::GetState(child, state);
-        if (child != 0) return wxACC_NOT_IMPLEMENTED;
-        const auto* window = GetWindow();
-        *state = window->IsEnabled() ? wxACC_STATE_SYSTEM_FOCUSABLE : wxACC_STATE_SYSTEM_UNAVAILABLE;
-        if (window->HasFocus()) *state |= wxACC_STATE_SYSTEM_FOCUSED;
-        if (!window->IsShownOnScreen()) *state |= wxACC_STATE_SYSTEM_INVISIBLE;
-        *state |= wxACC_STATE_SYSTEM_SELECTABLE;
-        if (m_selected()) *state |= wxACC_STATE_SYSTEM_SELECTED;
-        return wxACC_OK;
-    }
-    wxAccStatus GetDefaultAction(int child, wxString* action) override
-    {
-        if (child != 0) return wxACC_NOT_IMPLEMENTED;
-        *action = m_default_action;
-        return wxACC_OK;
-    }
-    wxAccStatus DoDefaultAction(int child) override
-    {
-        if (child != 0 || !GetWindow()->IsEnabled()) return wxACC_NOT_SUPPORTED;
-        wxCommandEvent event(wxEVT_BUTTON, GetWindow()->GetId());
-        event.SetEventObject(GetWindow());
-        wxPostEvent(GetWindow(), event);
-        return wxACC_OK;
-    }
-
-private:
-    wxAccRole m_role;
-    wxString m_default_action;
-    std::function<bool()> m_selected;
-};
-#endif
-
-void bind_smart_input_enter(wxWindow* control)
-{
-    // wxWidgets may handle Enter as a top-level dialog navigation key before
-    // the focused custom panel receives wxEVT_KEY_DOWN.
-    control->Bind(wxEVT_CHAR_HOOK, [control](wxKeyEvent& event) {
-        if (control->HasFocus() && control->IsEnabled() && event.GetModifiers() == wxMOD_NONE &&
-            (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER)) {
-            wxCommandEvent command(wxEVT_BUTTON, control->GetId());
-            command.SetEventObject(control);
-            control->ProcessWindowEvent(command);
-        } else {
-            event.Skip();
-        }
-    });
-}
 
 using ImageDiagnosticClock = std::chrono::steady_clock;
 
@@ -1810,7 +1740,7 @@ void RedesignShell::build_image_workspace()
             m_account_nav->set_icon(resource_bitmap(navigation, footer_icons[index], wxSize(32, 32)));
             m_account_nav->SetName(text("我的账号"));
 #if wxUSE_ACCESSIBILITY
-            m_account_nav->SetAccessible(new ShellIconActionAccessible(m_account_nav,
+            m_account_nav->SetAccessible(new CreationIconActionAccessible(m_account_nav,
                 wxROLE_SYSTEM_PUSHBUTTON, text("打开账号")));
 #endif
             m_account_nav->SetToolTip(text("我的账号 · 未登录"));
@@ -1906,10 +1836,10 @@ void RedesignShell::build_image_workspace()
             auto* button = new RoundedActionButton(tabs, wxEmptyString, false, 28);
             button->SetName(text(names[i]));
 #if wxUSE_ACCESSIBILITY
-            button->SetAccessible(new ShellIconActionAccessible(button, wxROLE_SYSTEM_PAGETAB,
+            button->SetAccessible(new CreationIconActionAccessible(button, wxROLE_SYSTEM_PAGETAB,
                 text("选择"), [this, i] { return (i == 0) == smart_picture_input_selected(); }));
 #endif
-            bind_smart_input_enter(button);
+            bind_creation_icon_enter(button);
             button->SetToolTip(text(tips[i]));
             button->SetBackgroundColour(tab_colour);
             button->set_corner_radius(9);
@@ -2049,31 +1979,33 @@ void RedesignShell::build_image_workspace()
     style_text(m_prompt_count, secondary_text_colour(), 9);
     if (m_smart_creation) {
         style_smart_creation_text(m_prompt_count, 12, wxColour(255, 255, 255, 115));
-        m_prompt_count->SetMinSize(wxSize(-1, FromDIP(22)));
-        auto* count_row = new wxBoxSizer(wxHORIZONTAL);
-        count_row->AddStretchSpacer();
-        count_row->Add(m_prompt_count, 0, wxRIGHT, FromDIP(12));
-        prompt_sizer->Add(count_row, 0, wxEXPAND | wxTOP, FromDIP(6));
         m_prompt_polish_button = new RoundedActionButton(prompt_surface, wxEmptyString, false, 20);
         m_prompt_polish_button->SetName(text("AI润色"));
 #if wxUSE_ACCESSIBILITY
-        m_prompt_polish_button->SetAccessible(new ShellIconActionAccessible(m_prompt_polish_button,
+        m_prompt_polish_button->SetAccessible(new CreationIconActionAccessible(m_prompt_polish_button,
             wxROLE_SYSTEM_PUSHBUTTON, text("优化当前描述")));
 #endif
-        bind_smart_input_enter(m_prompt_polish_button);
+        bind_creation_icon_enter(m_prompt_polish_button);
         m_prompt_polish_button->SetMinSize(FromDIP(wxSize(20, 20)));
         m_prompt_polish_button->SetBackgroundColour(section_colour);
         m_prompt_polish_button->set_secondary_face(section_colour);
         m_prompt_polish_button->set_corner_radius(4);
         m_prompt_polish_button->show_keyboard_focus();
         m_prompt_polish_button->set_icon(create_scaled_bitmap("smart_input_polish", m_prompt_polish_button, 16));
-        auto* polish_toolbar = new wxBoxSizer(wxHORIZONTAL);
-        polish_toolbar->Add(m_prompt_polish_button, 0, wxALIGN_CENTER_VERTICAL);
+        m_prompt_polish_button->Bind(wxEVT_DPI_CHANGED, [button = m_prompt_polish_button](wxDPIChangedEvent& event) {
+            button->set_icon(create_scaled_bitmap("smart_input_polish", button, 16));
+            event.Skip();
+        });
+        auto* prompt_footer = new wxBoxSizer(wxHORIZONTAL);
+        prompt_footer->SetMinSize(wxSize(-1, FromDIP(22)));
+        prompt_footer->Add(m_prompt_polish_button, 0, wxALIGN_CENTER_VERTICAL);
         m_prompt_polish_availability_hint = new wxStaticText(prompt_surface, wxID_ANY, text("AI 润色服务暂不可用"));
         style_smart_creation_text(m_prompt_polish_availability_hint, 12, secondary_text_colour());
         m_prompt_polish_availability_hint->Hide();
-        polish_toolbar->Add(m_prompt_polish_availability_hint, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
-        prompt_sizer->Add(polish_toolbar, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+        prompt_footer->Add(m_prompt_polish_availability_hint, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(6));
+        prompt_footer->AddStretchSpacer();
+        prompt_footer->Add(m_prompt_count, 0, wxALIGN_CENTER_VERTICAL);
+        prompt_sizer->Add(prompt_footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(12));
     } else prompt_sizer->Add(m_prompt_count, 0, wxALIGN_RIGHT | wxRIGHT | wxBOTTOM, FromDIP(12));
     m_prompt_polish_button->SetToolTip(text("优化当前描述"));
     m_prompt_polish_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_prompt_polish(); });

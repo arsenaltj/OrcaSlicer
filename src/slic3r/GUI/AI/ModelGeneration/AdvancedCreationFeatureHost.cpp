@@ -549,7 +549,9 @@ void AdvancedCreationFeatureHost::ingest(Json group, CallbackContext context, bo
         }
         return result;
     };
-    auto finish = [weak, alive, task, context, done](Presentation::TaskResult<Verified> outcome) {
+    const auto history_inputs = !history_target.empty() && m_session.input_mode() ?
+        std::optional<CommandContext>{m_session.command_context()} : std::nullopt;
+    auto finish = [weak, alive, task, context, done, history_inputs](Presentation::TaskResult<Verified> outcome) {
         if (alive.expired() || weak->m_shutdown || !weak->m_cache_scope.matches(task) || !weak->m_session.matches(context)) return;
         weak->m_poll_pending = false;
         bool cache_error = outcome.canceled || outcome.error || !outcome.value;
@@ -568,6 +570,18 @@ void AdvancedCreationFeatureHost::ingest(Json group, CallbackContext context, bo
                 design.asset_pending = false;
             }
             weak->m_session.apply_snapshot(std::move(snapshot), context, false);
+        }
+        if (history_inputs && weak->m_session.matches_command(*history_inputs, false)) {
+            const auto& input = weak->m_session.draft();
+            bool has_front = false;
+            if (!input.uploads[0].empty()) {
+                try { has_front = ModelGenerationPresentation::is_supported_image(boost::filesystem::path(input.uploads[0])); }
+                catch (const boost::filesystem::filesystem_error&) {}
+            }
+            const bool has_text = input.design.prompt.size() <= 2000 &&
+                input.design.prompt.find_first_not_of(" \r\n\t") != std::string::npos;
+            weak->m_session.select_input_mode(has_front ? (has_text ? InputMode::ImageText : InputMode::Image) :
+                (has_text ? InputMode::Text : InputMode::Image));
         }
         if (weak->m_session.group() && !weak->m_session.group()->model_job_id.empty())
             weak->observe_model_job(weak->m_session.group()->model_job_id, false);
@@ -752,6 +766,73 @@ void AdvancedCreationFeatureHost::generate_design(Confirm confirm, GenerationRej
     if (m_editing_guard && !m_editing_guard()) { if (rejected) rejected("creation_read_only"); return; }
     m_session.cancel_pending_click();
     if (!eligibility().generate_design) { if (rejected) rejected(generation_rejection(false)); return; }
+    if (const auto mode = m_session.input_mode()) {
+        const auto input = m_session.design_input();
+        for (const auto& path : input.uploads) {
+            if (path.empty()) continue;
+            bool usable = false;
+            try { usable = ModelGenerationPresentation::is_supported_image(boost::filesystem::path(path)); }
+            catch (const boost::filesystem::filesystem_error&) {}
+            if (!usable) {
+                if (rejected) rejected("invalid_image");
+                return;
+            }
+        }
+        m_command_state = CommandState::Exclusive; m_message.clear(); m_save_timer.Stop();
+        const auto views = m_session.all_design_views();
+        const auto prepare_input = [this, input, mode, views, confirm](const std::string& id,
+                                                                    std::uint64_t revision, bool new_group) {
+            const auto& group = m_session.group();
+            auto request = AdvancedMultiviewClient::design_json(input.design);
+            request["command_id"] = new_identity();
+            request["expected_group_revision"] = revision;
+            request["kind"] = !new_group && group->published ? "edit" : "initial";
+            request["design_request"] = {{"version", 1}, {"scope", "all_inputs"}, {"input_mode", input_mode_name(*mode)}};
+            if (request["kind"] == "edit") {
+                request["target_views"] = Json::array();
+                request["base_versions"] = Json::object();
+                for (auto view : views) request["target_views"].push_back(view_name(view));
+                for (auto view : AllViews) {
+                    const auto& visible = group->views[index(view)];
+                    request["base_versions"][view_name(view)] = visible.usable ? Json(visible.version_id) : Json(nullptr);
+                }
+            }
+            m_command_state = CommandState::Exclusive;
+            prepare(id, std::move(request), confirm, m_session.command_context(), new_group);
+        };
+        const auto context = m_session.command_context();
+        if (!m_session.group()) {
+            const auto id = new_identity();
+            m_client.create_group(id, input, complete([this, context, id, prepare_input](Json value) {
+                if (!m_session.matches_command(context, false)) {
+                    if (m_session.matches(context.callback)) { m_command_state = CommandState::Idle; publish(); }
+                    return;
+                }
+                prepare_input(id, value.at("group").at("revision").get<std::uint64_t>(), true);
+            }), error());
+        } else if (*mode != InputMode::Text && (input.uploads != m_session.group()->uploads ||
+                   std::any_of(input.replaced_uploads.begin(), input.replaced_uploads.end(), [](bool value) { return value; }))) {
+            // Sync explicitly edited reference assets without projecting a hidden
+            // prompt onto the durable group draft.
+            auto saved = input;
+            if (*mode == InputMode::Image) saved.design.prompt = m_session.group()->saved_draft.prompt;
+            m_client.update_group(context.callback.group_id, m_session.group()->revision, saved,
+                complete([this, context, saved, prepare_input](Json value) {
+                    if (!m_session.matches_command(context, false)) {
+                        if (m_session.matches(context.callback)) { m_command_state = CommandState::Idle; publish(); }
+                        return;
+                    }
+                    ingest(std::move(value.at("group")), context.callback, false, [this, context, prepare_input] {
+                        if (m_session.matches(context.callback) && m_session.group())
+                            prepare_input(context.callback.group_id, m_session.group()->revision, false);
+                    }, saved);
+                }), error());
+        } else {
+            prepare_input(context.callback.group_id, m_session.group()->revision, false);
+        }
+        publish();
+        return;
+    }
     m_command_state = CommandState::Exclusive; m_message.clear(); m_save_timer.Stop();
     if (!m_session.group()) {
         const auto context = m_session.command_context();
@@ -1125,14 +1206,17 @@ void AdvancedCreationFeatureHost::run_plan(const std::string& group, Json plan, 
     }
     const auto context = m_session.context();
     const auto operation = plan.at("id").get<std::string>();
+    const auto initial_projection = new_group && intent.is_object() && intent.contains("input_mode") ?
+        std::optional<InputDraft>{m_session.design_input()} : std::nullopt;
     if (single && submitted) m_single_submissions[operation] = submitted;
     m_client.request("POST", "/groups/" + group + "/operations",
         {{"command_id", plan.at("id")}, {"plan_id", plan.at("id")},
          {"confirmation_fingerprint", plan.at("confirmation_fingerprint")}},
-        complete([this, group, new_group, context, operation, target_names, input_epoch, single, intent](Json response) {
+        complete([this, group, new_group, context, operation, target_names, input_epoch, single, intent, initial_projection](Json response) {
             if (!m_session.matches(context)) return;
             m_command_state = CommandState::Idle;
-            if (single && (response.at("operation").value("id", std::string()) != operation ||
+            if ((single || (intent.is_object() && intent.contains("input_mode"))) &&
+                (response.at("operation").value("id", std::string()) != operation ||
                 response.at("operation").value("group_id", std::string()) != group ||
                 response.at("operation").value("design_request", Json()) != intent)) {
                 m_message = "任务受理身份暂时无法核对，请核对原请求，不要重复提交。"; publish(); return;
@@ -1148,9 +1232,10 @@ void AdvancedCreationFeatureHost::run_plan(const std::string& group, Json plan, 
             if (new_group) m_session.arm_initial_design_guidance(callback, targets, input_epoch);
             else if (!single) m_session.track_initial_design_plan(callback, targets, input_epoch);
             m_poll_pending = true;
-            m_client.request("GET", "/groups/" + group, {}, complete([this, callback, new_group, operation](Json value) {
+            m_client.request("GET", "/groups/" + group, {}, complete([this, callback, new_group, operation, initial_projection](Json value) {
                 if (!m_session.matches(callback)) return;
-                ingest(std::move(value.at("group")), callback, new_group, [this, operation] { clear_pending_receipt(operation); refresh_history(); });
+                ingest(std::move(value.at("group")), callback, new_group && !initial_projection,
+                    [this, operation] { clear_pending_receipt(operation); refresh_history(); }, initial_projection);
             }, false, true), error(false, true));
             publish();
         }), single ? single_design_error(submitted) : error());

@@ -2559,6 +2559,36 @@ TEST_CASE("Late cache failures cannot change a newer local or model command and 
     }
 }
 
+TEST_CASE("Advanced input tabs share their draft but validate and snapshot only the selected inputs", "[AdvancedCreation][AdvancedDraftInput]")
+{
+    Session session;
+    REQUIRE(session.select_input_mode(InputMode::Image));
+    CHECK(session.input_rejection() == "missing_front");
+    REQUIRE(session.set_upload(ViewId::Front, "front.png"));
+    auto design = session.draft().design;
+    design.prompt = "Round box";
+    REQUIRE(session.set_design_draft(design));
+    CHECK(session.input_rejection().empty());
+    CHECK(session.design_input().design.prompt.empty());
+    CHECK(session.design_input().uploads[0] == "front.png");
+    const auto old_command = session.command_context();
+    REQUIRE(session.select_input_mode(InputMode::Text));
+    CHECK_FALSE(session.matches_command(old_command, false));
+    CHECK(session.input_rejection().empty());
+    CHECK(session.design_input().uploads[0].empty());
+    CHECK(session.design_input().design.prompt == "Round box");
+    CHECK(session.all_design_views().size() == 4);
+    REQUIRE(session.select_input_mode(InputMode::ImageText));
+    CHECK(session.design_input().uploads[0] == "front.png");
+    CHECK(session.design_input().design.prompt == "Round box");
+    design.prompt = " \t ";
+    REQUIRE(session.set_design_draft(design));
+    CHECK(session.input_rejection() == "missing_description");
+    CHECK_FALSE(session.draft().uploads[0].empty());
+    session.new_creation();
+    CHECK(session.input_mode() == InputMode::Image);
+}
+
 TEST_CASE("A late verified image preserves a new creation and its initial guidance",
           "[AdvancedCreation][Advanced2DPreview][AdvancedImageRefresh][AdvancedInitialGuidance][Regression]")
 {

@@ -12,6 +12,16 @@
 
 ---
 
+# UX/ADVANCED-MULTIVIEW-20261107｜高级模式输入 Tab（2026-12-08）
+
+**主线**　[高级模式三页签](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-creation-input-tabs-20261208)及[智能描述框底行和高级上传区微调](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-layout-20261208)。
+**本轮**　移除高级「清除所有」，合并智能魔法棒和计数行。Windows 7/7 和 C++ 123/123 通过，实窗正文由 3 行增至 5 行。
+**未结**　本轮验收结清，新增模型调用 0 次。
+**下一步**　`.tmp/dev/run` 的本轮候选已启动，可直接使用。
+**计划变更**　`ADV-TABS-08` 由单槽移除承接。追加底部同行、正文增行和三个页签新建回归，证据见 `.tmp/dev/evidence/creation-input-layout-20261208/index.html`。
+
+---
+
 # UX/N-WORKBENCH-STYLE-20261029｜智能模式输入 Tab（2026-12-07）
 
 **主线**　沿用原 AI 创作 UX 事项。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-creation-input-tabs-20261207)

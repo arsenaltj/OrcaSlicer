@@ -43,6 +43,7 @@ inline const char* generation_rejection_message(const std::string& reason)
     if (reason == "unsupported_style") return "当前风格不可用，请重新选择。";
     if (reason == "invalid_image") return "参考图无法使用，请重新上传有效图片。";
     if (reason == "missing_front") return "请先上传主视角图片。";
+    if (reason == "missing_description") return "请先填写模型描述";
     if (reason == "missing_current_view") return "请先生成可用的主视角及所选设计图。";
     if (reason == "design_regeneration_required") return "图片或风格已修改，请先重新生成对应设计图。";
     if (reason == "draft_changed") return "输入已修改，请先生成对应设计图。";

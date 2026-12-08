@@ -2187,7 +2187,7 @@
           "tests/slic3rutils/test_model_generation*",
           "tools/ai/test_atomic_capabilities.py"
         ],
-        "state_owner": "RedesignShell 持有智能模式的图片和文字草稿与当前 Tab，AdvancedCreationSession 持有高级草稿，AITextFeatureHost 提供公共润色",
+        "state_owner": "RedesignShell 持有智能模式的图片和文字草稿与当前 Tab，AdvancedCreationSession 持有高级共享图文草稿及输入页签，高级 2D 计划冻结有效输入，AITextFeatureHost 提供公共润色",
         "contract": "确认后创建任务；完成产物显式交接",
         "note": "与后处理共享 Panel，属于主要耦合点。",
         "build_boundary": "桌面 C++；主要共同编译进 libslic3r_gui STATIC，并非每个能力一个库或进程。"

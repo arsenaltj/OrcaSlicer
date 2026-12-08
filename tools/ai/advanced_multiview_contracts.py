@@ -157,9 +157,15 @@ def design_request_fields(value: Any) -> dict[str, Any]:
             or value["version"] != 1 or value.get("scope") not in {"all_inputs", "single_view"}):
         raise RequestError("invalid_request", "A supported advanced design scope is required.", 400)
     if value["scope"] == "all_inputs":
-        if set(value) != {"version", "scope"}:
+        if set(value) - {"version", "scope", "input_mode"}:
             raise RequestError("invalid_request", "A full-input request cannot contain a local edit.", 400)
-        return {"version": 1, "scope": "all_inputs"}
+        intent = {"version": 1, "scope": "all_inputs"}
+        if "input_mode" in value:
+            mode = value["input_mode"]
+            if mode not in ("image", "text", "image_text"):
+                raise RequestError("invalid_request", "A supported advanced input mode is required.", 400)
+            intent["input_mode"] = mode
+        return intent
     if (set(value) != {"version", "scope", "target_view", "local_prompt"}
             or value["target_view"] not in VIEWS):
         raise RequestError("invalid_request", "A single named design direction is required.", 400)

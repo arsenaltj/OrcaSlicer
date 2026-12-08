@@ -131,6 +131,40 @@ class MultiviewTests(unittest.TestCase):
                     self.execute(plan); self.drain()
                     self.assertEqual([r.view for r in self.requests], expected)
 
+    def test_selected_input_is_frozen_without_replacing_the_shared_history_draft(self):
+        for mode, expected_prompt, targets_ in (
+            ("image", "", ["front", "left"]),
+            ("text", "Round box", list(VIEWS)),
+            ("image_text", "Round box", ["front", "left"]),
+        ):
+            with self.subTest(mode=mode):
+                group, _ = self.initial({"front": png("navy"), "left": png("green")})
+                plan = self.scoped_plan(group, prompt="Round box", design_request={
+                    "version": 1, "scope": "all_inputs", "input_mode": mode})
+                self.assertEqual(plan["draft"]["prompt"], expected_prompt)
+                self.assertEqual(plan["targets"], targets_)
+                self.assertEqual(bool(plan["frozen"]["uploads"]["front"]), mode != "text")
+                self.assertEqual(plan["base_versions"]["front"], group["views"]["front"]["current_version_id"])
+                self.requests.clear()
+                self.execute(plan)
+                self.drain()
+                saved = self.repository.load(group["id"])
+                self.assertEqual(saved["uploads"], group["uploads"])
+                self.assertEqual(saved["saved_draft"]["prompt"], expected_prompt if mode != "image" else "One object")
+                self.assertEqual([r.view for r in self.requests], targets_)
+
+    def test_combined_intent_rejects_each_missing_input_before_planning(self):
+        intent = {"version": 1, "scope": "all_inputs", "input_mode": "image_text"}
+        for group, prompt, expected_error in (
+            (self.create(), "Round box", "missing_front"),
+            (self.create({"front": png()}), "   ", "empty_input"),
+        ):
+            with self.subTest(expected_error=expected_error), self.assertRaises(RequestError) as rejected:
+                self.plan(group, **{**group["saved_draft"], "prompt": prompt, "design_request": intent})
+            self.assertEqual(rejected.exception.code, expected_error)
+        self.assertFalse(self.queue)
+        self.assertFalse(self.requests)
+
     def test_local_edits_preserve_global_baseline_other_views_and_pending_work_for_both_image_providers(self):
         for provider in ("gpt", "yoyoclaw"):
             for view in VIEWS:

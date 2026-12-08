@@ -10,6 +10,9 @@ namespace Slic3r::GUI::AdvancedCreation {
 class Session {
 public:
     const InputDraft& draft() const { return m_draft; }
+    std::optional<InputMode> input_mode() const { return m_input_mode; }
+    bool select_input_mode(InputMode mode);
+    InputDraft design_input() const;
     const std::optional<GroupSnapshot>& group() const { return m_group; }
     const std::array<bool, 4>& selection() const { return m_selected; }
     bool sidebar_expanded() const { return m_sidebar_expanded; }
@@ -67,7 +70,7 @@ public:
     std::optional<ViewId> double_click(ViewId view);
     void cancel_pending_click() { m_pending_click.reset(); }
     Eligibility eligibility(const Capabilities& capabilities, const HostGuards& guards) const;
-    std::string input_rejection() const;
+    std::string input_rejection(bool use_mode = true) const;
     LocalDraft local_draft() const;
     void restore_local_draft(const LocalDraft& draft);
 
@@ -82,6 +85,7 @@ private:
                                 const std::array<bool, 4>& selected, bool selection_entry = false) const;
     struct PendingClick { ViewId view; std::uint64_t due; SelectionContext context; };
     InputDraft m_draft;
+    std::optional<InputMode> m_input_mode;
     std::optional<GroupSnapshot> m_group;
     std::optional<ModelJobProjection> m_accepted_model;
     std::array<bool, 4> m_selected {};
