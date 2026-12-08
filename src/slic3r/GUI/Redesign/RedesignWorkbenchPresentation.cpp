@@ -426,6 +426,9 @@ void RedesignShell::finish_workbench_presentation(bool ready, bool report_failur
     m_workbench_presentation_detached = false;
     m_workbench_history_loading = false;
     if (ready && m_history_open_request) {
+        m_smart_history_input.reset();
+        if (!detached && m_smart_creation && source.page == int(Page::Image) && !m_page_coordinator.advanced())
+            m_smart_history_input = m_model_generation_host->snapshot_smart_history_input(m_history_open_request);
         m_model_generation_host->finish_history_model_open(true);
         m_history_open_request = 0;
     }

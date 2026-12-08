@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ImageDesignDraft.hpp"
+#include "SmartCreationInput.hpp"
 #include "NativeWorkspaceTheme.hpp"
 #include "RedesignModelRoute.hpp"
 #include "InlineModelGenerationState.hpp"
@@ -156,6 +157,9 @@ private:
     Presentation::RefreshScheduler m_creation_history_refresh;
     void apply_model_generation_state(const ModelGenerationUIState& state);
     void restore_image_input(const ModelGenerationUIInput& input);
+    void select_smart_input_mode(SmartCreationInputMode mode);
+    void refresh_smart_input_tabs();
+    bool smart_picture_input_selected() const;
     ModelGenerationUIInput current_generation_input() const;
     void update_generation_style_controls();
     void layout_image_settings();
@@ -368,6 +372,7 @@ private:
     std::optional<RedesignWorkbenchRoute> m_queued_navigation;
     uint64_t m_history_open_request {0};
     std::string m_history_open_asset;
+    std::optional<ModelGenerationUIInput> m_smart_history_input;
     wxDialog* m_history_loading {nullptr};
     WorkbenchLoadingCardAnchor m_history_loading_anchor;
     wxActivityIndicator* m_history_activity {nullptr};
@@ -424,6 +429,9 @@ private:
     wxScrolledWindow* m_image_settings_scroll { nullptr };
     wxPanel* m_image_settings_content { nullptr };
     wxPanel* m_upload_surface { nullptr };
+    wxPanel* m_smart_text_page { nullptr };
+    std::array<RoundedActionButton*, 2> m_smart_input_tabs {};
+    SmartCreationInputMode m_smart_input_mode { SmartCreationInputMode::Image };
     wxStaticText* m_upload_icon { nullptr };
     wxWindow* m_generate_button { nullptr };
     wxWindow* m_secondary_action_button { nullptr };
@@ -457,6 +465,7 @@ private:
     wxStaticText* m_prompt_limit_warning { nullptr };
     RoundedActionButton* m_prompt_polish_button { nullptr };
     wxStaticText* m_prompt_polish_status { nullptr };
+    wxStaticText* m_prompt_polish_availability_hint { nullptr };
     wxStaticText* m_restore_prompt { nullptr };
     wxPanel* m_guide_panel { nullptr };
     wxPanel* m_preview_host { nullptr };

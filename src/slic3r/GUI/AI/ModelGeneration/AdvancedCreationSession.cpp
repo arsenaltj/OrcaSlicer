@@ -69,6 +69,26 @@ bool design_attempt_recoverable(const std::string& state)
     return state == "result_pending" || state == "result_saved";
 }
 
+bool Session::select_input_mode(InputMode mode)
+{
+    if (m_input_mode == mode) return false;
+    m_input_mode = mode;
+    ++m_draft_revision;
+    return true;
+}
+
+InputDraft Session::design_input() const
+{
+    auto input = m_draft;
+    if (m_input_mode == InputMode::Image) input.design.prompt.clear();
+    if (m_input_mode == InputMode::Text) {
+        input.uploads = {};
+        input.replaced_uploads = {};
+        input.upload_revisions = {};
+    }
+    return input;
+}
+
 bool Session::set_design_draft(DesignDraft draft)
 {
     if (m_draft.design == draft) return false;
@@ -132,12 +152,13 @@ std::string Session::upload_change_rejection(ViewId view, const std::string& pat
 
 std::vector<ViewId> Session::all_design_views() const
 {
-    const bool images = std::any_of(m_draft.uploads.begin(), m_draft.uploads.end(),
+    const auto input = design_input();
+    const bool images = std::any_of(input.uploads.begin(), input.uploads.end(),
         [](const auto& path) { return !path.empty(); });
     std::vector<ViewId> result;
-    if (!images && m_draft.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) return result;
+    if (!images && input.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) return result;
     for (ViewId view : AllViews)
-        if (!images || !m_draft.uploads[index(view)].empty()) result.push_back(view);
+        if (!images || !input.uploads[index(view)].empty()) result.push_back(view);
     return result;
 }
 
@@ -153,7 +174,7 @@ std::string Session::single_design_rejection(ViewId view, const std::string& tex
 {
     if (!has_local_design_target(view)) return "missing_current_view";
     if (text.size() > 2000) return "invalid_input";
-    const auto input = input_rejection();
+    const auto input = input_rejection(false);
     if (!input.empty() && input != "empty_input") return input;
     for (const auto& design : m_group->views)
         if (design_attempt_recoverable(design.attempt_state)) return "recovery_required";
@@ -177,11 +198,18 @@ void Session::mark_draft_saved(const DesignDraft& saved)
 
 bool Session::inputs_match_results() const
 {
-    return m_group && m_draft.uploads == m_group->uploads &&
-           std::none_of(m_group->pending_views.begin(), m_group->pending_views.end(),
-                        [](bool pending) { return pending; }) &&
-           m_group->latest_submitted_draft &&
-           m_draft.design == *m_group->latest_submitted_draft;
+    if (!m_group || !m_group->latest_submitted_draft) return false;
+    if (m_group->latest_submitted_input_mode.empty()) {
+        return m_draft.uploads == m_group->uploads &&
+            std::none_of(m_group->pending_views.begin(), m_group->pending_views.end(),
+                         [](bool pending) { return pending; }) &&
+            m_draft.design == *m_group->latest_submitted_draft;
+    }
+    if (!m_input_mode || m_group->latest_submitted_input_mode != input_mode_name(*m_input_mode)) return false;
+    const auto input = design_input();
+    return input.design == *m_group->latest_submitted_draft &&
+        (*m_input_mode == InputMode::Text || (input.uploads == m_group->uploads &&
+          std::none_of(m_group->pending_views.begin(), m_group->pending_views.end(), [](bool pending) { return pending; })));
 }
 
 bool Session::can_open_snapshot(const GroupSnapshot& snapshot, const std::string& target) const
@@ -253,6 +281,7 @@ bool Session::consume_initial_design_guidance()
 CallbackContext Session::new_creation()
 {
     begin_open({});
+    if (m_input_mode) m_input_mode = InputMode::Image;
     m_draft = {};
     m_group.reset();
     m_selected.fill(false);
@@ -303,7 +332,7 @@ bool Session::apply_snapshot(GroupSnapshot snapshot, const CallbackContext& call
         }
         if (!incoming.usable) { incoming.version_id.clear(); incoming.image_path.clear(); }
     }
-    if (restore_draft || (inputs_changed && (saved_input || !m_draft_dirty))) {
+    if (restore_draft || (inputs_changed && (saved_input || !m_draft_dirty)) || (!m_group && saved_input)) {
         // A save acknowledges its captured input, not edits made while its
         // request/cache verification was running. Still adopt canonical upload
         // paths for slots that have not changed since that request.
@@ -319,6 +348,13 @@ bool Session::apply_snapshot(GroupSnapshot snapshot, const CallbackContext& call
         m_draft.uploads = std::move(uploads);
         m_draft.design = std::move(design);
         if (restore_draft) {
+            if (m_input_mode) {
+                const auto& prompt = m_draft.design.prompt;
+                const bool description = prompt.size() <= 2000 &&
+                    prompt.find_first_not_of(" \r\n\t") != std::string::npos;
+                m_input_mode = m_draft.uploads[0].empty() ? (description ? InputMode::Text : InputMode::Image) :
+                    (description ? InputMode::ImageText : InputMode::Image);
+            }
             m_selected.fill(false);
             m_draft.replaced_uploads.fill(false);
             m_draft.upload_revisions.fill(0);
@@ -580,16 +616,22 @@ std::optional<ViewId> Session::double_click(ViewId view)
     return view;
 }
 
-std::string Session::input_rejection() const
+std::string Session::input_rejection(bool use_mode) const
 {
-    if (m_draft.design.prompt.size() > 2000) return "prompt_too_long";
+    const auto mode = use_mode ? m_input_mode : std::nullopt;
+    const auto input = use_mode ? design_input() : m_draft;
+    if (input.design.prompt.size() > 2000) return "prompt_too_long";
     if (m_draft.design.custom_style.size() > 1000) return "custom_style_too_long";
     if (m_draft.design.style == "custom" &&
         m_draft.design.custom_style.find_first_not_of(" \r\n\t") == std::string::npos) return "custom_style_empty";
-    const bool any_upload = std::any_of(m_draft.uploads.begin(), m_draft.uploads.end(),
+    const bool any_upload = std::any_of(input.uploads.begin(), input.uploads.end(),
         [](const std::string& value) { return !value.empty(); });
-    if (any_upload && m_draft.uploads[0].empty()) return "missing_front";
-    if (!any_upload && m_draft.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) return "empty_input";
+    if ((any_upload || mode == InputMode::Image || mode == InputMode::ImageText) &&
+        input.uploads[0].empty()) return "missing_front";
+    if (input.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) {
+        if (mode == InputMode::Text || mode == InputMode::ImageText) return "missing_description";
+        if (!any_upload) return "empty_input";
+    }
     return {};
 }
 
@@ -632,15 +674,18 @@ Eligibility Session::eligibility_for(const Capabilities& capabilities, const Hos
     // interaction directly from the guards, not from the first error string.
     result.click_generate_design = !busy && guards.can_start;
     result.click_generate_model = result.click_generate_design;
-    const bool any_upload = std::any_of(m_draft.uploads.begin(), m_draft.uploads.end(),
+    const auto input = design_input();
+    const bool any_upload = std::any_of(input.uploads.begin(), input.uploads.end(),
                                         [](const std::string& value) { return !value.empty(); });
-    const bool valid = input_rejection().empty();
+    const auto input_reason = input_rejection();
     const bool initial = !m_group || !m_group->published;
     const bool image_capable = initial ? (any_upload ? capabilities.initial_references : capabilities.initial_text)
                                       : capabilities.edit_current;
     result.design_reason = busy ? "group_busy" : !guards.can_start ? "workbench_guard" :
         recoverable ? "recovery_required" :
-        !capabilities.service_available ? "service_unavailable" : any_upload && m_draft.uploads[0].empty() ? "missing_front" : !valid ? "invalid_input" :
+        !m_input_mode && !capabilities.service_available ? "service_unavailable" :
+        !input_reason.empty() ? (input_reason == "missing_front" ? "missing_front" : "invalid_input") :
+        !capabilities.service_available ? "service_unavailable" :
         !image_capable ? "unsupported_multiview" : "";
     result.generate_design = result.design_reason.empty();
     result.model_reason = busy ? "group_busy" : selected_recoverable ? "recovery_required" :

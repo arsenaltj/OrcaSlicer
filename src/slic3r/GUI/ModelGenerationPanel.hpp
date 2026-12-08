@@ -118,6 +118,7 @@ public:
     void request_library_local_import();
     void set_smart_creation_presentation(bool smart);
     void set_smart_creation_presented(bool presented);
+    void note_smart_input_tab_changed();
     void unmount_assets();
     void set_history_navigation_handler(std::function<void(bool)> handler) { m_history_navigation = std::move(handler); }
     void set_history_model_open_handler(ModelHistoryOpenHandler handler) { m_history_model_open = std::move(handler); }

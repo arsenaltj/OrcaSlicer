@@ -233,28 +233,52 @@ TEST_CASE("Preview cards fill their sizing budget proportionally and center in t
           "[AdvancedCreation][AdvancedPreviewLayout]")
 {
     using namespace Slic3r::GUI;
-    const wxSize viewport = GENERATE(wxSize(900, 950), wxSize(600, 451), wxSize(275, 811));
-    const wxSize available(viewport.x, viewport.y - 8);
-    const auto single = center_design_preview(viewport, fit_design_preview(available, {548, 740}));
+    const wxSize viewport = GENERATE(wxSize(900, 950), wxSize(600, 451), wxSize(275, 811), wxSize(900, 951));
+    constexpr int vertical_inset = 12;
+    const auto single = design_preview_single(viewport, {548, 740}, vertical_inset);
     CHECK(wxRect(wxPoint{}, viewport).Contains(single));
-    CHECK(single.height <= available.y);
-    CHECK(single.width <= 548);
-    CHECK(single.height <= 740);
+    CHECK(single.GetTop() >= vertical_inset);
+    CHECK(viewport.y - single.GetBottom() - 1 >= vertical_inset);
     CHECK(std::abs(single.width * 740 - single.height * 548) <= 740);
     CHECK(std::abs(single.GetTop() - (viewport.y - single.GetBottom() - 1)) <= 1);
 
-    const auto grid = design_preview_grid(viewport, available.y, {260, 350}, 8);
+    const auto grid = design_preview_grid(viewport, {260, 350}, vertical_inset, 8);
     for (const auto& card : grid) {
         CHECK(wxRect(wxPoint{}, viewport).Contains(card));
         CHECK(card.GetSize() == grid.front().GetSize());
-        CHECK(card.width <= 260);
-        CHECK(card.height <= 350);
         CHECK(std::abs(card.width * 350 - card.height * 260) <= 350);
     }
     CHECK(grid[1].GetLeft() - grid[0].GetRight() - 1 == 8);
     CHECK(grid[2].GetTop() - grid[0].GetBottom() - 1 == 8);
-    CHECK(grid.back().GetBottom() - grid.front().GetTop() + 1 <= available.y);
+    CHECK(grid.front().GetTop() >= vertical_inset);
+    CHECK(viewport.y - grid.back().GetBottom() - 1 >= vertical_inset);
     CHECK(std::abs(grid.front().GetTop() - (viewport.y - grid.back().GetBottom() - 1)) <= 1);
+    CHECK(std::abs(grid.front().GetLeft() - (viewport.x - grid.back().GetRight() - 1)) <= 1);
+    if (viewport.x == 900) {
+        CHECK(single.height == viewport.y - 2 * vertical_inset);
+        CHECK(single.width > 548);
+        CHECK(grid.front().width > 260);
+        CHECK(grid.front().height > 350);
+    }
+    if (viewport.x == 275) {
+        CHECK(single.width == viewport.x);
+        CHECK(grid.back().GetRight() - grid.front().GetLeft() + 1 >= viewport.x - 1);
+    }
+}
+
+TEST_CASE("Preview layout remains within a viewport smaller than its normal spacing",
+          "[AdvancedCreation][AdvancedPreviewLayout]")
+{
+    using namespace Slic3r::GUI;
+    const wxSize viewport(3, 4);
+    const auto single = design_preview_single(viewport, {548, 740}, 12);
+    const auto grid = design_preview_grid(viewport, {260, 350}, 12, 8);
+    const wxRect bounds(wxPoint{}, viewport);
+    CHECK(bounds.Contains(single));
+    for (const auto& card : grid)
+        CHECK(bounds.Contains(card));
+    CHECK_FALSE(grid[0].Intersects(grid[1]));
+    CHECK_FALSE(grid[0].Intersects(grid[2]));
 }
 
 TEST_CASE("The thumbnail strip stays inside a narrow preview and leaves the star clickable",
@@ -2557,6 +2581,36 @@ TEST_CASE("Late cache failures cannot change a newer local or model command and 
         }
         host->shutdown();
     }
+}
+
+TEST_CASE("Advanced input tabs share their draft but validate and snapshot only the selected inputs", "[AdvancedCreation][AdvancedDraftInput]")
+{
+    Session session;
+    REQUIRE(session.select_input_mode(InputMode::Image));
+    CHECK(session.input_rejection() == "missing_front");
+    REQUIRE(session.set_upload(ViewId::Front, "front.png"));
+    auto design = session.draft().design;
+    design.prompt = "Round box";
+    REQUIRE(session.set_design_draft(design));
+    CHECK(session.input_rejection().empty());
+    CHECK(session.design_input().design.prompt.empty());
+    CHECK(session.design_input().uploads[0] == "front.png");
+    const auto old_command = session.command_context();
+    REQUIRE(session.select_input_mode(InputMode::Text));
+    CHECK_FALSE(session.matches_command(old_command, false));
+    CHECK(session.input_rejection().empty());
+    CHECK(session.design_input().uploads[0].empty());
+    CHECK(session.design_input().design.prompt == "Round box");
+    CHECK(session.all_design_views().size() == 4);
+    REQUIRE(session.select_input_mode(InputMode::ImageText));
+    CHECK(session.design_input().uploads[0] == "front.png");
+    CHECK(session.design_input().design.prompt == "Round box");
+    design.prompt = " \t ";
+    REQUIRE(session.set_design_draft(design));
+    CHECK(session.input_rejection() == "missing_description");
+    CHECK_FALSE(session.draft().uploads[0].empty());
+    session.new_creation();
+    CHECK(session.input_mode() == InputMode::Image);
 }
 
 TEST_CASE("A late verified image preserves a new creation and its initial guidance",

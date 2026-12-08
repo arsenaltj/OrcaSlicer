@@ -12,6 +12,71 @@
 
 ---
 
+# UX/ADVANCED-MULTIVIEW-20261107｜左栏标题合并（2026-12-08）
+
+**主线**　[高级模式左栏标题合并与内容上移](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-sidebar-heading-20261208)。
+**本轮**　阶段切换和标题行上移 36 DIP，Windows 实窗 5/5 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已部署到 `.tmp/dev/run`，可在独立测试窗口查看。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜图文页占位文案（2026-12-08）
+
+**主线**　[高级模式图文页描述框文案](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-image-text-hint-20261208)。
+**本轮**　图文页显示指定占位文案，Windows 实窗 5/5 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已部署到 `.tmp/dev/run`，独立测试窗口停在高级图文页。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜统一顶部模式按钮（2026-12-08）
+
+**主线**　[两页顶部模式按钮统一](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-mode-appearance-20261208)。
+**本轮**　智能页移除深色底座，两页复用尺寸和绘制规则。Windows 实窗 7/7 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已安装到 `.tmp/dev/run`，测试实例正常退出。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜顶部模式按钮圆角（2026-12-08）
+
+**主线**　[高级页顶部模式按钮底色](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-mode-button-background-20261208)。
+**本轮**　高级页顶部两按钮使用父容器画布色，Windows 实窗 6/6 通过。
+**未结**　本轮验收结清，模型调用 0 次，恢复原 200% 缩放。
+**下一步**　可在新版主窗口查看高级页顶部圆角。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜四格和单图预览（2026-12-08）
+
+**主线**　[高级模式中央预览布局](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-preview-sizing-20261208)。
+**本轮**　等比放大两种预览并对齐切换组。Windows 实窗及 C++ 高级创作 113/113 通过。
+**未结**　本轮验收结清，模型调用 0/10。
+**下一步**　候选实窗停留在已保存套图的四格预览，保留原运行实例。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜高级模式输入 Tab（2026-12-08）
+
+**主线**　[高级模式三页签](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-creation-input-tabs-20261208)及[智能描述框底行和高级上传区微调](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-layout-20261208)。
+**本轮**　移除高级「清除所有」，合并智能魔法棒和计数行。Windows 7/7 和 C++ 123/123 通过，实窗正文由 3 行增至 5 行。
+**未结**　本轮验收结清，新增模型调用 0 次。
+**下一步**　`.tmp/dev/run` 的本轮候选已启动，可直接使用。
+**计划变更**　`ADV-TABS-08` 由单槽移除承接。追加底部同行、正文增行和三个页签新建回归，证据见 `.tmp/dev/evidence/creation-input-layout-20261208/index.html`。
+
+---
+
+# UX/N-WORKBENCH-STYLE-20261029｜智能模式输入 Tab（2026-12-07）
+
+**主线**　沿用原 AI 创作 UX 事项。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-creation-input-tabs-20261207)
+**本轮**　新候选 87 项定向回归通过。悬停提示、离线润色修复和高级 2D 实窗证据已保存。累计模型调用 5/20 次。
+**未结**　12 条场景合计 10 条通过。跨窗拖放待人工操作。高级 2D 的图文、套图恢复和原润色入口已补验，独立图像创作对应入口待确认。
+**下一步**　正常配置的修正版与验收样本窗口已并排摆放，图片上传区可见。等待人工分别向图文两页拖入本地样本，并确认独立图像创作入口。
+**计划变更**　追加新候选的离线润色、页签提示及旧壳入口证据。
+
+---
+
 # PORTRAIT-DELIGHTING-20261205｜人像参考照按需去光影
 
 **主线**　人像 2D 参考图，`codex/task/portrait-delighting-prompt`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#portrait-delighting-20261205)

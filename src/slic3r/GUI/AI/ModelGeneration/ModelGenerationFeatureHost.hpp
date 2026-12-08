@@ -53,6 +53,7 @@ public:
     void initialize_for_shell();
     void set_smart_creation_presentation(bool smart);
     void set_smart_creation_presented(bool presented);
+    void note_smart_input_tab_changed();
     void mount_assets(wxWindow* parent);
     void unmount_assets();
     void set_history_navigation_handler(std::function<void(bool)> handler);
@@ -79,6 +80,7 @@ public:
     bool request_refresh_history();
     void publish_library_commit(ModelLibraryCommit event);
     bool request_open_history(const std::string& job_id);
+    std::optional<ModelGenerationUIInput> snapshot_smart_history_input(uint64_t request) const;
     bool request_open_image_history(const std::string& job_id);
     PostGenerationWorkbenchState workbench_snapshot() const;
     void set_workbench_listener(PostGenerationWorkbenchListener listener);
