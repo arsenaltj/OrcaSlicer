@@ -1057,6 +1057,15 @@ TEST_CASE("Source material producer retains five logical colors and two ordered 
     CHECK(config.option<Slic3r::ConfigOptionInts>("nozzle_temperature")->values.at(3)==215);
     request["globalSnapshot"]["version"]=2;const auto same=engine.execute(request,{});
     CHECK(same.at("planSha256")==plan.at("planSha256"));CHECK(same.at("globalSnapshotSha256")!=plan.at("globalSnapshotSha256"));
+    CHECK(json_sha256(Json::parse(plan.at("sourceIdentity").at("geometryCommandCanonicalJson").get<std::string>()))==plan.at("sourceIdentity").at("geometryCommandSha256"));
+    auto fractional=request;fractional["transforms"]=Json::array({{{"objectIndex",0},{"translation",{1.0,0.0,100.0}},{"scale",{1.0,1e-7,1.0}}}});
+    const auto floating=engine.execute(fractional,{});const auto canonical=floating.at("sourceIdentity").at("geometryCommandCanonicalJson").get<std::string>();
+    CHECK(Json::parse(canonical).at("transforms")==fractional.at("transforms"));
+    CHECK(json_sha256(Json::parse(canonical))==floating.at("sourceIdentity").at("geometryCommandSha256"));
+    CHECK(floating.at("planSha256")!=plan.at("planSha256"));
+    auto changed=fractional;changed["operation"]="validateProject";changed["config"]=plan.at("manufacturingConfig");
+    changed["expectedPlanSha256"]=plan.at("planSha256");changed["executeEffectiveConfig"]=true;changed["confirmMaterialMapping"]=true;
+    CHECK_THROWS_WITH(engine.execute(changed,{}),"SOURCE_MATERIAL_PLAN_CHANGED");
     auto forbidden=request;forbidden["processOverrides"]["filament_colour"]={"#FFFFFF"};CHECK_THROWS(engine.execute(forbidden,{}));
     forbidden=request;forbidden["physicalBindings"][0]["materialId"]=3;CHECK_THROWS(engine.execute(forbidden,{}));
     forbidden=request;forbidden["physicalBindings"][0]["materialId"]=0.5;CHECK_THROWS(engine.execute(forbidden,{}));
@@ -1065,5 +1074,56 @@ TEST_CASE("Source material producer retains five logical colors and two ordered 
     stale["expectedPlanSha256"]=std::string(64,'0');stale["executeEffectiveConfig"]=true;stale["confirmMaterialMapping"]=true;
     CHECK_THROWS_WITH(engine.execute(stale,{}),"SOURCE_MATERIAL_PLAN_CHANGED");
     CHECK(file_sha256(input.u8string())==sourceSha);
+}
+#endif
+
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+TEST_CASE("Ordinary GLB producer validates authored UV and expanded material budgets before Assimp", "[OrcaSlicingSupport][TexturedSource]")
+{
+    using namespace orca::mobile::slicing;
+    ScopedTemporaryDir temporary("textured-source-entry");const auto directory=std::filesystem::u8path(temporary.string());
+    auto be=[](std::string& bytes,uint32_t value){for(int i=3;i>=0;--i)bytes.push_back(char(value>>(i*8)));};
+    auto le=[](std::string& bytes,uint32_t value){for(int i=0;i<4;++i)bytes.push_back(char(value>>(i*8)));};
+    auto png=[&](uint32_t size){
+        std::string bytes("\x89PNG\r\n\x1a\n",8);
+        auto chunk=[&](const char* type,const std::string& payload){be(bytes,uint32_t(payload.size()));const auto at=bytes.size();bytes.append(type,4);bytes+=payload;
+            be(bytes,mz_crc32(0,reinterpret_cast<const unsigned char*>(bytes.data()+at),mz_ulong(4+payload.size())));};
+        std::string ihdr;be(ihdr,size);be(ihdr,size);ihdr.append("\x08\x06\x00\x00\x00",5);chunk("IHDR",ihdr);
+        const unsigned char pixel[]{0,255,0,0,255};unsigned char compressed[64];mz_ulong length=sizeof(compressed);
+        REQUIRE(mz_compress2(compressed,&length,pixel,sizeof(pixel),1)==MZ_OK);
+        chunk("IDAT",std::string(reinterpret_cast<char*>(compressed),length));chunk("IEND",{});return bytes;
+    };
+    auto fixture=[&](int variant){
+        const float positions[]{0,0,0,1,0,0,0,1,0},uv[]{0,0,0,0,0,0};
+        std::string binary(reinterpret_cast<const char*>(positions),sizeof(positions));binary.append(reinterpret_cast<const char*>(uv),sizeof(uv));
+        const auto image=png(variant==3?4096:1);binary+=image;
+        Json doc{{"asset",{{"version","2.0"}}},{"buffers",Json::array({{{"byteLength",binary.size()}}})},
+            {"bufferViews",Json::array({{{"buffer",0},{"byteOffset",0},{"byteLength",36}},{{"buffer",0},{"byteOffset",36},{"byteLength",24}},
+                {{"buffer",0},{"byteOffset",60},{"byteLength",image.size()}}})},
+            {"accessors",Json::array({{{"bufferView",0},{"componentType",5126},{"count",3},{"type","VEC3"},{"min",{0,0,0}},{"max",{1,1,0}}},
+                {{"bufferView",1},{"componentType",5126},{"count",3},{"type","VEC2"}}})},
+            {"images",Json::array({{{"bufferView",2},{"mimeType","image/png"}}})},{"textures",Json::array({{{"source",0}}})},
+            {"materials",Json::array({{{"pbrMetallicRoughness",{{"baseColorTexture",{{"index",0}}}}}}})},
+            {"meshes",Json::array({{{"primitives",Json::array({{{"attributes",{{"POSITION",0},{"TEXCOORD_0",1}}},{"material",0}}})}}})},
+            {"nodes",Json::array({{{"mesh",0}}})},{"scenes",Json::array({{{"nodes",{0}}}})},{"scene",0}};
+        if(variant==1)doc["meshes"][0]["primitives"][0]["attributes"].erase("TEXCOORD_0");
+        if(variant==2){auto p=doc["meshes"][0]["primitives"][0];p["attributes"].erase("TEXCOORD_0");doc["meshes"][0]["primitives"].push_back(p);}
+        if(variant==3)for(int i=0;i<4;++i)doc["materials"].push_back(doc["materials"][0]);
+        auto json=doc.dump();while(json.size()%4)json+=' ';while(binary.size()%4)binary+='\0';
+        std::string glb;le(glb,0x46546c67);le(glb,2);le(glb,uint32_t(28+json.size()+binary.size()));le(glb,uint32_t(json.size()));le(glb,0x4e4f534a);glb+=json;
+        le(glb,uint32_t(binary.size()));le(glb,0x004e4942);glb+=binary;
+        const auto path=directory/(std::to_string(variant)+".glb");std::ofstream file(path,std::ios::binary);file.write(glb.data(),glb.size());file.close();return path;
+    };
+    Engine engine((directory/"workspace").u8string());
+    Json request{{"operation","prepareTexturedSourceModel"},{"projectId","uv-entry"},{"projectRevision",1},
+        {"texturedSource",{{"schemaVersion",1},{"mode","base-color-face-palette-v1"},{"unitPolicy","source-units-as-mm"},
+            {"palette",Json::array({{{"logicalId",0},{"color","#FF0000"}}})}}}};
+    request["inputPath"]=fixture(0).u8string();const auto original=engine.execute(request,{});
+    CHECK(original.at("candidate").at("faceCount")==1); // Authored all-zero UV is valid.
+    CHECK(original.at("candidate").at("textureSources").size()==1);
+    for(int variant:{1,2,3}){
+        request["inputPath"]=fixture(variant).u8string();
+        CHECK_THROWS_WITH(engine.execute(request,{}),variant==3?"TEXTURED_SOURCE_EXPANDED_IMAGE_LIMIT":"TEXTURED_SOURCE_UV_REQUIRED");
+    }
 }
 #endif

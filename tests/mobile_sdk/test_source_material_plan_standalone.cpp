@@ -1,8 +1,9 @@
 #include "orca_mobile_slicing_sdk/source_material_plan_contract.hpp"
 #include "orca_mobile_slicing_sdk/textured_source_contract.hpp"
 #include <iostream>
+#include <fstream>
 using namespace orca::mobile::slicing::detail;
-int main()
+int main(int argc,char** argv)
 {
     int checked=0;auto check=[&](bool ok){if(!ok)throw std::runtime_error("source plan contract mismatch");++checked;};
     const std::vector<std::string> colors{"#282629","#F6F7F9","#EA9A92","#F3DCD8","#A28F94"};
@@ -51,5 +52,40 @@ int main()
         if(variant==5)mime="image/webp";
         bool denied=false;try{texture_image_dimensions(image,mime);}catch(const std::runtime_error&){denied=true;}check(denied);
     }
+    SourcePlanJson glb{{"materials",SourcePlanJson::array({{{"pbrMetallicRoughness",{{"baseColorTexture",{{"index",0}}}}}}})},
+        {"textures",SourcePlanJson::array({{{"source",0}}})},{"bufferViews",SourcePlanJson::array({{{"byteLength",36}},{{"byteLength",24}}})},
+        {"accessors",SourcePlanJson::array({{{"count",3},{"type","VEC3"},{"componentType",5126},{"bufferView",0}},
+            {{"count",3},{"type","VEC2"},{"componentType",5126},{"bufferView",1}}})},
+        {"meshes",SourcePlanJson::array({{{"primitives",SourcePlanJson::array({{{"attributes",{{"POSITION",0},{"TEXCOORD_0",1}}},{"material",0}}})}}})},
+        {"nodes",SourcePlanJson::array({{{"mesh",0}}})}};
+    validate_glb_expansion(glb,{{4096,4096}},{100});check(true);
+    auto fourShared=glb;for(int i=0;i<3;++i)fourShared["materials"].push_back(glb["materials"][0]);
+    validate_glb_expansion(fourShared,{{4096,4096}},{100});check(true);
+    auto fiveDistinct=glb;
+    for(int i=1;i<5;++i){auto material=glb["materials"][0];material["pbrMetallicRoughness"]["baseColorTexture"]["index"]=i;
+        fiveDistinct["materials"].push_back(material);fiveDistinct["textures"].push_back({{"source",i}});}
+    bool distinctDenied=false;try{validate_glb_expansion(fiveDistinct,std::vector<std::pair<uint32_t,uint32_t>>(5,{4096,4096}),std::vector<uint64_t>(5,100));}
+    catch(const std::runtime_error&){distinctDenied=true;}check(distinctDenied);
+    for(int variant=0;variant<9;++variant){
+        auto invalid=glb;
+        if(variant==0)invalid["meshes"][0]["primitives"][0]["attributes"].erase("TEXCOORD_0");
+        if(variant==1){auto primitive=invalid["meshes"][0]["primitives"][0];primitive["attributes"].erase("TEXCOORD_0");invalid["meshes"][0]["primitives"].push_back(primitive);}
+        if(variant==2)invalid["accessors"][1]["count"]=2;
+        if(variant==3)invalid["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"]=1;
+        if(variant==4)for(int i=0;i<4;++i)invalid["materials"].push_back(glb["materials"][0]);
+        if(variant==5){invalid["accessors"][0]["count"]=999999;invalid["accessors"][1]["count"]=999999;invalid["bufferViews"][0]["byteLength"]=12000000;invalid["bufferViews"][1]["byteLength"]=8000000;invalid["nodes"].push_back({{"mesh",0}});invalid["nodes"].push_back({{"mesh",0}});}
+        if(variant==6)invalid["nodes"][0]["children"]={0};
+        if(variant==7)invalid["accessors"][1]["bufferView"]=0.5;
+        if(variant==8)invalid["bufferViews"][1]["byteLength"]=20;
+        bool denied=false;try{validate_glb_expansion(invalid,{{4096,4096}},{100});}catch(const std::exception&){denied=true;}check(denied);
+    }
+    int cancellations=0;bool canceled=false;
+    try{validate_glb_expansion(glb,{{4096,4096}},{100},[&]{++cancellations;throw std::runtime_error("cancel");});}catch(const std::runtime_error&){canceled=true;}
+    check(canceled && cancellations==1);
+    // Actual source JSON admission can be exercised without allocating pixels.
+    if(argc==2){std::ifstream source(argv[1]);SourcePlanJson original;source>>original;validate_glb_expansion(original,{{4096,4096}},{17000000});check(true);}
+    const SourcePlanJson geometry{{"transforms",SourcePlanJson::array({{{"objectIndex",0},{"translation",{100.0,0.0,1e-7}},{"scale",{0.4,1.0,1.0}}}})},{"projectCommands",SourcePlanJson::array()}};
+    check(SourcePlanJson::parse(geometry.dump())==geometry);
+    if(argc==3 && std::string(argv[1])=="--canonical")std::ofstream(argv[2],std::ios::binary)<<geometry.dump();
     std::cout<<checked<<" source material plan boundary checks passed; no Core runtime exercised\n";
 }

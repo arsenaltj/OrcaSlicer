@@ -44,6 +44,7 @@ Model load_textured_source_model(const std::string& path,const Json& policy,Dyna
     const auto images=document.value("images",Json::array());
     if(images.size()>8)throw std::runtime_error("TEXTURED_SOURCE_IMAGE_COUNT_LIMIT");
     uint64_t totalPixels=0;
+    std::vector<std::pair<uint32_t,uint32_t>> imageDimensions;std::vector<uint64_t> imageBytes;
     for(const auto& image:images){
         const auto mime=image.value("mimeType",std::string());
         if(image.contains("uri") || !image.contains("bufferView") || (mime!="image/png" && mime!="image/jpeg"))
@@ -57,9 +58,11 @@ Model load_textured_source_model(const std::string& path,const Json& policy,Dyna
         input.read(reinterpret_cast<char*>(imageHeader.data()),imageHeader.size());
         if(!input)throw std::runtime_error("TEXTURED_SOURCE_IMAGE_HEADER_INVALID");
         const auto dimensions=detail::texture_image_dimensions(imageHeader,mime);
+        imageDimensions.push_back(dimensions);imageBytes.push_back(length);
         totalPixels+=uint64_t(dimensions.first)*dimensions.second;
         if(totalPixels>64ULL*1024*1024)throw std::runtime_error("TEXTURED_SOURCE_AGGREGATE_IMAGE_LIMIT");
     }
+    detail::validate_glb_expansion(document,imageDimensions,imageBytes,check);
     // The preflight rejects external buffer/image paths before Assimp I/O.
     TexturedMesh textured;std::string error;
     if(!load_assimp_textured_model(path,textured,&error))throw std::runtime_error("TEXTURED_SOURCE_IMPORT_FAILED:"+error);

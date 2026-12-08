@@ -153,6 +153,8 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
         {"selectedPlateId",source.metadata.value("selectedPlateId",Json())},
         {"geometryCommandSha256",json_sha256(Json{{"transforms",request.value("transforms",Json::array())},
             {"projectCommands",request.value("projectCommands",Json::array())}})}};
+    identity["geometryCommandCanonicalJson"]=Json{{"transforms",request.value("transforms",Json::array())},
+        {"projectCommands",request.value("projectCommands",Json::array())}}.dump();
     if(source.metadata.contains("texturedSourceCandidate"))identity["texturedSourceCandidateSha256"]=source.metadata.at("texturedSourceCandidate").at("candidateSha256");
     Json plan{{"schemaVersion",1},{"kind","source-material-plan-v1"},{"sourceIdentity",identity},
         {"logicalMaterials",logical},{"physicalBindings",bindings},{"resolvedMaterialPresets",resolved},
