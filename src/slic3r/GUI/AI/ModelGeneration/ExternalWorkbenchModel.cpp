@@ -464,7 +464,9 @@ bool external_workbench_supports_base(const Json& document, size_t plate)
 {
     if (!external_workbench_model(document) || plate >= document["plates"].size()) return false;
     const auto& entry = document["plates"][plate];
-    return entry.at("members").size() == 1 && entry.value("round_base_supported", true);
+    const auto supported = entry.find("round_base_supported");
+    return entry.at("members").size() == 1 && supported != entry.end() &&
+        supported->is_boolean() && supported->get<bool>();
 }
 
 Json archive_external_workbench_model(const fs::path& source, const fs::path& preview,

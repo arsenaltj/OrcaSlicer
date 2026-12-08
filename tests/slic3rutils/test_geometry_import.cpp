@@ -452,6 +452,12 @@ TEST_CASE("Workbench preserves different subface paints and the selected base ac
     auto asset = archive_external_workbench_model(source_path, folder.path() / "preview.glb", folder.path(), {});
     REQUIRE(asset["plates"].size() == 3);
     CHECK(external_workbench_supports_base(asset, 1));
+    auto legacy = asset;
+    legacy["plates"][1].erase("round_base_supported");
+    CHECK(external_workbench_model(legacy));
+    CHECK_FALSE(external_workbench_supports_base(legacy, 1));
+    legacy["plates"][1]["round_base_supported"] = false;
+    CHECK_FALSE(external_workbench_supports_base(legacy, 1));
     boost::filesystem::create_directory(folder.path() / "downloads");
     std::array<Vec3f, 2> painted_centers;
     for (size_t i = 0; i < painted_centers.size(); ++i) {
@@ -516,6 +522,8 @@ TEST_CASE("Workbench preserves different subface paints and the selected base ac
         plates[i]->is_sliced_valid = true;
         plates[i]->gcode_file = "saved.gcode";
     }
+    REQUIRE_THROWS(apply_external_workbench_base(loaded, legacy, 1, plates));
+    REQUIRE(loaded.objects.size() == 1);
     apply_external_workbench_edits(loaded, asset, folder.path(), colors, {}, plates, 1);
     REQUIRE(loaded.objects.size() == 3);
     const auto check_plates = [&](const Model& model, const PlateDataPtrs& plate_data) {

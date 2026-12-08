@@ -394,8 +394,17 @@ void ModelGenerationPanel::refresh_workbench_view_tools(bool can_edit, bool orig
     const bool base_available = plate_supports_base && m_model_preview->round_base_preview_available(&base_reason);
     set_state(ViewTool::Base, m_model_preview->round_base_preview_enabled(), can_edit && base_available);
     auto* base = m_workbench_view_buttons[static_cast<size_t>(ViewTool::Base)];
-    const wxString tip = !plate_supports_base ? _L("当前预览盘需只有一个可用的模型实例才能添加圆形底座") :
-        base_available ? _L("增加或移除 3 mm 圆形底座") : from_u8(base_reason);
+    wxString tip = base_available ? _L("增加或移除 3 mm 圆形底座") : from_u8(base_reason);
+    if (!plate_supports_base) {
+        const auto& plates = m_external_workbench_model.at("plates");
+        if (m_external_workbench_plate >= plates.size() || plates[m_external_workbench_plate].at("members").size() != 1)
+            tip = _L("当前预览盘需只有一个可用的模型实例才能添加圆形底座");
+        else if (!plates[m_external_workbench_plate].contains("round_base_supported") ||
+            !plates[m_external_workbench_plate]["round_base_supported"].is_boolean())
+            tip = _L("此历史版本缺少底座兼容信息。重新导入原模型可检查底座资格。");
+        else
+            tip = _L("已切割或已有底座的模型无法添加圆形底座");
+    }
     if (tip != base->GetToolTipText()) base->SetToolTip(tip);
 }
 
