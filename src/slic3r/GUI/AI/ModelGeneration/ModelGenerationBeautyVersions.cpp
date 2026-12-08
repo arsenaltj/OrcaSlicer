@@ -2,6 +2,7 @@
 #include "slic3r/GUI/ModelGenerationPanel.hpp"
 #include "ModelGenerationPresentation.hpp"
 #include "ModelPreview3D.hpp"
+#include "BeautyPaintCandidate.hpp"
 #include "BeautyRestorePreparation.hpp"
 #include "PortraitColorLayerPublication.hpp"
 #include "BeautyWorkbenchControls.hpp"
@@ -219,6 +220,7 @@ void ModelGenerationPanel::select_local_finishing_version(const boost::filesyste
 
 void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatchedColors> prepared_match)
 {
+    const auto paint = m_beauty_paint_candidate;
     auto report = [this](const wxString& message) {
         wxWeakRef<ModelGenerationPanel> weak(this);
         auto finish = [weak, message](bool) {
@@ -259,11 +261,11 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     // A repair already has a loaded candidate and a captured colour trial.
     // Baking that trial first would replace the repair candidate and recursively
     // route Accept through Save. Identity-bound edits were confirmed above.
-    if (!topology_candidate && m_finishing_workbench && m_beauty_manual_color_dirty) {
+    if (!paint && !topology_candidate && m_finishing_workbench && m_beauty_manual_color_dirty) {
         if (!request_save_and_return()) report(_L("颜色草稿暂时无法保存，请检查耗材匹配状态。"));
         return;
     }
-    if (!m_model_preview->showing_model(m_finishing_candidate)) {
+    if (!paint && !m_model_preview->showing_model(m_finishing_candidate)) {
         wxWeakRef<ModelGenerationPanel> weak(this);
         show_finishing_version_async(m_finishing_candidate, [weak](bool restored) {
             if (!weak || weak->m_shutdown) return;
@@ -284,7 +286,19 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     const auto root = generated_models_root();
     const auto before = m_beauty_session->source();
     const auto source_context = m_finishing_source_context;
-    auto after = std::make_shared<BeautyCandidateSnapshot>(capture_beauty_candidate());
+    auto after = paint ? std::make_shared<BeautyCandidateSnapshot>()
+        : std::make_shared<BeautyCandidateSnapshot>(capture_beauty_candidate());
+    if (paint) {
+        after->source = m_finishing_source;
+        after->candidate = m_finishing_candidate;
+        after->model_sha256 = paint->version.matched.source_sha256;
+        after->geometry_id = paint->version.matched.geometry_id;
+        after->original_appearance = paint->version.appearance;
+        after->matched_colors = paint->version.matched;
+        after->matched_configuration_signature = m_beauty_color_gate_configuration_signature;
+        after->result = m_finishing_result;
+        after->id = m_finishing_id;
+    }
     const auto verified_check = m_workbench_check_result;
     std::optional<WorkbenchNativeTopologyCertificate> native_proof;
     if (after->native_portrait_partition && after->native_portrait_partition->valid() && after->color_blocks) {
@@ -312,7 +326,9 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     }
     const auto source = m_finishing_source;
     const auto candidate = m_finishing_candidate;
-    const auto semantic_appearance_id = m_model_preview->semantic_source_content_id();
+    const auto semantic_appearance_id = paint
+        ? paint->preview.semantic_source ? paint->preview.semantic_source->content_id : std::string{}
+        : m_model_preview->semantic_source_content_id();
     const auto saved_appearance_id = semantic_appearance_id.empty() ? after->model_sha256 : semantic_appearance_id;
     std::vector<boost::filesystem::path> topology_publication_artifacts;
     if (topology_candidate) {
@@ -357,6 +373,16 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
             {"repair_area_change_ratio", m_finishing_result.repair_area_change_ratio},
             {"repair_strategy", m_finishing_result.repair_strategy}}}
     };
+    nlohmann::json external;
+    if (has_external_workbench_model()) {
+        external = m_external_workbench_model;
+        auto& plate = external["plates"][m_external_workbench_plate];
+        plate["edited"] = candidate.lexically_relative(root).generic_string();
+        plate["edited_sha256"] = m_finishing_result.output_sha256;
+        plate["edit_job"] = m_finishing_id;
+        metadata["external_model"] = external;
+    }
+    if (paint) metadata["finishing"]["surface_paint"] = true;
     if (m_finishing_options.recolor_selected) {
         metadata["recolor_target_palette"] = m_finishing_color_palette;
         metadata["preserves_unselected_face_colors"] = true;
@@ -364,16 +390,18 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     const int ai_count = original_appearance_detail::ai_source_color_count(source, root);
     if (ai_count >= 4 && ai_count <= 6)
         metadata["ai_source_color_count"] = ai_count;
-    metadata["face_color_intent"] = m_model_preview->face_color_metadata();
-    if (m_finishing_candidate_baked_appearance.is_object() &&
-        m_finishing_candidate_baked_appearance.value("model_sha256",std::string())==m_finishing_result.output_sha256)
-        metadata["baked_portrait_appearance"]=m_finishing_candidate_baked_appearance;
-    const auto leaf_edits=m_model_preview->leaf_edit_metadata();
-    if (!leaf_edits.is_null() && !leaf_edits.empty()) metadata["beauty_leaf_edit"]=leaf_edits;
-    const auto color_trial = m_model_preview->color_trial_metadata();
-    if (!color_trial.is_null()) metadata["color_trial"] = color_trial;
-    const auto printer_restore = m_model_preview->printer_filament_restore_metadata();
-    if (!printer_restore.empty()) metadata["printer_filament_restore"] = printer_restore;
+    if (!paint) {
+        metadata["face_color_intent"] = m_model_preview->face_color_metadata();
+        if (m_finishing_candidate_baked_appearance.is_object() &&
+            m_finishing_candidate_baked_appearance.value("model_sha256",std::string())==m_finishing_result.output_sha256)
+            metadata["baked_portrait_appearance"]=m_finishing_candidate_baked_appearance;
+        const auto leaf_edits=m_model_preview->leaf_edit_metadata();
+        if (!leaf_edits.is_null() && !leaf_edits.empty()) metadata["beauty_leaf_edit"]=leaf_edits;
+        const auto color_trial = m_model_preview->color_trial_metadata();
+        if (!color_trial.is_null()) metadata["color_trial"] = color_trial;
+        const auto printer_restore = m_model_preview->printer_filament_restore_metadata();
+        if (!printer_restore.empty()) metadata["printer_filament_restore"] = printer_restore;
+    }
     if (filament_application && m_apply_filaments_staged) {
         metadata["printer_filament_configuration"]["presets"] = m_apply_filaments_staged->filament_presets;
         for (const auto& key : m_apply_filaments_staged->project_config.keys())
@@ -381,7 +409,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     }
     std::optional<AI::ModelMatchedColors> saved_match = filament_application
         ? m_apply_filaments_match : after->matched_colors;
-    const bool requires_filament_rematch = beauty_candidate_requires_filament_rematch(
+    const bool requires_filament_rematch = !paint && beauty_candidate_requires_filament_rematch(
         topology_candidate, m_finishing_result.faces_before, m_finishing_result.faces_after,
         m_finishing_result.removed_degenerate_faces, m_finishing_result.removed_duplicate_faces);
     const bool stable_face_mapping = saved_match &&
@@ -420,7 +448,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
         // the same slot snapshot to the newly published file identity. A
         // topology-changing candidate reached this point only after rematch.
         saved_match->source_sha256 = m_finishing_result.output_sha256;
-        saved_match->geometry_id = m_model_preview->geometry_id();
+        saved_match->geometry_id = after->geometry_id;
         if (!saved_match->valid()) {
             m_save_and_return = false;
             if (m_beauty_transactions)
@@ -440,20 +468,23 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
         report(_L("当前美颜版本没有完整耗材匹配，候选保留但不能接受。"));
         return;
     }
-    const auto provenance = m_model_preview->semantic_color_metadata();
-    metadata["semantic_color_state"] = provenance.empty()
-        ? m_finishing_candidate_semantic_provenance : provenance;
-    const auto semantic_result = m_model_preview->semantic_result_metadata();
-    if (!semantic_result.empty()) metadata["semantic_result"] = semantic_result;
-    const auto region_reference = m_model_preview->semantic_region_evidence_metadata();
-    const bool region_cache_unsaved = m_model_preview->semantic_regions_ready() && region_reference.empty();
-    if (!region_reference.empty()) metadata["semantic_region_evidence"] = region_reference;
-    const auto secondary_region_reference = m_model_preview->secondary_region_evidence_metadata();
-    if (!secondary_region_reference.empty()) metadata["secondary_region_evidence"] = secondary_region_reference;
-    if (!m_finishing_options.repair_mesh && m_finishing_selection_state.selected.size() == m_finishing_result.faces_after)
-        metadata["local_selection"] = AI::SurfaceSelectionPersistence::encode(m_finishing_selection_state,
-            m_finishing_result.faces_after, m_model_preview->geometry_id());
-    else if (m_model_preview->leaf_editing()) metadata["local_selection"]=m_model_preview->selection_metadata();
+    bool region_cache_unsaved = false;
+    if (!paint) {
+        const auto provenance = m_model_preview->semantic_color_metadata();
+        metadata["semantic_color_state"] = provenance.empty()
+            ? m_finishing_candidate_semantic_provenance : provenance;
+        const auto semantic_result = m_model_preview->semantic_result_metadata();
+        if (!semantic_result.empty()) metadata["semantic_result"] = semantic_result;
+        const auto region_reference = m_model_preview->semantic_region_evidence_metadata();
+        region_cache_unsaved = m_model_preview->semantic_regions_ready() && region_reference.empty();
+        if (!region_reference.empty()) metadata["semantic_region_evidence"] = region_reference;
+        const auto secondary_region_reference = m_model_preview->secondary_region_evidence_metadata();
+        if (!secondary_region_reference.empty()) metadata["secondary_region_evidence"] = secondary_region_reference;
+        if (!m_finishing_options.repair_mesh && m_finishing_selection_state.selected.size() == m_finishing_result.faces_after)
+            metadata["local_selection"] = AI::SurfaceSelectionPersistence::encode(m_finishing_selection_state,
+                m_finishing_result.faces_after, m_model_preview->geometry_id());
+        else if (m_model_preview->leaf_editing()) metadata["local_selection"]=m_model_preview->selection_metadata();
+    }
     if (!m_reference_image_path.empty() && path_is_inside(root, m_reference_image_path))
         metadata["reference_image_path"] = m_reference_image_path.lexically_relative(root).generic_string();
     if (!m_raw_preview_path.empty() && path_is_inside(root, m_raw_preview_path))
@@ -490,10 +521,10 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     m_finishing_status->SetLabel(_L("正在保存版本和编辑记录，可取消……"));
     refresh_controls();
     try {
-        m_finishing_worker = std::thread([weak, revision, session_revision, canceled, committed, metadata_path,
+        m_finishing_worker = std::thread([external, weak, revision, session_revision, canceled, committed, metadata_path,
             source, source_hash, candidate, before, after, source_context, cache_root, region_cache_unsaved,
             topology_candidate, verified_check, filament_application, root, native_proof, saved_appearance_id,
-            resume_automatic_palette_after_accept,
+            resume_automatic_palette_after_accept, paint,
             topology_publication_artifacts = std::move(topology_publication_artifacts),
             metadata = std::move(metadata), history_index = std::move(history_index)]() mutable {
             std::string error;
@@ -504,6 +535,9 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                     [canceled] { return canceled->load(); },
                     native_proof ? &*native_proof : nullptr);
                 if (topology_candidate) final_check.source = verified_check.source;
+                if (paint && (final_check.model_sha256 != paint->version.matched.source_sha256 ||
+                    AI::model_artifact_sha256(source) != source_hash))
+                    throw std::runtime_error("保存前细分模型或入场文件已变化。");
 
                 if (after->shape_details && after->shape_details->compatible(after->geometry_id, after->result.faces_after)) {
                     auto shapes = PortraitShapeCache::save(*after->shape_details, cache_root);
@@ -575,6 +609,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                 }
                 AI::publish_beauty_version_record(metadata_path, candidate, source, metadata,
                     nullptr, [canceled] { return canceled->load(); }, &history_index);
+                if (paint) paint->files.published = true;
                 committed->store(true);
             } catch (const std::exception& e) {
                 error = e.what();
@@ -584,9 +619,9 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                         boost::filesystem::remove(AI::model_io_path(artifact), ignored);
                 }
             }
-            wxGetApp().CallAfter([weak, revision, session_revision, canceled, committed, candidate, before, after,
+            wxGetApp().CallAfter([weak, external, revision, session_revision, canceled, committed, candidate, before, after,
                 source, source_hash, source_context, region_cache_unsaved, topology_candidate, filament_application, native_proof,
-                resume_automatic_palette_after_accept, final_check, metadata_path, error]() mutable {
+                resume_automatic_palette_after_accept, final_check, metadata_path, error, paint]() mutable {
                 if (weak && !weak->m_shutdown && committed->load()) {
                     const auto id = metadata_path.stem().string().substr(std::string("orcaslicer-ai-").size());
                     weak->queue_library_commit(id, ModelLibraryCommitReason::Beauty, revision == weak->m_sequence);
@@ -599,6 +634,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                 self->m_finishing_running = self->m_busy = false;
                 if (!committed->load()) {
                     self->m_save_and_return = false;
+                    if (paint) self->clear_beauty_paint_candidate();
                     if (self->m_beauty_transactions)
                         self->m_beauty_transactions->finish(false, false, error);
                     if (topology_candidate) {
@@ -656,10 +692,32 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                     self->finish_printer_filament_application(false);
                     self->refresh_controls(); return;
                 }
+                if (paint) {
+                    const auto view = self->m_model_preview->view_state();
+                    size_t triangles = 0, colors = 0;
+                    Vec3d dimensions = Vec3d::Zero();
+                    std::string preview_error;
+                    self->m_model_preview_ready = self->m_model_preview->load_prepared_model(
+                        std::move(paint->preview), {}, triangles, dimensions, colors, preview_error);
+                    if (self->m_model_preview_ready) {
+                        self->m_model_preview->restore_view(view);
+                        self->m_model_stats->SetLabel(wxString::Format(_L("%llu 个三角面 · %llu 个原始色值\n%.1f × %.1f × %.1f mm"),
+                            static_cast<unsigned long long>(triangles), static_cast<unsigned long long>(colors),
+                            dimensions.x(), dimensions.y(), dimensions.z()));
+                    } else {
+                        BOOST_LOG_TRIVIAL(warning) << "Saved paint version preview unavailable: " << preview_error;
+                    }
+                    self->m_beauty_manual_color_dirty = false;
+                    self->m_beauty_paint_candidate.reset();
+                }
                 self->m_finishing_undo_path = self->m_finishing_source;
                 self->m_finishing_restore_context = source_context;
                 self->m_finishing_accepted_path = candidate;
                 self->select_local_finishing_version(candidate, self->m_finishing_id, topology_candidate);
+                if (external.is_object()) {
+                    self->m_external_workbench_model = std::move(external);
+                    self->m_model_preview->set_external_workbench_colors(true, self->external_workbench_color_texture());
+                }
                 self->publish_native_workbench_context();
                 if (resume_automatic_palette_after_accept) {
                     self->m_workbench_auto_palette_pending = true;
@@ -762,6 +820,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
         });
     } catch (const std::exception& error) {
         m_finishing_running = m_busy = m_save_and_return = false;
+        if (paint) clear_beauty_paint_candidate();
         if (m_beauty_transactions) m_beauty_transactions->finish(false, false, error.what());
         if (topology_candidate) {
             const auto hash = m_finishing_result.source_sha256;

@@ -314,7 +314,8 @@ bool ModelGenerationFeatureHost::import_workbench_model_async(const AI::ModelImp
         const auto latest = panel->workbench_snapshot();
         return latest.revision == source.revision && latest.asset_id == source.asset_id &&
             latest.model_path == source.model_path && latest.candidate_path.empty() && !latest.dirty &&
-            latest.check.model_sha256 == source.check.model_sha256;
+            latest.external_model == source.external_model &&
+            (source.external_model || latest.check.model_sha256 == source.check.model_sha256);
     };
     m_impl->import_session = session;
     panel->set_workbench_import_running(true);
@@ -522,6 +523,12 @@ void ModelGenerationFeatureHost::set_workbench_listener(PostGenerationWorkbenchL
 void ModelGenerationFeatureHost::set_workbench_return_to_design_handler(std::function<void()> handler)
 {
     m_impl->workbench->set_workbench_return_to_design_handler(std::move(handler));
+}
+
+void ModelGenerationFeatureHost::request_external_model_import(const boost::filesystem::path& source)
+{
+    if (!m_impl->shutdown_requested)
+        m_impl->workbench->request_library_local_import(source);
 }
 
 bool ModelGenerationFeatureHost::request_open_workbench() { return m_impl->workbench->request_open_workbench(); }

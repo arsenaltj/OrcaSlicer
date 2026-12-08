@@ -5,6 +5,27 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
 {
     if (!session || !asset_current || !asset_current() || !wxGetApp().preset_bundle ||
         !get_ui_job_worker().is_idle() || is_background_process_slicing()) return false;
+    if (request.external_workbench_source.is_object()) {
+        CallAfter([this, request, session, progress = std::move(progress), completion = std::move(completion),
+                   asset_current = std::move(asset_current)] {
+            AI::ModelImportResult result;
+            if (session->cancelled() || !asset_current()) {
+                result.outcome = AI::ModelImportOutcome::Cancelled;
+            } else {
+                session->advance(WorkbenchImportPhase::Reading);
+                if (progress) progress(WorkbenchImportPhase::Reading, {});
+                result = import_external_workbench_source(request, [&](int percent) {
+                    if (percent >= 99)
+                        return !session->cancelled() && asset_current() && session->advance(WorkbenchImportPhase::Committing);
+                    return !session->cancelled() && asset_current();
+                });
+                if (session->cancelled()) result.outcome = AI::ModelImportOutcome::Cancelled;
+                else if (!result.imported()) session->advance(WorkbenchImportPhase::Failed);
+            }
+            if (completion) completion(result);
+        });
+        return true;
+    }
     struct PreparedImport {
         AI::ModelImportResult result;
         ModelImportPlacement::Target placement;

@@ -298,7 +298,9 @@ struct Plater::priv
                                    bool* config_loaded_out = nullptr,
                                    // Runs once the import dialogs were answered and the files read, before the model changes.
                                    const std::function<void()>& before_publish = nullptr,
-                                   const std::function<bool(int)>& library_progress = {}, wxString* restore_error = nullptr);
+                                   const std::function<bool(int)>& library_progress = {},
+                                   wxString* restore_error = nullptr,
+                                   const std::function<void(Model&, const DynamicPrintConfig&)>& staged_model = {});
     ModelImportPlacement::Target model_import_target(PartPlate* plate = nullptr);
     bool import_external_3mf(const fs::path& path, bool show_notice = true, bool* has_colors = nullptr);
     bool has_pending_3mf_colors(bool all_plates) const;

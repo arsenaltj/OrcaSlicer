@@ -286,7 +286,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                              bool* config_loaded_out,
                                              const std::function<void()>& before_publish,
                                              const std::function<bool(int)>& library_progress,
-                                             wxString* restore_error)
+                                             wxString* restore_error,
+                                             const std::function<void(Model&, const DynamicPrintConfig&)>& staged_model)
 {
     if (color_result != nullptr)
         *color_result = {};
@@ -327,7 +328,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         }
     }
     // New import dialogs run before any project path, calibration or material changes.
-    const bool stage_geometry = desktop_restore || ((strategy & LoadStrategy::LoadModel) && !(strategy & LoadStrategy::LoadConfig) &&
+    const bool preserve_mesh = strategy & LoadStrategy::PreserveMesh;
+    const bool stage_geometry = desktop_restore || bool(staged_model) || ((strategy & LoadStrategy::LoadModel) && !(strategy & LoadStrategy::LoadConfig) &&
         (library_progress || std::any_of(input_files.begin(), input_files.end(), [](const fs::path& file) {
             return !geometry_import_format(file.string()).empty();
         })));
@@ -358,6 +360,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             find_toplevel_parent(q), wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_APP_MODAL);
     bool publishing_library_model = false;
     auto update_progress = [&](int value, const wxString& label = wxEmptyString) {
+        if (publishing_library_model && preserve_mesh) return true;
         if (load_dialog) return load_dialog->Update(value, label);
         if (desktop_restore) return true;
         if (!publishing_library_model) is_user_cancel = is_user_cancel || !library_progress(std::min(value, 98));
@@ -475,9 +478,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 };
                 if (!progress(0))
                     return false;
+                const auto reader_path = preserve_mesh ? AI::model_io_string(file_path) : file_path.string();
                 GeometryImportOptions* options = file_options(target);
                 LoadStrategy read_strategy = strategy;
-                if (options != nullptr) {
+                if (preserve_mesh) read_strategy = read_strategy | LoadStrategy::AddDefaultInstances | LoadStrategy::KeepOriginalNames;
+                if (options != nullptr && !preserve_mesh) {
                     // Assembly modes keep each group's bodies together as one object; the presentation is chosen separately.
                     if (!options->separate_objects)
                         read_strategy = read_strategy | LoadStrategy::AssembleParts;
@@ -485,7 +490,13 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     if (options->keep_names && (target.format != "3mf" || target.cad_3mf))
                         read_strategy = read_strategy | LoadStrategy::KeepOriginalNames;
                 }
-                if (target.format == "step") {
+                if (target.format == "step" && preserve_mesh) {
+                    target.model = Model::read_from_step(reader_path, read_strategy,
+                        [&](int, int current, int total, bool& cancel) {
+                            cancel = !progress(total > 0 ? current * 100 / total : 0);
+                            is_user_cancel = is_user_cancel || cancel;
+                        }, nullptr, nullptr, 0.003, 0.5, true);
+                } else if (target.format == "step") {
                     target.model = Model::read_from_step(file_path.string(), read_strategy,
                         [&](int, int current, int total, bool& cancel) {
                             cancel = !progress(total > 0 ? current * 100 / total : 0);
@@ -512,14 +523,14 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             return 1;
                         }, options->linear_deflection, options->angle_deflection, options->split_compound);
                 } else if (target.format == "3mf") {
-                    target.model = Model::read_from_archive(file_path.string(), &target.config, &target.substitutions,
+                    target.model = Model::read_from_archive(reader_path, &target.config, &target.substitutions,
                         target.file_type, read_strategy, &target.plates, &target.presets, &target.version,
                         [&](int, int current, int total, bool& cancel) {
                             cancel = !progress(total > 0 ? current * 100 / total : 0);
                             is_user_cancel = is_user_cancel || cancel;
                         });
                 } else {
-                    target.model = Model::read_from_file(file_path.string(), nullptr, nullptr, read_strategy,
+                    target.model = Model::read_from_file(reader_path, nullptr, nullptr, read_strategy,
                         &target.plates, &target.presets, &target.is_inches, &target.version, nullptr,
                         [&](int current, int total, bool& cancel, std::string& designer, std::string& country) {
                             target.designer_id = designer;
@@ -528,6 +539,10 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             is_user_cancel = is_user_cancel || cancel;
                         });
                 }
+                if (progress_was_cancelled()) return false;
+                if (preserve_mesh && target.is_inches)
+                    for (auto* object : target.model.objects) object->scale(Vec3d::Constant(25.4));
+                if (staged_model) staged_model(target.model, target.config);
                 return !progress_was_cancelled();
             };
 
@@ -543,7 +558,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 staged->cad_3mf = !desktop_restore && staged->format == "3mf" && is_geometry_only_3mf(input_files[index].string());
                 // One AMF/3MF dialog per format, at its first file; a 3MF project has nothing to choose.
                 // The STEP dialog runs inside the reader, which needs the document for its triangle count.
-                if ((staged->format == "amf" || staged->cad_3mf) &&
+                if (!preserve_mesh && (staged->format == "amf" || staged->cad_3mf) &&
                     !show_geometry_import_options(q, staged->format, import_options.at(staged->format)))
                     return empty_result;
                 if (!read_staged(index, *staged))
@@ -553,7 +568,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 
             for (const auto& staged : staged_files) {
                 const GeometryImportOptions* options = file_options(*staged);
-                if (options == nullptr)
+                if (preserve_mesh || options == nullptr)
                     continue;
                 if (staged->format != "step")
                     // A 3MF project keeps its own part names; only a CAD 3MF takes the labels from the file.
@@ -622,9 +637,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         assert(stage_geometry);
         // Replacing the project needs something to load; objects below this volume are dropped while loading,
         // as in Model::removed_objects_with_zero_volume().
-        const bool has_geometry = std::any_of(staged_files.begin(), staged_files.end(), [](const auto& staged) {
-            return std::any_of(staged->model.objects.begin(), staged->model.objects.end(), [](const ModelObject* object) {
-                return object->get_object_stl_stats().volume >= 0.0000000001;
+        const bool has_geometry = std::any_of(staged_files.begin(), staged_files.end(), [preserve_mesh](const auto& staged) {
+            return std::any_of(staged->model.objects.begin(), staged->model.objects.end(), [preserve_mesh](const ModelObject* object) {
+                if (!preserve_mesh) return object->get_object_stl_stats().volume >= 0.0000000001;
+                return std::any_of(object->volumes.begin(), object->volumes.end(), [](const auto* volume) {
+                    return volume->is_model_part() && !volume->mesh().empty();
+                });
             });
         });
         if (!has_geometry) {
@@ -641,6 +659,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             // save/discard prompt. Applying a staged project is a non-cancellable operation.
             load_dialog.reset();
         }
+        if (preserve_mesh) publishing_library_model = true;
         before_publish();
     }
     q->m_3mf_path = input_files.front().string();
@@ -1520,7 +1539,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             // The model should now be initialized
 
             // BBS: add load_old_project logic
-            if ((!is_project_file) && (!load_old_project)) {
+            if (!preserve_mesh && !is_project_file && !load_old_project) {
                 prepare_texture_import_units(model, texture_options, imperial_units, q, filename);
                 // if (!is_project_file) {
                 if (int deleted_objects = model.removed_objects_with_zero_volume(); deleted_objects > 0 && !library_progress) {
@@ -1562,7 +1581,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
              const bool has_excluded_bodies = amf_assembly && std::any_of(model.objects.begin(), model.objects.end(), [](const ModelObject* object) {
                  return std::any_of(object->instances.begin(), object->instances.end(), [](const ModelInstance* instance) { return !instance->printable; });
              });
-             if (!library_progress && !is_project_file && !has_excluded_bodies && model.looks_like_multipart_object()) {
+             if (!preserve_mesh && !library_progress && !is_project_file && !has_excluded_bodies && model.looks_like_multipart_object()) {
                MessageDialog msg_dlg(q, _L("This file contains several objects positioned at multiple heights.\nInstead of considering them as multiple objects, should the file be loaded as a single object with multiple parts\?") + "\n",
                     _L("Multi-part object detected"), wxICON_WARNING | wxYES | wxNO);
                 if (msg_dlg.ShowModal() == wxID_YES) {
@@ -1636,7 +1655,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             // Texture-to-color: a mesh that arrived with UVs and a decoded texture gets its
             // faces clustered into printable colours and matched against the filament list,
             // before the objects are handed to the plater. Inert for every other model.
-            if (model.texture_mesh && has_importable_texture(*model.texture_mesh)) {
+            if (!preserve_mesh && model.texture_mesh && has_importable_texture(*model.texture_mesh)) {
                 TextureImportResult texture_import_result;
                 auto cancel_cb   = [&progress_was_cancelled, &dlg_cont]() { return !dlg_cont || progress_was_cancelled(); };
                 auto progress_cb = [&update_progress, &dlg_cont, &progress_percent, &loop_progress](int percent) {
@@ -1668,7 +1687,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", before load_model_objects, count %1%")%model.objects.size();
-            const bool new_import = !is_project_file && !load_old_project && !(strategy & LoadStrategy::Restore);
+            const bool new_import = !preserve_mesh && !is_project_file && !load_old_project && !(strategy & LoadStrategy::Restore);
             auto loaded_idxs = load_model_objects(model.objects, is_project_file, false, true,
                 stage_geometry ? &import_display_options : nullptr, new_import);
             if (is_project_file && load_config) partplate_list.restore_workbench_layer_object_ids(model.objects, loaded_idxs);
@@ -1870,7 +1889,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     else {
         //always set to 3D after loading files
         q->select_view_3D("3D");
-        wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+        if (!staged_model) wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     }
 
     if (load_model) {

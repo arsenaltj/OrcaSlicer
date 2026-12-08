@@ -940,7 +940,7 @@ void ModelGenerationPanel::begin_background_shutdown()
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel) local->cancel->store(true);
     auto& runner = Presentation::background_tasks();
     runner.retire(m_finishing_worker); runner.retire(m_workbench_check_worker);
-    runner.retire(m_native_workbench_partition_worker); runner.retire(m_library_import_worker);
+    runner.retire(m_native_workbench_partition_worker);
     if (m_library_load_state) {
         auto scanner = m_library_load_state->begin_shutdown(); runner.retire(scanner);
     }
@@ -977,7 +977,6 @@ void ModelGenerationPanel::shutdown()
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel) local->cancel->store(true);
     if (m_preview_canceled) m_preview_canceled->store(true);
     m_preview_task_scope.cancel();
-    if (m_library_import_worker.joinable()) m_library_import_worker.join();
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel)
         complete_local_model_import(m_library_import, local->cancel, true);
     ++m_sequence;
@@ -2626,11 +2625,7 @@ void ModelGenerationPanel::on_stop(wxCommandEvent&)
     if (m_smart_mode) m_smart_flow.stop();
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel) {
         local->cancel->store(true);
-        const wxString progress = local->open_beauty
-            ? _L("正在取消创建副本，原模型和当前编辑保持不变……")
-            : _L("正在取消本地导入，原文件和当前模型保持不变……");
-        m_status->SetLabel(progress);
-        if (local->open_beauty) m_model_preview_message->SetLabel(progress);
+        m_status->SetLabel(local->parsing ? _L("正在读取模型与贴图…") : _L("正在导入模型…"));
         refresh_controls();
         return;
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ExternalWorkbenchModel.hpp"
 #include "slic3r/GUI/AI/Model/ModelFilePath.hpp"
 #include "ModelHistoryOpen.hpp"
 #include "ModelHistoryRepairIndex.hpp"
@@ -213,7 +214,12 @@ inline ModelPreviewLoadResult prepare_model_preview_load(const boost::filesystem
         if (history_open && history_open->progress && !stopped())
             history_open->progress(ModelHistoryOpenEvent::Stage::Preview);
         if (!reused) result.prepared->prepare_render_geometry(stopped, share_exact_vertices);
-        if (workbench_entry && !reused && !stopped()) {
+        const auto& saved_record = history_metadata->restoration_fields();
+        if (saved_record.contains("external_model") && !external_workbench_model(saved_record["external_model"])) {
+            result.error = "模型归档记录无效。";
+            return result;
+        }
+        if (workbench_entry && !reused && !stopped() && !saved_record.contains("external_model")) {
             result.stage = "default_palette";
             result.prepared->prepare_default_workbench_palette();
         }

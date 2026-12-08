@@ -63,6 +63,8 @@ bool prepare_glb_obj_import(const boost::filesystem::path& source,
                             bool& reused);
 // Archive a local model as a self-contained GLB. Existing GLBs are copied
 // exactly; OBJ positions use Orca's Z-up millimetres, with embedded PNG/JPEGs.
+bool write_textured_model_artifact(const boost::filesystem::path& path, TexturedMesh mesh,
+                                   std::vector<RGBA> colors, std::string& error, bool preserve_mesh = false);
 bool archive_local_model(const boost::filesystem::path& source,const boost::filesystem::path& destination,std::string& error);
 
 } // namespace Slic3r::AI

@@ -48,6 +48,17 @@ public:
     }
     bool retain(const wxRect& bounds) {
         if (bounds.IsEmpty()) return false;
+#ifdef __WXMSW__
+        // The screen DC reads the composed frame. Present the repainted
+        // controls before retaining it for the model switch.
+        ::GdiFlush();
+        if (const auto module = ::LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+            using Flush = HRESULT (WINAPI*)();
+            const auto flush = reinterpret_cast<Flush>(::GetProcAddress(module, "DwmFlush"));
+            if (flush) flush();
+            ::FreeLibrary(module);
+        }
+#endif
         wxBitmap snapshot(bounds.width, bounds.height);
         wxMemoryDC memory(snapshot);
         wxScreenDC screen;
@@ -175,7 +186,19 @@ bool RedesignShell::handle_history_model_open(const ModelHistoryOpenEvent& event
     m_history_open_request = event.request;
     m_history_open_asset = event.asset;
     m_history_open_page_epoch = m_page_coordinator.epoch();
+    m_history_open_local_import = event.local_import;
     m_history_started = std::chrono::steady_clock::now();
+    auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
+    // External file import explicitly enters the workbench. Mount its loading
+    // card before the parser starts if the window can accept input.
+    if (m_history_open_local_import && !workbench_owner_blocked() && owner &&
+        !owner->IsIconized() && IsShownOnScreen() && !begin_workbench_presentation()) {
+        m_workbench_transition_timer.Stop();
+        m_history_open_request = 0;
+        m_history_open_asset.clear();
+        m_history_open_local_import = false;
+        return false;
+    }
     return true;
 }
 
@@ -218,7 +241,8 @@ void RedesignShell::update_workbench_presentation(wxTimerEvent&)
         return;
     }
 
-    if (m_pending_history_open_event && m_pending_history_open_event->phase == ModelHistoryOpenEvent::Phase::Failed) {
+    if (!m_history_open_local_import && m_pending_history_open_event &&
+        m_pending_history_open_event->phase == ModelHistoryOpenEvent::Phase::Failed) {
         auto failure = std::exchange(m_pending_history_open_event, std::nullopt);
         finish_workbench_presentation(WorkbenchCompletion::LoadFailed, std::move(failure->error));
         return;
@@ -235,6 +259,11 @@ void RedesignShell::update_workbench_presentation(wxTimerEvent&)
             finish_workbench_presentation(WorkbenchCompletion::FrameFailed, "unable to mount workbench presentation");
             return;
         }
+    }
+    if (m_pending_history_open_event && m_pending_history_open_event->phase == ModelHistoryOpenEvent::Phase::Failed) {
+        auto failure = std::exchange(m_pending_history_open_event, std::nullopt);
+        finish_workbench_presentation(WorkbenchCompletion::LoadFailed, std::move(failure->error));
+        return;
     }
 
     if (visible || m_workbench_presentation_detached) {
@@ -270,6 +299,12 @@ void RedesignShell::update_workbench_presentation(wxTimerEvent&)
 
 bool RedesignShell::begin_workbench_presentation()
 {
+    if (m_history_open_local_import) {
+        if (m_smart_creation && !m_page_coordinator.advanced() && m_page_coordinator.page() == Page::Image)
+            cancel_prompt_polish(true);
+        if (!show_model_view(ModelView::Workbench)) return false;
+        m_history_open_page_epoch = m_page_coordinator.epoch();
+    }
     auto* source = active_page_focus_root();
     auto* content = m_content_host ? m_content_host->GetSizer() : nullptr;
     if (!source || !content || !content->GetItem(source)) return false;
@@ -282,41 +317,43 @@ bool RedesignShell::begin_workbench_presentation()
     if (!token) return false;
     m_workbench_transition = *token;
     m_workbench_presentation_detached = false;
-    if (!m_workbench_transition_cover) {
-        m_workbench_transition_cover = new RetainedWorkbenchPageFrame(wxGetTopLevelParent(this));
-        m_workbench_transition_cover->SetName("workbench-open-transition");
-        m_workbench_transition_cover->SetBackgroundColour(RedesignTheme::background_colour());
-        m_workbench_transition_cover->SetSizer(new wxBoxSizer(wxVERTICAL));
-        m_workbench_transition_cover->Bind(wxEVT_CLOSE_WINDOW, [](wxCloseEvent& event) { event.Veto(); });
-    }
-    auto* retained = static_cast<RetainedWorkbenchPageFrame*>(m_workbench_transition_cover);
     const auto source_bounds = workbench_transition_bounds();
-    if (!retained->retain(source_bounds)) {
-        m_page_coordinator.transition().rollback(*token);
-        m_workbench_transition.reset();
-        return false;
-    }
     const auto* owner = wxGetTopLevelParent(this);
     const wxRect owner_bounds(owner->ClientToScreen(wxPoint()), owner->GetClientSize());
     auto* viewport = source == m_workbench_page ? m_model_generation_host->workbench_import_viewport() : nullptr;
     const auto viewport_bounds = viewport && viewport->IsShownOnScreen() ? viewport->GetScreenRect() : wxRect{};
     m_history_loading_anchor = WorkbenchLoadingCardAnchor(viewport_bounds, source_bounds, owner_bounds);
-    // Present the completed source pixels before native reparenting can expose
-    // an empty backing surface. The real page remains retained for rollback.
-    m_workbench_transition_cover->SetSize(source_bounds);
-    m_workbench_transition_cover->ShowWithoutActivating();
-    m_workbench_transition_cover->Refresh(false);
-    m_workbench_transition_cover->Update();
-    m_workbench_source_reparented = source != m_workbench_page;
-    if (m_workbench_source_reparented) source->Hide();
-    if (m_workbench_source_reparented &&
-        !m_workbench_source_mount.mount(source, m_workbench_transition_cover)) {
-        m_page_coordinator.transition().rollback(*token);
-        m_workbench_transition.reset();
-        m_workbench_transition_cover->Hide();
-        retained->release();
-        source->Show();
-        return false;
+    if (!m_history_open_local_import) {
+        if (!m_workbench_transition_cover) {
+            m_workbench_transition_cover = new RetainedWorkbenchPageFrame(wxGetTopLevelParent(this));
+            m_workbench_transition_cover->SetName("workbench-open-transition");
+            m_workbench_transition_cover->SetBackgroundColour(RedesignTheme::background_colour());
+            m_workbench_transition_cover->SetSizer(new wxBoxSizer(wxVERTICAL));
+            m_workbench_transition_cover->Bind(wxEVT_CLOSE_WINDOW, [](wxCloseEvent& event) { event.Veto(); });
+        }
+        auto* retained = static_cast<RetainedWorkbenchPageFrame*>(m_workbench_transition_cover);
+        if (!retained->retain(source_bounds)) {
+            m_page_coordinator.transition().rollback(*token);
+            m_workbench_transition.reset();
+            return false;
+        }
+        // Present the completed source pixels before native reparenting can
+        // expose an empty backing surface. Retain the real page for rollback.
+        m_workbench_transition_cover->SetSize(source_bounds);
+        m_workbench_transition_cover->ShowWithoutActivating();
+        m_workbench_transition_cover->Refresh(false);
+        m_workbench_transition_cover->Update();
+        m_workbench_source_reparented = source != m_workbench_page;
+        if (m_workbench_source_reparented) source->Hide();
+        if (m_workbench_source_reparented &&
+            !m_workbench_source_mount.mount(source, m_workbench_transition_cover)) {
+            m_page_coordinator.transition().rollback(*token);
+            m_workbench_transition.reset();
+            m_workbench_transition_cover->Hide();
+            retained->release();
+            source->Show();
+            return false;
+        }
     }
     m_workbench_transition_source = source;
     m_workbench_transition_input_filter = std::make_unique<RetainedPageInputFilter>(m_content_host, source,
@@ -332,6 +369,8 @@ bool RedesignShell::begin_workbench_presentation()
     Layout();
     layout_workbench_transition_cover();
     m_history_loading->Update();
+    if (m_history_open_local_import)
+        BOOST_LOG_TRIVIAL(info) << "[WorkbenchPresentation] external import displaying workbench request=" << m_history_open_request;
     return true;
 }
 
@@ -367,27 +406,30 @@ bool RedesignShell::continue_workbench_presentation()
 
 void RedesignShell::layout_workbench_transition_cover()
 {
-    if (!m_workbench_transition || !m_workbench_transition_cover || workbench_owner_blocked()) return;
+    if (!m_workbench_transition || workbench_owner_blocked()) return;
+    auto* retained = m_history_open_local_import ? nullptr : m_workbench_transition_cover;
     if (m_workbench_presentation_detached) {
-        m_workbench_transition_cover->Hide();
+        if (retained) retained->Hide();
         if (m_history_loading) m_history_loading->Hide();
         return;
     }
     auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
     if (!owner || owner->IsIconized() || !m_content_host->IsShownOnScreen()) {
-        m_workbench_transition_cover->Hide();
+        if (retained) retained->Hide();
         if (m_history_loading) m_history_loading->Hide();
         return;
     }
     const auto size = m_content_host->GetClientSize();
     if (size.x <= 0 || size.y <= 0) return;
     const auto bounds = workbench_transition_bounds();
-    const bool revealing = !m_workbench_transition_cover->IsShown();
-    if (m_workbench_transition_cover->GetRect() != bounds) {
-        m_workbench_transition_cover->SetSize(bounds);
-        m_workbench_transition_cover->Layout();
+    const bool revealing = retained ? !retained->IsShown() : m_history_loading && !m_history_loading->IsShown();
+    if (retained) {
+        if (retained->GetRect() != bounds) {
+            retained->SetSize(bounds);
+            retained->Layout();
+        }
+        if (revealing) retained->ShowWithoutActivating();
     }
-    if (revealing) m_workbench_transition_cover->ShowWithoutActivating();
     if (!m_workbench_history_loading && !m_history_rollback_pending &&
         (m_workbench_prepared_size != size || revealing)) {
         m_workbench_prepared_size = size;
@@ -529,6 +571,7 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
     const bool ready = outcome.completion == WorkbenchCompletion::Ready;
     const auto token = m_workbench_transition;
     const bool detached = m_workbench_presentation_detached;
+    const bool local_import = m_history_open_local_import;
     const auto history_request = m_history_open_request;
     m_workbench_transition_timer.Stop();
     const auto source = m_page_coordinator.transition().source();
@@ -536,6 +579,7 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
     if (!ready && token) m_page_coordinator.transition().rollback(*token);
     m_workbench_transition.reset();
     m_workbench_presentation_detached = false;
+    m_history_open_local_import = false;
     m_workbench_history_loading = false;
     m_workbench_frame_refresh_needed = false;
     m_history_rollback_pending = false;
@@ -558,6 +602,9 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
     }
     restore_workbench_source_page();
     if (!ready && token && !detached) {
+        // The model rollback restores its former display mode as well. A local
+        // import has entered the workbench even if that former mode was hidden.
+        if (local_import) m_model_generation_host->present_existing_workbench();
         if (auto* restored = active_page_focus_root()) restored->Show();
     }
     m_history_open_request = 0;

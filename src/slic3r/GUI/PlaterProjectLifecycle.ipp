@@ -90,8 +90,14 @@ namespace {
 struct DesktopProjectOpenCancelled {};
 }
 
-bool Plater::load_project(wxString const& filename2,
-    wxString const& originfile, wxString* restore_error)
+bool Plater::load_project(const wxString& filename, const wxString& originfile, wxString* restore_error)
+{
+    return load_project_impl(filename, originfile, {}, {}, restore_error);
+}
+
+bool Plater::load_project_impl(const wxString& filename2, const wxString& originfile,
+    const std::function<void(Model&, const DynamicPrintConfig&)>& staged_model,
+    const std::function<bool(int)>& progress, wxString* restore_error)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__;
@@ -149,7 +155,8 @@ bool Plater::load_project(wxString const& filename2,
             default: return false; // User cancelled
         }
     }
-    bool load_restore = strategy & LoadStrategy::Restore;
+    if (staged_model) strategy = strategy | LoadStrategy::PreserveMesh;
+    const bool load_restore = strategy & LoadStrategy::Restore;
 
     std::optional<Plater::TakeSnapshot> snapshot;
     auto replace_project = [&]() {
@@ -176,7 +183,7 @@ bool Plater::load_project(wxString const& filename2,
     };
     // A CAD 3MF passes its import dialogs first: the project is replaced only once the file is ready,
     // so a Cancel there keeps the current project.
-    const bool replace_when_ready = desktop_project || (!load_restore && is_geometry_only_3mf(path.string()));
+    const bool replace_when_ready = desktop_project || bool(staged_model) || (!load_restore && is_geometry_only_3mf(path.string()));
     if (!replace_when_ready)
         replace_project();
 
@@ -188,8 +195,11 @@ bool Plater::load_project(wxString const& filename2,
     bool loaded_published   = false;
     std::vector<size_t> res;
     try {
-        res = load_files(input_paths, strategy, false, &loaded_published,
-            replace_when_ready ? replace_project : std::function<void()>(), restore_error);
+        const auto publish = replace_when_ready ? std::function<void()>(replace_project) : std::function<void()>();
+        res = staged_model
+            ? p->load_files(input_paths, strategy, false, {}, nullptr, nullptr, &loaded_published, nullptr,
+                publish, progress, restore_error, staged_model)
+            : load_files(input_paths, strategy, false, &loaded_published, publish, restore_error);
     } catch (const DesktopProjectOpenCancelled&) {
         return false;
     }
@@ -202,7 +212,7 @@ bool Plater::load_project(wxString const& filename2,
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
 
     // if res is empty no data has been loaded
-    if (!res.empty() && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
+    if (!staged_model && !res.empty() && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << (load_restore ? originfile : filename);
         p->set_project_filename(load_restore ? originfile : filename);
         if (load_restore && originfile.IsEmpty()) {
@@ -238,7 +248,7 @@ bool Plater::load_project(wxString const& filename2,
     if (!m_exported_file) {
         p->select_view("topfront");
         p->camera.requires_zoom_to_plate = REQUIRES_ZOOM_TO_ALL_PLATE;
-        wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+        if (!staged_model) wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
     }
     else {
         p->partplate_list.select_plate_view();
@@ -267,7 +277,11 @@ bool Plater::load_project(wxString const& filename2,
     sidebar().set_flushing_volume_warning(has_modify);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
-    return !res.empty();
+    if (staged_model && !res.empty()) {
+        p->set_project_filename(_L("Untitled"));
+        reset_project_dirty_initial_presets();
+    }
+    return !res.empty() || (staged_model && using_exported_file());
 }
 
 // BBS: save logic

@@ -10,6 +10,7 @@
 #include "IPrinterAgent.hpp"
 #include "OrcaCloudServiceAgent.hpp"
 #include "libslic3r/Technologies.hpp"
+#include "libslic3r/Format/ExternalModelFileTypes.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
 #include "ApplicationUpdatePolicy.hpp"
@@ -1228,6 +1229,15 @@ void GUI_App::post_init()
     schedule_startup(StartupStage::Runtime, _L("Preparing the interface..."));
 }
 
+#ifdef __WXMSW__
+static bool startup_imports_workbench_model(const GUI_InitParams* params)
+{
+    return params && params->input_files.size() == 1 &&
+        !is_supported_open_protocol(params->input_files.front()) &&
+        is_external_model_file(params->input_files.front());
+}
+#endif
+
 void GUI_App::advance_startup(wxTimerEvent&)
 {
     if (is_closing() || !m_startup_frame || m_startup_frame.get() != mainframe ||
@@ -1343,19 +1353,24 @@ void GUI_App::advance_startup(wxTimerEvent&)
             log_stage("workspace");
             schedule_startup(StartupStage::Reveal, _L("Opening the workspace..."));
             break;
-        case StartupStage::Reveal:
+        case StartupStage::Reveal: {
+#ifdef __WXMSW__
+            const bool open_workbench_file = startup_imports_workbench_model(init_params);
+#else
+            const bool open_workbench_file = false;
+#endif
             // Startup callbacks may mutate the shared Plater after the redesign
             // route was selected. Re-apply the semantic route before revealing
             // the workspace so the visible shell and actual canvas agree.
             if (mainframe->is_redesign_shell_active()) {
                 const bool has_explicit_input = init_params != nullptr && !init_params->input_files.empty();
-                if (has_explicit_input) {
+                if (has_explicit_input && !open_workbench_file) {
                     const bool reveal_preview = init_params->input_gcode || plater_->is_preview_shown();
                     mainframe->select_tab(reveal_preview ? TAB_ID_PREVIEW : TAB_ID_PREPARE);
                     BOOST_LOG_TRIVIAL(info) << "[UiRedesign] reveal route="
                                              << (reveal_preview ? "preview" : "prepare")
                                              << " input_gcode=" << init_params->input_gcode;
-                } else {
+                } else if (!has_explicit_input) {
                     mainframe->select_tab();
                 }
             }
@@ -1377,6 +1392,15 @@ void GUI_App::advance_startup(wxTimerEvent&)
             }
             m_startup_stage = StartupStage::Ready;
             mainframe->set_workspace_enabled(true);
+#ifdef __WXMSW__
+            if (open_workbench_file) {
+                // Open the target page and its loading card while the startup
+                // cover is still present. The parser starts on the next event.
+                mainframe->request_external_model_import({into_path(from_u8(init_params->input_files.front()))});
+                BOOST_LOG_TRIVIAL(info) << "[UiRedesign] reveal route="
+                    << (mainframe->selected_tab_id() == TAB_ID_GENERATE_3D ? "workbench" : "unavailable");
+            }
+#endif
             if (m_startup_loading) {
                 m_startup_loading->Hide();
                 m_startup_loading->Destroy();
@@ -1456,6 +1480,7 @@ void GUI_App::advance_startup(wxTimerEvent&)
                 }
             }
             break;
+        }
         default:
             break;
         }
@@ -1482,6 +1507,16 @@ void GUI_App::finish_post_init()
             start_download(first_url);
             m_open_method = "url";
         } else {
+#ifdef __WXMSW__
+            // External model loading belongs to the revealed workbench.
+            // Native G-code input still needs to be prepared before Reveal.
+            if (!startup_imports_workbench_model(init_params)) {
+                std::vector<boost::filesystem::path> files;
+                for (const auto& name : init_params->input_files)
+                    files.push_back(into_path(from_u8(name)));
+                mainframe->request_external_model_import(files);
+            }
+#else
             if (this->init_params->input_gcode) {
                 mainframe->select_tab(TAB_ID_PREPARE);
                 plater_->select_view_3D("3D");
@@ -1507,6 +1542,7 @@ void GUI_App::finish_post_init()
                     m_open_method = "file";
                 }
             }
+#endif
         }
     }
 

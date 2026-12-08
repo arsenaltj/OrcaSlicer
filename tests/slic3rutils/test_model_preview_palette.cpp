@@ -15,6 +15,37 @@ using Slic3r::GUI::WorkbenchPaletteCountRequests;
 using Slic3r::GUI::WorkbenchPaletteCountSeed;
 using Slic3r::GUI::prepare_workbench_palette_count;
 using Slic3r::GUI::prepare_workbench_palette_reset;
+using Slic3r::GUI::workbench_wheel_color_count;
+
+TEST_CASE("Wheel steps accumulate high resolution movement and clamp the color count", "[ModelPreviewPalette]")
+{
+    int remainder = 0;
+    CHECK(workbench_wheel_color_count(6, 60, 120, remainder) == 6);
+    CHECK(workbench_wheel_color_count(6, 60, 120, remainder) == 7);
+    CHECK(workbench_wheel_color_count(7, -360, 120, remainder) == 4);
+    CHECK(workbench_wheel_color_count(2, -240, 120, remainder) == 1);
+    CHECK(workbench_wheel_color_count(32, 240, 120, remainder) == 32);
+    CHECK(workbench_wheel_color_count(32, -120, 120, remainder) == 31);
+}
+
+TEST_CASE("Wheel steps use the pending target while an old preview is computing", "[ModelPreviewPalette]")
+{
+    WorkbenchPaletteCountRequests requests;
+    const auto now = WorkbenchPaletteCountRequests::Clock::time_point{};
+    int remainder = 0;
+    requests.request(workbench_wheel_color_count(6, 120, 120, remainder), true);
+    const auto old = requests.start(now);
+    REQUIRE(old);
+    requests.request(workbench_wheel_color_count(requests.latest()->count, 240, 120, remainder), true);
+    requests.request(workbench_wheel_color_count(requests.latest()->count, -120, 120, remainder), true);
+    CHECK_FALSE(requests.start(now));
+    CHECK_FALSE(requests.complete(*old));
+    const auto latest = requests.start(now);
+    REQUIRE(latest);
+    CHECK(latest->count == 8);
+    requests.invalidate();
+    CHECK_FALSE(requests.complete(*latest));
+}
 
 TEST_CASE("Live palette count keeps the latest drag target and coalesces the release events", "[ModelPreviewPalette]")
 {

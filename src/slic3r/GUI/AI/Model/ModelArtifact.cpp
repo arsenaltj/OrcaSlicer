@@ -276,6 +276,8 @@ bool load_model_artifact(const boost::filesystem::path& path, TriangleMesh& mesh
             return true;
         }
         const auto doc = glb_description(path);
+        const bool preserve_mesh = doc.contains("extras") && doc["extras"].is_object() &&
+            doc["extras"].value("orca_workbench_preserve_mesh", false);
         // Assimp's glTF LazyDict assigns indices on first retrieval, not from
         // JSON array positions. Static scenes retrieve child nodes before the
         // parent mesh. Preserve that association for optional transforms,
@@ -395,7 +397,7 @@ bool load_model_artifact(const boost::filesystem::path& path, TriangleMesh& mesh
                 else info.vertex_colors[vertex][3] = 1.f;
             }
             mesh = TriangleMesh(std::move(its));
-            if (mesh.volume() < 0) mesh.flip_triangles();
+            if (!preserve_mesh && mesh.volume() < 0) mesh.flip_triangles();
             if (stop_if_canceled()) return false;
             return !mesh.empty();
         }
@@ -548,7 +550,7 @@ bool load_model_artifact(const boost::filesystem::path& path, TriangleMesh& mesh
             }
         }
         mesh = TriangleMesh(std::move(its));
-        if (mesh.volume() < 0) {
+        if (!preserve_mesh && mesh.volume() < 0) {
             mesh.flip_triangles();
             for (auto& face : exact.faces) std::swap(face.corners[1], face.corners[2]);
         }
@@ -820,6 +822,145 @@ bool prepare_glb_obj_import(const boost::filesystem::path& source,
     }
 }
 
+bool write_textured_model_artifact(const boost::filesystem::path& path, TexturedMesh mesh,
+    std::vector<RGBA> colors, std::string& error, bool preserve_mesh)
+{
+    try {
+        if(!MeshResourceBudget::editable(mesh.vertices.size(), mesh.indices.size()))
+            throw std::runtime_error("模型的编辑数据超出资源预算，原件保留。");
+        if (colors.size() != mesh.vertices.size())
+            colors.assign(mesh.vertices.size(), RGBA{1.f, 1.f, 1.f, 1.f});
+        if (mesh.uvs.size() != mesh.vertices.size())
+            mesh.uvs.assign(mesh.vertices.size(), {0.f, 0.f});
+        if (mesh.has_face_uvs() && mesh.uv_indices.size() == mesh.indices.size()) {
+            TexturedMesh corners;
+            corners.vertices.reserve(mesh.indices.size() * 3);
+            corners.uvs.reserve(mesh.indices.size() * 3);
+            std::vector<RGBA> corner_colors;
+            corner_colors.reserve(mesh.indices.size() * 3);
+            for (size_t face = 0; face < mesh.indices.size(); ++face)
+                for (int corner = 0; corner < 3; ++corner) {
+                    const int index = mesh.indices[face][corner];
+                    const int uv = mesh.uv_indices[face][corner];
+                    if (index < 0 || size_t(index) >= mesh.vertices.size() ||
+                        uv < 0 || size_t(uv) >= mesh.uv_coords.size())
+                        throw std::runtime_error("Invalid texture coordinates.");
+                    mesh.indices[face][corner] = int(corners.vertices.size());
+                    corners.vertices.push_back(mesh.vertices[index]);
+                    const auto& tex = mesh.uv_coords[uv];
+                    corners.uvs.push_back({tex[0], 1.f - tex[1]});
+                    corner_colors.push_back(colors[index]);
+                }
+            mesh.vertices = std::move(corners.vertices);
+            mesh.uvs = std::move(corners.uvs);
+            colors = std::move(corner_colors);
+        }
+        if (!MeshResourceBudget::editable(mesh.vertices.size(), mesh.indices.size()))
+            throw std::runtime_error("模型的编辑数据超出资源预算。");
+        using Json=nlohmann::json;
+        Json doc={{"asset",{{"version","2.0"},{"generator","Orca local model import"}}},
+            {"scene",0},{"scenes",{{{"nodes",{0}}}}},{"nodes",{{{"mesh",0}}}},
+            {"bufferViews",Json::array()},{"accessors",Json::array()},{"materials",Json::array()},
+            {"images",Json::array()},{"textures",Json::array()}};
+        if (preserve_mesh) doc["extras"] = {{"orca_workbench_preserve_mesh", true}};
+        std::vector<unsigned char> bytes;
+        auto view=[&](size_t offset) {
+            const auto id=doc["bufferViews"].size();doc["bufferViews"].push_back({{"buffer",0},{"byteOffset",offset},{"byteLength",bytes.size()-offset}});
+            while(bytes.size()%4)bytes.push_back(0);
+            if(bytes.size()>max_bytes)throw std::runtime_error("本地模型和贴图合计超过 512 MB。");return id;
+        };
+        auto accessor=[&](size_t offset,size_t count,const char* type,int component=5126) {
+            const auto id=doc["accessors"].size();doc["accessors"].push_back({{"bufferView",view(offset)},{"componentType",component},{"count",count},{"type",type}});return id;
+        };
+        std::array<float,3> minimum{INFINITY,INFINITY,INFINITY},maximum{-INFINITY,-INFINITY,-INFINITY};
+        for(const auto& v:mesh.vertices) {
+            const auto p = glb_position_from_millimetres(v[0], v[1], v[2]);
+            for(size_t c=0;c<3;++c) {
+                if(!std::isfinite(p[c]))throw std::runtime_error("模型含无效坐标。");
+                append_float(bytes,p[c]);minimum[c]=std::min(minimum[c],p[c]);maximum[c]=std::max(maximum[c],p[c]);
+            }
+        }
+        const size_t position=accessor(0,mesh.vertices.size(),"VEC3");doc["accessors"][position]["min"]=minimum;doc["accessors"][position]["max"]=maximum;
+        size_t offset=bytes.size();
+        for(const auto& c:colors)for(size_t k=0;k<4;++k) {
+            if(!std::isfinite(c[k]) || c[k]<0 || c[k]>1)throw std::runtime_error("模型含无效颜色。");
+            append_float(bytes,k==3?c[k]:linear(c[k]));
+        }
+        const size_t color=accessor(offset,colors.size(),"VEC4");offset=bytes.size();
+        if(mesh.uvs.size()!=mesh.vertices.size())throw std::runtime_error("OBJ 贴图坐标不完整。");
+        for(const auto& uv:mesh.uvs) {
+            if(!std::isfinite(uv[0]) || !std::isfinite(uv[1]))throw std::runtime_error("OBJ 贴图坐标无效。");
+            append_float(bytes,uv[0]);append_float(bytes,1.f-uv[1]);
+        }
+        const size_t uv=accessor(offset,mesh.uvs.size(),"VEC2");
+        std::vector<int> images(mesh.textures.size(), -1);
+        for (size_t index = 0; index < mesh.textures.size(); ++index) {
+            const auto& image = mesh.textures[index];
+            std::vector<unsigned char> converted;
+            const auto* encoded = &image.data;
+            const bool png = image.data.size() > 8 && image.data[0] == 137 && image.data[1] == 80 &&
+                image.data[2] == 78 && image.data[3] == 71;
+            const bool jpeg = image.data.size() > 2 && image.data[0] == 255 && image.data[1] == 216;
+            int width = 0, height = 0;
+            std::vector<unsigned char> pixels;
+            if (!decode_texture_to_pixels(image, pixels, width, height) || width <= 0 || height <= 0 ||
+                uint64_t(width) * height > 64ull * 1024 * 1024)
+                continue;
+            if (!png && !jpeg) {
+                if (!cv::imencode(".png", cv::Mat(height, width, CV_8UC3, pixels.data()), converted))
+                    continue;
+                encoded = &converted;
+            }
+            if (encoded->size() > max_bytes - bytes.size())
+                throw std::runtime_error("本地模型和贴图合计超过 512 MB。");
+            offset = bytes.size();
+            bytes.insert(bytes.end(), encoded->begin(), encoded->end());
+            const auto image_id = doc["images"].size();
+            doc["images"].push_back({{"bufferView", view(offset)}, {"mimeType", jpeg ? "image/jpeg" : "image/png"}});
+            images[index] = int(doc["textures"].size());
+            doc["textures"].push_back({{"source", image_id}});
+        }
+        for(size_t m=0;m<mesh.material_colors.size();++m) {
+            auto factor=mesh.material_colors[m];for(size_t c=0;c<3;++c)factor[c]=linear(std::clamp(factor[c],0.f,1.f));
+            Json pbr={{"baseColorFactor",factor},{"metallicFactor",0},{"roughnessFactor",1}};
+            const int image = m < mesh.material_texture_map.size() ? mesh.material_texture_map[m] : -1;
+            if (image >= 0 && size_t(image) < images.size() && images[image] >= 0)
+                pbr["baseColorTexture"] = {{"index", images[image]}};
+            doc["materials"].push_back({{"doubleSided",true},{"pbrMetallicRoughness",std::move(pbr)}});
+        }
+        // Consecutive primitives keep model face ordinals stable across the preview.
+        std::vector<std::pair<int, std::vector<std::array<int, 3>>>> groups;
+        for (size_t f = 0; f < mesh.indices.size(); ++f) {
+            const int material = f < mesh.material_ids.size() ? mesh.material_ids[f] : -1;
+            if (groups.empty() || groups.back().first != material) groups.emplace_back(material, std::vector<std::array<int, 3>>{});
+            groups.back().second.push_back(mesh.indices[f]);
+        }
+        Json primitives=Json::array();
+        for(const auto& group:groups) {
+            offset=bytes.size();
+            for(const auto& face:group.second)for(int v:face) {
+                if(v<0 || size_t(v)>=mesh.vertices.size())throw std::runtime_error("模型含无效三角面。");append_u32(bytes,uint32_t(v));
+            }
+            Json primitive={{"attributes",{{"POSITION",position},{"COLOR_0",color},{"TEXCOORD_0",uv}}},
+                {"indices",accessor(offset,group.second.size()*3,"SCALAR",5125)},{"mode",4}};
+            if(group.first>=0 && size_t(group.first)<mesh.material_colors.size())primitive["material"]=group.first;
+            primitives.push_back(std::move(primitive));
+        }
+        doc["meshes"]={{{"primitives",std::move(primitives)}}};doc["buffers"]={{{"byteLength",bytes.size()}}};
+        std::string json=doc.dump();while(json.size()%4)json+=' ';
+        const size_t size=28+json.size()+bytes.size();if(size>max_bytes)throw std::runtime_error("模型超过 512 MB。");
+        boost::filesystem::ofstream out(model_io_path(path),std::ios::binary);
+        write_u32(out,0x46546c67);write_u32(out,2);write_u32(out,uint32_t(size));
+        write_u32(out,uint32_t(json.size()));write_u32(out,0x4e4f534a);out.write(json.data(),json.size());
+        write_u32(out,uint32_t(bytes.size()));write_u32(out,0x004e4942);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());out.close();
+        if(!out)throw std::runtime_error("无法写入本地模型，请检查磁盘空间。");
+        return true;
+    } catch (const std::exception& failure) {
+        error = failure.what();
+        return false;
+    }
+}
+
 bool archive_local_model(const boost::filesystem::path& source,const boost::filesystem::path& destination,std::string& error) {
     const auto staged=destination.parent_path()/boost::filesystem::unique_path("local-model-%%%%-%%%%.glb");
     bool owned=false;
@@ -846,83 +987,9 @@ bool archive_local_model(const boost::filesystem::path& source,const boost::file
             vertex_mesh=TriangleMesh(); vertex_info=ObjInfo();
             TexturedMesh mesh;std::vector<RGBA> colors;
             if(!load_assimp_textured_model(source.string(),mesh,&error,&colors))throw std::runtime_error(error);
-            if(!MeshResourceBudget::editable(mesh.vertices.size(), mesh.indices.size()))
-                throw std::runtime_error("模型的编辑数据超出资源预算，原件保留。");
-            if(colors.size()!=mesh.vertices.size())
-                throw std::runtime_error("模型颜色数据不完整，原件保留。");
-            using Json=nlohmann::json;
-            Json doc={{"asset",{{"version","2.0"},{"generator","Orca local model import"}}},
-                {"scene",0},{"scenes",{{{"nodes",{0}}}}},{"nodes",{{{"mesh",0}}}},
-                {"bufferViews",Json::array()},{"accessors",Json::array()},{"materials",Json::array()},
-                {"images",Json::array()},{"textures",Json::array()}};
-            std::vector<unsigned char> bytes;
-            auto view=[&](size_t offset) {
-                const auto id=doc["bufferViews"].size();doc["bufferViews"].push_back({{"buffer",0},{"byteOffset",offset},{"byteLength",bytes.size()-offset}});
-                while(bytes.size()%4)bytes.push_back(0);
-                if(bytes.size()>max_bytes)throw std::runtime_error("本地模型和贴图合计超过 512 MB。");return id;
-            };
-            auto accessor=[&](size_t offset,size_t count,const char* type,int component=5126) {
-                const auto id=doc["accessors"].size();doc["accessors"].push_back({{"bufferView",view(offset)},{"componentType",component},{"count",count},{"type",type}});return id;
-            };
-            std::array<float,3> minimum{INFINITY,INFINITY,INFINITY},maximum{-INFINITY,-INFINITY,-INFINITY};
-            for(const auto& v:mesh.vertices) {
-                const auto p = glb_position_from_millimetres(v[0], v[1], v[2]);
-                for(size_t c=0;c<3;++c) {
-                    if(!std::isfinite(p[c]))throw std::runtime_error("模型含无效坐标。");
-                    append_float(bytes,p[c]);minimum[c]=std::min(minimum[c],p[c]);maximum[c]=std::max(maximum[c],p[c]);
-                }
-            }
-            const size_t position=accessor(0,mesh.vertices.size(),"VEC3");doc["accessors"][position]["min"]=minimum;doc["accessors"][position]["max"]=maximum;
-            size_t offset=bytes.size();
-            for(const auto& c:colors)for(size_t k=0;k<4;++k) {
-                if(!std::isfinite(c[k]) || c[k]<0 || c[k]>1)throw std::runtime_error("模型含无效颜色。");
-                append_float(bytes,k==3?c[k]:linear(c[k]));
-            }
-            const size_t color=accessor(offset,colors.size(),"VEC4");offset=bytes.size();
-            if(mesh.uvs.size()!=mesh.vertices.size())throw std::runtime_error("OBJ 贴图坐标不完整。");
-            for(const auto& uv:mesh.uvs) {
-                if(!std::isfinite(uv[0]) || !std::isfinite(uv[1]))throw std::runtime_error("OBJ 贴图坐标无效。");
-                append_float(bytes,uv[0]);append_float(bytes,1.f-uv[1]);
-            }
-            const size_t uv=accessor(offset,mesh.uvs.size(),"VEC2");
-            for(const auto& image:mesh.textures) {
-                const auto& data=image.data;
-                const bool png=data.size()>8 && data[0]==137 && data[1]==80 && data[2]==78 && data[3]==71;
-                const bool jpeg=data.size()>2 && data[0]==255 && data[1]==216;
-                if((!png && !jpeg) || data.size()>max_bytes-bytes.size())throw std::runtime_error("OBJ 请使用 PNG 或 JPEG 贴图，且总大小不超过 512 MB。");
-                offset=bytes.size();bytes.insert(bytes.end(),data.begin(),data.end());
-                const size_t image_id=doc["images"].size();
-                doc["images"].push_back({{"bufferView",view(offset)},{"mimeType",png?"image/png":"image/jpeg"}});
-                doc["textures"].push_back({{"source",image_id}});
-            }
-            for(size_t m=0;m<mesh.material_colors.size();++m) {
-                auto factor=mesh.material_colors[m];for(size_t c=0;c<3;++c)factor[c]=linear(std::clamp(factor[c],0.f,1.f));
-                Json pbr={{"baseColorFactor",factor},{"metallicFactor",0},{"roughnessFactor",1}};
-                if(m<mesh.material_texture_map.size() && mesh.material_texture_map[m]>=0)
-                    pbr["baseColorTexture"]={{"index",mesh.material_texture_map[m]}};
-                doc["materials"].push_back({{"doubleSided",true},{"pbrMetallicRoughness",std::move(pbr)}});
-            }
-            std::map<int,std::vector<std::array<int,3>>> groups;
-            for(size_t f=0;f<mesh.indices.size();++f)groups[f<mesh.material_ids.size()?mesh.material_ids[f]:-1].push_back(mesh.indices[f]);
-            Json primitives=Json::array();
-            for(const auto& group:groups) {
-                offset=bytes.size();
-                for(const auto& face:group.second)for(int v:face) {
-                    if(v<0 || size_t(v)>=mesh.vertices.size())throw std::runtime_error("模型含无效三角面。");append_u32(bytes,uint32_t(v));
-                }
-                Json primitive={{"attributes",{{"POSITION",position},{"COLOR_0",color},{"TEXCOORD_0",uv}}},
-                    {"indices",accessor(offset,group.second.size()*3,"SCALAR",5125)},{"mode",4}};
-                if(group.first>=0 && size_t(group.first)<mesh.material_colors.size())primitive["material"]=group.first;
-                primitives.push_back(std::move(primitive));
-            }
-            doc["meshes"]={{{"primitives",std::move(primitives)}}};doc["buffers"]={{{"byteLength",bytes.size()}}};
-            std::string json=doc.dump();while(json.size()%4)json+=' ';
-            const size_t size=28+json.size()+bytes.size();if(size>max_bytes)throw std::runtime_error("模型超过 512 MB。");
-            boost::filesystem::ofstream out(staged,std::ios::binary);owned=true;
-            write_u32(out,0x46546c67);write_u32(out,2);write_u32(out,uint32_t(size));
-            write_u32(out,uint32_t(json.size()));write_u32(out,0x4e4f534a);out.write(json.data(),json.size());
-            write_u32(out,uint32_t(bytes.size()));write_u32(out,0x004e4942);out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());out.close();
-            if(!out)throw std::runtime_error("无法写入本地模型，请检查磁盘空间。");
+            owned = true;
+            if (!write_textured_model_artifact(staged, std::move(mesh), std::move(colors), error))
+                throw std::runtime_error(error);
             }
         }
         TriangleMesh verified;ObjInfo sampled;

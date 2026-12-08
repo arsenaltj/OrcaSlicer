@@ -1,3 +1,54 @@
+<a id="beauty-overview-sync-20261207"></a>
+
+# BEAUTY-OVERVIEW-SYNC｜同步美颜总览与 3MF 分盘
+
+在 `task/upstream-backport-followups-20261205@27155a443ea` 续接外部模型导入。以 `16337e566b` 为共同基线合成 `beauty-workbench@0fe450f47d` 的验证版本和本地总览资源。工作台继续由历史打开事务持有当前模型和盘号，原生 3MF 加载器持有盘位及切片配置。新版总览接入外部来源的单行只读风险结果。
+
+多盘 3MF 的底部操作依次为「美颜工作台」「预览盘」「下载」。窄窗使用「盘 N」，单盘仅显示美颜和下载。切盘使用现有历史和首帧事务。下载导出当前盘的已保存 GLB。去切片恢复完整工程，由原生部件映射保存的子面涂色和耗材槽位。
+
+Windows Release 和 277 项定向回归通过。隔离实窗已验证双盘切换、第二盘美颜保存与历史重开、单盘 GLB 回读、风险表和进入切片。切片页重存的 3MF 证实两盘位置、原生几何、打印参数及第二盘涂色保留。候选入口已指向本轮 Release。极窄窗仍需横向滚动。待补切盘取消的实窗证据、最终二进制的 100% 和 125% 完整走查，以及安装关联。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/verification.md) · [候选入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/打开美颜后三笔候选.cmd)
+
+## 同步团队主线后的双盘显示
+
+团队 `codex/team/integration@430fe958a17` 已合入本地候选 `3be93fb097`。远端开发分支 `task/mainline-bugfix@12c4f82d594` 也在候选历史中。旧隔离版已载入两个盘，精简切片视图缺少盘位卡片。候选复用主线 `4dc908244e6` 的画布局部专注、盘位切换和缩略图刷新。切片页通过左侧卡片选择打印盘，画布显示该盘并跟随取景。总览继续在底部操作栏切换预览盘。 [主线与旧版日志核对](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/mainline-and-plate-display-proof.json)
+
+同步后的 Windows Release 和 429 项 C++ 定向回归通过，AI 集成、8 项 Windows 文件关联和 5 项产品配置检查通过。两个现有隔离入口已核对运行树。200% 隔离实窗通过双盘卡片、1→2→1 取景、历史美颜重开与原生工程交接。回读两盘变换和原始几何一致，第 2 盘的 623 个白色子面保留第 2 槽。仅在隔离副本关闭源样本的旋转花瓶模式后，原生和本地智能切片均生成第 2 盘的双色刀路。 [构建与验证身份](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/mainline-sync/release-proof.json) · [实窗与工程回读](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/verification.md) · [双盘入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/打开美颜总览分盘验证.cmd)
+
+切回已有原生刀路的第 2 盘时，刀路和耗材统计恢复，左侧仍显示「工程已变化，请重新切片」。状态文案待复核。新版单盘实窗、切盘取消、100% 和 125% 完整走查及安装关联沿用待验项。 [原生侧栏实窗](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/mainline-sync/gui-37728-native-toolpath-restored.jpeg)
+
+## 2026-12-08 安装版交付
+
+按用户要求将本地候选 `3be93fb097` 及 120 个改动路径封为 Windows x64 内部安装包 1.0.0.6，完整来源摘要为 `98969a312e3b2b9ebc51f89eb039bdf5632c7e87ef55c6198ee8a46943897ba6`。封包复用固定 Release，安装包和便携 ZIP 中的 EXE、DLL 与昨日双盘实窗版一致，45 项指定载荷核验、完整集成检查、包内容检查和 7-Zip 完整性检查通过。安装程序包含 12 种模型后缀的打开方式支持，以及主线注册归属和卸载处理。用户安装后验收资源管理器冷启动、已有窗口接收及软件内打开模型。自动审批拒绝旧包和 CPack 中间目录的清理（`blocked by policy`），现场保留。 [安装包](D:/TEST/packages/current/beauty-workbench/Honor_Forge_Studio_Internal_1.0.0.6_20261208-3be93fb097-snapshot-98969a312e_x64.exe) · [交付记录](D:/TEST/packages/current/beauty-workbench/delivery.json) · [来源清单](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/package-20261208-beauty/source/manifest.json)
+
+---
+
+
+<a id="installed-external-import-fix-20261208"></a>
+
+## 2026-12-08 安装版导入故障修复
+
+安装后从资源管理器打开多色 3MF，原生读取成功，预览转换超出 GLB 描述的 32 MiB 限制。原样本共 962,590 面与 169,520 个连续涂色段。启动 Reveal 强制选中切片页，历史事务的源页面快照使读取期间和失败后均停在切片页。
+
+沿用当前候选的历史请求、首帧和原件归档事务。Windows 单文件冷启动在图形初始化后的 Reveal 发起模型导入。软件内和已有实例接收同样在请求接受后进入工作台，加载卡覆盖工作台，取消或失败恢复此前的工作台模型和输入。原生多色预览将各面颜色写入单 primitive 的顶点色，沿原顶点与耗材槽共享索引，保持面序和实际槽位记录。
+
+固定 Windows Release、358 项定向回归、原 3MF 副本的归档与 962,590 面回读均通过。合成 204,800 面交替着色测试覆盖同色多槽。原件哈希一致，AI 集成检查、运行载荷和内置 Python 检查通过。隔离版实窗日志证实工作台挂载、启动路由提交先于后台解析，首帧 5.080 秒完成，后续用户进入切片成功。安装版冷启动、已有窗口及软件内导入期间显示、取消和失败后重试待复核。[验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/installed-import-fix-20261208/verification.md) · [隔离验证入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/installed-import-fix-20261208/打开外部导入修复验证.cmd)
+
+新版 1.0.0.6 安装和便携包已生成，来源快照 `1f009e65c4c20807bf82d11eb5536966fdd13f4567894364f896470e7d9aae96`。包内容、完整性、集成及 45 项实际载荷核验通过。打包以相同产品源码和新的内部包版本信息重新编译，DLL 与最终 Release 构建一致。安装包 DLL 的实窗验收待用户安装后进行。旧版大文件和新包 CPack 中间目录清理被自动审批拒绝（`blocked by policy`）。[新版安装包](D:/TEST/packages/current/beauty-workbench-import-fix/Honor_Forge_Studio_Internal_1.0.0.6_20261208-3be93fb097-snapshot-1f009e65c4_x64.exe) · [交付记录](D:/TEST/packages/current/beauty-workbench-import-fix/delivery.json)
+
+---
+
+<a id="external-workbench-import-20261207"></a>
+
+# EXTERNAL-WORKBENCH-IMPORT｜外部模型单文件导入
+
+在 `task/upstream-backport-followups-20261205@27155a443ea` 续接。本会话负责 Windows 导入入口、工作台历史、只读检查和切片交接。入口和安装关联共用 GLB、glTF、OBJ、FBX、STL、OLTP、STEP／STP、3MF、AMF、SVG 和 DRC 的后缀范围。应用内单选导入及外部打开均先进入工作台，`.gcode.3mf` 交给原生预览。
+
+历史打开事务保存源文件、相对贴图依赖和各盘预览。外部来源只读检查，风险通过三列表提示，可带入原生切片。只有实际被面引用且可解码的颜色贴图开放 AI 配色和荣耀耗材套装。完整 3MF 恢复原生多盘工程，应用工作台保存的面和子面编辑。
+
+固定 Windows Release 和 105 项定向回归通过。已在隔离主窗口验证冷启动风险 STL、中文名 GLB、FBX、DRC、历史重开、贴图选项、选文件取消和坏文件恢复。多盘预览和切片交接的最新实窗结果另见证据。资源管理器安装关联和 DPI 验收待完成。通过后更新原候选验证入口。 [实窗与回归记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/external-model-import-verification.md)
+
+---
+
 <a id="workbench-import-20261207"></a>
 
 # WORKBENCH-IMPORT-20261207｜工作台导入等待与重试

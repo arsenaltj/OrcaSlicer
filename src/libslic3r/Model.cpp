@@ -311,7 +311,7 @@ _finished:
 // Build a plain geometry ModelObject from a textured mesh. The texture itself is carried
 // separately on Model::texture_mesh and consumed by the texture import dialog.
 #ifndef ORCA_MOBILE_ANDROID
-static void add_textured_mesh_to_model(Model& model, TexturedMesh& tex_mesh, const std::string& input_file)
+static void add_textured_mesh_to_model(Model& model, TexturedMesh& tex_mesh, const std::string& input_file, bool preserve_mesh)
 {
     std::string object_name = boost::filesystem::path(input_file).filename().string();
 
@@ -323,12 +323,14 @@ static void add_textured_mesh_to_model(Model& model, TexturedMesh& tex_mesh, con
     for (size_t i = 0; i < tex_mesh.indices.size(); ++i)
         its.indices[i] = Vec3i32(tex_mesh.indices[i][0], tex_mesh.indices[i][1], tex_mesh.indices[i][2]);
 
-    its_merge_vertices(its);
-    its_remove_degenerate_faces(its);
-    its_compactify_vertices(its);
+    if (!preserve_mesh) {
+        its_merge_vertices(its);
+        its_remove_degenerate_faces(its);
+        its_compactify_vertices(its);
+    }
 
     TriangleMesh mesh(std::move(its));
-    if (mesh.volume() < 0.f) {
+    if (!preserve_mesh && mesh.volume() < 0.f) {
         mesh.flip_triangles();
         // The color importer later rebuilds the volume from this textured mesh.
         // Keep its winding and per-corner UVs aligned with the printable geometry.
@@ -378,15 +380,16 @@ Model Model::read_from_file(const std::string&                                  
     bool result = false;
     bool is_cb_cancel = false;
     std::string message;
+    const bool repair = !(options & LoadStrategy::PreserveMesh);
     if (boost::algorithm::iends_with(input_file, ".stl"))
-        result = load_stl(input_file.c_str(), &model, nullptr, stlFn);
+        result = load_stl(input_file.c_str(), &model, nullptr, stlFn, 80, repair);
     else if (boost::algorithm::iends_with(input_file, ".oltp"))
-        result = load_stl(input_file.c_str(), &model, nullptr, stlFn,256);
+        result = load_stl(input_file.c_str(), &model, nullptr, stlFn, 256, repair);
 #ifndef ORCA_MOBILE_ANDROID
     else if (boost::algorithm::iends_with(input_file, ".obj")) {
         ObjInfo                 obj_info;
         ObjParser::MtlData      mtl_data;
-        result = load_obj(input_file.c_str(), &model, obj_info, message, nullptr, &mtl_data);
+        result = load_obj(input_file.c_str(), &model, obj_info, message, nullptr, &mtl_data, !repair);
         // Keep the model's own UV channel on the volume, whatever the colour import then does with
         // the mesh: it is what TextureProjectionMethod::ModelUV maps a texture-displacement layer
         // through, so a model that arrives with a UV layout is textured on that layout instead of on
@@ -420,14 +423,16 @@ Model Model::read_from_file(const std::string&                                  
             objFn(in_out);
             is_cb_cancel = in_out.cancelled;
         }
-        else if (result && obj_info.has_uv_png && !obj_info.uvs.empty() && !model.objects.empty()) {
+        else if (result && !model.objects.empty() && ((obj_info.has_uv_png && !obj_info.uvs.empty()) ||
+            (!repair && (!obj_info.usemtls.empty() || !obj_info.vertex_colors.empty())))) {
             // Textured OBJ: hand the mesh + materials to the texture-to-color importer
             // instead of the flat per-face colour dialog.
             auto tex_mesh = std::make_shared<TexturedMesh>();
             std::string obj_dir = boost::filesystem::path(input_file).parent_path().string();
             if (obj_to_textured_mesh(obj_info,
                     model.objects.back()->volumes[0]->mesh().its,
-                    mtl_data, obj_dir, *tex_mesh)) {
+                    mtl_data, obj_dir, *tex_mesh, !repair)) {
+                if (!repair) tex_mesh->precomputed_vertex_colors = std::move(obj_info.vertex_colors);
                 model.texture_mesh = tex_mesh;
             }
         }
@@ -489,16 +494,20 @@ Model Model::read_from_file(const std::string&                                  
         // import path: the geometry becomes a normal object and the texture is handed to the
         // texture-to-color dialog via Model::texture_mesh.
         auto tex_mesh = std::make_shared<TexturedMesh>();
-        result = load_assimp_textured_model(input_file, *tex_mesh, &message);
+        std::vector<RGBA> vertex_colors;
+        result = load_assimp_textured_model(input_file, *tex_mesh, &message, repair ? nullptr : &vertex_colors);
+        if (!repair && tex_mesh->precomputed_vertex_colors.empty())
+            tex_mesh->precomputed_vertex_colors = std::move(vertex_colors);
         if (result) {
             if (boost::algorithm::iends_with(input_file, ".glb") || boost::algorithm::iends_with(input_file, ".gltf")) {
                 // glTF is Y-up; use Orca's Z-up axes for both geometry and color handoff.
                 // Keep source units for the ordinary importer's explicit conversion choice.
+                const float scale = repair ? 1.f : 1000.f;
                 for (auto& vertex : tex_mesh->vertices)
-                    vertex = {vertex[0], -vertex[2], vertex[1]};
+                    vertex = {vertex[0] * scale, -vertex[2] * scale, vertex[1] * scale};
             }
             model.texture_mesh = tex_mesh;
-            add_textured_mesh_to_model(model, *tex_mesh, input_file);
+            add_textured_mesh_to_model(model, *tex_mesh, input_file, !repair);
         } else if (!message.empty()) {
             BOOST_LOG_TRIVIAL(error) << "Assimp: failed to load model: " << message
                                      << ", path=" << input_file;

@@ -3642,6 +3642,17 @@ bool RedesignShell::navigate_to(Page page)
 void RedesignShell::update_navigation()
 {
     const bool workbench = m_page_coordinator.page() == Page::Model || m_page_coordinator.page() == Page::Print;
+    const bool overview = m_page_coordinator.page() == Page::Model &&
+        m_page_coordinator.view() == ModelView::Workbench && m_workbench_page;
+    if (auto* sizer = m_navigation_rail ? m_navigation_rail->GetContainingSizer() : nullptr) {
+        if (auto* item = sizer->GetItem(m_navigation_rail)) {
+            const int gap = FromDIP(overview ? 8 : 12);
+            if (item->GetBorder() != gap) {
+                item->SetBorder(gap);
+                sizer->Layout();
+            }
+        }
+    }
     const std::array<bool, 3> selected = {
         m_page_coordinator.page() == Page::Assets, m_page_coordinator.page() == Page::Image, workbench};
     for (std::size_t i = 0; i < m_nav_buttons.size(); ++i)
@@ -3820,6 +3831,12 @@ bool RedesignShell::navigate_to_image_view()
 
 bool RedesignShell::navigate_to_tab(const wxString& id)
 {
+    // Native preset updates replay the current route while publishing the
+    // project. The workbench import owns the transition to the slicing view.
+    if (m_import_in_progress && m_import_session && m_plater && m_plater->is_loading_project() &&
+        m_import_session->phase() == WorkbenchImportPhase::Committing &&
+        (id.empty() || id == m_active_tab_id || id == TAB_ID_PREPARE || id == TAB_ID_PREVIEW))
+        return true;
     release_navigation_waits();
     if (id.empty())
         return true;

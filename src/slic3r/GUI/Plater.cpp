@@ -1,4 +1,7 @@
 #include <glad/gl.h>
+#include "AI/ModelGeneration/ModelGenerationPresentation.hpp"
+#include "AI/Model/ModelFilePath.hpp"
+#include "AI/ModelGeneration/ExternalWorkbenchModel.hpp"
 #include "Plater.hpp"
 #include "DiagnosticStageTimer.hpp"
 #include "AI/SidebarWorkflowView.hpp"
@@ -7689,13 +7692,7 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
 
     this->q->Bind(EVT_LOAD_MODEL_OTHER_INSTANCE, [this](LoadFromOtherInstanceEvent& evt) {
         BOOST_LOG_TRIVIAL(trace) << "Received load from other instance event.";
-        wxArrayString input_files;
-        for (size_t i = 0; i < evt.data.size(); ++i) {
-            input_files.push_back(from_u8(evt.data[i].string()));
-        }
-        wxGetApp().mainframe->Show();
-        wxGetApp().mainframe->Raise();
-        this->q->load_files(input_files);
+        this->q->open_files_from_other_instance(evt.data);
     });
     
     this->q->Bind(EVT_START_DOWNLOAD_OTHER_INSTANCE, [](StartDownloadOtherInstanceEvent& evt) {

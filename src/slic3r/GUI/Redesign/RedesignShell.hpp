@@ -378,6 +378,7 @@ private:
     uint64_t m_history_open_request {0};
     std::string m_history_open_asset;
     uint64_t m_history_open_page_epoch {0};
+    bool m_history_open_local_import {false};
     std::optional<ModelHistoryOpenEvent> m_pending_history_open_event;
     std::optional<WorkbenchOutcome> m_pending_workbench_outcome;
     bool m_workbench_frame_refresh_needed {false};

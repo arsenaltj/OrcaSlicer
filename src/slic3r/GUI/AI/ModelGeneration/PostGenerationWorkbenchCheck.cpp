@@ -90,7 +90,7 @@ void ModelGenerationPanel::ensure_workbench_check()
         m_workbench_check_result.status != WorkbenchCheckStatus::NotRun &&
         !m_workbench_check_result.model_sha256.empty() &&
         (m_model_preview ? m_model_preview->model_sha256() : std::string()) == m_workbench_check_result.model_sha256) return;
-    if (restore_workbench_check_certificate()) {
+    if (!has_external_workbench_model() && restore_workbench_check_certificate()) {
         refresh_post_generation_workbench();
         publish_workbench_state();
         return;
@@ -129,14 +129,15 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
     const bool saved_appearance = m_model_preview->restored_persisted_color_trial() || bound_edits;
     const auto check_purpose = portrait_recheck ? WorkbenchCheckPurpose::PortraitPostColorReadOnly :
         saved_appearance ? WorkbenchCheckPurpose::SavedModelReadOnly : WorkbenchCheckPurpose::GeneralImport;
-    const bool native_partition_requested = !m_model_preview->keeps_original_history_colors() &&
+    const bool external = has_external_workbench_model();
+    const bool native_partition_requested = !external && !m_model_preview->keeps_original_history_colors() &&
         workbench_initial_partition_requested(
         automatic && m_model_preview->uses_default_workbench_palette(), source_appearance.valid(), portrait_recheck,
         m_model_preview->restored_persisted_color_trial(), bound_edits);
     // Shared v11 partitioning owns automatic repair before clustering. Checks
     // remain read-only whenever they will hand the model to that partition, or
     // when the displayed model already has a verified native partition.
-    const bool repair_allowed = workbench_check_allows_topology_repair(
+    const bool repair_allowed = !external && workbench_check_allows_topology_repair(
             native_partition_requested) &&
         !portrait_recheck &&
         workbench_safe_repair_allowed(AI::model_artifact_format(source), bound_edits, false, false);
@@ -163,7 +164,7 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
     m_workbench_check_result.phase = WorkbenchCheckPhase::Inspecting;
     m_workbench_check_result.summary = "正在检查模型……";
     m_workbench_check_running = true;
-    m_workbench_check_card_visible = true;
+    m_workbench_check_card_visible = !external;
     update_finishing_selection();
     refresh_model_finishing();
     wxWeakRef<ModelGenerationPanel> weak(this);
@@ -483,7 +484,8 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
                 }
                 // Raw topology risks are diagnostic input for native repair,
                 // never an alternate terminal permission to import.
-                if (!self->m_native_workbench_partition_running && !self->m_workbench_auto_repair &&
+                if (!self->has_external_workbench_model() && !self->m_native_workbench_partition_running &&
+                    !self->m_workbench_auto_repair &&
                     (self->m_workbench_check_result.status == WorkbenchCheckStatus::Attention ||
                      self->m_workbench_check_result.status == WorkbenchCheckStatus::Invalid))
                     self->m_workbench_check_result.status = WorkbenchCheckStatus::Failed;

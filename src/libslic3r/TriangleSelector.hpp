@@ -425,7 +425,25 @@ public:
     // original mesh triangle each sub-triangle came from. That is what lets a caller carry partial
     // paint - the pieces of a triangle a brush stroke only partly covered - across a refinement of
     // the same surface, instead of having to round each source triangle to wholly painted or not.
-    indexed_triangle_set get_facets_strict(EnforcerBlockerType state, std::vector<int> *out_source = nullptr) const;
+    indexed_triangle_set get_facets_strict(std::optional<EnforcerBlockerType> state,
+        std::vector<int>* out_source = nullptr, std::vector<EnforcerBlockerType>* out_states = nullptr) const;
+
+    // Apply a projected or otherwise custom region to one original face.
+    // Boundary coverage is sampled at its center when no edge can be split further.
+    using FacetVertices = std::array<Vec3f, 3>;
+    enum class Coverage { Outside, Inside, BoundaryOutside, BoundaryInside };
+    using FacetCoverage = std::function<Coverage(const FacetVertices&)>;
+    using FacetVisitor = std::function<void(const FacetVertices&, EnforcerBlockerType)>;
+    struct PaintedFacet {
+        FacetVertices corners;
+        EnforcerBlockerType state;
+    };
+    // Encode a complete partition of a single face using native edge splits.
+    static std::optional<TriangleSplittingData> encode_facet_paint(
+        const FacetVertices& original, const std::vector<PaintedFacet>& parts);
+    bool paint_facet(int facet, EnforcerBlockerType state, float edge_limit, const FacetCoverage& coverage);
+    void visit_facet(int facet, const FacetVisitor& visitor) const;
+    std::optional<EnforcerBlockerType> facet_state_at(int facet, const Vec3f& point) const;
     // Get edges around the selected area by seed fill.
     std::vector<Vec2i32> get_seed_fill_contour() const;
 
@@ -624,6 +642,9 @@ private:
     void coplanar_seed_fill(const PlaneRange &range, std::vector<int> facets, size_t enclosed_begin);
     bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
     bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
+    FacetVertices facet_vertices(const Triangle& tr) const;
+    bool paint_facet_recursive(int facet, const Vec3i32& neighbors, EnforcerBlockerType state,
+                              const FacetCoverage& coverage);
     void undivide_triangle(int facet_idx);
     void split_triangle(int facet_idx, const Vec3i32 &neighbors);
     void remove_useless_children(int facet_idx); // No hidden meaning. Triangles are meant.
@@ -658,8 +679,9 @@ private:
     void get_facets_strict_recursive(
         const Triangle                              &tr,
         const Vec3i32                                 &neighbors,
-        EnforcerBlockerType                          state,
-        std::vector<stl_triangle_vertex_indices>    &out_triangles) const;
+        std::optional<EnforcerBlockerType>             state,
+        std::vector<stl_triangle_vertex_indices>      &out_triangles,
+        std::vector<EnforcerBlockerType>*              out_states) const;
     void get_facets_split_by_tjoints(const Vec3i32 &vertices, const Vec3i32 &neighbors, std::vector<stl_triangle_vertex_indices> &out_triangles) const;
 
     void get_seed_fill_contour_recursive(int facet_idx, const Vec3i32 &neighbors, const Vec3i32 &neighbors_propagated, std::vector<Vec2i32> &edges_out) const;

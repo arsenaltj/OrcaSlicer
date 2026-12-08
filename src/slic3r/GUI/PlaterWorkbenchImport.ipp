@@ -1,6 +1,49 @@
 // Included by Plater.cpp after the private loader and native color helpers.
+AI::ModelImportResult Plater::import_external_workbench_source(const AI::ModelImportRequest& request,
+    const std::function<bool(int)>& progress)
+{
+    AI::ModelImportResult result;
+    try {
+        const auto& document = request.external_workbench_source;
+        if (!external_workbench_model(document) || !wxGetApp().preset_bundle)
+            throw std::runtime_error("The archived model reference is invalid.");
+        const auto root = ModelGenerationPresentation::generated_models_root();
+        const auto path = external_workbench_path(root, document.at("source").get<std::string>());
+        const auto source_hash = document.at("sha256").get<std::string>();
+        if (source_hash.empty() || AI::model_artifact_sha256(path) != source_hash)
+            throw std::runtime_error("The archived source changed or could not be read.");
+        const bool project = document.value("project", false);
+        std::function<void(Model&, const DynamicPrintConfig&)> staged = [&](Model& model, const DynamicPrintConfig& config) {
+            if (AI::model_artifact_sha256(path) != source_hash)
+                throw std::runtime_error("The archived model changed during loading.");
+            const auto full = project ? config : wxGetApp().preset_bundle->full_config();
+            const auto* colors = full.option<ConfigOptionStrings>("filament_colour");
+            apply_external_workbench_edits(model, document, root, colors ? colors->values : std::vector<std::string>{},
+                [&] { return progress && !progress(88); });
+            if (!project) model.center_instances_around_point(p->model_import_target().preferred_position);
+        };
+        bool imported = false;
+        if (project) {
+            imported = load_project_impl(from_path(path), "<loadall>", staged, progress);
+        } else {
+            std::optional<TakeSnapshot> snapshot;
+            const auto publish = [&] { snapshot.emplace(this, "Import Objects"); };
+            imported = !p->load_files({path}, LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | LoadStrategy::Silence,
+                false, {}, nullptr, nullptr, nullptr, nullptr, publish, progress, nullptr, staged).empty();
+        }
+        if (imported)
+            result.outcome = AI::ModelImportOutcome::Imported;
+        else
+            result.error = "模型未导入切片页。请检查源文件、工程设置和耗材配置。";
+    } catch (const std::exception& error) {
+        result.error = error.what();
+    }
+    return result;
+}
+
 AI::ModelImportResult Plater::import_workbench_model(const AI::ModelImportRequest& request)
 {
+    if (request.external_workbench_source.is_object()) return import_external_workbench_source(request);
     AI::ModelImportResult result;
     result.color_mode = request.color_mode;
     auto fail = [&](const std::string& error, AI::ModelImportOutcome outcome = AI::ModelImportOutcome::ImportFailed) {

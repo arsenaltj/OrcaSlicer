@@ -68,7 +68,7 @@ void ModelGenerationPanel::load_model_preview_async(boost::filesystem::path path
     // Own the inputs before refreshing or dispatching the worker.
     if (m_shutdown || m_preview_loading) return;
     if (path != m_displayed_model_path)
-        m_model_preview->close_workbench_palette_details();
+        m_model_preview->close_workbench_palette_popups();
     m_model_preview->set_library_thumbnail_root(generated_models_root());
     const auto* local=local_model_import_state(m_library_import);
     const auto local_cancel=local && local->parsing ? local->cancel : nullptr;
@@ -119,6 +119,8 @@ void ModelGenerationPanel::load_model_preview_async(boost::filesystem::path path
                         return context.canceled() || canceled->load() || (local_cancel && local_cancel->load()) ||
                             (history_open && history_open->canceled.load());
                     };
+                    if (history_open && history_open->before_parse && !stopped())
+                        history_open->before_parse(stopped);
                     return prepare_model_preview_load(path, metadata_path, history_metadata, history_open,
                         stopped, share_exact_vertices, workbench_entry);
                 }, [weak, path, palette, sequence, start, loaded, failed, local_cancel, canceled,
@@ -174,7 +176,7 @@ void ModelGenerationPanel::load_model_preview_async(boost::filesystem::path path
                         } else self->refresh_controls();
                         return;
                     }
-                    if(local_cancel) complete_local_model_import(self->m_library_import,local_cancel,false);
+                    if (local_cancel) complete_local_model_import(self->m_library_import, local_cancel, !error.empty());
                     size_t triangles = 0, colors = 0; Vec3d dimensions;
                     const auto& actual_palette = history_open ? history_open->entry.palette : palette;
                     if (history_open && history_open->restoring && self->m_model_preview->restore_retained_history_model(
@@ -239,7 +241,7 @@ void ModelGenerationPanel::load_model_preview_async(boost::filesystem::path path
                 if (history_open->worker_finished(settle)) return;
             } else settle();
             if (sequence != self->m_sequence || self->m_preview_canceled != canceled) return;
-            if(local_cancel) complete_local_model_import(self->m_library_import,local_cancel,false);
+            if (local_cancel) complete_local_model_import(self->m_library_import, local_cancel, true);
             failed(e.what());
         }
     };
@@ -376,6 +378,8 @@ void ModelGenerationPanel::finish_model_preview_download(const boost::filesystem
         [this, path](size_t triangle_count, Vec3d dimensions, size_t color_count, double load_seconds) {
     m_artifact_path = path;
     m_displayed_model_path = path;
+    m_external_workbench_model = {};
+    m_model_preview->set_external_workbench_colors(false, true);
     m_displayed_model_job_id = m_job_id;
     m_displayed_model_palette = m_job_palette;
     m_displayed_model_palette_roles = m_job_palette_roles;

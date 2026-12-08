@@ -269,6 +269,9 @@ int Plater::get_3mf_file_count(std::vector<fs::path> paths)
 
 void Plater::add_file()
 {
+#ifdef __WXMSW__
+    wxGetApp().mainframe->request_external_model_import({});
+#else
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " entry";
     wxArrayString input_files;
     wxGetApp().import_model(this, input_files);
@@ -325,4 +328,20 @@ void Plater::add_file()
     }
     default:break;
     }
+#endif
+}
+
+void Plater::open_files_from_other_instance(const std::vector<fs::path>& paths)
+{
+    auto* frame = wxGetApp().mainframe;
+    frame->Show();
+    if (frame->IsIconized()) frame->Iconize(false);
+    frame->Raise();
+#ifdef __WXMSW__
+    frame->request_external_model_import(paths);
+#else
+    wxArrayString input_files;
+    for (const auto& path : paths) input_files.push_back(from_path(path));
+    load_files(input_files);
+#endif
 }

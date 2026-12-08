@@ -224,4 +224,69 @@ Result visible_brush_faces(const indexed_triangle_set& mesh, const std::vector<V
     return detail::scan(mesh, bounds, std::forward<Project>(project), std::forward<Pick>(pick), candidates, contains, canceled);
 }
 
+// A paint stroke uses one capsule per pointer update. A lasso uses the same
+// even-odd contour as its on-screen feedback, including concave sections.
+class PaintFootprint {
+public:
+    PaintFootprint(const Vec2d& first, const Vec2d& last, double radius)
+        : m_bounds(first), m_first(first), m_last(last), m_radius_squared(radius * radius)
+    {
+        m_bounds.add(last);
+        m_bounds.expand(radius);
+    }
+
+    explicit PaintFootprint(const std::vector<Vec2d>& polygon)
+        : m_polygon(&polygon), m_bounds(polygon.front())
+    {
+        for (const auto& point : polygon) m_bounds.add(point);
+    }
+
+    enum class Coverage { Outside, Partial, Inside };
+    const detail::Bounds& bounds() const { return m_bounds; }
+
+    bool contains(const Vec2d& point) const
+    {
+        return m_polygon ? detail::in_polygon(point, *m_polygon) :
+            (point - detail::closest(point, m_first, m_last)).squaredNorm() <= m_radius_squared;
+    }
+
+    Coverage classify(const detail::Triangle& triangle, const detail::Bounds& bounds) const
+    {
+        using namespace detail;
+        if (!m_bounds.overlaps(bounds)) return Coverage::Outside;
+        const int inside = int(std::count_if(triangle.begin(), triangle.end(), [this](const Vec2d& point) {
+            return contains(point);
+        }));
+        if (m_polygon) {
+            for (size_t i = 0, j = m_polygon->size() - 1; i < m_polygon->size(); j = i++) {
+                const auto& a = (*m_polygon)[j];
+                const auto& b = (*m_polygon)[i];
+                if (in_triangle(a, triangle)) return Coverage::Partial;
+                for (size_t edge = 0; edge < 3; ++edge)
+                    if (intersection(a, b, triangle[edge], triangle[(edge + 1) % 3]))
+                        return Coverage::Partial;
+            }
+            return inside == 3 ? Coverage::Inside : inside ? Coverage::Partial : Coverage::Outside;
+        }
+        if (inside == 3) return Coverage::Inside; // A capsule is convex.
+        if (inside || in_triangle(m_first, triangle) || in_triangle(m_last, triangle))
+            return Coverage::Partial;
+        for (size_t edge = 0; edge < 3; ++edge) {
+            const auto& a = triangle[edge];
+            const auto& b = triangle[(edge + 1) % 3];
+            if (intersection(a, b, m_first, m_last) ||
+                (closest(m_first, a, b) - m_first).squaredNorm() <= m_radius_squared ||
+                (closest(m_last, a, b) - m_last).squaredNorm() <= m_radius_squared)
+                return Coverage::Partial;
+        }
+        return Coverage::Outside;
+    }
+
+private:
+    const std::vector<Vec2d>* m_polygon {nullptr};
+    detail::Bounds m_bounds;
+    Vec2d m_first {0, 0}, m_last {0, 0};
+    double m_radius_squared {0};
+};
+
 } // namespace Slic3r::AI::SurfaceSelection

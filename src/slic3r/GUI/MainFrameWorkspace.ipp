@@ -756,6 +756,36 @@ void MainFrame::update_layout()
     Layout();
 }
 
+#ifdef __WXMSW__
+void MainFrame::request_external_model_import(const std::vector<boost::filesystem::path>& files)
+{
+    if (files.size() > 1) {
+        wxMessageBox(_L("请一次导入一个模型文件"), _L("导入模型"), wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    if (!files.empty()) {
+        const auto& file = files.front();
+        const auto filename = into_u8(from_path(file));
+        if (is_gcode_file(filename) || is_gcode_3mf(filename)) {
+            select_tab(TAB_ID_PREPARE);
+            if (is_gcode_3mf(filename))
+                m_plater->load_project(from_path(file), "<loadall>");
+            else
+                m_plater->load_gcode(from_path(file));
+            return;
+        }
+        if (!is_external_model_file(filename)) {
+            wxMessageBox(_L("无法读取这个模型文件。"), _L("导入未完成"), wxOK | wxICON_ERROR, this);
+            return;
+        }
+    }
+
+    if (!m_redesign_shell_active) show_redesign_shell(true);
+    if (auto* host = m_ai_feature_host ? m_ai_feature_host->model_generation_host() : nullptr)
+        host->request_external_model_import(files.empty() ? boost::filesystem::path{} : files.front());
+}
+#endif
+
 bool MainFrame::settings_printer_switch_blocked() const
 {
     return m_redesign_shell && m_redesign_shell->settings_printer_switch_blocked();
@@ -976,12 +1006,16 @@ bool MainFrame::route_legacy_command_to_redesign(const char *command, const wxSt
 {
     if (!m_redesign_shell_active)
         return false;
+    const bool import_model = std::strcmp(command, "Ctrl+I") == 0 || std::strcmp(command, "Import model") == 0;
+#ifdef __WXMSW__
+    // The shared import entry restores the current page on cancel or failure.
+    if (import_model) return false;
+#endif
     if (m_redesign_shell && m_redesign_shell->owns_model_workflow() &&
         (std::strcmp(command, "Ctrl+O") == 0 || std::strcmp(command, "Open Project") == 0 ||
          std::strcmp(command, "Ctrl+N") == 0 || std::strcmp(command, "New Project") == 0 ||
          std::strcmp(command, "Ctrl+S") == 0 || std::strcmp(command, "Ctrl+Shift+S") == 0 ||
-         std::strcmp(command, "Ctrl+I") == 0 || std::strcmp(command, "Import model") == 0 ||
-         std::strcmp(command, "Import Zip Archive") == 0)) {
+         import_model || std::strcmp(command, "Import Zip Archive") == 0)) {
         if (!m_plater || m_plater->is_background_process_slicing()) return true;
         return !m_redesign_shell->navigate_to_tab(TAB_ID_PREPARE);
     }

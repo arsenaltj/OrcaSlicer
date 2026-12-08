@@ -3,6 +3,7 @@
 #include "ModelGenerationPresentation.hpp"
 #include "ModelPreview3D.hpp"
 #include "BeautyWorkbenchControls.hpp"
+#include "BeautyPaintCandidate.hpp"
 #include "BeautyWorkbenchTransactionController.hpp"
 #include "WorkbenchStyle.hpp"
 #include "slic3r/GUI/AI/Model/BeautyDocument.hpp"
@@ -90,6 +91,104 @@ void apply_workbench_parameter_theme(wxWindow* parameters)
 }
 
 }
+void ModelGenerationPanel::clear_beauty_paint_candidate()
+{
+    if (!m_beauty_paint_candidate) return;
+    m_beauty_paint_candidate.reset();
+    m_finishing_candidate.clear();
+    m_finishing_source.clear();
+    m_finishing_result = {};
+}
+
+void ModelGenerationPanel::export_beauty_paint_candidate()
+{
+    const auto failed = [this](const std::string& error) {
+        m_finishing_running = m_busy = m_save_and_return = false;
+        if (m_beauty_transactions) m_beauty_transactions->finish(false, false, error);
+        m_finishing_status->SetLabel(_L("涂色草稿已保留，无法保存新版本。") + " " + from_u8(error));
+        refresh_controls();
+    };
+    try {
+        const auto draft = m_model_preview->beauty_paint_geometry();
+        if (!draft || !m_beauty_matched_colors)
+            throw std::runtime_error("细分涂色草稿缺少完整的耗材绑定。");
+        const auto match = *m_beauty_matched_colors;
+        const auto original = m_model_preview->original_appearance_reference();
+        const auto source = m_displayed_model_path;
+        const auto root = generated_models_root();
+        const auto id = "finish-paint-" + new_request_id();
+        const auto destination = temp_path(id, "obj");
+        auto companion = destination;
+        companion.replace_extension(".source-appearance.obj");
+        auto candidate = std::make_shared<BeautyPaintCandidate>(destination, companion);
+        const auto sequence = m_sequence;
+        const auto session = m_beauty_session->revision();
+        const auto canceled = std::make_shared<std::atomic<bool>>(false);
+        m_finishing_canceled = canceled;
+        m_beauty_publication_committed.reset();
+        m_finishing_running = m_busy = true;
+        m_finishing_status->SetLabel(_L("正在校验和保存细分涂色…"));
+        refresh_controls();
+        Presentation::background_tasks().retire(m_finishing_worker);
+        wxWeakRef<ModelGenerationPanel> weak(this);
+        m_finishing_worker = std::thread([weak, candidate, draft, match, original, source, root, id,
+                                          sequence, session, canceled] {
+            std::string error;
+            try {
+                const auto stop = [canceled] { return canceled->load(); };
+                candidate->version = write_beauty_paint_version(candidate->files, source, root, original, *draft, match, stop);
+                if (!ModelPreview3D::prepare_model(candidate->files.model, candidate->preview, error,
+                        {}, {}, true, stop, nullptr, candidate->version.appearance, true) ||
+                    !candidate->preview.has_source_appearance ||
+                    candidate->preview.geometry_id != candidate->version.matched.geometry_id ||
+                    candidate->preview.artifact_sha256 != candidate->version.matched.source_sha256)
+                    throw std::runtime_error(error.empty() ? "细分版本的预览回读不一致。" : error);
+                candidate->preview.prepare_render_geometry(stop);
+            } catch (const std::exception& failure) { error = failure.what(); }
+            wxGetApp().CallAfter([weak, candidate, source, source_hash = match.source_sha256,
+                                  source_faces = match.face_slots.size(), id, sequence, session, canceled, error] {
+                if (!weak || weak->m_shutdown || weak->m_sequence != sequence ||
+                    !weak->m_beauty_session->is_current(session) || weak->m_finishing_canceled != canceled) return;
+                auto* self = weak.get();
+                Presentation::background_tasks().retire(self->m_finishing_worker);
+                self->m_finishing_running = self->m_busy = false;
+                const bool ready = error.empty() && !canceled->load() &&
+                    self->m_displayed_model_path == source && self->beauty_color_match_current();
+                if (self->m_beauty_transactions) self->m_beauty_transactions->finish(ready, false, error);
+                if (!ready) {
+                    self->m_save_and_return = false;
+                    self->m_finishing_status->SetLabel(_L("涂色草稿已保留。") + " " + (canceled->load()
+                        ? _L("保存已取消。") : error.empty() ? _L("耗材配置或模型已变化。") : from_u8(error)));
+                    self->refresh_controls();
+                    return;
+                }
+                self->m_finishing_source_context = self->capture_model_context();
+                self->m_finishing_source = source;
+                self->m_finishing_candidate = candidate->files.model;
+                self->m_finishing_id = id;
+                self->m_finishing_options = {};
+                auto& result = self->m_finishing_result;
+                result = {};
+                result.success = true;
+                result.source_sha256 = source_hash;
+                result.output_sha256 = candidate->version.matched.source_sha256;
+                result.faces_before = source_faces;
+                result.faces_after = candidate->preview.triangles;
+                result.vertices = candidate->preview.vertices;
+                const auto size = candidate->preview.bounds.size();
+                for (size_t c = 0; c < 3; ++c) result.dimensions[c] = size[c];
+                self->m_beauty_paint_candidate = candidate;
+                self->accept_model_finishing();
+                if (!self->m_finishing_running) {
+                    self->clear_beauty_paint_candidate();
+                    self->m_save_and_return = false;
+                    self->refresh_controls();
+                }
+            });
+        });
+    } catch (const std::exception& error) { failed(error.what()); }
+}
+
 void ModelGenerationPanel::export_semantic_candidate()
 {
     wxWeakRef<ModelGenerationPanel> lifetime(this);

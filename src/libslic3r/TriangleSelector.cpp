@@ -1246,6 +1246,192 @@ bool TriangleSelector::select_triangle_recursive(int facet_idx, const Vec3i32 &n
     return true;
 }
 
+TriangleSelector::FacetVertices TriangleSelector::facet_vertices(const Triangle& tr) const
+{
+    return {m_vertices[tr.verts_idxs[0]].v, m_vertices[tr.verts_idxs[1]].v, m_vertices[tr.verts_idxs[2]].v};
+}
+
+bool TriangleSelector::paint_facet(int facet, EnforcerBlockerType state, float edge_limit,
+                                  const FacetCoverage& coverage)
+{
+    assert(!m_cursor);
+    assert(facet >= 0 && facet < m_orig_size_indices);
+    assert(std::isfinite(edge_limit) && edge_limit > 0.f);
+    this->set_edge_limit(edge_limit);
+    return this->paint_facet_recursive(facet, m_neighbors[facet], state, coverage);
+}
+
+bool TriangleSelector::paint_facet_recursive(int facet, const Vec3i32& neighbors,
+    EnforcerBlockerType state, const FacetCoverage& coverage)
+{
+    const auto& tr = m_triangles[facet];
+    if (!tr.is_split() && tr.get_state() == state) return false;
+    const auto overlap = coverage(facet_vertices(tr));
+    if (overlap == Coverage::Outside) return false;
+    if (overlap == Coverage::Inside) {
+        undivide_triangle(facet);
+        m_triangles[facet].set_state(state);
+        return true;
+    }
+    const bool was_split = tr.is_split();
+    if (!was_split) split_triangle(facet, neighbors);
+    if (!m_triangles[facet].is_split()) {
+        if (overlap != Coverage::BoundaryInside) return false;
+        m_triangles[facet].set_state(state);
+        return true;
+    }
+
+    bool changed = false;
+    const int child_count = m_triangles[facet].number_of_split_sides() + 1;
+    for (int i = 0; i < child_count; ++i) {
+        const auto& parent = m_triangles[facet];
+        changed |= paint_facet_recursive(parent.children[i], child_neighbors(parent, neighbors, i), state, coverage);
+    }
+    if (changed || !was_split) remove_useless_children(facet);
+    return changed;
+}
+
+std::optional<TriangleSelector::TriangleSplittingData> TriangleSelector::encode_facet_paint(
+    const FacetVertices& original, const std::vector<PaintedFacet>& parts)
+{
+    struct FaceCoordinates {
+        Vec3d origin, u, v, normal;
+        double area_squared;
+        explicit FaceCoordinates(const FacetVertices& corners)
+            : origin(corners[0].cast<double>()), u(corners[1].cast<double>() - origin),
+              v(corners[2].cast<double>() - origin), normal(u.cross(v)), area_squared(normal.squaredNorm()) {}
+
+        bool contains(const Vec3f& vertex) const
+        {
+            if (area_squared <= 0.0) return false;
+            const Vec3d p = vertex.cast<double>() - origin;
+            const double b = p.cross(v).dot(normal) / area_squared;
+            const double c = u.cross(p).dot(normal) / area_squared;
+            constexpr double tolerance = 0.0001;
+            return b >= -tolerance && c >= -tolerance && b + c <= 1.0 + tolerance &&
+                std::abs(p.dot(normal)) <= tolerance * std::sqrt(area_squared);
+        }
+    };
+    if (parts.empty()) return std::nullopt;
+    const FaceCoordinates frame(original);
+    if (frame.area_squared <= 0.0) return std::nullopt;
+    double area = 0.0;
+    std::vector<const PaintedFacet*> work;
+    work.reserve(parts.size());
+    for (const auto& part : parts) {
+        if (part.state > EnforcerBlockerType::ExtruderMax ||
+            !std::all_of(part.corners.begin(), part.corners.end(), [&](const Vec3f& vertex) {
+                return vertex.allFinite() && frame.contains(vertex);
+            })) return std::nullopt;
+        const FaceCoordinates piece(part.corners);
+        area += std::sqrt(piece.area_squared);
+        work.push_back(&part);
+    }
+    const auto expected = std::sqrt(frame.area_squared);
+    if (std::abs(area - expected) > expected * 0.001) return std::nullopt;
+
+    indexed_triangle_set mesh;
+    mesh.vertices.assign(original.begin(), original.end());
+    mesh.indices.emplace_back(0, 1, 2);
+    const TriangleMesh source(std::move(mesh));
+    TriangleSelector selector(source);
+    const auto encode = [&](auto&& self, int facet, const Vec3i32& neighbors,
+                            const std::vector<const PaintedFacet*>& cells, unsigned depth) -> bool {
+        const auto color = cells.front()->state;
+        if (std::all_of(cells.begin(), cells.end(), [color](const auto* cell) { return cell->state == color; })) {
+            selector.m_triangles[facet].set_state(color);
+            return true;
+        }
+        if (depth == 24) return false;
+
+        // Strict export also triangulates seams. A seam split can be expressed
+        // by one edge split followed by another on its child.
+        for (int sides : {3, 2, 1}) {
+            for (int edge = 0; edge < (sides == 3 ? 1 : 3); ++edge) {
+                selector.m_triangles[facet].set_division(sides, edge);
+                selector.perform_split(facet, neighbors, EnforcerBlockerType::NONE);
+                std::array<std::vector<const PaintedFacet*>, 4> groups;
+                bool follows_edges = true;
+                for (const auto* cell : cells) {
+                    int child = 0;
+                    for (; child <= sides; ++child) {
+                        const auto id = selector.m_triangles[facet].children[child];
+                        const FaceCoordinates region(selector.facet_vertices(selector.m_triangles[id]));
+                        if (std::all_of(cell->corners.begin(), cell->corners.end(),
+                                [&](const Vec3f& vertex) { return region.contains(vertex); })) {
+                            groups[child].push_back(cell);
+                            break;
+                        }
+                    }
+                    if (child > sides) {
+                        follows_edges = false;
+                        break;
+                    }
+                }
+                if (follows_edges) {
+                    for (int child = 0; child <= sides; ++child) {
+                        const auto& parent = selector.m_triangles[facet];
+                        const auto id = parent.children[child];
+                        if (groups[child].empty() ||
+                            !self(self, id, selector.child_neighbors(parent, neighbors, child), groups[child], depth + 1)) {
+                            follows_edges = false;
+                            break;
+                        }
+                    }
+                }
+                if (follows_edges) return true;
+                selector.undivide_triangle(facet);
+            }
+        }
+        return false;
+    };
+    if (!encode(encode, 0, selector.m_neighbors[0], work, 0)) return std::nullopt;
+    return selector.serialize();
+}
+
+void TriangleSelector::visit_facet(int facet, const FacetVisitor& visitor) const
+{
+    assert(facet >= 0 && facet < int(m_triangles.size()));
+    const auto& tr = m_triangles[facet];
+    if (tr.is_split()) {
+        for (int child = 0; child <= tr.number_of_split_sides(); ++child)
+            visit_facet(tr.children[child], visitor);
+    } else {
+        visitor(facet_vertices(tr), tr.get_state());
+    }
+}
+
+std::optional<EnforcerBlockerType> TriangleSelector::facet_state_at(int facet, const Vec3f& point) const
+{
+    assert(facet >= 0 && facet < m_orig_size_indices);
+    const auto contains = [&](const Triangle& triangle) {
+        // The ray hit belongs to this original surface. Test its projected
+        // barycentric position inclusively so a shared midpoint edge cannot
+        // leave a gap in sampling after serialization or subdivision.
+        const auto vertices = facet_vertices(triangle);
+        const Vec3d a = vertices[0].cast<double>();
+        const Vec3d u = vertices[1].cast<double>() - a;
+        const Vec3d v = vertices[2].cast<double>() - a;
+        const Vec3d p = point.cast<double>() - a;
+        const Vec3d normal = u.cross(v);
+        const double area = normal.squaredNorm();
+        if (area == 0.) return false;
+        const double b = p.cross(v).dot(normal) / area;
+        const double c = u.cross(p).dot(normal) / area;
+        constexpr double tolerance = 1e-6;
+        return b >= -tolerance && c >= -tolerance && b + c <= 1. + tolerance;
+    };
+    const auto find = [&](const auto& self, int index) -> std::optional<EnforcerBlockerType> {
+        const auto& triangle = m_triangles[index];
+        if (!contains(triangle)) return std::nullopt;
+        if (!triangle.is_split()) return triangle.get_state();
+        for (int child = 0; child <= triangle.number_of_split_sides(); ++child)
+            if (const auto hit = self(self, triangle.children[child])) return hit;
+        return std::nullopt;
+    };
+    return find(find, facet);
+}
+
 void TriangleSelector::set_facet(int facet_idx, EnforcerBlockerType state)
 {
     assert(facet_idx < m_orig_size_indices);
@@ -1338,7 +1524,7 @@ void TriangleSelector::split_triangle(int facet_idx, const Vec3i32 &neighbors)
 
     // In case the object is non-uniformly scaled, transform the
     // points to world coords.
-    if (! m_cursor->uniform_scaling) {
+    if (m_cursor && !m_cursor->uniform_scaling) {
         for (size_t i=0; i<pts.size(); ++i) {
             pts_transformed[i] = m_cursor->trafo * (*pts[i]);
             pts[i] = &pts_transformed[i];
@@ -1830,11 +2016,12 @@ void TriangleSelector::get_facets(std::vector<indexed_triangle_set>& facets_per_
     }
 }
 
-indexed_triangle_set TriangleSelector::get_facets_strict(EnforcerBlockerType state, std::vector<int> *out_source) const
+indexed_triangle_set TriangleSelector::get_facets_strict(std::optional<EnforcerBlockerType> state,
+    std::vector<int>* out_source, std::vector<EnforcerBlockerType>* out_states) const
 {
     indexed_triangle_set out;
-    if (out_source)
-        out_source->clear();
+    if (out_source) out_source->clear();
+    if (out_states) out_states->clear();
 
     size_t num_vertices = 0;
     for (const Vertex &v : m_vertices)
@@ -1849,7 +2036,7 @@ indexed_triangle_set TriangleSelector::get_facets_strict(EnforcerBlockerType sta
         }
 
     for (int itriangle = 0; itriangle < m_orig_size_indices; ++ itriangle) {
-        this->get_facets_strict_recursive(m_triangles[itriangle], m_neighbors[itriangle], state, out.indices);
+        this->get_facets_strict_recursive(m_triangles[itriangle], m_neighbors[itriangle], state, out.indices, out_states);
         // Everything the recursion just appended came from this original triangle, whatever depth it
         // was split to. Recording it here keeps the recursive helpers untouched.
         if (out_source)
@@ -1866,17 +2053,20 @@ indexed_triangle_set TriangleSelector::get_facets_strict(EnforcerBlockerType sta
 void TriangleSelector::get_facets_strict_recursive(
     const Triangle                              &tr,
     const Vec3i32                                 &neighbors,
-    EnforcerBlockerType                          state,
-    std::vector<stl_triangle_vertex_indices>    &out_triangles) const
+    std::optional<EnforcerBlockerType>           state,
+    std::vector<stl_triangle_vertex_indices>    &out_triangles,
+    std::vector<EnforcerBlockerType>*            out_states) const
 {
     if (tr.is_split()) {
         for (int i = 0; i <= tr.number_of_split_sides(); ++ i)
             this->get_facets_strict_recursive(
                 m_triangles[tr.children[i]],
                 this->child_neighbors(tr, neighbors, i),
-                state, out_triangles);
-    } else if (tr.get_state() == state)
+                state, out_triangles, out_states);
+    } else if (!state || tr.get_state() == *state) {
         this->get_facets_split_by_tjoints({tr.verts_idxs[0], tr.verts_idxs[1], tr.verts_idxs[2]}, neighbors, out_triangles);
+        if (out_states) out_states->resize(out_triangles.size(), tr.get_state());
+    }
 }
 
 void TriangleSelector::get_facets_split_by_tjoints(const Vec3i32 &vertices, const Vec3i32 &neighbors, std::vector<stl_triangle_vertex_indices> &out_triangles) const

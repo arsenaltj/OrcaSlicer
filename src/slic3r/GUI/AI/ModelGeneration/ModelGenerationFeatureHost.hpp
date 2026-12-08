@@ -98,6 +98,7 @@ public:
     bool import_workbench_model_async(const AI::ModelImportRequest& request,
         std::shared_ptr<WorkbenchImportSession> session, WorkbenchImportProgress progress,
         WorkbenchImportCompletion completion);
+    void request_external_model_import(const boost::filesystem::path& source);
     bool request_open_workbench();
     void present_existing_workbench();
     void set_workbench_presented(bool presented);

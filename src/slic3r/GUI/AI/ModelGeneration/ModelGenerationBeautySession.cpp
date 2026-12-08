@@ -97,7 +97,7 @@ bool ModelGenerationPanel::finishing_workbench_layout_ready(bool enabled) const
         m_preview_message && m_result_summary && m_preview_kind && m_model_decision_panel;
     if (!common_ready) return false;
     return enabled ? m_local_recolor_toggle != nullptr :
-        m_workbench_model_status && m_workbench_history_toggle && m_finishing_gray;
+        m_workbench_overview_actions && m_workbench_history_toggle && m_finishing_gray;
 }
 
 void ModelGenerationPanel::set_finishing_workbench(bool enabled)
@@ -119,9 +119,9 @@ void ModelGenerationPanel::set_finishing_workbench(bool enabled)
     if (enabled) {
         m_model_page->GetSizer()->Detach(m_comparison_panel);
         m_comparison_panel->Reparent(m_workbench_view_host);
-        // Keep the toolbar and status above the preview.
-        m_workbench_view_host->GetSizer()->Insert(2, m_comparison_panel, 1, wxEXPAND);
+        m_workbench_view_host->GetSizer()->Add(m_comparison_panel, 1, wxEXPAND);
     } else {
+        layout_workbench_overview();
         m_workbench_view_host->GetSizer()->Detach(m_comparison_panel);
         m_comparison_panel->Reparent(m_model_page);
         m_model_page->GetSizer()->Insert(0, m_comparison_panel, 1, wxEXPAND | wxALL, FromDIP(12));
@@ -129,7 +129,8 @@ void ModelGenerationPanel::set_finishing_workbench(bool enabled)
     GetSizer()->Show(m_generation_content, !enabled, true);
     m_generation_header->Show(!enabled);
     m_workbench_shell->Show(enabled);
-    SetBackgroundColour(enabled ? wxColour(49, 49, 54) : *wxWHITE);
+    SetBackgroundColour(enabled ? m_workbench_shell->GetParent()->GetBackgroundColour() : *wxWHITE);
+    if (enabled) m_workbench_shell->SetBackgroundColour(m_workbench_shell->GetParent()->GetBackgroundColour());
     m_model_preview->set_selection_preview_suppressed(enabled &&
         ((!m_finishing_candidate.empty() && !m_finishing_before) || (!m_finishing_accepted_path.empty() &&
          m_displayed_model_path == m_finishing_accepted_path)));
@@ -140,7 +141,8 @@ void ModelGenerationPanel::set_finishing_workbench(bool enabled)
     m_reset_model_view->Show(!enabled);
     apply_workbench_theme(m_finishing_panel, enabled);
     apply_workbench_theme(m_workbench_footer, enabled);
-    if (!m_workbench_history_sidebar_mounted) apply_workbench_theme(m_workbench_history_panel, enabled);
+    if (!m_workbench_history_sidebar_mounted)
+        apply_workbench_theme(m_workbench_history_panel, enabled, workbench_overview_history_fill);
     if (enabled && m_workbench_history_search && !m_workbench_history_sidebar_mounted) {
         m_workbench_history_search->SetBackgroundColour(wxColour(49, 49, 54));
         m_workbench_history_search->SetForegroundColour(wxColour(235, 235, 235));
@@ -148,14 +150,19 @@ void ModelGenerationPanel::set_finishing_workbench(bool enabled)
     update_workbench_history_visibility();
     if (m_model_preview && m_model_preview->GetParent()) {
         auto* model_card = m_model_preview->GetParent();
+        // The workbench stage supplies the frame. Fill the model column all
+        // the way to its clip region and the shared edge with history.
+        const int preview_margin = enabled ? 0 : FromDIP(10);
+        m_comparison_panel->GetSizer()->GetItem(model_card)->SetBorder(preview_margin);
+        model_card->GetSizer()->GetItem(m_model_preview)->SetBorder(preview_margin);
         model_card->SetWindowStyleFlag(enabled ? wxBORDER_NONE : wxBORDER_SIMPLE);
         model_card->SetMinSize(enabled ? wxSize(FromDIP(420), FromDIP(480))
                                        : wxSize(FromDIP(440), FromDIP(560)));
         m_model_preview->SetMinSize(enabled ? wxSize(FromDIP(420), FromDIP(480))
                                             : wxSize(FromDIP(420), FromDIP(280)));
-        model_card->SetBackgroundColour(enabled ? wxColour(49, 49, 54) : *wxWHITE);
+        model_card->SetBackgroundColour(enabled ? workbench_overview_card_fill : *wxWHITE);
         if (model_card->GetParent())
-            model_card->GetParent()->SetBackgroundColour(enabled ? wxColour(49, 49, 54) : wxColour(241, 244, 245));
+            model_card->GetParent()->SetBackgroundColour(enabled ? workbench_overview_card_fill : wxColour(241, 244, 245));
     }
     // Switching views is not a model transaction. Keep the current Beauty
     // timeline so returning to the workbench can still undo its edits.
@@ -203,7 +210,7 @@ PostGenerationUiState ModelGenerationPanel::post_generation_ui_state() const
         m_model_preview_ready,
         !m_displayed_model_path.empty(),
         m_busy || m_preview_loading || m_workbench_import_running || m_beauty_restore_running,
-        m_finishing_running || m_workbench_check_running,
+        m_finishing_running || (m_workbench_check_running && !has_external_workbench_model()),
         (m_beauty_transactions && m_beauty_transactions->processing()) ||
             (m_model_preview && m_model_preview->semantic_processing()) ||
             (m_portrait_task && m_portrait_task->snapshot().running()) ||
@@ -236,6 +243,12 @@ PostGenerationUiState ModelGenerationPanel::post_generation_ui_state() const
 void ModelGenerationPanel::update_finishing_selection()
 {
     m_model_preview->set_beauty_editing_active(m_finishing_workbench && m_workbench_editing);
+    if (m_workbench_editing && m_beauty_overlay_bar) {
+        // A pending stroke owns its projection and its current tool until it finishes or is cancelled.
+        if (!m_model_preview->beauty_edit_input_pending())
+            m_model_preview->set_selection_enabled(post_generation_ui_state().can_edit && !m_model_preview->cell_editing());
+        return;
+    }
     const bool local = m_finishing_workbench && m_workbench_editing && (m_finishing_tool->GetSelection() == 1 || m_finishing_tool->GetSelection() == 4 || m_finishing_tool->GetSelection() == 5);
     m_model_preview->set_selection_enabled(local && post_generation_ui_state().can_edit &&
         !m_workbench_check_running && !m_model_preview->semantic_processing() &&
@@ -278,9 +291,9 @@ void ModelGenerationPanel::refresh_model_finishing()
     const bool transaction_busy = (m_portrait_task && m_portrait_task->snapshot().running()) || m_workbench_check_running || (m_beauty_transactions && m_beauty_transactions->processing()) ||
         m_model_preview->semantic_processing() ||
         (m_finishing_workbench && m_model_preview->selection_busy());
-    const bool show_beauty_actions = m_finishing_workbench && m_workbench_editing && !m_workbench_check_running &&
+    const bool show_beauty_actions = m_finishing_workbench && m_workbench_editing && !m_beauty_overlay_bar && !m_workbench_check_running &&
         !(m_workbench_auto_repair && (m_finishing_running || pending));
-    const bool show_finishing_panel = m_finishing_workbench && m_workbench_editing &&
+    const bool show_finishing_panel = m_finishing_workbench && m_workbench_editing && !m_beauty_overlay_bar &&
         (ready || m_finishing_running || pending);
     const bool repaint_layout = m_finishing_workbench &&
         (m_finishing_panel->IsShown() != show_finishing_panel ||
@@ -296,7 +309,7 @@ void ModelGenerationPanel::refresh_model_finishing()
     m_workbench_footer->Show(show_beauty_actions);
     const auto beauty_source = pending ? m_finishing_candidate : m_displayed_model_path;
     const auto ui_state = post_generation_ui_state();
-    if (workbench_beauty_editing_available && m_beauty_controls) {
+    if ((workbench_beauty_editing_available || has_external_workbench_model()) && m_beauty_controls) {
         m_beauty_controls->set_color_gate(m_beauty_color_gate_state, m_beauty_color_gate_message);
         m_beauty_controls->synchronize(beauty_source, ui_state.can_edit,
             m_finishing_workbench && m_workbench_editing,
@@ -445,6 +458,7 @@ void ModelGenerationPanel::refresh_model_finishing()
 void ModelGenerationPanel::reset_beauty_asset()
 {
     if (!m_beauty_session) return;
+    clear_beauty_paint_candidate();
     reset_portrait_session();
     // Explicit history navigation starts a new asset, not an unmatched Beauty
     // session inherited from the previous model.

@@ -55,6 +55,8 @@ public:
 class ExtendedAssimpIO final : public Assimp::DefaultIOSystem
 {
 public:
+    explicit ExtendedAssimpIO(bool uri_dependencies) : m_uri_dependencies(uri_dependencies) {}
+
     bool Exists(const char* path) const override
     {
         boost::system::error_code error;
@@ -75,10 +77,21 @@ public:
     }
 
 private:
-    static boost::filesystem::path wide_path(const char* path)
+    boost::filesystem::path wide_path(const char* path) const
     {
-        return Slic3r::extended_path(boost::filesystem::path(boost::nowide::widen(path)));
+        const auto to_native = [](const std::string& name) {
+            return Slic3r::extended_path(boost::filesystem::path(boost::nowide::widen(name)).lexically_normal());
+        };
+        const auto native = to_native(path);
+        if (!m_uri_dependencies || std::strchr(path, '%') == nullptr) return native;
+        boost::system::error_code error;
+        if (boost::filesystem::is_regular_file(native, error)) return native;
+        const auto decoded = resource_path::percent_decode_copy(path);
+        if (decoded.find('\0') != std::string::npos) return native;
+        return to_native(decoded);
     }
+
+    bool m_uri_dependencies;
 };
 #endif
 
@@ -421,8 +434,9 @@ bool load_assimp_textured_model(const std::string& path, TexturedMesh& out, std:
 
     Assimp::Importer importer;
 #ifdef _WIN32
-    if (path.rfind("\\\\?\\", 0) == 0)
-        importer.SetIOHandler(new ExtendedAssimpIO);
+    const bool uri_dependencies = boost::iends_with(path, ".gltf");
+    if (uri_dependencies || path.rfind("\\\\?\\", 0) == 0)
+        importer.SetIOHandler(new ExtendedAssimpIO(uri_dependencies));
 #endif
     const unsigned int flags = assimp_import_flags(path);
     configure_importer(importer, path, flags);
