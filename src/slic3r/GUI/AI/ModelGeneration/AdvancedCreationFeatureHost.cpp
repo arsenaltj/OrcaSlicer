@@ -191,6 +191,58 @@ void AdvancedCreationFeatureHost::observe_model_job(const std::string& job, bool
     m_model_monitor.observe(job, reference, restart, std::move(visual));
     if (open_route && m_model_state_listener) m_model_state_listener(m_model_monitor.snapshot(), true);
 }
+namespace {
+
+nlohmann::json local_draft_json(const std::string& group, const LocalDraft& local)
+{
+    using Json = nlohmann::json;
+    const auto& options = local.input.geometry;
+    return Json {{"schema", "advanced-local-draft-v1"}, {"group_id", group},
+        {"draft", AdvancedMultiviewClient::design_json(local.input.design)}, {"uploads", local.input.uploads},
+        {"replaced_uploads", local.input.replaced_uploads}, {"upload_revisions", local.input.upload_revisions},
+        {"invalidated_uploads", local.invalidated_uploads}, {"invalidated_versions", local.invalidated_versions},
+        {"model_selected", local.model_selected}, {"model_seen", local.model_seen}, {"dirty", local.dirty},
+        {"deferred_text_operations", local.deferred_text_operations},
+        {"geometry", {{"provider", options.provider}, {"model", options.model}, {"face_limit", options.face_limit},
+          {"geometry_quality", options.geometry_quality}, {"texture_quality", options.texture_quality}, {"output_format", options.output_format}}}};
+}
+
+LocalDraft parse_local_draft(const std::string& group, const nlohmann::json& value)
+{
+    if (value.at("schema") != "advanced-local-draft-v1" || value.at("group_id") != group)
+        throw std::runtime_error("identity");
+    LocalDraft local;
+    const auto& draft = value.at("draft");
+    local.input.design = {draft.at("prompt"), draft.at("style"), draft.at("custom_style"),
+                          draft.at("design_provider"), draft.at("design_model")};
+    local.input.uploads = value.at("uploads").get<std::array<std::string,4>>();
+    local.input.replaced_uploads = value.at("replaced_uploads").get<std::array<bool,4>>();
+    local.input.upload_revisions = value.at("upload_revisions").get<std::array<std::uint64_t,4>>();
+    local.invalidated_uploads = value.at("invalidated_uploads").get<std::array<bool,4>>();
+    local.invalidated_versions = value.at("invalidated_versions").get<std::array<std::string,4>>();
+    local.model_selected = value.at("model_selected").get<std::array<bool,4>>();
+    local.model_seen = value.at("model_seen").get<std::array<bool,4>>();
+    local.dirty = value.at("dirty").get<bool>();
+    local.deferred_text_operations = value.value("deferred_text_operations", std::array<std::string, 4>{});
+    const auto& options = value.at("geometry");
+    local.input.geometry = {options.at("provider"), options.at("model"), options.at("face_limit"),
+                            options.at("geometry_quality"), options.at("texture_quality"), options.at("output_format")};
+    return local;
+}
+
+std::optional<InputMode> receipt_input_mode(const nlohmann::json& receipt)
+{
+    const auto intent = receipt.find("design_request");
+    if (intent == receipt.end() || !intent->is_object() || intent->value("scope", std::string()) != "all_inputs")
+        return std::nullopt;
+    const auto mode = intent->value("input_mode", std::string());
+    for (const auto candidate : {InputMode::Image, InputMode::Text, InputMode::ImageText})
+        if (mode == input_mode_name(candidate)) return candidate;
+    return std::nullopt;
+}
+
+} // namespace
+
 void AdvancedCreationFeatureHost::publish() { save_local_draft(); if (m_listener) m_listener(); }
 
 bool AdvancedCreationFeatureHost::save_local_draft(const LocalDraft* candidate)
@@ -199,14 +251,7 @@ bool AdvancedCreationFeatureHost::save_local_draft(const LocalDraft* candidate)
     if (!group || group->id != m_session.context().group_id ||
         !AdvancedMultiviewClient::valid_id(group->id) || m_unreadable_local_drafts.count(group->id)) return false;
     const auto local = candidate ? *candidate : m_session.local_draft();
-    const auto& options = local.input.geometry;
-    const Json value = {{"schema", "advanced-local-draft-v1"}, {"group_id", group->id},
-        {"draft", AdvancedMultiviewClient::design_json(local.input.design)}, {"uploads", local.input.uploads},
-        {"replaced_uploads", local.input.replaced_uploads}, {"upload_revisions", local.input.upload_revisions},
-        {"invalidated_uploads", local.invalidated_uploads}, {"invalidated_versions", local.invalidated_versions},
-        {"model_selected", local.model_selected}, {"model_seen", local.model_seen}, {"dirty", local.dirty},
-        {"geometry", {{"provider", options.provider}, {"model", options.model}, {"face_limit", options.face_limit},
-          {"geometry_quality", options.geometry_quality}, {"texture_quality", options.texture_quality}, {"output_format", options.output_format}}}};
+    const auto value = local_draft_json(group->id, local);
     const auto previous = m_written_local_drafts.find(group->id);
     if (previous != m_written_local_drafts.end() && previous->second == value) return true;
     try {
@@ -225,7 +270,7 @@ bool AdvancedCreationFeatureHost::save_local_draft(const LocalDraft* candidate)
     }
 }
 
-void AdvancedCreationFeatureHost::restore_local_draft(const std::string& group)
+void AdvancedCreationFeatureHost::restore_local_draft(const std::string& group, const Json* text_receipt)
 {
     try {
         const auto path = m_cache / "drafts" / (group + ".json");
@@ -234,23 +279,14 @@ void AdvancedCreationFeatureHost::restore_local_draft(const std::string& group)
             throw std::runtime_error("draft");
         boost::filesystem::ifstream stream(path, std::ios::binary);
         const auto value = Json::parse(stream);
-        if (value.at("schema") != "advanced-local-draft-v1" || value.at("group_id") != group)
-            throw std::runtime_error("identity");
-        LocalDraft local;
-        const auto& draft = value.at("draft");
-        local.input.design = {draft.at("prompt"), draft.at("style"), draft.at("custom_style"),
-                              draft.at("design_provider"), draft.at("design_model")};
-        local.input.uploads = value.at("uploads").get<std::array<std::string,4>>();
-        local.input.replaced_uploads = value.at("replaced_uploads").get<std::array<bool,4>>();
-        local.input.upload_revisions = value.at("upload_revisions").get<std::array<std::uint64_t,4>>();
-        local.invalidated_uploads = value.at("invalidated_uploads").get<std::array<bool,4>>();
-        local.invalidated_versions = value.at("invalidated_versions").get<std::array<std::string,4>>();
-        local.model_selected = value.at("model_selected").get<std::array<bool,4>>();
-        local.model_seen = value.at("model_seen").get<std::array<bool,4>>();
-        local.dirty = value.at("dirty").get<bool>();
-        const auto& options = value.at("geometry");
-        local.input.geometry = {options.at("provider"), options.at("model"), options.at("face_limit"),
-                                options.at("geometry_quality"), options.at("texture_quality"), options.at("output_format")};
+        auto local = parse_local_draft(group, value);
+        if (text_receipt && text_receipt->contains("upload_revisions")) {
+            const auto revisions = text_receipt->at("upload_revisions").get<std::array<std::uint64_t, 4>>();
+            const auto operation = text_receipt->at("operation_id").get<std::string>();
+            for (std::size_t slot = 0; slot < AllViews.size(); ++slot)
+                if (local.invalidated_uploads[slot] && revisions[slot] == local.input.upload_revisions[slot])
+                    local.deferred_text_operations[slot] = operation;
+        }
         m_session.restore_local_draft(local);
         m_written_local_drafts[group] = value;
         m_unreadable_local_drafts.erase(group);
@@ -467,7 +503,7 @@ void AdvancedCreationFeatureHost::refresh_history()
 
 void AdvancedCreationFeatureHost::ingest(Json group, CallbackContext context, bool restore, std::function<void()> done,
                                         std::optional<InputDraft> saved_input, AdvancedMultiviewClient::Error failed,
-                                        std::string history_target)
+                                        std::string history_target, std::string submission)
 {
     auto parsed = AdvancedMultiviewClient::parse_group(group, m_cache);
     if (!m_session.matches(context)) return;
@@ -507,11 +543,45 @@ void AdvancedCreationFeatureHost::ingest(Json group, CallbackContext context, bo
         m_model_monitor.reset();
         context = m_session.begin_open(history_target);
     }
+    const Json* text_receipt = nullptr;
+    const auto receipt = m_pending_receipts.find(submission);
+    if (receipt != m_pending_receipts.end() && receipt->second.value("group_id", std::string()) == parsed->id) {
+        const auto& saved = receipt->second;
+        try {
+            const auto mode = receipt_input_mode(saved);
+            if (mode == InputMode::Text && saved.contains("upload_revisions")) text_receipt = &saved;
+            if (mode && saved.value("new_group", false) && saved.contains("initial_local_draft") &&
+                (!m_session.group() || m_session.group()->id != parsed->id)) {
+                auto local = parse_local_draft(parsed->id, saved.at("initial_local_draft"));
+                saved_input = Session::project_design_input(local.input, mode);
+                if (saved.contains("_session_epoch")) {
+                    // The same editor may have changed while the request was awaiting reconciliation.
+                    const auto live = m_session.local_draft();
+                    for (std::size_t slot = 0; slot < AllViews.size(); ++slot)
+                        local.invalidated_uploads[slot] = local.invalidated_uploads[slot] || live.invalidated_uploads[slot];
+                    local.input = live.input;
+                    local.dirty = local.dirty || live.dirty;
+                } else {
+                    m_session.select_input_mode(*mode);
+                }
+                m_session.restore_local_draft(local);
+                restore = false;
+            }
+        } catch (const std::exception&) {
+            m_poll_pending = false;
+            m_command_state = CommandState::Idle;
+            m_message = "原任务的本地草稿无法读取，当前请求记录已保留。";
+            if (m_listener) m_listener();
+            return;
+        }
+    }
+    if (!restore && text_receipt)
+        m_session.defer_uploads_for_text(submission, text_receipt->at("upload_revisions").get<std::array<std::uint64_t, 4>>());
     if (!m_session.apply_snapshot(std::move(*parsed), context, restore, saved_input ? &*saved_input : nullptr)) {
         m_poll_pending = false; m_command_state = CommandState::Idle;
         if (failed) failed("draft_changed"); publish(); return;
     }
-    if (restore) restore_local_draft(context.group_id);
+    if (restore) restore_local_draft(context.group_id, text_receipt);
     if (!history_target.empty()) m_command_state = CommandState::Idle;
     if (m_session.group() && !m_session.group()->model_job_id.empty())
         observe_model_job(m_session.group()->model_job_id, false);
@@ -579,7 +649,7 @@ void AdvancedCreationFeatureHost::ingest(Json group, CallbackContext context, bo
                 catch (const boost::filesystem::filesystem_error&) {}
             }
             const bool has_text = input.design.prompt.size() <= 2000 &&
-                input.design.prompt.find_first_not_of(" \r\n\t") != std::string::npos;
+                !normalize_description(input.design.prompt).empty();
             weak->m_session.select_input_mode(has_front ? (has_text ? InputMode::ImageText : InputMode::Image) :
                 (has_text ? InputMode::Text : InputMode::Image));
         }
@@ -633,6 +703,11 @@ void AdvancedCreationFeatureHost::poll()
 void AdvancedCreationFeatureHost::save_draft(std::function<void()> done, AdvancedMultiviewClient::Error failed)
 {
     if (!m_session.group() || !m_session.draft_dirty()) { if (done) done(); return; }
+    if (m_session.has_deferred_uploads()) {
+        if (save_local_draft()) { if (done) done(); }
+        else if (failed) failed("local_storage_failed");
+        return;
+    }
     if (!m_session.group()->active_operation_id.empty() || m_session.group()->model_busy) {
         m_save_timer.StartOnce(1000); if (done) done(); return;
     }
@@ -781,7 +856,7 @@ void AdvancedCreationFeatureHost::generate_design(Confirm confirm, GenerationRej
         m_command_state = CommandState::Exclusive; m_message.clear(); m_save_timer.Stop();
         const auto views = m_session.all_design_views();
         const auto prepare_input = [this, input, mode, views, confirm](const std::string& id,
-                                                                    std::uint64_t revision, bool new_group) {
+                std::uint64_t revision, bool new_group, const Json* created_uploads = nullptr) {
             const auto& group = m_session.group();
             auto request = AdvancedMultiviewClient::design_json(input.design);
             request["command_id"] = new_identity();
@@ -797,8 +872,19 @@ void AdvancedCreationFeatureHost::generate_design(Confirm confirm, GenerationRej
                     request["base_versions"][view_name(view)] = visible.usable ? Json(visible.version_id) : Json(nullptr);
                 }
             }
+            std::optional<std::array<std::string, 4>> reference_assets;
+            if (*mode != InputMode::Text) {
+                reference_assets.emplace();
+                for (auto view : views) {
+                    auto& asset = (*reference_assets)[index(view)];
+                    if (created_uploads)
+                        asset = created_uploads->at(view_name(view)).at("asset_id").get<std::string>();
+                    else if (group)
+                        asset = boost::filesystem::path(group->uploads[index(view)]).stem().string();
+                }
+            }
             m_command_state = CommandState::Exclusive;
-            prepare(id, std::move(request), confirm, m_session.command_context(), new_group);
+            prepare(id, std::move(request), confirm, m_session.command_context(), new_group, {}, reference_assets);
         };
         const auto context = m_session.command_context();
         if (!m_session.group()) {
@@ -808,7 +894,8 @@ void AdvancedCreationFeatureHost::generate_design(Confirm confirm, GenerationRej
                     if (m_session.matches(context.callback)) { m_command_state = CommandState::Idle; publish(); }
                     return;
                 }
-                prepare_input(id, value.at("group").at("revision").get<std::uint64_t>(), true);
+                const auto& created = value.at("group");
+                prepare_input(id, created.at("revision").get<std::uint64_t>(), true, &created.at("uploads"));
             }), error());
         } else if (*mode != InputMode::Text && (input.uploads != m_session.group()->uploads ||
                    std::any_of(input.replaced_uploads.begin(), input.replaced_uploads.end(), [](bool value) { return value; }))) {
@@ -1153,20 +1240,21 @@ bool AdvancedCreationFeatureHost::accept_model_job(const Json& job, const ModelJ
 }
 
 void AdvancedCreationFeatureHost::prepare(const std::string& group, Json request, Confirm confirm,
-                                        CommandContext context, bool new_group, std::function<void(bool)> submitted)
+                                        CommandContext context, bool new_group, std::function<void(bool)> submitted,
+                                        std::optional<std::array<std::string, 4>> reference_assets)
 {
     const auto intent = request.value("design_request", Json());
     const bool single = intent.is_object() && intent.value("scope", std::string()) == "single_view";
     auto expected = m_session.all_design_views();
     if (single) expected = {*parse_view(intent.at("target_view").get<std::string>())};
     m_client.request("POST", "/groups/" + group + "/plans", request,
-        complete([this, group, confirm, context, new_group, intent, expected, single, submitted, request](Json value) {
+        complete([this, group, confirm, context, new_group, intent, expected, single, submitted, request, reference_assets](Json value) {
             if ((m_editing_guard && !m_editing_guard()) || !m_session.matches_command(context, false)) {
                 if (submitted) submitted(false);
                 m_command_state = CommandState::Idle; publish(); return;
             }
             auto plan = value.at("plan");
-            if (!intent.is_null() && !AdvancedMultiviewClient::design_plan_matches(plan,request,group,expected)) {
+            if (!intent.is_null() && !AdvancedMultiviewClient::design_plan_matches(plan, request, group, expected, reference_assets)) {
                 m_command_state = CommandState::Idle;
                 m_message = "设计图计划与本次生成范围不一致，请更新匹配的服务后重试。";
                 if (submitted) submitted(false);
@@ -1195,24 +1283,29 @@ void AdvancedCreationFeatureHost::run_plan(const std::string& group, Json plan, 
     const auto input_epoch = frozen.at("input_epoch").get<std::string>();
     const auto intent = plan.value("design_request", Json());
     const bool single = intent.is_object() && intent.value("scope", std::string()) == "single_view";
-    if (!save_pending_receipt({{"schema", "advanced-desktop-submission-v1"}, {"group_id", group},
+    Json receipt {{"schema", "advanced-desktop-submission-v1"}, {"group_id", group},
         {"operation_id", plan.at("id")}, {"new_group", new_group},
-        {"design_targets", target_names}, {"input_epoch", input_epoch}, {"design_request", intent}})) {
+        {"design_targets", target_names}, {"input_epoch", input_epoch}, {"design_request", intent}};
+    const auto mode = receipt_input_mode(receipt);
+    if (new_group && mode)
+        receipt["initial_local_draft"] = local_draft_json(group, m_session.local_draft());
+    if (mode == InputMode::Text)
+        receipt["upload_revisions"] = m_session.draft().upload_revisions;
+    if (!save_pending_receipt(std::move(receipt))) {
         // A local edit has not reached POST yet. Do not leave an unsent
         // request blocking an explicit retry after storage is repaired.
-        if (single) clear_pending_receipt(plan.at("id").get<std::string>());
+        if (single || (new_group && intent.is_object() && intent.contains("input_mode")))
+            clear_pending_receipt(plan.at("id").get<std::string>());
         if (submitted) submitted(false);
         m_command_state = CommandState::Idle; publish(); return;
     }
     const auto context = m_session.context();
     const auto operation = plan.at("id").get<std::string>();
-    const auto initial_projection = new_group && intent.is_object() && intent.contains("input_mode") ?
-        std::optional<InputDraft>{m_session.design_input()} : std::nullopt;
     if (single && submitted) m_single_submissions[operation] = submitted;
     m_client.request("POST", "/groups/" + group + "/operations",
         {{"command_id", plan.at("id")}, {"plan_id", plan.at("id")},
          {"confirmation_fingerprint", plan.at("confirmation_fingerprint")}},
-        complete([this, group, new_group, context, operation, target_names, input_epoch, single, intent, initial_projection](Json response) {
+        complete([this, group, new_group, context, operation, target_names, input_epoch, single, intent](Json response) {
             if (!m_session.matches(context)) return;
             m_command_state = CommandState::Idle;
             if ((single || (intent.is_object() && intent.contains("input_mode"))) &&
@@ -1232,10 +1325,11 @@ void AdvancedCreationFeatureHost::run_plan(const std::string& group, Json plan, 
             if (new_group) m_session.arm_initial_design_guidance(callback, targets, input_epoch);
             else if (!single) m_session.track_initial_design_plan(callback, targets, input_epoch);
             m_poll_pending = true;
-            m_client.request("GET", "/groups/" + group, {}, complete([this, callback, new_group, operation, initial_projection](Json value) {
+            m_client.request("GET", "/groups/" + group, {}, complete([this, callback, new_group, operation](Json value) {
                 if (!m_session.matches(callback)) return;
-                ingest(std::move(value.at("group")), callback, new_group && !initial_projection,
-                    [this, operation] { clear_pending_receipt(operation); refresh_history(); }, initial_projection);
+                ingest(std::move(value.at("group")), callback, new_group, [this, operation] {
+                    if (finish_design_receipt(operation)) refresh_history();
+                }, {}, {}, {}, operation);
             }, false, true), error(false, true));
             publish();
         }), single ? single_design_error(submitted) : error());
@@ -1257,9 +1351,11 @@ bool AdvancedCreationFeatureHost::save_pending_receipt(Json receipt)
         const auto destination = receipt.contains("_receipt_path") ? boost::filesystem::path(receipt.at("_receipt_path").get<std::string>()) :
             folder / (operation + ".json");
         const auto partial = boost::filesystem::path(destination.string() + ".part");
-        boost::filesystem::ofstream output(partial, std::ios::binary | std::ios::trunc);
         auto durable = receipt; durable.erase("_receipt_path"); durable.erase("_session_epoch");
-        output << durable.dump(); output.close();
+        const auto encoded = durable.dump();
+        if (encoded.size() > 65536) throw std::runtime_error("receipt too large");
+        boost::filesystem::ofstream output(partial, std::ios::binary | std::ios::trunc);
+        output << encoded; output.close();
         if (!output) throw std::runtime_error("write");
         if (Slic3r::rename_file(partial.string(), destination.string())) throw std::runtime_error("rename");
         m_pending_receipts[operation]["_receipt_path"] = destination.string();
@@ -1279,6 +1375,16 @@ bool AdvancedCreationFeatureHost::has_pending_receipt() const
 {
     return std::any_of(m_pending_receipts.begin(), m_pending_receipts.end(),
         [this](const auto& item) { return receipt_is_current(item.second); });
+}
+
+bool AdvancedCreationFeatureHost::finish_design_receipt(const std::string& operation)
+{
+    const auto receipt = m_pending_receipts.find(operation);
+    if (receipt != m_pending_receipts.end() &&
+        (receipt->second.contains("initial_local_draft") || receipt_input_mode(receipt->second) == InputMode::Text) &&
+        !save_local_draft()) return false;
+    clear_pending_receipt(operation);
+    return m_pending_receipts.count(operation) == 0;
 }
 
 void AdvancedCreationFeatureHost::clear_pending_receipt(const std::string& operation)
@@ -1395,6 +1501,17 @@ void AdvancedCreationFeatureHost::settle_receipt(const std::string& operation, b
                 clear_pending_receipt(operation); m_message = "原确认请求未受理，可以重新确认生成。"; publish(); return;
             }
             const bool model_request = receipt.value("kind", std::string("design")) == "model";
+            if (!model_request && receipt_input_mode(receipt)) {
+                const auto accepted = value.find("operation");
+                if (accepted == value.end() || !accepted->is_object() ||
+                    accepted->value("id", std::string()) != operation ||
+                    accepted->value("group_id", std::string()) != group ||
+                    accepted->value("design_request", Json()) != receipt.at("design_request")) {
+                    m_message = "原任务身份与请求记录不一致，请保留记录后重试核对。";
+                    publish();
+                    return;
+                }
+            }
             if (!model_request) {
                 const auto found = m_single_submissions.find(operation);
                 if (found != m_single_submissions.end()) {
@@ -1435,13 +1552,15 @@ void AdvancedCreationFeatureHost::settle_receipt(const std::string& operation, b
             }
             // Reconcile the current group in place. Image synchronization must
             // not reset its selection or delay the accepted task projection.
-            ingest(std::move(value.at("group")), callback, restore && !model_request, [this, operation, announce_recovery, current] {
-                clear_pending_receipt(operation);
-                if (!current()) return;
-                if (!has_pending_receipt()) m_message = announce_recovery
-                    ? "原请求已恢复，没有新建生成请求。" : std::string();
-                refresh_history();
-            });
+            ingest(std::move(value.at("group")), callback, restore && !model_request,
+                [this, operation, announce_recovery, callback, model_request, current] {
+                    if (model_request) clear_pending_receipt(operation);
+                    else if (!finish_design_receipt(operation)) return;
+                    if (model_request ? !current() : !m_session.matches(callback)) return;
+                    if (!has_pending_receipt()) m_message = announce_recovery
+                        ? "原请求已恢复，没有新建生成请求。" : std::string();
+                    refresh_history();
+                }, {}, {}, {}, model_request ? std::string() : operation);
         }, false, false, false), failed);
     if (current()) publish();
 }

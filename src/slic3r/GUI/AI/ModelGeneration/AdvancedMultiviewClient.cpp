@@ -10,7 +10,8 @@
 
 namespace Slic3r::GUI {
 bool AdvancedMultiviewClient::design_plan_matches(const Json& plan, const Json& request, const std::string& group,
-                                                 const std::vector<AdvancedCreation::ViewId>& targets)
+                                                 const std::vector<AdvancedCreation::ViewId>& targets,
+                                                 const std::optional<std::array<std::string, 4>>& reference_assets)
 {
     try {
         const auto& intent = request.at("design_request");
@@ -25,14 +26,22 @@ bool AdvancedMultiviewClient::design_plan_matches(const Json& plan, const Json& 
             const auto& mode = intent.at("input_mode");
             const auto& frozen = plan.at("frozen");
             const auto& uploads = frozen.at("uploads");
-            if (!uploads.is_object() || plan.at("draft").at("prompt") != request.at("prompt")) return false;
-            if (mode == "text")
-                return frozen.at("source") == "text" && std::all_of(uploads.begin(), uploads.end(), [](const Json& upload) { return upload.is_null(); });
-            if ((mode != "image" && mode != "image_text") || frozen.at("source") != "image") return false;
+            if (!uploads.is_object() || uploads.size() != AdvancedCreation::AllViews.size() ||
+                plan.at("draft").at("prompt") != request.at("prompt")) return false;
+            const bool text = mode == "text";
+            if ((!text && mode != "image" && mode != "image_text") ||
+                frozen.at("source") != (text ? "text" : "image")) return false;
             for (auto view : AdvancedCreation::AllViews) {
-                const char* name = AdvancedCreation::view_name(view);
-                const bool included = std::find(targets.begin(), targets.end(), view) != targets.end();
-                if (uploads.at(name).is_object() != included) return false;
+                const auto& upload = uploads.at(AdvancedCreation::view_name(view));
+                const bool included = !text && std::find(targets.begin(), targets.end(), view) != targets.end();
+                if (!included) {
+                    if (!upload.is_null()) return false;
+                    continue;
+                }
+                if (!upload.is_object()) return false;
+                const auto asset = upload.at("asset_id").get<std::string>();
+                if (!valid_id(asset) || (reference_assets && asset != (*reference_assets)[AdvancedCreation::index(view)]))
+                    return false;
             }
             return true;
         }
@@ -368,6 +377,7 @@ std::optional<AdvancedCreation::GroupSnapshot> AdvancedMultiviewClient::parse_gr
             if (source.contains("current") && source["current"].is_object()) {
                 const auto& current = source["current"];
                 target.sha256 = current.at("sha256").get<std::string>();
+                target.version_operation_id = current.value("operation_id", std::string());
                 target.image_path = asset_path(root, result.id, target.version_id).string();
                 target.usable = target.sha256.size() == 64;
             }
