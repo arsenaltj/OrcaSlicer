@@ -170,6 +170,19 @@ Windows Release 源码身份 `91ea0ec2b7ba78c1c05bcaa9c4e1e1face70b7560e22105a5e
 
 Windows Release 源码身份 `2b2fa670c300dc56129e1b42330d66ac96842c7388cb60702f1e9234a60cb66f`。同窗口 200% 缩放实测阶段切换条、标题行和页签均上移 36 DIP。Windows 实窗 5/5 通过，覆盖三页签、上传说明、2D/3D 切换、草稿和新建、100%/200% 短窗口滚动及固定底部按钮。模型调用 0 次，已恢复原 200% 缩放。验收证据 `.tmp/dev/evidence/advanced-sidebar-heading-20261208/index.html`，构建收据 `.tmp/dev/logs/20261208-165648-930/result.json`。
 
+<a id="creation-input-pr-104-20261208"></a>
+### 智能与高级模式输入和界面提交集成
+
+2026-12-08 本机会话将三个本地提交推到 `codex/task/ai-creation-ux-20261208`，提交 [PR #104](https://github.com/arsenaltj/OrcaSlicer/pull/104) 到 `codex/team/integration`。最新远端基点 `430fe958a17abc087c7cbbd2ec15a23fbeb3aead` 已是本地候选 `fadd5f6ac4a8ae9ccefde711f40010572b53c00f` 的祖先。集成锁、文档同步检查、Windows C++ 334/334 和 Sidecar 离线 116/116 均通过。
+
+独立审查固定同一 base/head 并[同步到 PR](https://github.com/arsenaltj/OrcaSlicer/pull/104#issuecomment-7512595785)。`PR104-001` 的纯文结果被未保存主图挡住、`PR104-002` 的首次回执恢复丢另一页草稿均为 P1 阻塞建议。`PR104-003` 的首尾空白误判为 P2。开发者随后确认三项均本次修复。PR #104 的原候选 `fadd5f6ac4` 已合入，集成提交 `18ea321dae`。记录见 `.tmp/dev/evidence/ai-creation-ux-pr-20261208/`。
+
+#### PR #104 三项回归修复
+
+开发者确认 `PR104-001`、`PR104-002`、`PR104-003` 均本次修改。本机会话基于 `fadd5f6ac4` 更新 `AdvancedCreationSession`、`AdvancedCreationFeatureHost`、`AdvancedMultiviewClient` 和定向用例。纯文设计绑定已受理任务及视图版本，保留延后的本地参考图。首次提交在本地回执保存草稿并在同任务正常或回执恢复时合并。高级全局描述以规范化值构造计划，编辑器保留原文和计数，回读核对具体参考图身份。
+
+Windows Release 和 AI 集成检查通过。C++ 高级创作 122/122，Sidecar 离线 116/116。回执和纯文结果由离线测试回放。Windows 实窗覆盖两个文字页签的全空白拦截、原文与计数、页签往返和新建。模型调用 0 次。证据 `.tmp/dev/evidence/pr104-fixes-20261208/index.html`，实窗构建 `.tmp/dev/logs/20261208-195627-209/result.json`，C++ 回归 `.tmp/dev/logs/20261208-201145-435/result.json`。原 PR #104 已合入。最新集成 `18ea321dae` 与修复起点的源码树一致，本地已快进同步，三项修复从该基点提交后续 PR 并重新进行独立审查。
+
 ---
 
 <a id="smart-creation-input-tabs-20261207"></a>
