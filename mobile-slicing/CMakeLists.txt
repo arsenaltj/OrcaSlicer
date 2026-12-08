@@ -199,7 +199,8 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
  if(NOT jpeg_POPULATED)
   FetchContent_Populate(jpeg)
  endif()
- if(NOT EXISTS "${jpeg_SOURCE_DIR}/jpeglib.h")
+ set(_orca_jpeg_source_include "${jpeg_SOURCE_DIR}/src")
+ if(NOT EXISTS "${_orca_jpeg_source_include}/jpeglib.h")
   message(FATAL_ERROR "Pinned libjpeg-turbo source is missing jpeglib.h")
  endif()
  include(ExternalProject)
@@ -235,7 +236,7 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
   BUILD_BYPRODUCTS "${_orca_jpeg_archive}")
  add_library(jpeg-static STATIC IMPORTED GLOBAL)
  set_target_properties(jpeg-static PROPERTIES IMPORTED_LOCATION "${_orca_jpeg_archive}"
-  INTERFACE_INCLUDE_DIRECTORIES "${jpeg_SOURCE_DIR};${jpeg_BINARY_DIR}")
+  INTERFACE_INCLUDE_DIRECTORIES "${_orca_jpeg_source_include};${jpeg_BINARY_DIR}")
  add_dependencies(jpeg-static orca_mobile_jpeg_external)
  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
  set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -252,7 +253,7 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
  FetchContent_MakeAvailable(assimp)
  set(BUILD_LIST core,imgcodecs,imgproc CACHE STRING "" FORCE)
  set(JPEG_LIBRARY "${_orca_jpeg_archive}" CACHE FILEPATH "" FORCE)
- set(JPEG_INCLUDE_DIR "${jpeg_SOURCE_DIR}" CACHE PATH "" FORCE)
+ set(JPEG_INCLUDE_DIR "${_orca_jpeg_source_include}" CACHE PATH "" FORCE)
  set(PNG_LIBRARY png_static CACHE STRING "" FORCE)
  set(PNG_PNG_INCLUDE_DIR "${png_SOURCE_DIR};${png_BINARY_DIR}" CACHE STRING "" FORCE)
  foreach(_option BUILD_TESTS BUILD_PERF_TESTS BUILD_EXAMPLES BUILD_JAVA BUILD_opencv_apps BUILD_opencv_python2 BUILD_opencv_python3
@@ -442,7 +443,7 @@ target_link_libraries(orca_slicer_core PRIVATE "$<LINK_ONLY:png_static>" "$<LINK
 if(ORCA_MOBILE_TEXTURE_IMPORT)
  target_link_libraries(orca_slicer_core PRIVATE assimp jpeg-static opencv_core opencv_imgproc opencv_imgcodecs)
  add_dependencies(orca_slicer_core orca_mobile_jpeg_external)
- target_include_directories(orca_slicer_core PRIVATE "${jpeg_SOURCE_DIR}" "${jpeg_BINARY_DIR}"
+ target_include_directories(orca_slicer_core PRIVATE "${_orca_jpeg_source_include}" "${jpeg_BINARY_DIR}"
   "${opencv_SOURCE_DIR}/include" "${opencv_BINARY_DIR}"
   "${opencv_SOURCE_DIR}/modules/core/include" "${opencv_SOURCE_DIR}/modules/imgproc/include"
   "${opencv_SOURCE_DIR}/modules/imgcodecs/include" ${OpenCV_INCLUDE_DIRS})
