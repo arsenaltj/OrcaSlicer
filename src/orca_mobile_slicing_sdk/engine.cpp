@@ -144,12 +144,19 @@ Json request_snapshot(const Json& request)
     effective.update(request);
     return effective;
 }
+void restore_source_execution_config(LoadedProject& project,const Json& request);
 LoadedProject load(const Json& request,const std::string& workspace,const std::function<void()>& check={})
 {
-    LoadedProject project=load_project(text(request,"inputPath"),request.value("config",Json::object()),
+    const auto operation=text(request,"operation");
+    const bool sourceExecution=request.value("sourceMaterialPlanVersion",0)==1 &&
+        operation!="prepareSourceMaterialPlan" && operation!="inspectSourceMaterials";
+    // Source model/paint/commands are reconstructed independently. A complete
+    // source-plan execution image must not merge missing original machine keys.
+    LoadedProject project=load_project(text(request,"inputPath"),sourceExecution?Json::object():request.value("config",Json::object()),
         request.value("transforms",Json::array()),workspace,request.value("projectCommands",Json::array()),text(request,"selectedPlateId"),check,
         request.value("texturedSource",Json::object()));
     if (request.contains("inputSha256") && request["inputSha256"]!=project.inputSha256) throw std::runtime_error("INPUT_IDENTITY_MISMATCH");
+    if(sourceExecution)restore_source_execution_config(project,request);
     project.metadata["projectId"]=request.value("projectId",Json());
     project.metadata["revision"]=request.value("projectRevision",request.value("revision",Json(1)));
     project.metadata["quality"]=text(request,"quality","standard");
@@ -234,6 +241,24 @@ Json export_native_project(LoadedProject& project,const Json& request,const std:
 
 #include "color_manufacturing_config.inc"
 #include "source_material_plan.inc"
+void restore_source_execution_config(LoadedProject& project,const Json& request)
+{
+    if(!request.value("executeEffectiveConfig",false) || !request.contains("config") ||
+       !request.contains("expectedPlanSha256") || !request.at("expectedPlanSha256").is_string())
+        throw std::runtime_error("SOURCE_MATERIAL_EXECUTION_IDENTITY_REQUIRED");
+    auto restored=restore_effective_config(request.at("config"));
+    // Recompute from the unchanged original source and explicit current routing,
+    // recipes, process and machine overrides. Never accept the supplied config
+    // merely because it can deserialize or a caller supplied its matching hash.
+    const auto native=prepare_source_material_plan(project,request);
+    if(request.at("expectedPlanSha256")!=native.at("planSha256"))throw std::runtime_error("SOURCE_MATERIAL_PLAN_CHANGED");
+    if(config_json(restored)!=native.at("manufacturingConfig"))throw std::runtime_error("SOURCE_MATERIAL_EXECUTION_CONFIG_CHANGED");
+    project.config=std::move(restored);
+    const auto* colors=project.config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+    const auto* mapping=project.config.option<Slic3r::ConfigOptionInts>("filament_map");
+    if(colors)project.metadata["colors"]=colors->values;
+    if(mapping)project.metadata["filamentMap"]=mapping->values;
+}
 #include "color_document_export.inc"
 
 void validate_material_compatibility(const LoadedProject& project)

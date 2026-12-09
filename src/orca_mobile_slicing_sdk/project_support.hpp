@@ -46,6 +46,10 @@ LoadedProject load_project(const std::string& inputPath,
 void apply_project_commands(LoadedProject& project, const Json& commands,
                             const std::function<void()>& check = {});
 void apply_config_overrides(Slic3r::DynamicPrintConfig& config, const Json& overrides);
+// Complete Native serialization, not a user patch or imported legacy profile.
+// Reconstruct concrete option types without inheriting absent source keys and
+// require exact serialization after parsing every value.
+Slic3r::DynamicPrintConfig restore_effective_config(const Json& serialized);
 // Strict user-edit boundary. Atomic per patch; import/replay of original native
 // profiles deliberately continues through apply_config_overrides.
 void apply_parameter_patch(Slic3r::DynamicPrintConfig& config, const Json& values, const std::string& scope);

@@ -119,3 +119,30 @@ the approved unchanged Model component and new Slicing component with distinct
 source/strip/dependency/approval identities. Compilation, static artifact checks
 and real device G-code qualification remain separate evidence; capabilities do
 not certify either original model has sliced successfully.
+
+## Complete effective configuration replay
+
+A source-plan execution (`sourceMaterialPlanVersion:1`, complete `config`,
+`executeEffectiveConfig:true`, and the existing `expectedPlanSha256`) restores
+the producer's serialized options as concrete Native types. It does not merge
+that complete image over the original profile. Original sourceConfig, paint,
+recipes and geometry/object/part command replay remain independent. Native
+recomputes the plan from the unchanged source and explicit bindings/overrides;
+both plan identity and complete typed config must match before update, analysis,
+validation or slicing may use it. Missing, unknown, malformed or noncanonical
+effective fields are rejected. Ordinary imports and partial updates retain their
+existing legacy/merge semantics. Descriptor and prepare operations do not enter
+this execution-only path.
+
+The public ABI regression is
+`mobile-slicing/tests/source_plan_config_replay_test.py OUTPUT --library LIBRARY`.
+Use a source-matched local-CPU library with its actual runtime dependencies.
+`--fixtures-only` emits a bounded synthetic 3MF and prepare JSON with five logical
+colors/two mixtures and eight source-only dynamic options; it is not execution.
+On an independently qualified target the existing
+`orca_mobile_slicing_json_gate WORKSPACE REQUEST_JSON RESULT_JSON` uses the same
+shipping C ABI. Use the actual prepare result's complete config and plan SHA for
+subsequent execution requests. Consumers must not replace actual Native readback
+with plan bytes or ignore difference keys. Host type tests, translation-unit
+checks, exact target artifact execution and original-model G-code qualification
+are separate evidence.

@@ -1,3 +1,17 @@
+# SOURCE-PLAN-CONFIG-REPLAY｜完整有效配置恢复（2026-12-10）
+
+**主线**　关联任务 task-20261210-source-plan-config-replay，基准SDK2280241a；原Mobile/SDK现场保留。
+
+**本轮**　源计划执行以真实ConfigOption恢复完整canonical配置，独立重算plan/config身份；普通patch仍沿原merge。保原sourceConfig、paint、配方及对象/几何命令。[契约](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md#complete-effective-configuration-replay)。
+
+**未结**　完整链接与真实Native prepare/update/inspect/slice链、正式新ARM64制品与原模型G-code未验证。
+
+**下一步**　冻结源码后独立review→QA；正式构建与用户真机按任务控制面协调。
+
+**计划变更**　用户诊断source-only动态字段回流的新证据恢复；历史失败不清零，当前宿主类型/TU证据不冒真实切片通过。
+
+---
+
 # SOURCE-MODEL-SLICING｜源3MF混色与GLB纹理制造（2026-12-08）
 
 独立 task-20261208-source-model-slicing-sdk，自当前移动批准 SDK 的 b1a96fce 基准实现 source logical/recipe 与 physical inventory 分域、原生重算证据和普通GLB纹理制造候选。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。当前源码/定向边界验证阶段，尚无完整链接、正式新SDK摄入及两个原模型的真实G-code通过声明。总体状态以控制面task.json为准。

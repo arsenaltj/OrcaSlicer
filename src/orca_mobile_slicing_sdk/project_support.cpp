@@ -2,6 +2,7 @@
 #include "preset_catalog.generated.hpp"
 #include "three_mf_inspection.hpp"
 #include "parameter_tokens.hpp"
+#include "typed_config_restore.hpp"
 #include "parameter_contract.hpp"
 #include "textured_source_contract.hpp"
 #include "geometry_tools_support.hpp"
@@ -849,6 +850,33 @@ Json config_json(const DynamicPrintConfig& config)
             result[key] = serialized_option(config,key,*option);
     }
     return result;
+}
+
+DynamicPrintConfig restore_effective_config(const Json& serialized)
+{
+    if(!serialized.is_object() || serialized.empty())throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_REQUIRED");
+    // A source-plan receipt is a complete config_json output. Missing static
+    // fields cannot turn a partial patch into an authoritative execution image.
+    for(const auto& key:DynamicPrintConfig::full_print_config().keys())
+        if(!serialized.contains(key))throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_INCOMPLETE:"+key);
+    DynamicPrintConfig restored;
+    for(auto it=serialized.begin();it!=serialized.end();++it) {
+        if(!it.value().is_string())throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_NOT_SERIALIZED:"+it.key());
+        const auto* definition=print_config_def.get(it.key());
+        if(!definition || !definition->shortcut.empty())throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_KEY_INVALID:"+it.key());
+        ConfigOption* option=restored.option(it.key(),true);
+        if(!option)throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_KEY_INVALID:"+it.key());
+        if(option->type()==coEnum || option->type()==coEnums) {
+            restored.set_key_value(it.key(),enum_option_with_definition(restored,it.key(),*option).release());
+            option=restored.option(it.key());
+        }
+        // deserialize() is the actual concrete ConfigOption parser. Calling
+        // ConfigBase::set_deserialize here would migrate canonical option text
+        // a second time (for example Normal -> Standard inside variant names).
+        detail::restore_typed_option(*option,it.value().get<std::string>());
+    }
+    if(config_json(restored)!=serialized)throw std::runtime_error("SOURCE_EFFECTIVE_CONFIG_READBACK_MISMATCH");
+    return restored;
 }
 
 Json describe_project(const LoadedProject& project)

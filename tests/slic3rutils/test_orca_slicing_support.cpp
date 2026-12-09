@@ -1029,11 +1029,19 @@ TEST_CASE("Source material producer retains five logical colors and two ordered 
         {"filament_diameter",{"1.75","1.75","1.75","1.75","1.75"}},{"filament_map",{"1","1","1","1","1"}},
         {"filament_is_mixed",{"0","0","0","1","1"}},{"filament_mixed_components",{"","","","2,3","3,1,2"}},
         {"filament_mixed_sublayer_ratios",{"","","","0.750000,0.250000","0.300000,0.350000,0.350000"}},
-        {"enable_mixed_color_sublayer","0"},{"nozzle_diameter",{"0.4"}},{"enable_prime_tower","0"},{"silent_mode","0"}};
+        {"enable_mixed_color_sublayer","0"},{"nozzle_diameter",{"0.4"}},{"enable_prime_tower","0"},{"silent_mode","0"},
+        {"bbl_use_printhost","0"},{"default_nozzle_volume_type",{"Standard","Standard","Standard","Standard"}},
+        {"deretract_speed_extruder_change",{"0"}},{"enable_filament_dynamic_map","0"},
+        {"extruder_variant_list",{"Direct Drive Standard","Direct Drive Standard","Direct Drive Standard","Direct Drive Standard"}},
+        {"filament_colour_type",{"1","1","1","1","1"}},{"filament_deretraction_speed",{"nil","nil","nil","nil","nil"}},
+        {"filament_long_retractions_when_cut",{"nil","nil","nil","nil","nil"}}};
     write_3mf_fixture(input.u8string(),basic_3mf_model({},true),one_plate(),profile);
     const auto sourceSha=file_sha256(input.u8string());Engine engine((directory/"workspace").u8string());
     Json request{{"inputPath",input.u8string()},{"inputSha256",sourceSha},{"projectId","source-plan"},{"projectRevision",1},
         {"operation","inspectSourceMaterials"}};
+    request["transforms"]=Json::array({{{"objectIndex",0},{"translation",{25,25,0}}}});
+    request["projectCommands"]=Json::array({{{"type","setParameters"},{"scope","project"},{"values",{{"layer_height",.27}}}},
+        {{"type","setParameters"},{"scope","object"},{"objectIndex",0},{"values",{{"wall_loops",2}}}}});
     const auto descriptor=engine.execute(request,{});
     REQUIRE(descriptor.at("kind")=="source-material-descriptor-v1");
     REQUIRE(descriptor.at("requiredPhysicalLogicalIds")==Json::array({0,1,2}));
@@ -1055,6 +1063,38 @@ TEST_CASE("Source material producer retains five logical colors and two ordered 
     CHECK(config.option<Slic3r::ConfigOptionInts>("filament_map")->values==std::vector<int>({6,3,1,3,1}));
     CHECK(config.option<Slic3r::ConfigOptionInts>("nozzle_temperature")->values.at(1)==215);
     CHECK(config.option<Slic3r::ConfigOptionInts>("nozzle_temperature")->values.at(3)==215);
+    // Complete producer bytes must survive actual source reload, update and
+    // subsequent inspection/execution. The original profile contains dynamic
+    // keys absent from FullPrintConfig and the Honor reset; patch merging leaks
+    // these back in, whereas full effective replay restores exactly the plan.
+    auto exact=restore_effective_config(plan.at("manufacturingConfig"));
+    CHECK(config_json(exact)==plan.at("manufacturingConfig"));
+    auto ordinary=load_project(input.u8string(),{{"layer_height","0.23"}});
+    CHECK(ordinary.config.option("bbl_use_printhost")!=nullptr);
+    CHECK(config_json(ordinary.config).at("layer_height")=="0.23");
+    auto execution=request;execution["config"]=plan.at("manufacturingConfig");execution["expectedPlanSha256"]=plan.at("planSha256");
+    execution["executeEffectiveConfig"]=true;execution["confirmMaterialMapping"]=true;execution["outputDir"]=(directory/"replayed").u8string();
+    for(const char* operation:{"update","analyze"}) {
+        execution["operation"]=operation;
+        const auto replayed=engine.execute(execution,{});
+        CHECK(replayed.at("project").at("config")==plan.at("manufacturingConfig"));
+        CHECK(replayed.at("project").at("colors")==colors);
+        CHECK(replayed.at("project").at("projectCommands")==request.at("projectCommands"));
+        CHECK(replayed.at("project").at("transforms")==request.at("transforms"));
+        CHECK(replayed.at("project").at("objects").at(0).at("config").at("wall_loops")=="2");
+    }
+    auto drift=execution;drift["config"]["layer_height"]="0.21";
+    CHECK_THROWS_WITH(engine.execute(drift,{}),"SOURCE_MATERIAL_EXECUTION_CONFIG_CHANGED");
+    drift=execution;drift["expectedPlanSha256"]=std::string(64,'0');
+    CHECK_THROWS_WITH(engine.execute(drift,{}),"SOURCE_MATERIAL_PLAN_CHANGED");
+    execution["operation"]="validateProject";
+    const auto inspected=engine.execute(execution,{});
+    CHECK(inspected.at("configSha256")==plan.at("configSha256"));
+    execution["operation"]="slice";execution["outputDir"]=(directory/"slice").u8string();
+    const auto sliced=engine.execute(execution,{});
+    CHECK(std::filesystem::is_regular_file(std::filesystem::u8path(sliced.at("gcodePath").get<std::string>())));
+    CHECK(sliced.at("actualSourceMaterialEvidence").at("planSha256")==plan.at("planSha256"));
+    CHECK(sliced.at("requestedConfigSha256")==plan.at("configSha256"));
     request["globalSnapshot"]["version"]=2;const auto same=engine.execute(request,{});
     CHECK(same.at("planSha256")==plan.at("planSha256"));CHECK(same.at("globalSnapshotSha256")!=plan.at("globalSnapshotSha256"));
     CHECK(json_sha256(Json::parse(plan.at("sourceIdentity").at("geometryCommandCanonicalJson").get<std::string>()))==plan.at("sourceIdentity").at("geometryCommandSha256"));

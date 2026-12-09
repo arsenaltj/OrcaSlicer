@@ -1,3 +1,13 @@
+<a id="source-plan-config-replay-20261210"></a>
+
+# 源计划完整有效配置恢复（2026-12-10）
+
+用户2778诊断显示真实Native工程config与plan失配；原3MF source-only字段前8键与诊断精确吻合。关联任务task-20261210-source-plan-config-replay在独立2280241a基准修复producer完整快照与consumer原profile merge不闭合：执行域用实际具体ConfigOption恢复完整序列化，再由原source/recipe/geometry/显式override独立重算校验plan与完整config，不能删字段或重写读回。普通导入/局部更新语义保持；[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md#complete-effective-configuration-replay)同步。
+
+主机实际类型/TU验证、完整Native运行、正式ARM64制品与原件G-code分层记录；源码冻结后独立review与QA再正式组包摄入。没有模拟器或自动设备操作。原失败/仲裁历史保留，任务控制面为唯一进度源。
+
+---
+
 <a id="source-model-slicing-sdk-20261208"></a>
 
 # 源3MF混色与GLB普通切片（2026-12-08）
