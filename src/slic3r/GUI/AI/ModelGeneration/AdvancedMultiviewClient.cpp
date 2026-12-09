@@ -378,6 +378,9 @@ std::optional<AdvancedCreation::GroupSnapshot> AdvancedMultiviewClient::parse_gr
                 const auto& current = source["current"];
                 target.sha256 = current.at("sha256").get<std::string>();
                 target.version_operation_id = current.value("operation_id", std::string());
+                const auto mode = current.find("input_mode");
+                target.pure_text_version = mode != current.end() && *mode == "text" &&
+                    valid_id(target.version_operation_id) && current.value("id", std::string()) == target.version_id;
                 target.image_path = asset_path(root, result.id, target.version_id).string();
                 target.usable = target.sha256.size() == 64;
             }

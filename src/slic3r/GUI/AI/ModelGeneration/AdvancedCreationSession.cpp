@@ -238,10 +238,11 @@ void Session::mark_draft_saved(const DesignDraft& saved)
         m_draft_dirty = false;
 }
 
-void Session::defer_uploads_for_text(const std::string& operation, const std::array<std::uint64_t, 4>& revisions)
+void Session::defer_uploads_for_text(const std::string& operation, const std::array<std::uint64_t, 4>& revisions,
+                                     const std::array<bool, 4>& targets)
 {
     for (std::size_t slot = 0; slot < AllViews.size(); ++slot)
-        if (m_invalidated_uploads[slot] && revisions[slot] == m_draft.upload_revisions[slot])
+        if (targets[slot] && m_invalidated_uploads[slot] && revisions[slot] == m_draft.upload_revisions[slot])
             m_deferred_text_operations[slot] = operation;
 }
 
@@ -256,8 +257,12 @@ bool Session::upload_blocks_view(std::size_t slot, const DesignView& view) const
     if (!m_invalidated_uploads[slot]) return false;
     const auto& operation = m_deferred_text_operations[slot];
     if (operation.empty()) return true;
-    if (!view.canonical_version_id.empty())
-        return view.version_operation_id != operation || view.canonical_version_id == m_invalidated_versions[slot];
+    if (!view.canonical_version_id.empty()) {
+        // A later attempt can fail while the service still publishes the verified text version.
+        // An upload edit's explicitly invalidated version remains excluded.
+        return view.canonical_version_id == m_invalidated_versions[slot] ||
+            (!view.pure_text_version && view.version_operation_id != operation);
+    }
     // Publish status for the tracked attempt while its result is pending or failed.
     return view.operation_id != operation;
 }
@@ -392,6 +397,7 @@ bool Session::apply_snapshot(GroupSnapshot snapshot, const CallbackContext& call
                 incoming.canonical_version_id.clear();
                 incoming.version_id.clear();
                 incoming.version_operation_id.clear();
+                incoming.pure_text_version = false;
                 incoming.sha256.clear();
                 incoming.image_path.clear();
                 incoming.asset_pending = false;
