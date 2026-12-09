@@ -183,6 +183,10 @@ inline ModelPreviewLoadResult prepare_model_preview_load(const boost::filesystem
 {
     ModelPreviewLoadResult result;
     result.prepared = std::make_shared<ModelPreview3D::PreparedModel>();
+    if (history_open && !history_metadata) {
+        result.error = "模型归档记录无效。";
+        return result;
+    }
     try {
         const bool ready = history_open
             ? prepare_history_preview(result.prepared, history_open, history_metadata, result.error, stopped)
@@ -214,12 +218,13 @@ inline ModelPreviewLoadResult prepare_model_preview_load(const boost::filesystem
         if (history_open && history_open->progress && !stopped())
             history_open->progress(ModelHistoryOpenEvent::Stage::Preview);
         if (!reused) result.prepared->prepare_render_geometry(stopped, share_exact_vertices);
-        const auto& saved_record = history_metadata->restoration_fields();
-        if (saved_record.contains("external_model") && !external_workbench_model(saved_record["external_model"])) {
+        const auto* saved_record = history_metadata ? &history_metadata->restoration_fields() : nullptr;
+        const bool has_external_model = saved_record && saved_record->contains("external_model");
+        if (has_external_model && !external_workbench_model((*saved_record)["external_model"])) {
             result.error = "模型归档记录无效。";
             return result;
         }
-        if (workbench_entry && !reused && !stopped() && !saved_record.contains("external_model")) {
+        if (workbench_entry && !reused && !stopped() && !has_external_model) {
             result.stage = "default_palette";
             result.prepared->prepare_default_workbench_palette();
         }

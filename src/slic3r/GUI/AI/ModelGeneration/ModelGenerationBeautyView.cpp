@@ -49,6 +49,12 @@ using BeautyGesture = ModelPreview3D::SelectionGesture;
 constexpr std::array beauty_overlay_gestures{BeautyGesture::LassoPaint, BeautyGesture::Paint,
     BeautyGesture::Eyedropper, BeautyGesture::LassoErase, BeautyGesture::BrushErase};
 constexpr int beauty_swatch_dip = 16;
+
+std::string beauty_slot_label(const PrinterFilamentPreview::NativeColorSlot& swatch)
+{
+    return (swatch.mixed ? u8"叠色 " : u8"耗材 ") + std::to_string(swatch.slot + 1);
+}
+
 // Native wrapping may keep an entire CJK sentence as one word. Measure the
 // displayed text so a narrow tool panel never truncates its instructions.
 void wrap_workbench_text(wxStaticText* label, int width, bool preserve_lines = false)
@@ -881,12 +887,10 @@ void ModelGenerationPanel::build_beauty_overlay(wxWindow* viewport)
     viewport->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { layout_beauty_overlay(); event.Skip(); });
 
     m_model_preview->set_eyedropper_callback([this](size_t slot) {
-        if (!m_workbench_editing || !post_generation_ui_state().can_edit || !m_beauty_matched_colors) return;
-        const auto palette = local_recolor_palette();
-        const auto color = std::find_if(palette.begin(), palette.end(), [slot](const BeautyColorItem& swatch) {
-            return swatch.native_slot == slot;
-        });
-        if (color == palette.end()) return;
+        if (!m_workbench_editing || !post_generation_ui_state().can_edit) return;
+        const auto palette = m_model_preview->beauty_surface_palette();
+        if (std::none_of(palette.begin(), palette.end(), [slot](const auto& swatch) { return swatch.slot == slot; }))
+            return;
         m_beauty_overlay_slot = slot;
         select_beauty_overlay_tool(m_beauty_overlay_paint_tool);
     });
@@ -993,13 +997,14 @@ void ModelGenerationPanel::open_beauty_overlay_palette()
     if (!m_workbench_editing || !post_generation_ui_state().can_edit ||
         m_model_preview->beauty_edit_input_pending()) return;
     wxMenu palette_menu;
-    const auto palette = local_recolor_palette();
+    const auto palette = m_model_preview->beauty_surface_palette();
     for (const auto& swatch : palette) {
         const int id = wxWindow::NewControlId();
-        auto* item = new wxMenuItem(&palette_menu, id, from_u8(swatch.label));
-        item->SetBitmap(beauty_swatch(wxColour(from_u8(swatch.color)), m_beauty_overlay_color->GetDPIScaleFactor()));
+        auto* item = new wxMenuItem(&palette_menu, id, from_u8(beauty_slot_label(swatch)));
+        const auto hex = PrinterFilamentPreview::rgb8_hex(PrinterFilamentPreview::rgb8(swatch.color));
+        item->SetBitmap(beauty_swatch(wxColour(from_u8(hex)), m_beauty_overlay_color->GetDPIScaleFactor()));
         palette_menu.Append(item);
-        palette_menu.Bind(wxEVT_MENU, [this, slot = swatch.native_slot](wxCommandEvent&) {
+        palette_menu.Bind(wxEVT_MENU, [this, slot = swatch.slot](wxCommandEvent&) {
             if (!m_workbench_editing || !beauty_color_match_current()) return;
             m_beauty_overlay_slot = slot;
             select_beauty_overlay_tool(m_beauty_overlay_paint_tool);
@@ -1071,23 +1076,30 @@ void ModelGenerationPanel::refresh_beauty_overlay()
     if (!active) return;
     update_finishing_selection();
     const bool waiting = m_model_preview->beauty_edit_input_pending();
-    const auto palette = local_recolor_palette();
-    auto swatch = std::find_if(palette.begin(), palette.end(), [this](const BeautyColorItem& color) {
-        return m_beauty_overlay_slot == color.native_slot;
+    const auto palette = m_model_preview->beauty_surface_palette();
+    auto swatch = std::find_if(palette.begin(), palette.end(), [this](const auto& color) {
+        return m_beauty_overlay_slot == color.slot;
     });
     if (swatch == palette.end() && !palette.empty()) swatch = palette.begin();
     if (swatch != palette.end()) {
-        m_region_color_index = int(std::distance(palette.begin(), swatch));
-        m_beauty_overlay_slot = swatch->native_slot;
-        const auto description = from_u8(swatch->label + " " + swatch->color);
+        m_beauty_overlay_slot = swatch->slot;
+        const auto hex = PrinterFilamentPreview::rgb8_hex(PrinterFilamentPreview::rgb8(swatch->color));
+        const auto description = from_u8(beauty_slot_label(*swatch) + " " + hex);
         const double scale = m_beauty_overlay_color->GetDPIScaleFactor();
         if (m_beauty_overlay_color->GetToolTipText() != description || m_beauty_overlay_swatch_scale != scale) {
-            m_beauty_overlay_color->SetIcon(beauty_swatch(wxColour(from_u8(swatch->color)), scale));
+            m_beauty_overlay_color->SetIcon(beauty_swatch(wxColour(from_u8(hex)), scale));
             m_beauty_overlay_swatch_scale = scale;
             m_beauty_overlay_color->SetToolTip(description);
         }
+    } else {
+        m_beauty_overlay_slot.reset();
+        if (m_beauty_overlay_swatch_scale != 0) {
+            m_beauty_overlay_color->SetIcon(wxNullBitmap);
+            m_beauty_overlay_color->SetToolTip(wxEmptyString);
+            m_beauty_overlay_swatch_scale = 0;
+        }
     }
-    m_model_preview->set_beauty_surface_slot(swatch == palette.end() ? std::nullopt : m_beauty_overlay_slot);
+    m_model_preview->set_beauty_surface_slot(m_beauty_overlay_slot);
     const bool editable = ui.can_edit && !waiting && !m_model_preview->cell_editing() && !palette.empty();
     for (size_t index = 0; index < m_beauty_overlay_tools.size(); ++index) {
         auto* tool = m_beauty_overlay_tools[index];

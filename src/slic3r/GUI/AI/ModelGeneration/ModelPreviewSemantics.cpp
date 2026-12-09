@@ -463,6 +463,12 @@ void ModelPreview3D::end_beauty_surface_paint()
     if (m_canvas) m_canvas->Refresh(false);
 }
 
+std::vector<PrinterFilamentPreview::NativeColorSlot> ModelPreview3D::beauty_surface_palette() const
+{
+    return m_beauty_paint_entry ? BeautySurfacePaint::paintable_slots(*m_beauty_paint_entry)
+                               : std::vector<PrinterFilamentPreview::NativeColorSlot>{};
+}
+
 bool ModelPreview3D::ensure_beauty_surface_paint()
 {
     if (m_beauty_paint_input) return true;

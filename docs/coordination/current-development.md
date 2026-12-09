@@ -1,6 +1,6 @@
 # WORKSPACE-TABS｜工作台、切片与打印
 
-**PR #106 修复**　外部模型切片交接改用可取消的后台准备。共享对象的异色实例独立保留子面与实际槽位，当前预览盘的圆形底座随模型进入切片。候选同步团队 `323a55c6b99`，Windows Release 定向回归 286 项通过。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-fixes-20261208)
+**PR #106 修复**　桌面 3MF 工程确认替换后可在无进度回调时提交。首次生成预览支持没有历史元数据，美颜界面使用画笔可用的耗材槽位。Windows Release 和 365 项定向回归通过，桌面工程实窗取消与重试待补，既有原生计数器并发审查项待处置。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-review-fixes-20261209)
 
 **主线**　`task/upstream-backport-followups-20261205`。当前改动提交为 `2d11b5e558`，同步团队集成 `18ea321dae`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-team-sync-20261208)
 

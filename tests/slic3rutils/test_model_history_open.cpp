@@ -329,6 +329,25 @@ TEST_CASE("The first workbench palette preserves legacy color cards and derives 
     }
 }
 
+TEST_CASE("A new generation prepares its preview without a history record", "[ModelHistoryOpen][ModelPreviewLoad]")
+{
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    HistoryFixture fixture;
+    const auto entry = fixture.model("first-preview", nullptr, false, false);
+    REQUIRE(boost::filesystem::remove(fixture.record(entry)));
+    const bool workbench_entry = GENERATE(false, true);
+    const auto result = prepare_model_preview_load(entry.model_path, {}, {}, {},
+        [] { return false; }, false, workbench_entry);
+    INFO(result.error);
+    REQUIRE(result.error.empty());
+    CHECK(std::string(result.stage) == "prepared");
+    REQUIRE(result.prepared->render_preparation == ModelPreview3D::PreparedModel::RenderPreparation::Ready);
+    CHECK_FALSE(result.prepared->render_data().vertices.empty());
+    CHECK_FALSE(result.prepared->render_data().indices.empty());
+    CHECK(bool(result.prepared->default_workbench_palette) == workbench_entry);
+}
+
 TEST_CASE("A frozen preview keeps its geometry and surface attributes across duplicate completion", "[ModelHistoryOpen][ModelPreviewLoad][PreviewFreeze]")
 {
     wxInitializer init;

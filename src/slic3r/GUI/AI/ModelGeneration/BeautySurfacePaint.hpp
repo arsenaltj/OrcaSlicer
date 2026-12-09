@@ -138,14 +138,26 @@ public:
         std::vector<ProjectedFace> faces;
     };
 
+    static std::vector<PrinterFilamentPreview::NativeColorSlot> paintable_slots(const AI::ModelMatchedColors& entry)
+    {
+        std::vector<PrinterFilamentPreview::NativeColorSlot> slots;
+        const auto append = [&](size_t slot, const std::string& color, bool mixed) {
+            if (slot >= size_t(State::ExtruderMax)) return;
+            if (const auto rgb = PrinterFilamentPreview::rgb8(color))
+                slots.push_back({slot, PrinterFilamentPreview::rgb8_color(*rgb), mixed});
+        };
+        for (const auto& channel : entry.palette)
+            if (channel.compatible) append(channel.slot, channel.display_color, false);
+        for (const auto& recipe : entry.mixed_recipes)
+            if (recipe.existing_virtual_slot) append(*recipe.existing_virtual_slot, recipe.target_color, true);
+        return slots;
+    }
+
     BeautySurfacePaint(const indexed_triangle_set& source, const AI::ModelMatchedColors& entry)
+        : m_slots(paintable_slots(entry))
     {
         if (source.indices.size() != entry.face_slots.size() || !entry.valid())
             throw std::invalid_argument("Surface paint requires a complete entry slot binding.");
-        for (const auto& channel : entry.palette)
-            if (channel.compatible) add_slot(channel.slot, channel.display_color);
-        for (const auto& recipe : entry.mixed_recipes)
-            if (recipe.existing_virtual_slot) add_slot(*recipe.existing_virtual_slot, recipe.target_color);
 
         auto mesh = source;
         // OBJ/GLB can split positions along color or texture seams. The native
@@ -158,12 +170,25 @@ public:
         m_mesh = TriangleMesh(std::move(mesh));
         m_entry_slots = entry.face_slots;
         if (!entry.subface_slots.empty()) {
+            // Decode legacy subdivision using temporary labels for the slots
+            // already on the model, including slots outside today's paint range.
+            std::vector<size_t> entry_slots;
+            std::map<size_t, State> entry_states;
+            const auto entry_state = [&](size_t slot) {
+                const auto [found, inserted] = entry_states.try_emplace(slot, State(entry_slots.size() + 1));
+                if (inserted) {
+                    if (entry_slots.size() == size_t(State::ExtruderMax))
+                        throw std::invalid_argument("Too many entry slots for legacy subface paint.");
+                    entry_slots.push_back(slot);
+                }
+                return found->second;
+            };
             TriangleSelector legacy(m_mesh);
             std::map<size_t, std::vector<TriangleSelector::MidpointSubfaceState>> leaves;
             for (const auto& child : entry.subface_slots)
-                leaves[child.face_id].push_back({child.depth, child.path, state_for_slot(child.slot)});
+                leaves[child.face_id].push_back({child.depth, child.path, entry_state(child.slot)});
             for (size_t face = 0; face < entry.face_slots.size(); ++face) {
-                const State state = state_for_slot(entry.face_slots[face]);
+                const State state = entry_state(entry.face_slots[face]);
                 const auto children = leaves.find(face);
                 if (children == leaves.end()) legacy.set_facet(int(face), state);
                 else if (!legacy.set_facet_midpoint_subfaces(int(face), state, children->second))
@@ -172,7 +197,7 @@ public:
             std::vector<State> states;
             mesh = legacy.get_facets_strict(std::nullopt, &m_original_face, &states);
             m_entry_slots.clear();
-            for (State state : states) m_entry_slots.push_back(m_slots.at(size_t(state) - 1).first);
+            for (State state : states) m_entry_slots.push_back(entry_slots.at(size_t(state) - 1));
             m_mesh = TriangleMesh(std::move(mesh));
         }
         m_selector = std::make_unique<TriangleSelector>(m_mesh);
@@ -267,7 +292,10 @@ public:
     {
         for (int root : m_painted)
             m_selector->visit_facet(root, [&](const TriangleSelector::FacetVertices& vertices, State state) {
-                if (state != State::NONE) visit(vertices, m_slots[size_t(state) - 1].second);
+                if (state != State::NONE) {
+                    const auto& color = m_slots[size_t(state) - 1].color;
+                    visit(vertices, {color[0], color[1], color[2], 1.f});
+                }
             });
     }
 
@@ -288,25 +316,16 @@ public:
     }
 
 private:
-    void add_slot(size_t slot, const std::string& color)
-    {
-        const auto rgb = PrinterFilamentPreview::rgb8(color);
-        if (rgb && m_slots.size() < size_t(State::ExtruderMax)) {
-            const auto channel = PrinterFilamentPreview::rgb8_color(*rgb);
-            m_slots.push_back({slot, {channel[0], channel[1], channel[2], 1.f}});
-        }
-    }
-
     State state_for_slot(size_t slot) const
     {
-        const auto entry = std::find_if(m_slots.begin(), m_slots.end(), [slot](const auto& item) { return item.first == slot; });
+        const auto entry = std::find_if(m_slots.begin(), m_slots.end(), [slot](const auto& item) { return item.slot == slot; });
         if (entry == m_slots.end()) throw std::invalid_argument("No native paint state for filament slot.");
         return State(1 + std::distance(m_slots.begin(), entry));
     }
 
     size_t resolve_slot(int root, State state) const
     {
-        return state == State::NONE ? m_entry_slots[root] : m_slots.at(size_t(state) - 1).first;
+        return state == State::NONE ? m_entry_slots[root] : m_slots.at(size_t(state) - 1).slot;
     }
 
     std::pair<int, int> source_roots(size_t face) const
@@ -318,7 +337,7 @@ private:
 
     TriangleMesh m_mesh;
     std::unique_ptr<TriangleSelector> m_selector;
-    std::vector<std::pair<size_t, RGBA>> m_slots;
+    std::vector<PrinterFilamentPreview::NativeColorSlot> m_slots;
     std::vector<size_t> m_entry_slots;
     std::vector<int> m_original_face;
     std::set<int> m_painted;

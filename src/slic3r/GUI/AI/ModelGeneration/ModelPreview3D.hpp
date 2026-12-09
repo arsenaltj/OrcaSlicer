@@ -3017,6 +3017,7 @@ public:
     void set_eyedropper_callback(std::function<void(size_t)> callback) { m_eyedropper = std::move(callback); }
     void prepare_beauty_surface_paint(const AI::ModelMatchedColors& entry);
     void end_beauty_surface_paint();
+    std::vector<PrinterFilamentPreview::NativeColorSlot> beauty_surface_palette() const;
     void set_beauty_surface_slot(std::optional<size_t> slot) { m_beauty_paint_slot = slot; }
     bool beauty_surface_paint_dirty() const;
     std::shared_ptr<const BeautyPaintGeometry> beauty_paint_geometry() const;

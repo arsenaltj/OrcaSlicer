@@ -36,6 +36,14 @@
 
 本轮候选同步团队集成 `323a55c6b990509129b36745f7af8a1d81e14731`。Windows Release 定向回归 286 项通过，涵盖归档读取取消与重试、同色槽位的分面、盘组与层高曲线的 3MF 回读，以及当前盘底座。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-fixes-20261208/verification.md)
 
+<a id="workbench-pr106-review-fixes-20261209"></a>
+
+## 2026-12-09 PR #106 后续审查修复
+
+桌面打开支持的 3MF 工程时，暂存期接受取消，确认替换后使用已暂存的模型和配置提交。提交阶段无进度回调也能继续。首次生成预览可在没有历史元数据时完成渲染准备，有历史记录时继续验证外部模型字段。美颜的色板、吸色和当前色块使用画笔接受的入场耗材槽位，旧模型的入场颜色和槽位仍可供擦除恢复。
+
+Windows Release 和 365 项定向回归通过。三角面测试逐面核对混合叶片状态、T 形接缝扩展及按状态筛选，确认原 `out_states` 已正确追加状态。桌面打开工程时取消、同进程重试的实窗验证待补。既有 `PR106-004` 原生计数器并发风险待开发者处置。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/verification.md)
+
 <a id="workspace-tabs-team-sync-20261208"></a>
 
 ## 2026-12-08 同步团队集成与创作页签

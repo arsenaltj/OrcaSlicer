@@ -162,6 +162,41 @@ TEST_CASE("Deterministic midpoint subfaces survive MMU serialization", "[Triangl
     CHECK(restored.num_facets(EnforcerBlockerType::Extruder3) == 1);
 }
 
+TEST_CASE("Strict facet export keeps each leaf state across T-joint triangulation", "[TriangleSelector][SubfaceColor]")
+{
+    indexed_triangle_set square;
+    square.vertices = {{0, 0, 0}, {8, 0, 0}, {0, 8, 0}, {8, 8, 0}};
+    square.indices = {{0, 1, 2}, {1, 3, 2}};
+    const TriangleMesh mesh(std::move(square));
+    TriangleSelector selector(mesh);
+    using State = EnforcerBlockerType;
+    REQUIRE(selector.set_facet_midpoint_subfaces(0, State::Extruder1,
+        {{1, 0, State::Extruder2}, {2, 7, State::ExtruderMax}}));
+    selector.set_facet(1, State::Extruder6);
+
+    std::vector<int> sources;
+    std::vector<State> states;
+    const auto full = selector.get_facets_strict(std::nullopt, &sources, &states);
+    REQUIRE(states.size() == full.indices.size());
+    REQUIRE(sources.size() == full.indices.size());
+    REQUIRE(std::count(sources.begin(), sources.end(), 1) > 1);
+    CHECK(std::count(states.begin(), states.end(), State::Extruder6) == std::count(sources.begin(), sources.end(), 1));
+    CHECK(std::count(states.begin(), states.end(), State::Extruder2) > 0);
+    CHECK(std::count(states.begin(), states.end(), State::ExtruderMax) > 0);
+    std::vector<stl_triangle_vertex_indices> neighbor_faces;
+    for (size_t i = 0; i < full.indices.size(); ++i) {
+        CAPTURE(i, sources[i]);
+        const auto& face = full.indices[i];
+        const Vec3f center = (full.vertices[face[0]] + full.vertices[face[1]] + full.vertices[face[2]]) / 3.f;
+        CHECK(selector.facet_state_at(sources[i], center) == states[i]);
+        if (sources[i] == 1) neighbor_faces.push_back(face);
+    }
+    const auto filtered = selector.get_facets_strict(State::Extruder6, &sources, &states);
+    CHECK(filtered.indices == neighbor_faces);
+    CHECK(sources == std::vector<int>(neighbor_faces.size(), 1));
+    CHECK(states == std::vector<State>(neighbor_faces.size(), State::Extruder6));
+}
+
 TEST_CASE("Invalid midpoint subface input leaves the original facet unchanged", "[TriangleSelector][SubfaceColor]")
 {
     const TriangleMesh mesh = test_mesh();

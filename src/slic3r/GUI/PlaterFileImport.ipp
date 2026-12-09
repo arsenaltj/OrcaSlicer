@@ -468,11 +468,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     if (!library_progress)
         load_dialog = std::make_unique<ProgressDialog>(_L("Loading") + dots, "", 100,
             find_toplevel_parent(q), wxPD_AUTO_HIDE | wxPD_CAN_ABORT | wxPD_APP_MODAL);
-    bool publishing_library_model = false;
+    bool publishing_without_progress = false;
     auto update_progress = [&](int value, const wxString& label = wxEmptyString) {
-        if (publishing_library_model && preserve_mesh) return true;
+        if (publishing_without_progress) return true;
         if (load_dialog) return load_dialog->Update(value, label);
-        if (!publishing_library_model) is_user_cancel = is_user_cancel || !library_progress(std::min(value, 98));
+        if (library_progress) is_user_cancel = is_user_cancel || !library_progress(std::min(value, 98));
         return !is_user_cancel;
     };
     auto progress_was_cancelled = [&] { return is_user_cancel || (load_dialog && load_dialog->WasCancelled()); };
@@ -710,17 +710,15 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             report_error(_L("The file does not contain any geometry data."));
             return empty_result;
         }
-        if (library_progress) {
-            if (!(prepared && desktop_restore) && !library_progress(99)) return empty_result;
-            publishing_library_model = true;
-        }
+        // A prepared desktop handoff reports 99 after the replacement prompt.
+        if (library_progress && !(prepared && desktop_restore) && !library_progress(99)) return empty_result;
         if (desktop_restore) {
             if (progress_was_cancelled()) return empty_result;
             // Closing the staging dialog also releases its modal window disabler before the
             // save/discard prompt. Applying a staged project is a non-cancellable operation.
             load_dialog.reset();
         }
-        if (preserve_mesh) publishing_library_model = true;
+        publishing_without_progress = desktop_restore || preserve_mesh || bool(library_progress);
         before_publish();
     }
     q->m_3mf_path = input_files.front().string();

@@ -309,6 +309,43 @@ TEST_CASE("Fine paint records a continuous stroke and restores the entry slot", 
     CHECK(paint.snapshot() == baseline);
 }
 
+TEST_CASE("The paint palette exposes encodable bound slots and erases to legacy slots",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    indexed_triangle_set mesh;
+    add_triangle(mesh, {0, 0, 0}, {100, 0, 0}, {0, 100, 0});
+    const PickSurfaceFixture surface(mesh);
+    const size_t last_slot = size_t(EnforcerBlockerType::ExtruderMax) - 1;
+    const size_t legacy_slot = last_slot + 1;
+    auto entry = paint_entry(mesh, {1});
+    entry.palette.back().compatible = false;
+    for (size_t slot = legacy_slot; slot < legacy_slot + size_t(EnforcerBlockerType::ExtruderMax); ++slot)
+        entry.mixed_recipes.push_back({"#D03030", {{1, 0.5}, {2, 0.5}}, slot});
+    entry.mixed_recipes.push_back({"#D03030", {{1, 0.5}, {2, 0.5}}, last_slot});
+    entry.subface_slots = {{0, 1, 0, legacy_slot}};
+    REQUIRE(entry.valid());
+    const auto slots = GUI::BeautySurfacePaint::paintable_slots(entry);
+    std::vector<size_t> ids;
+    for (const auto& slot : slots) ids.push_back(slot.slot);
+    REQUIRE(ids == std::vector<size_t>{0, 1, 2, last_slot});
+    CHECK(slots.back().mixed);
+
+    GUI::BeautySurfacePaint paint(mesh, entry);
+    const auto view = paint_view(surface);
+    const GUI::BeautySurfacePaint::Footprint stroke({10, 10}, {10, 10}, 7);
+    CHECK(paint.slot_at(0, {10, 10, 0}) == legacy_slot);
+    CHECK_THROWS_AS(paint.paint(view, stroke, 2, surface.pick(), legacy_slot), std::invalid_argument);
+    CHECK_THROWS_AS(paint.paint(view, stroke, 2, surface.pick(), 3), std::invalid_argument);
+    CHECK_FALSE(paint.dirty());
+    REQUIRE(paint.paint(view, stroke, 2, surface.pick(), last_slot));
+    CHECK(paint.slot_at(0, {10, 10, 0}) == last_slot);
+    const auto painted = paint.geometry();
+    CHECK(std::count(painted.slots.begin(), painted.slots.end(), last_slot) > 0);
+    REQUIRE(paint.paint(view, {{10, 10}, {10, 10}, 10}, 2, surface.pick(), std::nullopt));
+    CHECK(paint.slot_at(0, {10, 10, 0}) == legacy_slot);
+    CHECK_FALSE(paint.dirty());
+}
+
 TEST_CASE("Fine lasso avoids a concave notch and a front surface obscuring part of a face",
           "[SurfaceSelection][BeautySurfacePaint]")
 {
