@@ -188,7 +188,7 @@ bool is_model_artifact(const boost::filesystem::path& path) {
 
 bool load_model_artifact(const boost::filesystem::path& path, TriangleMesh& mesh, ObjInfo& info, std::string& error,
                          const std::function<bool()>& canceled, ModelArtifactTextureSurface* texture_surface,
-                         TexturedMesh* obj_texture) {
+                         TexturedMesh* obj_texture, bool preserve_mesh) {
     error.clear();
     info = ObjInfo {};
     if (texture_surface) *texture_surface = {};
@@ -204,7 +204,7 @@ bool load_model_artifact(const boost::filesystem::path& path, TriangleMesh& mesh
         if (!is_model_artifact(path)) throw std::runtime_error("The OBJ/GLB model is missing or exceeds the format resource budget.");
         if (model_artifact_format(path) == "obj") {
             ObjParser::MtlData materials;
-            if (!load_obj(model_io_string(path).c_str(), &mesh, info, error, &materials, canceled)) return false;
+            if (!load_obj(model_io_string(path).c_str(), &mesh, info, error, &materials, canceled, preserve_mesh)) return false;
             if (!MeshResourceBudget::editable(mesh.its.vertices.size(), mesh.its.indices.size()))
                 throw std::runtime_error("OBJ editing resource budget exceeded; source preserved.");
             if (info.has_uv_png) {

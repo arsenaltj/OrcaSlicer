@@ -30,8 +30,10 @@
 #include <fstream>
 #include <ios>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
+#include <nlohmann/json.hpp>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
@@ -383,6 +385,22 @@ TEST_CASE("A pack that is not loaded keeps its own manifest entry when another p
     CHECK(config->option<ConfigOptionStrings>("printer_asset_plugins")->values == std::vector<std::string>{"PEI Plate"});
     CHECK(config->option<ConfigOptionStrings>("printer_plugins")->values ==
           std::vector<std::string>{"Voron Bed;3f2a6c1e-8d4b-4c2a-9e7f-1a2b3c4d5e6f;PEI Plate"});
+    const auto saved_manifest = [&] {
+        std::ostringstream bytes;
+        config->save_to_json(bytes, "Bed pack regression", "User", "1.0.0");
+        return nlohmann::json::parse(bytes.str()).at("printer_plugins").get<std::vector<std::string>>();
+    };
+    const std::string model_pack = "Voron Bed;3f2a6c1e-8d4b-4c2a-9e7f-1a2b3c4d5e6f;PEI Plate";
+    const std::string texture_pack = "Other Pack;aaaaaaaa-0000-4000-8000-000000000000;PEI Plate";
+    CHECK(saved_manifest() == std::vector<std::string>{model_pack});
+
+    config->set_key_value("bed_custom_texture",
+        new ConfigOptionString("orcacloud-asset/aaaaaaaa-0000-4000-8000-000000000000/bed.svg"));
+    config->option<ConfigOptionStrings>("printer_plugins")->values.push_back(texture_pack);
+    update_printer_asset_plugins(*config);
+    CHECK(config->option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{texture_pack, model_pack});
+    CHECK(saved_manifest() == std::vector<std::string>{texture_pack, model_pack});
 }
 
 // ── Lifecycle (Python) ──────────────────────────────────────────────────────────────────────────

@@ -130,6 +130,7 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
     const auto check_purpose = portrait_recheck ? WorkbenchCheckPurpose::PortraitPostColorReadOnly :
         saved_appearance ? WorkbenchCheckPurpose::SavedModelReadOnly : WorkbenchCheckPurpose::GeneralImport;
     const bool external = has_external_workbench_model();
+    const bool preserve_mesh = m_model_preview && m_model_preview->baked_surface_paint();
     const bool native_partition_requested = !external && !m_model_preview->keeps_original_history_colors() &&
         workbench_initial_partition_requested(
         automatic && m_model_preview->uses_default_workbench_palette(), source_appearance.valid(), portrait_recheck,
@@ -168,12 +169,23 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
     update_finishing_selection();
     refresh_model_finishing();
     wxWeakRef<ModelGenerationPanel> weak(this);
+    const auto show_external_result = [weak, source, revision, canceled,
+        presentation = m_workbench_presentation_sequence] {
+        if (!weak || weak->m_shutdown || canceled->load() || weak->m_workbench_check_cancel != canceled ||
+            weak->m_sequence != revision || weak->m_displayed_model_path != source ||
+            weak->m_workbench_presentation_sequence != presentation || !weak->m_workbench_presented ||
+            weak->m_history_open || weak->m_preview_loading || weak->m_workbench_editing ||
+            !weak->has_external_workbench_model() || !weak->m_workbench_shell->IsShownOnScreen() ||
+            !workbench_external_recheck_has_result(weak->m_workbench_check_result))
+            return;
+        weak->show_external_model_check_details();
+    };
     try {
         m_workbench_check_worker = std::thread([weak, source, destination, revision, asset, id, canceled,
             attempts, previous_result, repair_allowed, bound_edits, automatic, appearance_carrier,
-            appearance_root, source_appearance, source_appearance_error, history_colors,
+            appearance_root, source_appearance, source_appearance_error, history_colors, external, preserve_mesh, show_external_result,
             check_source = m_workbench_check_source, check_purpose] {
-            auto result = inspect_workbench_model(source, [canceled] { return canceled->load(); });
+            auto result = inspect_workbench_model(source, [canceled] { return canceled->load(); }, {}, preserve_mesh);
             result.source = check_source;
             result.purpose = check_purpose;
             const auto source_check = result;
@@ -280,7 +292,7 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
                     result.candidate_path.clear();
                     result.repair_reason = "修复未产生可验证的拓扑变化，原模型保留。";
                 }
-            } else if (result.status != WorkbenchCheckStatus::Failed) {
+            } else if (!external && result.status != WorkbenchCheckStatus::Failed) {
                 result.repair_reason = workbench_topology_accepted(result) ? "" : AI::model_artifact_format(source) == "glb"
                     ? result.status == WorkbenchCheckStatus::Normal ? "" : "GLB 修复候选将以保留顶点颜色的 OBJ 预览生成，原始 GLB 保留。"
                     : bound_edits ? "当前模型含选区、语义、保护或局部配色标注；无法安全重映射面身份，未自动修改。"
@@ -333,7 +345,7 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
             auto source_proof = std::make_shared<VerifiedModelFiles>();
             if (!canceled->load()) source_proof->verify(source, source_hash);
             wxGetApp().CallAfter([weak, source, destination, revision, asset, id, canceled, attempted, key, source_hash, source_proof,
-                automatic, check_source, check_purpose, appearance_carrier, source_check,
+                automatic, check_source, check_purpose, appearance_carrier, source_check, external, show_external_result,
                 result = std::move(result), repair, options, staging, prepared, error] () mutable {
                 auto cleanup = [&] {
                     prepared.reset();
@@ -359,6 +371,27 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
                 result.phase = WorkbenchCheckPhase::Idle;
                 result.source = check_source;
                 result.purpose = check_purpose;
+                if (external) {
+                    const auto current_hash = self->m_model_preview->model_sha256();
+                    if (canceled->load() || (!source_hash.empty() &&
+                        (source_hash != current_hash || !source_proof->current()))) {
+                        result = {};
+                        result.source = check_source;
+                        result.purpose = check_purpose;
+                        result.status = WorkbenchCheckStatus::Failed;
+                        result.issue = canceled->load() ? WorkbenchCheckIssue::Canceled : WorkbenchCheckIssue::SourceChanged;
+                        result.summary = canceled->load() ? "已取消检查。" : "模型文件在检查期间已变化，请重新加载。";
+                    }
+                    result.model_sha256 = current_hash;
+                    self->m_workbench_check_result = std::move(result);
+                    if (self->m_workbench_check_card_visible) self->hide_workbench_check_card();
+                    self->m_status->SetLabel(wxString::FromUTF8(self->m_workbench_check_result.summary));
+                    self->refresh_controls();
+                    self->update_finishing_selection();
+                    self->publish_workbench_state();
+                    if (!automatic) self->CallAfter(show_external_result);
+                    return;
+                }
                 if (canceled->load()) {
                     cleanup();
                     result.status = WorkbenchCheckStatus::Failed;
@@ -503,8 +536,10 @@ bool ModelGenerationPanel::request_check_workbench(bool automatic)
         m_workbench_check_result.purpose = check_purpose;
         m_workbench_check_result.phase = WorkbenchCheckPhase::Idle;
         m_workbench_check_result.summary = error.what();
+        if (external && m_workbench_check_card_visible) hide_workbench_check_card();
         m_status->SetLabel(wxString::FromUTF8(m_workbench_check_result.summary));
         refresh_controls();
+        if (external && !automatic) CallAfter(show_external_result);
         return false;
     }
     return true;

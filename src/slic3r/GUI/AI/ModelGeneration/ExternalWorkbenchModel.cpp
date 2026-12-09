@@ -1,8 +1,10 @@
 #include "ExternalWorkbenchModel.hpp"
 
 #include "ModelGenerationPresentation.hpp"
+#include "slic3r/GUI/AI/Model/BeautyMetadata.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 #include "slic3r/GUI/AI/Model/ModelFilePath.hpp"
+#include "slic3r/GUI/AI/Model/SurfaceSelectionState.hpp"
 #include "slic3r/GUI/AI/Orca/OrcaModelPreparation.hpp"
 #include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
 #include "libslic3r/Format/ExternalModelFileTypes.hpp"
@@ -155,7 +157,7 @@ int face_slot(const ModelVolume& volume, size_t face)
 
 struct FaceRange {
     size_t object, instance, volume, first, count;
-    Transform3d to_native;
+    Transform3d placement;
 };
 
 struct PlatePreview {
@@ -201,7 +203,7 @@ PlatePreview preview_plate(const Model& model, const PlateMembers& members, bool
                 mesh.vertices.push_back((placement * part.vertices[vertex].cast<double>()).cast<float>());
             }
             preview.ranges.push_back({size_t(object_id), size_t(instance_id), volume_id, mesh.indices.size(),
-                part.indices.size(), placement.inverse()});
+                part.indices.size(), placement});
             for (size_t face_id = 0; face_id < part.indices.size(); ++face_id) {
                 if ((face_id & 4095) == 0) check_canceled(canceled);
                 Vec3i32 face = part.indices[face_id];
@@ -234,6 +236,38 @@ bool same_ordered_faces(const indexed_triangle_set& lhs, const indexed_triangle_
             }
     }
     return true;
+}
+
+// Saved faces are ordered by their source triangle. Only record triangles
+// that emitted more than one face so untouched regions need no metadata.
+std::vector<uint32_t> expand_paint_face_map(const Json& map, size_t edited_faces,
+    const std::function<bool()>& canceled = {})
+{
+    const size_t source_faces = map.at("source_faces").get<size_t>();
+    const auto& additional = map.at("extra_triangles");
+    if (source_faces == 0 || source_faces > edited_faces || edited_faces > max_faces ||
+        !additional.is_array() || additional.size() > source_faces)
+        throw std::runtime_error("Invalid saved workbench paint face map.");
+    std::vector<uint32_t> faces;
+    faces.reserve(edited_faces);
+    size_t source_face = 0;
+    for (const auto& entry : additional) {
+        check_canceled(canceled);
+        const auto [face, extra] = entry.get<std::pair<size_t, size_t>>();
+        if (face < source_face || face >= source_faces || extra == 0 ||
+            face - source_face + 1 > edited_faces - faces.size() ||
+            extra > edited_faces - faces.size() - (face - source_face + 1))
+            throw std::runtime_error("Invalid saved workbench paint face map.");
+        for (; source_face <= face; ++source_face) faces.push_back(uint32_t(source_face));
+        faces.insert(faces.end(), extra, uint32_t(face));
+    }
+    if (source_faces - source_face != edited_faces - faces.size())
+        throw std::runtime_error("The saved workbench paint face map does not match its model.");
+    for (; source_face < source_faces; ++source_face) {
+        if ((source_face & 4095) == 0) check_canceled(canceled);
+        faces.push_back(uint32_t(source_face));
+    }
+    return faces;
 }
 
 void add_dependency(std::vector<fs::path>& dependencies, const std::string& name)
@@ -447,6 +481,22 @@ bool external_workbench_is_3mf(const Json& document)
         boost::iends_with(source->get_ref<const std::string&>(), ".3mf");
 }
 
+void bind_external_workbench_paint(Json& plate, const std::string& source_hash,
+    size_t source_face_count, const std::map<size_t, size_t>& source_face_extra_triangles)
+{
+    if (source_hash == plate.at("sha256")) {
+        plate["paint_face_map"] = {{"source_faces", source_face_count}, {"extra_triangles", source_face_extra_triangles}};
+    } else if (source_hash == plate.value("edited_sha256", std::string()) && plate.contains("paint_face_map")) {
+        auto& map = plate["paint_face_map"];
+        const auto parents = expand_paint_face_map(map, source_face_count);
+        auto additional = map.at("extra_triangles").get<std::map<size_t, size_t>>();
+        for (const auto& [face, extra] : source_face_extra_triangles) additional[parents.at(face)] += extra;
+        map["extra_triangles"] = std::move(additional);
+    } else {
+        plate.erase("paint_face_map");
+    }
+}
+
 size_t external_workbench_plate(const Json& document, const fs::path& root, const fs::path& preview)
 {
     if (external_workbench_model(document)) {
@@ -600,24 +650,41 @@ bool same_color(const RGBA& lhs, const RGBA& rhs)
     return true;
 }
 
+bool paintable_face(const indexed_triangle_set& mesh, size_t face)
+{
+    const auto& corners = mesh.indices[face];
+    const Vec3d a = mesh.vertices[corners[0]].cast<double>();
+    const Vec3d b = mesh.vertices[corners[1]].cast<double>();
+    const Vec3d c = mesh.vertices[corners[2]].cast<double>();
+    return (b - a).cross(c - a).squaredNorm() > 0.;
+}
+
 TriangleSelector::TriangleSplittingData encode_native_paint(const ModelVolume& volume, const FacePaint& faces,
-    const std::function<bool()>& canceled)
+    const Transform3d& placement, const std::function<bool()>& canceled)
 {
     TriangleSelector selector(volume.mesh());
     selector.deserialize(volume.mmu_segmentation_facets.get_data());
     size_t processed = 0;
     for (const auto& [face, parts] : faces) {
         if ((processed++ & 4095) == 0) check_canceled(canceled);
-        if (parts.size() == 1) {
+        if (std::all_of(parts.begin(), parts.end(), [&](const auto& part) {
+                return part.state == parts.front().state;
+            })) {
             selector.set_facet(int(face), parts.front().state);
             continue;
         }
         const auto& mesh = volume.mesh().its;
         const auto& corners = mesh.indices[face];
-        auto encoded = TriangleSelector::encode_facet_paint(
-            {mesh.vertices[corners[0]], mesh.vertices[corners[1]], mesh.vertices[corners[2]]}, parts);
+        TriangleSelector::FacetVertices original;
+        // The split instructions use corner order and midpoints. Rebuild in
+        // the preview's coordinates so inversely transforming rounded OBJ
+        // vertices cannot move a small facet past a native split edge.
+        for (int corner = 0; corner < 3; ++corner)
+            original[corner] = (placement * mesh.vertices[corners[corner]].cast<double>()).cast<float>();
+        auto encoded = TriangleSelector::encode_facet_paint(original, parts);
         if (!encoded || encoded->triangles_to_split.size() != 1)
-            throw std::runtime_error("The saved subface assignments do not form a native paint partition.");
+            throw std::runtime_error("The saved subface assignments do not form a native paint partition for face " +
+                std::to_string(face + 1) + ".");
         encoded->triangles_to_split.front().triangle_idx = int(face);
         selector.set_facet(int(face), EnforcerBlockerType::NONE);
         selector.deserialize(*encoded, false);
@@ -779,19 +846,22 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         const ObjInfo* appearance = &base_appearance;
         std::optional<AI::ModelMatchedColors> binding;
         std::map<size_t, int> configured_slots;
+        bool surface_paint = false;
         if (!edited.empty()) {
             const auto edit_path = external_workbench_path(root, edited);
             const auto hash = plate.at("edited_sha256").get<std::string>();
-            if (AI::model_artifact_sha256(edit_path, canceled) != hash ||
-                !AI::load_model_artifact(edit_path, edited_mesh, edited_appearance, error, canceled))
-                throw std::runtime_error("A saved workbench version could not be read.");
-            geometry = &edited_mesh.its;
-            appearance = &edited_appearance;
             const auto edit_job = plate.at("edit_job").get<std::string>();
             const auto record = root / "downloads" / ("orcaslicer-ai-" + edit_job + ".json");
             if (!ModelGenerationPresentation::path_is_inside(root, record))
                 throw std::runtime_error("Invalid saved workbench version reference.");
             const auto metadata = ModelGenerationPresentation::read_json(record);
+            surface_paint = AI::saved_surface_paint_matches(metadata, hash);
+            if (AI::model_artifact_sha256(edit_path, canceled) != hash ||
+                !AI::load_model_artifact(edit_path, edited_mesh, edited_appearance, error, canceled,
+                    nullptr, nullptr, surface_paint))
+                throw std::runtime_error("A saved workbench version could not be read.");
+            geometry = &edited_mesh.its;
+            appearance = &edited_appearance;
             AI::ModelMatchedColors match;
             if (metadata.contains("applied_printer_filament_match") &&
                 AI::decode_model_matched_colors(metadata["applied_printer_filament_match"], match, error) &&
@@ -804,13 +874,39 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
                 }
                 binding = std::move(match);
             }
+            if (surface_paint && (!binding ||
+                AI::SurfaceSelectionPersistence::geometry_fingerprint(*geometry) != binding->geometry_id))
+                throw std::runtime_error("The saved surface paint does not match its filament bindings.");
         }
 
         const bool ordered = same_ordered_faces(base.its, *geometry, canceled);
-        const auto tree = ordered ? AABBTreeIndirect::Tree<3, float>{} :
-            AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(base.its.vertices, base.its.indices);
+        std::vector<uint32_t> saved_parents;
+        if (surface_paint && plate.contains("paint_face_map")) {
+            const auto& map = plate["paint_face_map"];
+            if (map.at("source_faces").get<size_t>() != base.its.indices.size())
+                throw std::runtime_error("The saved paint face map no longer matches its source plate.");
+            saved_parents = expand_paint_face_map(map, geometry->indices.size(), canceled);
+        }
+        const bool needs_surface_search = !ordered && saved_parents.empty();
+        std::vector<stl_triangle_vertex_indices> searchable;
+        std::vector<size_t> original_faces;
+        if (needs_surface_search && surface_paint) {
+            searchable.reserve(base.its.indices.size());
+            original_faces.reserve(base.its.indices.size());
+            for (size_t face = 0; face < base.its.indices.size(); ++face) {
+                if ((face & 4095) == 0) check_canceled(canceled);
+                if (paintable_face(base.its, face)) {
+                    searchable.push_back(base.its.indices[face]);
+                    original_faces.push_back(face);
+                }
+            }
+        }
+        const auto& search_faces = needs_surface_search && surface_paint ? searchable : base.its.indices;
+        const auto tree = needs_surface_search ?
+            AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(base.its.vertices, search_faces) :
+            AABBTreeIndirect::Tree<3, float>{};
         struct MappedFace {
-            size_t range, native_face;
+            size_t range, native_face, edited_face;
             EnforcerBlockerType state;
         };
         std::vector<MappedFace> mapped;
@@ -818,15 +914,21 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         std::vector<std::set<size_t>> changed(native.ranges.size());
         for (size_t face = 0; face < geometry->indices.size(); ++face) {
             if ((face & 4095) == 0) check_canceled(canceled);
+            // Preserve the original native degenerate face without projecting paint onto it.
+            if (surface_paint && !paintable_face(*geometry, face)) continue;
             size_t parent = face;
-            if (!ordered) {
-                Vec3f center = Vec3f::Zero();
-                for (const auto index : geometry->indices[face]) center += geometry->vertices[index] / 3.f;
-                Vec3f hit;
-                const float distance = AABBTreeIndirect::squared_distance_to_indexed_triangle_set(
-                    base.its.vertices, base.its.indices, tree, center, parent, hit);
-                if (distance < 0.f || distance > 0.000001f)
+            if (!saved_parents.empty()) {
+                parent = saved_parents[face];
+            } else if (needs_surface_search) {
+                Vec3d center = Vec3d::Zero();
+                for (const auto index : geometry->indices[face]) center += geometry->vertices[index].cast<double>();
+                center /= 3.;
+                Vec3d hit;
+                const double distance = AABBTreeIndirect::squared_distance_to_indexed_triangle_set(
+                    base.its.vertices, search_faces, tree, center, parent, hit);
+                if (!(distance >= 0. && distance <= 0.000001))
                     throw std::runtime_error("A saved edit is outside its original plate surface.");
+                if (surface_paint) parent = original_faces[parent];
             }
             const auto range = std::upper_bound(native.ranges.begin(), native.ranges.end(), parent,
                 [](size_t face, const FaceRange& item) { return face < item.first; });
@@ -849,7 +951,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
                 slot = old_slot;
             if (!project || slot != old_slot)
                 changed[index].insert(native_face);
-            mapped.push_back({index, native_face, EnforcerBlockerType(slot)});
+            mapped.push_back({index, native_face, face, EnforcerBlockerType(slot)});
         }
         // Native painting belongs to a volume shared by its instances.
         // A preview instance contributes its own full facet partition.
@@ -857,13 +959,10 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         for (size_t face = 0; face < mapped.size(); ++face) {
             if ((face & 4095) == 0) check_canceled(canceled);
             const auto& item = mapped[face];
-            const auto& address = native.ranges[item.range];
             if (!changed[item.range].count(item.native_face)) continue;
             TriangleSelector::PaintedFacet part;
-            for (int corner = 0; corner < 3; ++corner) {
-                const auto& point = geometry->vertices[geometry->indices[face][corner]];
-                part.corners[corner] = (address.to_native * point.cast<double>()).cast<float>();
-            }
+            for (int corner = 0; corner < 3; ++corner)
+                part.corners[corner] = geometry->vertices[geometry->indices[item.edited_face][corner]];
             part.state = item.state;
             instance_paint[item.range][item.native_face].push_back(part);
         }
@@ -871,7 +970,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
             if (instance_paint[i].empty()) continue;
             const auto& address = native.ranges[i];
             const auto& volume = *model.objects[address.object]->volumes[address.volume];
-            auto annotation = encode_native_paint(volume, instance_paint[i], canceled);
+            auto annotation = encode_native_paint(volume, instance_paint[i], address.placement, canceled);
             if (annotation != volume.mmu_segmentation_facets.get_data())
                 paint[{address.object, address.instance}].emplace(address.volume, std::move(annotation));
         }

@@ -68,14 +68,17 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                 } else if (!ui_guard->current()) {
                     result.error = "The model, materials or project changed during import.";
                 } else if (prepared->source) {
+                    auto import_snapshot = std::make_shared<UndoRedo::ActionSnapshotIdentity>();
                     result = ui_guard->window()->p->commit_external_workbench_source(*prepared->source, [&](int percent) {
                         if (session->phase() == WorkbenchImportPhase::Committing) return session->valid();
                         if (session->cancelled() || !ui_guard->current()) return false;
                         if (percent < 99) return true;
                         if (!session->advance(WorkbenchImportPhase::Committing)) return false;
+                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(
+                            prepared->source->restore_project, import_snapshot));
                         if (progress) progress(WorkbenchImportPhase::Committing, {});
                         return session->valid();
-                    });
+                    }, import_snapshot.get());
                 } else if (result.error.empty()) {
                     result.outcome = AI::ModelImportOutcome::Cancelled;
                 }
@@ -349,7 +352,10 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                     size_t index = 0;
                     const auto started = std::chrono::steady_clock::now();
                     try {
-                        if (ui_guard->window()->commit_local_print_model(*prepared->model->objects.front(), prepared->bundle.get(), index, prepared->result.error))
+                        auto import_snapshot = std::make_shared<UndoRedo::ActionSnapshotIdentity>();
+                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(false, import_snapshot));
+                        if (ui_guard->window()->commit_local_print_model(*prepared->model->objects.front(),
+                                prepared->bundle.get(), index, prepared->result.error, import_snapshot.get()))
                             prepared->result.outcome = AI::ModelImportOutcome::Imported;
                     } catch (const std::exception& e) { prepared->result.error = e.what(); }
                     BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] commit_ms=" <<

@@ -611,7 +611,10 @@ void ModelGenerationFeatureHost::cancel_workbench_presentation()
     m_impl->workbench->cancel_workbench_presentation();
 }
 void ModelGenerationFeatureHost::raise_workbench_modal() { m_impl->workbench->raise_workbench_modal(); }
-void ModelGenerationFeatureHost::mount_workbench(wxWindow* parent) { m_impl->workbench->mount_workbench(parent); }
+void ModelGenerationFeatureHost::mount_workbench(wxWindow* parent, wxWindow* beauty_overlay_root)
+{
+    m_impl->workbench->mount_workbench(parent, beauty_overlay_root);
+}
 wxWindow* ModelGenerationFeatureHost::workbench_import_viewport() const { return m_impl->workbench->workbench_import_viewport(); }
 wxWindow* ModelGenerationFeatureHost::workbench_import_history() const { return m_impl->workbench->workbench_import_history(); }
 void ModelGenerationFeatureHost::mount_workbench_import_history(wxWindow* parent) { m_impl->workbench->mount_workbench_import_history(parent); }

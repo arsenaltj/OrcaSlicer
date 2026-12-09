@@ -457,7 +457,7 @@ void RedesignShell::build_model_workflow()
     m_workbench_page->SetSizer(new wxBoxSizer(wxVERTICAL));
     m_content_host->GetSizer()->Add(m_workbench_page, 1, wxEXPAND);
     m_workbench_page->Hide();
-    m_model_generation_host->mount_workbench(m_workbench_page);
+    m_model_generation_host->mount_workbench(m_workbench_page, this);
     m_pages[static_cast<std::size_t>(Page::Model)] = m_workbench_page;
 
     m_slicing_page = new wxPanel(m_content_host, wxID_ANY, wxDefaultPosition, wxDefaultSize,
@@ -1692,7 +1692,6 @@ bool RedesignShell::begin_workbench_import(WorkbenchImportPreparation prepare)
 
     if (!begin_import_presentation(WorkbenchImportPhase::CheckingFilaments)) return false;
     m_import_project_committed = false;
-    m_import_rollback = {};
     const auto session = m_import_session;
     const auto token = *m_import_transition;
     wxWeakRef<RedesignShell> weak(this);
@@ -1760,11 +1759,9 @@ void RedesignShell::confirm_workbench_import(const AI::ModelImportRequest& reque
         }
         try {
             const bool started = weak->m_model_generation_host && weak->m_model_generation_host->import_workbench_model_async(request, session,
-                [weak, session, request, token](auto phase, const auto& message) {
+                [weak, session, token](auto phase, const auto& message) {
                     if (!weak || !session->valid() || weak->m_import_session != session || weak->m_import_transition != token)
                         return;
-                    if (phase == WorkbenchImportPhase::Committing)
-                        weak->m_import_rollback = weak->m_plater->capture_workbench_import_rollback(request);
                     weak->update_import_loading(phase, message);
                 },
                 [weak, session, token](const auto& result) {
@@ -1953,7 +1950,25 @@ void RedesignShell::commit_import_target_view()
     }
 
     const auto token = *m_import_transition;
-    if (!m_page_coordinator.transition().mark_ready(token) || !m_page_coordinator.transition().commit(token)) {
+    if (!m_page_coordinator.transition().mark_ready(token)) {
+        finish_import_loading();
+        return;
+    }
+    if (m_import_session) {
+        std::string error;
+        m_restoring_import_project = true;
+        bool accepted = false;
+        try {
+            accepted = m_import_session->complete_project(WorkbenchProjectImportResolution::Accept, error);
+        } catch (const std::exception& exception) { error = exception.what(); }
+        m_restoring_import_project = false;
+        if (!accepted) {
+            BOOST_LOG_TRIVIAL(error) << "[WorkbenchImport] project acceptance failed: " << error;
+            finish_import_loading();
+            return;
+        }
+    }
+    if (!m_page_coordinator.transition().commit(token)) {
         finish_import_loading();
         return;
     }
@@ -1964,7 +1979,6 @@ void RedesignShell::commit_import_target_view()
     if (m_import_session) m_import_session->advance(WorkbenchImportPhase::Completed);
     m_import_session.reset();
     m_import_project_committed = false;
-    m_import_rollback = {};
     m_slice_camera_loading_pending = false;
     m_active_tab_id = TAB_ID_PREPARE;
     if (m_import_activity) m_import_activity->Stop();
@@ -2009,10 +2023,10 @@ void RedesignShell::finish_import_loading()
     m_import_timer.Stop();
     rollback_import_target_view();
     std::string restore_error;
-    if (auto rollback = std::exchange(m_import_rollback, {})) {
+    if (m_import_session) {
         m_restoring_import_project = true;
         try {
-            rollback(restore_error);
+            m_import_session->complete_project(WorkbenchProjectImportResolution::Rollback, restore_error);
         } catch (const std::exception& error) { restore_error = error.what(); }
         m_restoring_import_project = false;
     }

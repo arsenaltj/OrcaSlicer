@@ -6,6 +6,7 @@
 #include "Utils.hpp"
 #include "LocalesUtils.hpp"
 #include "Preset.hpp"
+#include "PrinterAssetRef.hpp"
 
 #include <algorithm>
 #include <assert.h>
@@ -1676,6 +1677,32 @@ std::string ConfigBase::plugin_reference(const std::string& capability_name, con
     return {};
 }
 
+static std::optional<std::vector<std::string>> printer_asset_references(
+    const ConfigBase& config, const std::string& name, const std::string& type, const std::string& resolved)
+{
+    if (type != "resource-printer-asset") return std::nullopt;
+    const auto* manifest = config.option<ConfigOptionStrings>(config.plugin_manifest_key());
+    std::optional<std::vector<std::string>> refs;
+    for (const char* key : {"bed_custom_texture", "bed_custom_model"}) {
+        const auto* value = config.option<ConfigOptionString>(key);
+        const auto asset = value ? parse_printer_asset_ref(value->value) : std::nullopt;
+        if (!asset) continue;
+        if (!refs) refs.emplace();
+        const auto belongs_to_pack = [&](const std::string& entry) {
+            const auto ref = parse_capability_ref(entry);
+            return ref && ref->capability_name == name &&
+                boost::iequals(ref->uuid.empty() ? ref->name : ref->uuid, asset->plugin_id);
+        };
+        if (belongs_to_pack(resolved)) {
+            refs->push_back(resolved);
+        } else if (manifest) {
+            const auto saved = std::find_if(manifest->values.begin(), manifest->values.end(), belongs_to_pack);
+            if (saved != manifest->values.end()) refs->push_back(*saved);
+        }
+    }
+    return refs;
+}
+
 std::vector<std::string> ConfigBase::collect_plugin_manifest() const
 {
     std::vector<std::string> refs;
@@ -1687,8 +1714,13 @@ std::vector<std::string> ConfigBase::collect_plugin_manifest() const
     // reports those values so a GUI save can prompt.
     this->for_each_plugin_capability([this, &refs](const std::string& /* opt_key */, const std::string& plugin_type, const std::string& capability_name) {
         std::string ref = this->plugin_reference(capability_name, plugin_type);
-        if (!ref.empty() && std::find(refs.begin(), refs.end(), ref) == refs.end())
-            refs.emplace_back(std::move(ref));
+        const auto append = [&refs](const std::string& entry) {
+            if (!entry.empty() && std::find(refs.begin(), refs.end(), entry) == refs.end())
+                refs.push_back(entry);
+        };
+        if (const auto assets = printer_asset_references(*this, capability_name, plugin_type, ref))
+            for (const auto& entry : *assets) append(entry);
+        else append(ref);
     });
     return refs;
 }
@@ -1704,7 +1736,9 @@ std::vector<UnresolvedPluginCapability> ConfigBase::unresolved_plugin_capabiliti
     // Same walk and same reference lookup as collect_plugin_manifest: a value is reported here exactly
     // when the serializer would omit it.
     this->for_each_plugin_capability([this, &unresolved](const std::string& opt_key, const std::string& plugin_type, const std::string& capability_name) {
-        if (!this->plugin_reference(capability_name, plugin_type).empty())
+        const auto ref = this->plugin_reference(capability_name, plugin_type);
+        const auto assets = printer_asset_references(*this, capability_name, plugin_type, ref);
+        if (assets ? !assets->empty() : !ref.empty())
             return;
         const auto matches = [&opt_key, &capability_name](const UnresolvedPluginCapability& entry) {
             return entry.opt_key == opt_key && entry.capability_name == capability_name;

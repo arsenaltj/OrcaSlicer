@@ -106,6 +106,7 @@ void ModelGenerationPanel::export_beauty_paint_candidate()
         m_finishing_running = m_busy = m_save_and_return = false;
         if (m_beauty_transactions) m_beauty_transactions->finish(false, false, error);
         m_finishing_status->SetLabel(_L("涂色草稿已保留，无法保存新版本。") + " " + from_u8(error));
+        show_beauty_save_error(m_finishing_status->GetLabel());
         refresh_controls();
     };
     try {
@@ -115,6 +116,7 @@ void ModelGenerationPanel::export_beauty_paint_candidate()
         const auto match = *m_beauty_matched_colors;
         const auto original = m_model_preview->original_appearance_reference();
         const auto source = m_displayed_model_path;
+        const bool preserve_source_mesh = m_model_preview->baked_surface_paint();
         const auto root = generated_models_root();
         const auto id = "finish-paint-" + new_request_id();
         const auto destination = temp_path(id, "obj");
@@ -131,12 +133,13 @@ void ModelGenerationPanel::export_beauty_paint_candidate()
         refresh_controls();
         Presentation::background_tasks().retire(m_finishing_worker);
         wxWeakRef<ModelGenerationPanel> weak(this);
-        m_finishing_worker = std::thread([weak, candidate, draft, match, original, source, root, id,
+        m_finishing_worker = std::thread([weak, candidate, draft, match, original, source, preserve_source_mesh, root, id,
                                           sequence, session, canceled] {
             std::string error;
             try {
                 const auto stop = [canceled] { return canceled->load(); };
-                candidate->version = write_beauty_paint_version(candidate->files, source, root, original, *draft, match, stop);
+                candidate->version = write_beauty_paint_version(candidate->files, source, root, original, *draft,
+                    match, stop, preserve_source_mesh);
                 if (!ModelPreview3D::prepare_model(candidate->files.model, candidate->preview, error,
                         {}, {}, true, stop, nullptr, candidate->version.appearance, true) ||
                     !candidate->preview.has_source_appearance ||
@@ -159,6 +162,7 @@ void ModelGenerationPanel::export_beauty_paint_candidate()
                     self->m_save_and_return = false;
                     self->m_finishing_status->SetLabel(_L("涂色草稿已保留。") + " " + (canceled->load()
                         ? _L("保存已取消。") : error.empty() ? _L("耗材配置或模型已变化。") : from_u8(error)));
+                    if (!canceled->load()) self->show_beauty_save_error(self->m_finishing_status->GetLabel());
                     self->refresh_controls();
                     return;
                 }

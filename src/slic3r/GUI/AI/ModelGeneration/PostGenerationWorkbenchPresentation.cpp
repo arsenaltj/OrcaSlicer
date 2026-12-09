@@ -240,9 +240,10 @@ void ModelGenerationPanel::queue_workbench_surface_refresh(bool barrier, Present
         Presentation::has(flags, Presentation::Dirty::Viewport) || Presentation::has(flags, Presentation::Dirty::Visibility))
         ++m_workbench_surface_revision;
     m_workbench_surface_refresh.configure([this] {
+        wxWindow* surface = m_beauty_overlay_mount.active() ? m_workbench_stage : m_workbench_shell;
         if (m_shutdown || (!m_workbench_presented && !m_workbench_preparing) ||
-            !m_finishing_workbench || !m_workbench_shell || !m_workbench_shell->IsShownOnScreen()) return false;
-        const auto* owner = wxDynamicCast(wxGetTopLevelParent(m_workbench_shell), wxTopLevelWindow);
+            !m_finishing_workbench || !surface || !surface->IsShownOnScreen()) return false;
+        const auto* owner = wxDynamicCast(wxGetTopLevelParent(surface), wxTopLevelWindow);
         return !owner || !owner->IsIconized();
     }, [this](Presentation::Dirty flags) { commit_workbench_surface(flags); }, "workbench");
     using Presentation::Dirty;
@@ -265,10 +266,11 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
     if (Presentation::has(flags, Presentation::Dirty::Layout) || Presentation::has(flags, Presentation::Dirty::Viewport))
         weak->layout_workbench_history_toggle(true);
     auto* viewport = weak->workbench_import_viewport();
+    wxWindow* surface = weak->m_beauty_overlay_mount.active() ? weak->m_workbench_stage : weak->m_workbench_shell;
     // Finish the exposed native backgrounds before their overlapping leaf.
     // No other presentation layer may flush this subtree independently.
-    if (barrier) present_workbench_controls(weak->m_workbench_shell, viewport);
-    else weak->m_workbench_shell->Refresh(false);
+    if (barrier) present_workbench_controls(surface, viewport);
+    else surface->Refresh(false);
     if (barrier) present_workbench_controls(weak->m_workbench_check_card);
     else if (weak->m_workbench_check_card && weak->m_workbench_check_card->IsShownOnScreen())
         weak->m_workbench_check_card->Refresh(false);
@@ -822,6 +824,7 @@ wxString external_check_status(const WorkbenchCheckResult& result)
 
 void ModelGenerationPanel::show_external_model_check_details()
 {
+    if (m_external_check_details_open) return;
     const auto check = m_workbench_check_result;
     WorkbenchFloatingCard dialog(m_workbench_shell);
     dialog.SetTitle(_L("模型检查结果"));
@@ -917,7 +920,11 @@ void ModelGenerationPanel::show_external_model_check_details()
     apply_workbench_floating_card_shape(&dialog, 8, dialog.GetBackgroundColour());
     dialog.CenterOnParent();
     close->SetFocus();
-    if (dialog.ShowModal() == wxID_APPLY) request_check_workbench();
+    m_external_check_details_open = true;
+    const int action_result = dialog.ShowModal();
+    m_external_check_details_open = false;
+    if (action_result == wxID_APPLY) request_check_workbench();
+    else if (m_workbench_presented && m_workbench_check->IsShownOnScreen()) m_workbench_check->SetFocus();
 }
 
 void ModelGenerationPanel::show_workbench_check_details()
@@ -1065,7 +1072,7 @@ void ModelGenerationPanel::update_workbench_check_card()
     const auto mode = workbench_floating_card_mode(m_finishing_workbench, m_workbench_presented,
         honor_progress != nullptr, m_workbench_check_card_visible,
         m_workbench_check_running, m_workbench_auto_repair && m_finishing_running,
-        native_repair, result);
+        native_repair, result, has_external_workbench_model());
     if (mode == WorkbenchFloatingCardMode::None || !m_workbench_shell ||
         !m_workbench_shell->IsShownOnScreen()) {
         hide_workbench_check_card();
@@ -1192,6 +1199,7 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
         window->InvalidateBestSize();
     };
     rescale(rescale, m_workbench_shell);
+    if (m_beauty_overlay_mount.active()) rescale(rescale, m_workbench_stage);
     rescale(rescale, m_workbench_check_card);
     if (m_workbench_view_tools)
         for (auto* item : m_workbench_view_tools->GetChildren()) rescale(rescale, item->GetWindow());
@@ -1534,7 +1542,8 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     layout_changed = set_workbench_shown(m_workbench_palette_status, show_palette_status && !palette_status.empty()) ||
         layout_changed;
     if (layout_changed) {
-        m_workbench_shell->Layout();
+        if (m_beauty_overlay_mount.active()) m_workbench_stage->Layout();
+        else m_workbench_shell->Layout();
         m_workbench_view_host->Layout();
         layout_workbench_history_toggle(true);
     } else layout_workbench_history_toggle();

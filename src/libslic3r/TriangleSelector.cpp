@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <tbb/parallel_for.h>
@@ -1296,39 +1297,57 @@ std::optional<TriangleSelector::TriangleSplittingData> TriangleSelector::encode_
 {
     struct FaceCoordinates {
         Vec3d origin, u, v, normal;
-        double area_squared;
+        double area_squared, perimeter;
         explicit FaceCoordinates(const FacetVertices& corners)
             : origin(corners[0].cast<double>()), u(corners[1].cast<double>() - origin),
-              v(corners[2].cast<double>() - origin), normal(u.cross(v)), area_squared(normal.squaredNorm()) {}
+              v(corners[2].cast<double>() - origin), normal(u.cross(v)), area_squared(normal.squaredNorm()),
+              perimeter(u.norm() + v.norm() + (v - u).norm()) {}
 
-        bool contains(const Vec3f& vertex) const
+        bool contains(const Vec3f& vertex, double distance_limit) const
         {
             if (area_squared <= 0.0) return false;
             const Vec3d p = vertex.cast<double>() - origin;
+            const double plane_offset = p.dot(normal);
+            const double limit_squared = distance_limit * distance_limit;
+            if (plane_offset * plane_offset > limit_squared * area_squared) return false;
             const double b = p.cross(v).dot(normal) / area_squared;
             const double c = u.cross(p).dot(normal) / area_squared;
-            constexpr double tolerance = 0.0001;
-            return b >= -tolerance && c >= -tolerance && b + c <= 1.0 + tolerance &&
-                std::abs(p.dot(normal)) <= tolerance * std::sqrt(area_squared);
+            if (b >= 0.0 && c >= 0.0 && b + c <= 1.0) return true;
+            const auto distance_to_edge = [](const Vec3d& offset, const Vec3d& edge) {
+                const double fraction = std::clamp(offset.dot(edge) / edge.squaredNorm(), 0.0, 1.0);
+                return (offset - fraction * edge).squaredNorm();
+            };
+            return std::min({distance_to_edge(p, u), distance_to_edge(p, v),
+                distance_to_edge(p - u, v - u)}) <= limit_squared;
         }
     };
     if (parts.empty()) return std::nullopt;
     const FaceCoordinates frame(original);
     if (frame.area_squared <= 0.0) return std::nullopt;
+    // The saved corners and the rebuilt midpoint tree can round the same
+    // position differently. Bound that error in mesh units, including on
+    // narrow child triangles where barycentric weights are ill-conditioned.
+    constexpr double midpoint_roundoff = 4.0 * std::numeric_limits<float>::epsilon();
+    const double distance_limit = midpoint_roundoff * std::sqrt(std::max({
+        original[0].cast<double>().squaredNorm(), original[1].cast<double>().squaredNorm(),
+        original[2].cast<double>().squaredNorm()}));
     double area = 0.0;
+    double total_perimeter = frame.perimeter;
     std::vector<const PaintedFacet*> work;
     work.reserve(parts.size());
     for (const auto& part : parts) {
         if (part.state > EnforcerBlockerType::ExtruderMax ||
             !std::all_of(part.corners.begin(), part.corners.end(), [&](const Vec3f& vertex) {
-                return vertex.allFinite() && frame.contains(vertex);
+                return vertex.allFinite() && frame.contains(vertex, distance_limit);
             })) return std::nullopt;
         const FaceCoordinates piece(part.corners);
         area += std::sqrt(piece.area_squared);
+        total_perimeter += piece.perimeter;
         work.push_back(&part);
     }
     const auto expected = std::sqrt(frame.area_squared);
-    if (std::abs(area - expected) > expected * 0.001) return std::nullopt;
+    if (std::abs(area - expected) > expected * 0.001 + 2.0 * distance_limit * total_perimeter)
+        return std::nullopt;
 
     indexed_triangle_set mesh;
     mesh.vertices.assign(original.begin(), original.end());
@@ -1358,7 +1377,7 @@ std::optional<TriangleSelector::TriangleSplittingData> TriangleSelector::encode_
                         const auto id = selector.m_triangles[facet].children[child];
                         const FaceCoordinates region(selector.facet_vertices(selector.m_triangles[id]));
                         if (std::all_of(cell->corners.begin(), cell->corners.end(),
-                                [&](const Vec3f& vertex) { return region.contains(vertex); })) {
+                                [&](const Vec3f& vertex) { return region.contains(vertex, distance_limit); })) {
                             groups[child].push_back(cell);
                             break;
                         }

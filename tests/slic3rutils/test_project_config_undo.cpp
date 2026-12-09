@@ -2,6 +2,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "slic3r/GUI/ProjectConfigRestore.hpp"
+#include "slic3r/GUI/AI/ModelGeneration/WorkbenchImportSession.hpp"
 #include "local_print_recipe_fixture.hpp"
 
 using namespace Slic3r;
@@ -92,20 +93,47 @@ TEST_CASE("current topmost state has no redo action while undone actions retain 
 TEST_CASE("failed newest import rollback preserves earlier undo history without a redo branch", "[ProjectConfigUndo][LocalPrintModelImport]")
 {
     auto steps = history();
-    steps[2].name = "Apply local print colors";
+    steps[2].name = GENERATE("Apply local print colors", "Import 3MF models", "Load Project");
+    // A new action after Undo receives a fresh timestamp even when the former redo entries are gone.
+    steps[2].timestamp = 70;
+    steps.back().timestamp = 71;
     steps.back().model_id = 1;
-    const UndoRedo::ActionSnapshotIdentity identity {30, 40, steps[2].name};
-    size_t active = 30;
+    const UndoRedo::ActionSnapshotIdentity identity {70, 71, steps[2].name};
+    size_t active = identity.action_snapshot_time;
     REQUIRE(UndoRedo::detail::has_redo_action(steps, active));
     REQUIRE(UndoRedo::detail::abort_top_action_history(steps, active, identity));
     REQUIRE(steps.size() == 3);
     CHECK(steps.front().name == "First material change");
     CHECK(steps[1].name == "Selection");
-    CHECK(active == 30);
+    CHECK(active == identity.action_snapshot_time);
     CHECK(steps.back().is_topmost());
     CHECK_FALSE(steps.back().is_topmost_captured());
     CHECK_FALSE(UndoRedo::detail::has_redo_action(steps, active));
     CHECK(UndoRedo::detail::has_redo_action(steps, 10));
+}
+
+TEST_CASE("A workbench import settles the native project once the frame succeeds or fails", "[ProjectConfigUndo][ExternalModelImport]")
+{
+    GUI::WorkbenchImportSession session(GUI::WorkbenchImportPhase::UpdatingView);
+    const bool accept = GENERATE(true, false);
+    int accepted = 0, rolled_back = 0;
+    session.set_project_completion([&](GUI::WorkbenchProjectImportResolution resolution, std::string& error) {
+        if (resolution == GUI::WorkbenchProjectImportResolution::Rollback) {
+            ++rolled_back;
+            return true;
+        }
+        ++accepted;
+        if (!accept) error = "stale project snapshot";
+        return accept;
+    });
+
+    std::string error;
+    CHECK(session.complete_project(GUI::WorkbenchProjectImportResolution::Accept, error) == accept);
+    CHECK(error.empty() == accept);
+    CHECK(session.complete_project(GUI::WorkbenchProjectImportResolution::Rollback, error));
+    CHECK(session.complete_project(GUI::WorkbenchProjectImportResolution::Rollback, error));
+    CHECK(accepted == 1);
+    CHECK(rolled_back == (accept ? 0 : 1));
 }
 
 TEST_CASE("native recipe project changes undo and redo without replacing unrelated settings", "[ProjectConfigUndo]")

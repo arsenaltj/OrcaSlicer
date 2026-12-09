@@ -435,6 +435,50 @@ TEST_CASE("Fine paint triangulates shared boundaries without opening the solid",
     for (const auto& face : neighbors) CHECK(face.minCoeff() >= 0);
 }
 
+TEST_CASE("Painted OBJ versions retain inward winding, zero-area faces and slot identities",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    const auto root = boost::filesystem::temp_directory_path();
+    ScopedTemporaryFile source(".obj"), output(".obj"), carrier(".obj"), next(".obj"), next_carrier(".obj");
+    auto mesh = its_make_cube(30, 30, 30);
+    REQUIRE(TriangleMesh(mesh).volume() > 0.f);
+    for (auto& face : mesh.indices) std::swap(face[1], face[2]);
+    add_triangle(mesh, {0, 0, 50}, {1, 0, 50}, {2, 0, 50});
+    add_triangle(mesh, {0, 0, 50}, {0, 0, 50}, {2, 0, 50});
+    std::string error;
+    const std::vector<RGBA> white(mesh.vertices.size(), RGBA{1.f, 1.f, 1.f, 1.f});
+    REQUIRE(AI::write_model_artifact(source.path(), mesh, white, error));
+    auto entry = paint_entry(mesh, std::vector<size_t>(mesh.indices.size(), 1));
+    entry.source_sha256 = AI::model_artifact_sha256(source.path());
+    const GUI::BeautySurfacePaint paint(mesh, entry);
+    auto draft = paint.geometry();
+    draft.slots.front() = 2;
+    GUI::BeautyPaintVersionFiles files(output.path(), carrier.path());
+    const auto saved = GUI::write_beauty_paint_version(files, source.path(), root, {}, draft, entry, {}, true);
+    REQUIRE(saved.matched.face_slots == draft.slots);
+
+    TriangleMesh readback;
+    ObjInfo colors;
+    REQUIRE(AI::load_model_artifact(output.path(), readback, colors, error, {}, nullptr, nullptr, true));
+    CHECK(readback.volume() < 0.f);
+    CHECK(AI::SurfaceSelectionPersistence::geometry_fingerprint(readback.its) == entry.geometry_id);
+    REQUIRE(readback.its.indices.size() == mesh.indices.size());
+    GUI::ResolvedOriginalAppearance appearance;
+    REQUIRE(GUI::resolve_original_appearance_reference(saved.appearance, readback.its, root, appearance, error));
+    CHECK(appearance.carrier_mesh.its.indices == readback.its.indices);
+    CHECK(appearance.carrier_appearance.vertex_colors.front() == white.front());
+    CHECK(AI::model_artifact_sha256(source.path()) == entry.source_sha256);
+
+    draft.mesh = readback.its;
+    draft.slots[1] = 3;
+    GUI::BeautyPaintVersionFiles next_files(next.path(), next_carrier.path());
+    const auto saved_again = GUI::write_beauty_paint_version(next_files, output.path(), root,
+        saved.appearance, draft, saved.matched, {}, true);
+    CHECK(saved_again.matched.face_slots == draft.slots);
+    CHECK(saved_again.matched.geometry_id == saved.matched.geometry_id);
+    CHECK(saved_again.appearance.origin_sha256 == entry.source_sha256);
+}
+
 TEST_CASE("A canceled fine paint save removes unpublished files", "[SurfaceSelection][BeautySurfacePaint]")
 {
     const auto root = boost::filesystem::temp_directory_path();
@@ -456,4 +500,76 @@ TEST_CASE("A canceled fine paint save removes unpublished files", "[SurfaceSelec
     CHECK_FALSE(boost::filesystem::exists(output.path()));
     CHECK_FALSE(boost::filesystem::exists(carrier.path()));
     CHECK(AI::model_artifact_sha256(source.path()) == entry.source_sha256);
+}
+
+TEST_CASE("Painted sliver faces retain the selector midpoint within float precision",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    const auto root = boost::filesystem::temp_directory_path();
+    ScopedTemporaryFile source(".obj"), output(".obj"), carrier(".obj"), rejected(".obj"), rejected_carrier(".obj");
+    indexed_triangle_set mesh;
+    const float high_middle = std::nextafter(std::nextafter(101.f, 102.f), 102.f);
+    add_triangle(mesh, {100, 100, 0}, {101, high_middle, 0}, {102, std::nextafter(102.f, 103.f), 0});
+    std::string error;
+    REQUIRE(AI::write_model_artifact(source.path(), mesh, std::vector<RGBA>(3, RGBA{1.f, 1.f, 1.f, 1.f}), error));
+    auto entry = paint_entry(mesh, {1});
+    entry.source_sha256 = AI::model_artifact_sha256(source.path());
+
+    GUI::BeautyPaintGeometry draft;
+    draft.mesh.vertices = mesh.vertices;
+    const Vec3f midpoint = (mesh.vertices[0] + mesh.vertices[2]) * 0.5f;
+    draft.mesh.vertices.push_back(midpoint);
+    draft.mesh.indices = {{0, 1, 3}, {3, 1, 2}};
+    draft.slots = {1, 2};
+    draft.original_face = {0, 0};
+
+    GUI::BeautyPaintVersionFiles files(output.path(), carrier.path());
+    const auto version = GUI::write_beauty_paint_version(files, source.path(), root, {}, draft, entry, {}, true);
+    CHECK(version.matched.face_slots == draft.slots);
+    TriangleMesh readback;
+    ObjInfo colors;
+    REQUIRE(AI::load_model_artifact(output.path(), readback, colors, error, {}, nullptr, nullptr, true));
+    REQUIRE(readback.its.indices.size() == draft.mesh.indices.size());
+    CHECK(readback.its.vertices[readback.its.indices[0][2]] == midpoint);
+    CHECK(readback.its.vertices[readback.its.indices[1][0]] == midpoint);
+
+    draft.mesh.vertices[3].y() -= 0.001f;
+    GUI::BeautyPaintVersionFiles bad_files(rejected.path(), rejected_carrier.path());
+    CHECK_THROWS_WITH(GUI::write_beauty_paint_version(bad_files, source.path(), root, {}, draft, entry, {}, true),
+        "细分面超出原三角面。");
+    CHECK_FALSE(boost::filesystem::exists(rejected.path()));
+}
+
+TEST_CASE("Native paint rebuilds mixed midpoint splits on small translated faces",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    const std::array<Vec3f, 8> vertices {{
+        {147.046768f, 157.983551f, 20.6528454f}, {147.029022f, 157.782684f, 20.7691669f},
+        {146.852615f, 157.46405f, 20.6728935f}, {146.949692f, 157.723801f, 20.6628685f},
+        {146.940826f, 157.623367f, 20.7210312f}, {146.993805f, 157.803467f, 20.6869392f},
+        {146.99823f, 157.853668f, 20.657856f}, {146.969528f, 157.738525f, 20.6894436f}
+    }};
+    const TriangleSelector::FacetVertices original {vertices[0], vertices[1], vertices[2]};
+    const std::array<Vec3i32, 8> indices {{
+        {2, 3, 4}, {0, 5, 6}, {5, 4, 7}, {7, 6, 5}, {3, 6, 7}, {7, 4, 3}, {1, 4, 5}, {5, 0, 1}
+    }};
+    const std::array<int, 8> slots {1, 6, 1, 6, 6, 1, 1, 6};
+    std::vector<TriangleSelector::PaintedFacet> parts;
+    for (size_t i = 0; i < indices.size(); ++i)
+        parts.push_back({{vertices[indices[i][0]], vertices[indices[i][1]], vertices[indices[i][2]]},
+                         EnforcerBlockerType(slots[i])});
+
+    const auto encoded = TriangleSelector::encode_facet_paint(original, parts);
+    REQUIRE(encoded);
+    indexed_triangle_set mesh;
+    add_triangle(mesh, original[0], original[1], original[2]);
+    TriangleMesh source(std::move(mesh));
+    TriangleSelector selector(source);
+    selector.deserialize(*encoded);
+    for (const auto& part : parts) {
+        const Vec3f center = (part.corners[0] + part.corners[1] + part.corners[2]) / 3.f;
+        CHECK(selector.facet_state_at(0, center) == part.state);
+    }
+    parts.back().corners[0].x() += .01f;
+    CHECK_FALSE(TriangleSelector::encode_facet_paint(original, parts));
 }

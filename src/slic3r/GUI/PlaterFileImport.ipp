@@ -212,7 +212,7 @@ bool Plater::priv::import_external_3mf(const fs::path& path)
 }
 
 bool Plater::priv::commit_external_3mf(StagedGeometryFile& prepared, const std::function<bool(int)>& progress,
-    wxString* import_error)
+    wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot)
 {
     const auto fail = [&](const wxString& message) {
         if (import_error) *import_error = message;
@@ -245,8 +245,12 @@ bool Plater::priv::commit_external_3mf(StagedGeometryFile& prepared, const std::
     bool parked = false;
     std::string failure;
     try {
+        const auto before = undo_redo_stack_main().active_snapshot_time();
         Plater::TakeSnapshot snapshot(q, action);
-        if (!q->latest_main_snapshot_identity(action, identity)) return fail(_L("The file could not be imported."));
+        if (undo_redo_stack_main().active_snapshot_time() == before ||
+            !q->latest_main_snapshot_identity(action, identity))
+            return fail(_L("The file could not be imported."));
+        if (import_snapshot) *import_snapshot = identity;
         for (size_t plate = 0; plate < additional_plates; ++plate) {
             const int created = partplate_list.create_plate();
             if (created < 0)
@@ -297,6 +301,8 @@ bool Plater::priv::commit_external_3mf(StagedGeometryFile& prepared, const std::
         std::string rollback_error;
         if (!q->rollback_main_snapshot_exact(identity, rollback_error))
             failure += "\n" + rollback_error;
+        else if (import_snapshot)
+            *import_snapshot = {};
         return fail(from_u8(failure));
     }
     if (parked)
