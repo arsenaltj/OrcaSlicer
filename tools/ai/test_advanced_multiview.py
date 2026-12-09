@@ -131,6 +131,29 @@ class MultiviewTests(unittest.TestCase):
                     self.execute(plan); self.drain()
                     self.assertEqual([r.view for r in self.requests], expected)
 
+    def test_current_version_preserves_its_text_provenance_during_another_attempt(self):
+        group = self.create()
+        intent = {"version": 1, "scope": "all_inputs", "input_mode": "text"}
+        plan = self.plan(group, prompt="Rounded box", design_request=intent)
+        self.execute(plan); self.drain()
+        group = self.repository.load(group["id"])
+        front = group["views"]["front"]["current_version_id"]
+        editing = self.scoped_plan(group, prompt="Rounder box", design_request=intent)
+        self.execute(editing)
+        snapshot = self.repository.snapshot(group["id"])
+        state = snapshot["views"]["front"]
+        self.assertEqual(state["latest_attempt"]["operation_id"], editing["id"])
+        self.assertEqual(state["current"]["id"], front)
+        self.assertEqual(state["current"]["input_mode"], "text")
+        self.assertNotIn("input_mode", self.repository.version(group["id"], "front", front))
+
+    def test_current_version_does_not_inherit_text_provenance_from_the_latest_attempt(self):
+        group, _ = self.initial({"front": png("navy")})
+        editing = self.scoped_plan(group, prompt="A round box", design_request={
+            "version": 1, "scope": "all_inputs", "input_mode": "text"})
+        self.execute(editing)
+        self.assertNotIn("input_mode", self.repository.snapshot(group["id"])["views"]["front"]["current"])
+
     def test_selected_input_is_frozen_without_replacing_the_shared_history_draft(self):
         for mode, expected_prompt, targets_ in (
             ("image", "", ["front", "left"]),

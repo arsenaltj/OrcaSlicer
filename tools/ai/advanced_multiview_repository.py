@@ -16,7 +16,7 @@ from typing import Any, Iterator, Mapping
 from PIL import Image, ImageOps
 
 from advanced_multiview_contracts import (
-    CREATION_KIND, GROUP_SCHEMA, MAX_GROUP_BYTES, MAX_RECORD_BYTES, VERSION_SCHEMA,
+    CREATION_KIND, GROUP_SCHEMA, MAX_GROUP_BYTES, MAX_RECORD_BYTES, OPERATION_SCHEMA, VERSION_SCHEMA,
     VIEWS, design_targets, display_name, draft_fields, fingerprint, identity, new_id,
 )
 from model_contracts import MAX_IMAGE_BYTES, MIN_SOURCE_IMAGE_EDGE, RequestError
@@ -358,9 +358,25 @@ class AdvancedMultiviewRepository:
             raise RequestError("snapshot_unavailable", "The design image content changed.", 409)
         return record
 
+    def _text_version_operation(self, group_id: str, operation_id: str) -> dict[str, Any]:
+        try:
+            identity(operation_id, "operation_id")
+            operation = self.read_record(group_id, f"operations/{operation_id}/operation.json")
+        except RequestError:
+            return {}
+        if (operation.get("schema") != OPERATION_SCHEMA or operation.get("id") != operation_id
+                or operation.get("group_id") != group_id):
+            return {}
+        intent = operation.get("design_request")
+        if not isinstance(intent, dict) or intent.get("scope") != "all_inputs" or intent.get("input_mode") != "text":
+            return {}
+        attempts = operation.get("attempts")
+        return attempts if isinstance(attempts, dict) else {}
+
     def snapshot(self, group_id: str) -> dict[str, Any]:
         with self._lock:
             group = self.load(group_id)
+            text_attempts = {}
             for view in VIEWS:
                 state = group["views"][view]
                 version_id = state["current_version_id"]
@@ -368,7 +384,16 @@ class AdvancedMultiviewRepository:
                 state["unavailable_reason"] = ""
                 if version_id:
                     try:
-                        state["current"] = self.version(group_id, view, version_id)
+                        current = self.version(group_id, view, version_id)
+                        operation_id = current.get("operation_id")
+                        if isinstance(operation_id, str):
+                            if operation_id not in text_attempts:
+                                text_attempts[operation_id] = self._text_version_operation(group_id, operation_id)
+                            attempt = text_attempts[operation_id].get(view)
+                            if (isinstance(attempt, dict) and attempt.get("version_id") == version_id
+                                    and current.get("attempt_id") and attempt.get("id") == current["attempt_id"]):
+                                current["input_mode"] = "text"
+                        state["current"] = current
                     except RequestError as error:
                         state["unavailable_reason"] = error.code
             group["all_views_available"] = all(group["views"][v]["current"] for v in VIEWS)

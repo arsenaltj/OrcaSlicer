@@ -241,6 +241,22 @@ std::optional<InputMode> receipt_input_mode(const nlohmann::json& receipt)
     return std::nullopt;
 }
 
+std::array<bool, 4> accepted_text_targets(const nlohmann::json& receipt, const GroupSnapshot& snapshot)
+{
+    const auto operation = receipt.at("operation_id").get<std::string>();
+    const auto targets = receipt.find("target_views");
+    std::array<bool, 4> accepted {};
+    for (auto view : AllViews) {
+        const auto slot = index(view);
+        // Legacy receipts have no target list. The per-view attempt identifies
+        // the accepted subset and also excludes views superseded since acceptance.
+        accepted[slot] = snapshot.views[slot].operation_id == operation &&
+            (targets == receipt.end() || (targets->is_array() &&
+                std::find(targets->begin(), targets->end(), view_name(view)) != targets->end()));
+    }
+    return accepted;
+}
+
 } // namespace
 
 void AdvancedCreationFeatureHost::publish() { save_local_draft(); if (m_listener) m_listener(); }
@@ -280,11 +296,12 @@ void AdvancedCreationFeatureHost::restore_local_draft(const std::string& group, 
         boost::filesystem::ifstream stream(path, std::ios::binary);
         const auto value = Json::parse(stream);
         auto local = parse_local_draft(group, value);
-        if (text_receipt && text_receipt->contains("upload_revisions")) {
+        if (text_receipt && text_receipt->contains("upload_revisions") && m_session.group()) {
+            const auto targets = accepted_text_targets(*text_receipt, *m_session.group());
             const auto revisions = text_receipt->at("upload_revisions").get<std::array<std::uint64_t, 4>>();
             const auto operation = text_receipt->at("operation_id").get<std::string>();
             for (std::size_t slot = 0; slot < AllViews.size(); ++slot)
-                if (local.invalidated_uploads[slot] && revisions[slot] == local.input.upload_revisions[slot])
+                if (targets[slot] && local.invalidated_uploads[slot] && revisions[slot] == local.input.upload_revisions[slot])
                     local.deferred_text_operations[slot] = operation;
         }
         m_session.restore_local_draft(local);
@@ -575,8 +592,12 @@ void AdvancedCreationFeatureHost::ingest(Json group, CallbackContext context, bo
             return;
         }
     }
-    if (!restore && text_receipt)
-        m_session.defer_uploads_for_text(submission, text_receipt->at("upload_revisions").get<std::array<std::uint64_t, 4>>());
+    if (!restore && text_receipt && (!m_session.group() || m_session.group()->id != parsed->id ||
+                                      parsed->revision >= m_session.group()->revision)) {
+        m_session.defer_uploads_for_text(submission,
+            text_receipt->at("upload_revisions").get<std::array<std::uint64_t, 4>>(),
+            accepted_text_targets(*text_receipt, *parsed));
+    }
     if (!m_session.apply_snapshot(std::move(*parsed), context, restore, saved_input ? &*saved_input : nullptr)) {
         m_poll_pending = false; m_command_state = CommandState::Idle;
         if (failed) failed("draft_changed"); publish(); return;
@@ -1289,8 +1310,10 @@ void AdvancedCreationFeatureHost::run_plan(const std::string& group, Json plan, 
     const auto mode = receipt_input_mode(receipt);
     if (new_group && mode)
         receipt["initial_local_draft"] = local_draft_json(group, m_session.local_draft());
-    if (mode == InputMode::Text)
+    if (mode == InputMode::Text) {
         receipt["upload_revisions"] = m_session.draft().upload_revisions;
+        receipt["target_views"] = plan.at("targets");
+    }
     if (!save_pending_receipt(std::move(receipt))) {
         // A local edit has not reached POST yet. Do not leave an unsent
         // request blocking an explicit retry after storage is repaired.
