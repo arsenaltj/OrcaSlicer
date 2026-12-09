@@ -14,6 +14,7 @@
 #include "WorkbenchImportColorDialog.hpp"
 #include "WorkbenchImportEligibility.hpp"
 #include "WorkbenchImportSession.hpp"
+#include "WorkbenchStyle.hpp"
 #include "VerifiedModelFiles.hpp"
 #include "slic3r/GUI/AI/Orca/WorkbenchNativeImportTopology.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -47,16 +48,18 @@ std::vector<FilamentColorPack> ModelGenerationPanel::project_filament_color_sour
     return m_model_preview ? m_model_preview->configuration_color_sources() : std::vector<FilamentColorPack>{};
 }
 
-void ModelGenerationPanel::mount_workbench(wxWindow* parent)
+void ModelGenerationPanel::mount_workbench(wxWindow* parent, wxWindow* beauty_overlay_root)
 {
     if (!m_workbench_shell || !parent || m_workbench_shell->GetParent() == parent) return;
     if (!m_workbench_mount_lease.mount(m_workbench_shell, parent)) return;
+    m_beauty_overlay_root = beauty_overlay_root;
     m_workbench_shell->Show(m_finishing_workbench);
     parent->Layout();
 }
 
 void ModelGenerationPanel::unmount_workbench()
 {
+    restore_beauty_overlay_host();
     set_workbench_presented(false);
     restore_workbench_history_sidebar();
     restore_workbench_import_history();
@@ -428,7 +431,7 @@ PostGenerationWorkbenchState ModelGenerationPanel::workbench_snapshot() const
         workbench_modal_navigation_blocked(m_finishing_workbench,
         m_workbench_presented, workbench_honor_optimization_status() != nullptr, m_workbench_check_card_visible,
         m_workbench_check_running, m_workbench_auto_repair && m_finishing_running,
-        m_native_workbench_partition_running, m_workbench_check_result);
+        m_native_workbench_partition_running, m_workbench_check_result, state.external_model);
     state.semantic_mode = m_semantic_mode;
     if (m_portrait_task) state.portrait_optimization = m_portrait_task->snapshot();
     state.portrait_enabled = m_portrait_mode;
@@ -544,8 +547,8 @@ void ModelGenerationPanel::set_workbench_presented(bool presented)
         queue_workbench_surface_refresh(true);
         return;
     }
-    const bool active = presented && !m_shutdown && m_finishing_workbench &&
-        m_workbench_shell && m_workbench_shell->IsShownOnScreen();
+    wxWindow* surface = m_beauty_overlay_mount.active() ? m_workbench_stage : m_workbench_shell;
+    const bool active = presented && !m_shutdown && m_finishing_workbench && surface && surface->IsShownOnScreen();
     if (m_workbench_presented == active) {
         if (active) {
             queue_workbench_surface_refresh(true);
@@ -738,6 +741,7 @@ void ModelGenerationPanel::complete_return_overview()
     m_beauty_session->clear_draft();
     m_finishing_before = false;
     m_workbench_editing = false;
+    restore_beauty_overlay_host();
     update_finishing_selection();
     refresh_model_finishing();
     refresh_post_generation_workbench();
@@ -993,6 +997,7 @@ bool ModelGenerationPanel::request_save_and_return()
         if (!beauty_color_match_current()) {
             m_finishing_status->SetLabel(_L("当前模型配色尚未完整绑定到耗材；已暂停保存，请恢复兼容配置后重试。"));
             m_workbench_operation_notice = m_finishing_status->GetLabel().ToUTF8().data();
+            show_beauty_save_error(m_finishing_status->GetLabel());
             refresh_controls();
             return false;
         }
@@ -1008,6 +1013,7 @@ bool ModelGenerationPanel::request_save_and_return()
         m_finishing_status->SetLabel(_L("打印机或槽位已变化，请重新进入打印机耗材试色后保存。"));
         m_status->SetLabel(m_finishing_status->GetLabel());
         m_workbench_operation_notice = "打印机或槽位已变化，请重新进入打印机耗材试色后保存。";
+        show_beauty_save_error(m_finishing_status->GetLabel());
         refresh_controls();
         publish_workbench_state();
         return false;

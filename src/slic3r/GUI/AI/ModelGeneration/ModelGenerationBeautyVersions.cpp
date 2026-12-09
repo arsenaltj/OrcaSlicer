@@ -3,6 +3,7 @@
 #include "ModelGenerationPresentation.hpp"
 #include "ModelPreview3D.hpp"
 #include "BeautyPaintCandidate.hpp"
+#include "ExternalWorkbenchModel.hpp"
 #include "BeautyRestorePreparation.hpp"
 #include "PortraitColorLayerPublication.hpp"
 #include "BeautyWorkbenchControls.hpp"
@@ -221,13 +222,15 @@ void ModelGenerationPanel::select_local_finishing_version(const boost::filesyste
 void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatchedColors> prepared_match)
 {
     const auto paint = m_beauty_paint_candidate;
-    auto report = [this](const wxString& message) {
+    const bool external_paint = paint && has_external_workbench_model();
+    auto report = [this, paint](const wxString& message) {
         wxWeakRef<ModelGenerationPanel> weak(this);
-        auto finish = [weak, message](bool) {
+        auto finish = [weak, message, paint](bool) {
             if (!weak || weak->m_shutdown) return;
             weak->m_workbench_operation_notice = into_u8(message);
             weak->m_finishing_status->SetLabel(message);
             weak->m_status->SetLabel(message);
+            if (paint) weak->show_beauty_save_error(message);
             weak->refresh_controls();
             weak->publish_workbench_state();
         };
@@ -241,7 +244,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
             });
         } else finish(true);
     };
-    if (m_busy || m_finishing_running || m_beauty_restore_running || m_workbench_check_running) {
+    if (m_busy || m_finishing_running || m_beauty_restore_running || (m_workbench_check_running && !external_paint)) {
         report(_L("正在处理模型，请等待完成后接受候选。")); return;
     }
     if (m_finishing_candidate.empty()) {
@@ -376,7 +379,21 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     nlohmann::json external;
     if (has_external_workbench_model()) {
         external = m_external_workbench_model;
+        external["selected_plate"] = m_external_workbench_plate;
         auto& plate = external["plates"][m_external_workbench_plate];
+        try {
+            if (paint && external_workbench_is_3mf(external)) {
+                bind_external_workbench_paint(plate, source_hash, paint->version.source_face_count,
+                    paint->version.source_face_extra_triangles);
+            } else {
+                plate.erase("paint_face_map");
+            }
+        } catch (const std::exception& error) {
+            m_save_and_return = false;
+            if (m_beauty_transactions) m_beauty_transactions->finish(false, false, error.what());
+            report(_L("涂色草稿已保留，无法绑定原始模型的面序。"));
+            return;
+        }
         plate["edited"] = candidate.lexically_relative(root).generic_string();
         plate["edited_sha256"] = m_finishing_result.output_sha256;
         plate["edit_job"] = m_finishing_id;
@@ -521,7 +538,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
     m_finishing_status->SetLabel(_L("正在保存版本和编辑记录，可取消……"));
     refresh_controls();
     try {
-        m_finishing_worker = std::thread([external, weak, revision, session_revision, canceled, committed, metadata_path,
+        m_finishing_worker = std::thread([external, external_paint, weak, revision, session_revision, canceled, committed, metadata_path,
             source, source_hash, candidate, before, after, source_context, cache_root, region_cache_unsaved,
             topology_candidate, verified_check, filament_application, root, native_proof, saved_appearance_id,
             resume_automatic_palette_after_accept, paint,
@@ -530,10 +547,12 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
             std::string error;
             auto final_check = verified_check;
             try {
-                final_check = inspect_workbench_publication(candidate, source,
-                    topology_candidate ? &verified_check : nullptr,
-                    [canceled] { return canceled->load(); },
-                    native_proof ? &*native_proof : nullptr);
+                const auto stopped = [canceled] { return canceled->load(); };
+                final_check = external_paint
+                    ? inspect_workbench_model(candidate, stopped, {}, true)
+                    : inspect_workbench_publication(candidate, source,
+                        topology_candidate ? &verified_check : nullptr, stopped,
+                        native_proof ? &*native_proof : nullptr, bool(paint));
                 if (topology_candidate) final_check.source = verified_check.source;
                 if (paint && (final_check.model_sha256 != paint->version.matched.source_sha256 ||
                     AI::model_artifact_sha256(source) != source_hash))
@@ -559,7 +578,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                     ObjInfo saved_appearance;
                     std::string appearance_error;
                     if (!AI::load_model_artifact(candidate, saved_mesh, saved_appearance, appearance_error,
-                            [canceled] { return canceled->load(); }) || saved_mesh.empty())
+                            stopped, nullptr, nullptr, bool(paint)) || saved_mesh.empty())
                         throw std::runtime_error(appearance_error.empty()
                             ? "无法校验原始配色证据。" : appearance_error);
                     ResolvedOriginalAppearance resolved;
@@ -589,7 +608,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                 metadata["beauty_workbench"] = std::move(document);
                 if (native_proof) {
                     certify_native_workbench_publication(metadata, metadata_path, final_check);
-                } else {
+                } else if (!external_paint) {
                     final_check.purpose = WorkbenchCheckPurpose::SavedModelReadOnly;
                     if (!final_check.native_repair_evidence.is_null())
                         metadata["native_repair_evidence"] = final_check.native_repair_evidence;
@@ -619,7 +638,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                         boost::filesystem::remove(AI::model_io_path(artifact), ignored);
                 }
             }
-            wxGetApp().CallAfter([weak, external, revision, session_revision, canceled, committed, candidate, before, after,
+            wxGetApp().CallAfter([weak, external, external_paint, revision, session_revision, canceled, committed, candidate, before, after,
                 source, source_hash, source_context, region_cache_unsaved, topology_candidate, filament_application, native_proof,
                 resume_automatic_palette_after_accept, final_check, metadata_path, error, paint]() mutable {
                 if (weak && !weak->m_shutdown && committed->load()) {
@@ -674,6 +693,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                     } else self->m_finishing_status->SetLabel(canceled->load()
                         ? _L("已取消保存，候选和草稿保留，可再次保存。")
                         : _L("版本保存失败，候选和草稿保留：") + from_u8(error));
+                    if (paint && !canceled->load()) self->show_beauty_save_error(self->m_finishing_status->GetLabel());
                     self->m_workbench_operation_notice = into_u8(self->m_finishing_status->GetLabel());
                     self->finish_printer_filament_application(false);
                     self->refresh_controls();
@@ -709,6 +729,14 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                     }
                     self->m_beauty_manual_color_dirty = false;
                     self->m_beauty_paint_candidate.reset();
+                }
+                if (external_paint) {
+                    if (self->m_workbench_check_cancel) self->m_workbench_check_cancel->store(true);
+                    Presentation::background_tasks().retire(self->m_workbench_check_worker);
+                    self->m_workbench_check_cancel.reset();
+                    self->m_workbench_check_running = false;
+                    self->finish_workbench_check_timing("asset-replaced");
+                    if (self->m_workbench_check_card_visible) self->hide_workbench_check_card();
                 }
                 self->m_finishing_undo_path = self->m_finishing_source;
                 self->m_finishing_restore_context = source_context;
@@ -852,6 +880,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
             return;
         } else {
             m_finishing_status->SetLabel(_L("暂时无法启动保存，候选保留：") + from_u8(error.what()));
+            if (paint) show_beauty_save_error(m_finishing_status->GetLabel());
         }
         m_workbench_operation_notice = into_u8(m_finishing_status->GetLabel());
         finish_printer_filament_application(false);

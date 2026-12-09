@@ -427,7 +427,6 @@ private:
     int m_slice_camera_retry_attempts {0};
     std::chrono::steady_clock::time_point m_import_started;
     RedesignPresentationDeadline m_import_presentation_deadline;
-    std::function<bool(std::string&)> m_import_rollback;
     bool m_restoring_import_project {false};
     RedesignPageCoordinator m_page_coordinator;
     Presentation::RefreshScheduler m_surface_refresh;

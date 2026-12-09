@@ -1,35 +1,39 @@
 // Included by Plater.cpp after the private loader and native color helpers.
-std::function<bool(std::string&)> Plater::capture_workbench_import_rollback(const AI::ModelImportRequest& request)
+WorkbenchImportSession::ProjectCompletion Plater::capture_workbench_project_import(bool replaces_project,
+    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot)
 {
-    const bool external = request.external_workbench_source.is_object();
-    const bool source_3mf = external_workbench_is_3mf(request.external_workbench_source);
-    const auto& stack = undo_redo_stack_main();
-    const auto before = stack.active_snapshot_time();
-    const auto& snapshots = stack.snapshots();
-    const auto source = snapshots.empty() ? before : snapshots.back().timestamp;
     const auto filename = get_project_filename();
     const auto name = get_project_name();
     const bool dirty = is_project_dirty();
     const bool only_gcode = m_only_gcode;
     const bool exported = m_exported_file;
-    auto presets = source_3mf ? std::make_shared<PresetBundle>(*wxGetApp().preset_bundle) : nullptr;
-    const std::string action = source_3mf ? "Import 3MF models" : external ? "Import Objects" : "Apply local print colors";
-    return [this, before, source, filename, name, dirty, only_gcode, exported, source_3mf,
-            presets = std::move(presets), action](std::string& error) {
-        if (undo_redo_stack_main().active_snapshot_time() == before) return true;
-        UndoRedo::ActionSnapshotIdentity identity;
-        const auto matches = [&](const std::string& name) {
-            return latest_main_snapshot_identity(name, identity) && identity.action_snapshot_time == source &&
-                main_snapshot_identity_is_current(identity);
-        };
-        // A supported archive can still be imported as models if restoration is declined.
-        const bool replaced = source_3mf && matches("Load Project");
-        if (!replaced && !matches(action)) {
+    const auto source_time = undo_redo_stack_main().active_snapshot_time();
+    const auto saved_time = p->project_saved_timestamp();
+    auto presets = replaces_project ? std::make_shared<PresetBundle>(*wxGetApp().preset_bundle) : nullptr;
+    return [this, filename, name, dirty, only_gcode, exported, source_time, saved_time,
+            presets = std::move(presets), import_snapshot = std::move(import_snapshot)](
+                WorkbenchProjectImportResolution resolution, std::string& error) {
+        const bool accept = resolution == WorkbenchProjectImportResolution::Accept;
+        if (!import_snapshot || !import_snapshot->valid()) {
+            if (accept) error = "The import has no project history entry.";
+            return !accept;
+        }
+        if (!main_snapshot_identity_is_current(*import_snapshot)) {
             error = "The active project no longer matches the import transaction.";
             return false;
         }
+        if (accept) {
+            if (presets) {
+                take_snapshot("Load Project", UndoRedo::SnapshotType::ProjectSeparator);
+                up_to_date(true, false);
+                up_to_date(true, true);
+                reset_project_dirty_after_save();
+            }
+            return true;
+        }
+        ProjectDirtyStateManager::NotificationSuppressor dirty_notifications(p->dirty_state);
         SuppressSnapshots suppress(this);
-        if (replaced) {
+        if (presets) {
             auto& bundle = *wxGetApp().preset_bundle;
             p->sidebar->obj_list()->unselect_objects();
             bundle = *presets;
@@ -38,14 +42,17 @@ std::function<bool(std::string&)> Plater::capture_workbench_import_rollback(cons
             m_only_gcode = only_gcode;
             m_exported_file = exported;
         }
-        if (!rollback_main_snapshot_exact(identity, error)) return false;
-        if (replaced) {
+        if (!rollback_main_snapshot_exact(*import_snapshot, error)) return false;
+        if (presets) {
             if (filename.empty()) p->set_project_name(name);
             else set_project_filename(filename);
+            p->set_project_saved_timestamp(saved_time == source_time ? import_snapshot->action_snapshot_time : saved_time);
             enable_sidebar(!m_only_gcode);
             wxGetApp().app_config->update_last_backup_dir(model().get_backup_path());
         }
+        *import_snapshot = {};
         if (!dirty) reset_project_dirty_after_save();
+        else if (!is_project_dirty()) set_plater_dirty(true);
         update_project_dirty_from_presets();
         return true;
     };
@@ -171,14 +178,14 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
 }
 
 AI::ModelImportResult Plater::priv::commit_external_workbench_source(ExternalWorkbenchSource& prepared,
-    const std::function<bool(int)>& progress)
+    const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot)
 {
     AI::ModelImportResult result;
     try {
         auto& file = *prepared.file;
         if (prepared.restore_project) {
             wxString error;
-            if (q->load_project_impl(from_path(prepared.path), "<desktop>", &file, progress, &error))
+            if (q->load_project_impl(from_path(prepared.path), "<desktop>", &file, progress, &error, import_snapshot))
                 result.outcome = AI::ModelImportOutcome::Imported;
             else if (!error.empty())
                 result.error = into_u8(error);
@@ -186,7 +193,7 @@ AI::ModelImportResult Plater::priv::commit_external_workbench_source(ExternalWor
                 result.outcome = AI::ModelImportOutcome::Cancelled;
         } else if (prepared.is_3mf) {
             wxString error;
-            if (commit_external_3mf(file, progress, &error))
+            if (commit_external_3mf(file, progress, &error, import_snapshot))
                 result.outcome = AI::ModelImportOutcome::Imported;
             else if (!error.empty())
                 result.error = into_u8(error);
@@ -194,11 +201,17 @@ AI::ModelImportResult Plater::priv::commit_external_workbench_source(ExternalWor
                 result.outcome = AI::ModelImportOutcome::Cancelled;
         } else {
             std::optional<Plater::TakeSnapshot> snapshot;
-            const auto publish = [&] { snapshot.emplace(q, "Import Objects"); };
+            const auto publish = [&] {
+                const auto before = undo_redo_stack_main().active_snapshot_time();
+                snapshot.emplace(q, "Import Objects");
+                if (import_snapshot && (undo_redo_stack_main().active_snapshot_time() == before ||
+                    !q->latest_main_snapshot_identity("Import Objects", *import_snapshot)))
+                    throw std::runtime_error("Unable to identify the model import history entry.");
+            };
             if (!load_files({prepared.path}, LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | LoadStrategy::Silence,
                 false, {}, nullptr, nullptr, nullptr, nullptr, publish, progress, nullptr, &file).empty())
                 result.outcome = AI::ModelImportOutcome::Imported;
-            else if (!progress(98))
+            else if (progress && !progress(98))
                 result.outcome = AI::ModelImportOutcome::Cancelled;
             else
                 result.error = "模型未导入切片页。请检查源文件、工程设置和耗材配置。";

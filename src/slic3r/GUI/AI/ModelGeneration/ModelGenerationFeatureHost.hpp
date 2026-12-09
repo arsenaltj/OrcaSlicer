@@ -85,7 +85,7 @@ public:
     PostGenerationWorkbenchState workbench_snapshot() const;
     void set_workbench_listener(PostGenerationWorkbenchListener listener);
     void set_workbench_return_to_design_handler(std::function<void()> handler);
-    void mount_workbench(wxWindow* parent);
+    void mount_workbench(wxWindow* parent, wxWindow* beauty_overlay_root);
     wxWindow* workbench_import_viewport() const;
     wxWindow* workbench_import_history() const;
     void mount_workbench_import_history(wxWindow* parent);

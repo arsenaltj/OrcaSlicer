@@ -24,6 +24,9 @@
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
+#include <wx/dcbuffer.h>
+#include <wx/dcmemory.h>
+#include <wx/dcscreen.h>
 #include <wx/filedlg.h>
 #include <wx/notebook.h>
 #include <wx/numformatter.h>
@@ -37,6 +40,7 @@
 #include <wx/slider.h>
 #include <wx/statbmp.h>
 #include <wx/stattext.h>
+#include <wx/toplevel.h>
 #include <wx/weakref.h>
 #include <wx/wrapsizer.h>
 #include <wx/wupdlock.h>
@@ -49,6 +53,155 @@ using BeautyGesture = ModelPreview3D::SelectionGesture;
 constexpr std::array beauty_overlay_gestures{BeautyGesture::LassoPaint, BeautyGesture::Paint,
     BeautyGesture::Eyedropper, BeautyGesture::LassoErase, BeautyGesture::BrushErase};
 constexpr int beauty_swatch_dip = 16;
+const wxColour beauty_canvas_fill(32, 32, 37);
+
+class BeautyWorkbenchBackdrop final : public wxPanel {
+public:
+    explicit BeautyWorkbenchBackdrop(wxWindow* parent)
+        : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                  wxTAB_TRAVERSAL | wxCLIP_CHILDREN | wxCLIP_SIBLINGS)
+    {
+        SetName("beauty-workbench-backdrop");
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        auto* layout = new wxBoxSizer(wxVERTICAL);
+        m_top_margin = layout->AddSpacer(0);
+        SetSizer(layout);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxAutoBufferedPaintDC buffer(this);
+            buffer.SetBackground(wxBrush(wxColour(18, 18, 21)));
+            buffer.Clear();
+            const auto size = GetClientSize();
+            if (!m_snapshot.IsOk() || size.x <= 0 || size.y <= 0) return;
+            wxGCDC dc(buffer);
+            dc.GetGraphicsContext()->SetInterpolationQuality(wxINTERPOLATION_GOOD);
+            dc.GetGraphicsContext()->DrawBitmap(m_snapshot, 0, 0, size.x, size.y);
+        });
+        wxWeakRef<BeautyWorkbenchBackdrop> weak(this);
+        parent->Bind(wxEVT_SIZE, [weak](wxSizeEvent& event) {
+            event.Skip();
+            if (weak && weak->IsShown()) weak->layout_stage();
+        });
+        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+            event.Skip();
+            CallAfter([this] { if (IsShown()) layout_stage(); });
+        });
+        Hide();
+    }
+
+    void capture()
+    {
+        m_snapshot = wxNullBitmap;
+        auto* root = GetParent();
+        auto* frame = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(root));
+        const auto bounds = root->GetScreenRect();
+        if (!frame || !frame->IsActive() || !root->IsShownOnScreen() || bounds.IsEmpty()) return;
+        wxBitmap bitmap(bounds.width, bounds.height);
+        if (!bitmap.IsOk()) return;
+        wxMemoryDC memory(bitmap);
+        wxScreenDC screen;
+        const bool captured = memory.Blit(0, 0, bounds.width, bounds.height, &screen, bounds.x, bounds.y);
+        memory.SelectObject(wxNullBitmap);
+        if (!captured) return;
+        const int reduction = std::max(1, FromDIP(4));
+        auto image = bitmap.ConvertToImage().Scale(std::max(1, bounds.width / reduction),
+            std::max(1, bounds.height / reduction)).Blur(3);
+        if (!image.IsOk()) return;
+        const size_t bytes = size_t(image.GetWidth()) * image.GetHeight() * 3;
+        auto* pixels = image.GetData();
+        for (size_t i = 0; i < bytes; ++i)
+            pixels[i] = static_cast<unsigned char>(8 + pixels[i] * 0.48);
+        m_snapshot = wxBitmap(image);
+    }
+
+    void present(wxWindow* stage)
+    {
+        m_stage = stage;
+        for (wxWindow* sibling : GetParent()->GetChildren()) {
+            if (sibling == this || !sibling->IsShown()) continue;
+            m_underlay.emplace_back(sibling);
+            sibling->Hide();
+        }
+        layout_stage();
+        Show();
+        Raise();
+        Refresh(false);
+    }
+
+    void dismiss()
+    {
+        Hide();
+        m_stage = nullptr;
+        m_snapshot = wxNullBitmap;
+        for (const auto& window : m_underlay)
+            if (window) window->Show();
+        m_underlay.clear();
+        GetParent()->Layout();
+    }
+
+private:
+    void layout_stage()
+    {
+        const auto bounds = GetParent()->GetClientRect();
+        if (GetRect() != bounds) SetSize(bounds);
+        m_top_margin->SetMinSize(wxSize(0, FromDIP(60)));
+        if (m_stage)
+            if (auto* item = GetSizer()->GetItem(m_stage.get())) item->SetBorder(FromDIP(10));
+        Layout();
+        if (m_stage) m_stage->Layout();
+        Refresh(false);
+    }
+
+    wxSizerItem* m_top_margin {nullptr};
+    wxWeakRef<wxWindow> m_stage;
+    wxBitmap m_snapshot;
+    std::vector<wxWeakRef<wxWindow>> m_underlay;
+};
+
+class BeautyWorkbenchTitle final : public wxControl {
+public:
+    explicit BeautyWorkbenchTitle(wxWindow* parent)
+        : wxControl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE)
+    {
+        SetName(_L("美颜工作台"));
+        SetCanFocus(false);
+        SetFont(wxFontInfo(10).FaceName("HONOR Sans Design"));
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(this);
+            dc.SetBackground(wxBrush(beauty_canvas_fill));
+            dc.Clear();
+            const auto size = GetClientSize();
+            const int edge = FromDIP(16);
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(wxColour(68, 68, 72)));
+            dc.DrawRectangle(0, (size.y - edge) / 2, FromDIP(1), edge);
+            if (m_icon.IsOk()) dc.DrawBitmap(m_icon, FromDIP(15), (size.y - edge) / 2, true);
+            dc.SetFont(GetFont());
+            dc.SetTextForeground(*wxWHITE);
+            dc.DrawText(GetName(), FromDIP(35), (size.y - dc.GetTextExtent(GetName()).y) / 2);
+        });
+        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+            event.Skip();
+            rescale_icon();
+        });
+        rescale_icon();
+    }
+
+    wxSize DoGetBestSize() const override
+    {
+        return {FromDIP(35) + GetTextExtent(GetName()).x, FromDIP(32)};
+    }
+
+private:
+    void rescale_icon()
+    {
+        m_icon = ScalableBitmap(this, "figma-ux/beauty-workbench-title", 16).bmp();
+        InvalidateBestSize();
+        Refresh(false);
+    }
+
+    wxBitmap m_icon;
+};
 
 std::string beauty_slot_label(const PrinterFilamentPreview::NativeColorSlot& swatch)
 {
@@ -773,6 +926,32 @@ wxWindow* ModelGenerationPanel::build_model_finishing(wxWindow* parent)
     return panel;
 }
 
+bool ModelGenerationPanel::mount_beauty_overlay_host()
+{
+    if (m_beauty_overlay_mount.active()) return true;
+    if (!m_beauty_overlay_root || !m_workbench_stage) return false;
+    if (!m_beauty_backdrop) m_beauty_backdrop = new BeautyWorkbenchBackdrop(m_beauty_overlay_root.get());
+    auto* backdrop = static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get());
+    backdrop->capture();
+    if (!m_beauty_overlay_mount.mount(m_workbench_stage, backdrop, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,
+            backdrop->FromDIP(10))) {
+        backdrop->dismiss();
+        return false;
+    }
+    backdrop->present(m_workbench_stage);
+    return true;
+}
+
+void ModelGenerationPanel::restore_beauty_overlay_host()
+{
+    if (!m_beauty_overlay_mount.active() || !m_beauty_backdrop) return;
+    auto* backdrop = static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get());
+    if (m_beauty_overlay_mount.restore()) {
+        backdrop->dismiss();
+        m_workbench_shell->Layout();
+    }
+}
+
 void ModelGenerationPanel::build_beauty_overlay(wxWindow* viewport)
 {
     const wxColour surface(24, 24, 27);
@@ -787,9 +966,26 @@ void ModelGenerationPanel::build_beauty_overlay(wxWindow* viewport)
         return control;
     };
 
-    m_beauty_overlay_back = button(viewport, _L("返回"), 72);
+    m_beauty_overlay_back = button(viewport, _L("返回"), 74);
+    m_beauty_overlay_back->SetCornerRadius(FromDIP(16));
+    m_beauty_overlay_back->SetFont(wxFontInfo(10.5).FaceName("HONOR Sans Design"));
+    m_beauty_overlay_back->SetBackgroundColor(StateColor(
+        std::pair<wxColour, int>(wxColour(38, 38, 44), StateColor::Pressed),
+        std::pair<wxColour, int>(wxColour(59, 59, 67), StateColor::Hovered),
+        std::pair<wxColour, int>(wxColour(45, 45, 52), StateColor::Normal),
+        std::pair<wxColour, int>(wxColour(35, 35, 39), StateColor::Disabled)));
+    const auto update_back_icon = [back = m_beauty_overlay_back] {
+        back->SetIcon(workbench_rotate_icon(back, ScalableBitmap(back, "figma-ux/beauty-back-chevron", 16).bmp()));
+        back->SetIconSpacing(back->FromDIP(2));
+    };
+    update_back_icon();
+    m_beauty_overlay_back->Bind(wxEVT_DPI_CHANGED, [update_back_icon](wxDPIChangedEvent& event) {
+        event.Skip();
+        update_back_icon();
+    });
     m_beauty_overlay_back->clip_to_canvas();
     m_beauty_overlay_back->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_return_overview(); });
+    m_beauty_overlay_title = new BeautyWorkbenchTitle(viewport);
     m_beauty_overlay_apply = button(viewport, _L("应用"), 76);
     m_beauty_overlay_apply->clip_to_canvas();
     m_beauty_overlay_apply->SetBackgroundColor(StateColor(
@@ -878,11 +1074,8 @@ void ModelGenerationPanel::build_beauty_overlay(wxWindow* viewport)
     tools->Add(m_beauty_overlay_color, 0, wxALL, FromDIP(3));
     m_beauty_overlay_bar->SetSizer(tools);
 
-    m_beauty_overlay_notice = new WorkbenchStaticText(viewport, wxID_ANY, wxEmptyString);
-    m_beauty_overlay_notice->SetBackgroundColour(surface);
-    m_beauty_overlay_notice->SetForegroundColour(wxColour(238, 238, 244));
     for (wxWindow* window : std::array<wxWindow*, 5>{m_beauty_overlay_bar, m_beauty_overlay_history,
-             m_beauty_overlay_back, m_beauty_overlay_apply, m_beauty_overlay_notice})
+             m_beauty_overlay_back, m_beauty_overlay_apply, m_beauty_overlay_title})
         window->Hide();
     viewport->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { layout_beauty_overlay(); event.Skip(); });
 
@@ -929,11 +1122,19 @@ void ModelGenerationPanel::layout_beauty_overlay()
         if (window->GetRect() != bounds) window->SetSize(bounds);
     };
     const wxSize back = m_beauty_overlay_back->GetMinSize();
-    const wxSize apply = m_beauty_overlay_apply->GetMinSize();
+    const wxSize title = m_beauty_overlay_title->GetBestSize();
+    const int title_x = 2 * margin + back.x;
+    const auto apply = FromDIP(wxSize(m_save_and_return ? 92 : 76, 32));
     const wxSize history = FromDIP(wxSize(108, 38));
     place(m_beauty_overlay_back, margin, margin, back);
-    place(m_beauty_overlay_apply, size.x - apply.x - margin, margin, apply);
-    place(m_beauty_overlay_history, (size.x - history.x) / 2, margin, history);
+    place(m_beauty_overlay_title, title_x, margin, title);
+    const int apply_x = size.x - apply.x - margin;
+    place(m_beauty_overlay_apply, apply_x, margin, apply);
+    const int history_x = (size.x - history.x) / 2;
+    const int header_gap = FromDIP(8);
+    const bool wrap_header = history_x < title_x + title.x + header_gap ||
+        history_x + history.x + header_gap > apply_x;
+    place(m_beauty_overlay_history, history_x, wrap_header ? margin + back.y + header_gap : margin, history);
     m_beauty_overlay_history->Layout();
     const auto& items = m_beauty_overlay_bar->GetSizer()->GetChildren();
     int natural_width = 0;
@@ -950,13 +1151,12 @@ void ModelGenerationPanel::layout_beauty_overlay()
         row_height = std::max(row_height, minimum.y);
     }
     height += row_height;
-    place(m_beauty_overlay_bar, (size.x - width) / 2, size.y - height - margin, wxSize(width, height));
+    wxRect toolbar((size.x - width) / 2, size.y - height - margin, width, height);
+    const int navigator = FromDIP(int(view_navigator_size));
+    if (toolbar.GetRight() >= size.x - navigator)
+        toolbar.y = size.y - navigator - height - FromDIP(8);
+    place(m_beauty_overlay_bar, toolbar.x, toolbar.y, toolbar.GetSize());
     m_beauty_overlay_bar->Layout();
-    if (m_beauty_overlay_notice->IsShown()) {
-        const auto notice = m_beauty_overlay_notice->GetBestSize();
-        place(m_beauty_overlay_notice, std::max(margin, (size.x - notice.x) / 2),
-            margin + history.y + FromDIP(8), wxSize(std::min(notice.x, std::max(1, size.x - 2 * margin)), notice.y));
-    }
 }
 
 void ModelGenerationPanel::select_beauty_overlay_tool(size_t tool)
@@ -1038,8 +1238,8 @@ void ModelGenerationPanel::refresh_beauty_overlay()
     m_beauty_entry_button->Enable(m_workbench_presented && !active && !m_beauty_entry_pending &&
         ui.can_edit && !m_workbench_check_card_visible && m_finishing_candidate.empty());
     if (m_beauty_overlay_bar->IsShown() != active) {
-        for (wxWindow* window : std::array<wxWindow*, 4>{m_beauty_overlay_bar, m_beauty_overlay_history,
-                 m_beauty_overlay_back, m_beauty_overlay_apply}) {
+        for (wxWindow* window : std::array<wxWindow*, 5>{m_beauty_overlay_bar, m_beauty_overlay_history,
+                 m_beauty_overlay_back, m_beauty_overlay_apply, m_beauty_overlay_title}) {
             window->Show(active);
             if (active) window->Raise();
         }
@@ -1061,6 +1261,7 @@ void ModelGenerationPanel::refresh_beauty_overlay()
             m_beauty_overlay_size_value->SetLabel("11");
             m_finishing_status->SetLabel(wxEmptyString);
             select_beauty_overlay_tool(0);
+            m_model_preview->focus_beauty_canvas();
             return;
         } else {
             m_model_preview->cancel_beauty_edit_input();
@@ -1068,7 +1269,6 @@ void ModelGenerationPanel::refresh_beauty_overlay()
             m_model_preview->end_beauty_surface_paint();
             m_model_preview->set_original_comparison(m_beauty_overlay_original);
             m_model_preview->set_workbench_grid_visible(m_beauty_overlay_grid);
-            m_beauty_overlay_notice->Hide();
             m_beauty_entry_button->set_keyboard_focus(false);
             m_beauty_entry_button->SetFocus();
         }
@@ -1113,19 +1313,28 @@ void ModelGenerationPanel::refresh_beauty_overlay()
     }
     m_beauty_overlay_color->Enable(editable);
     m_beauty_overlay_size->Enable(editable && (m_beauty_overlay_tool == 1 || m_beauty_overlay_tool == 4));
-    m_beauty_overlay_apply->Enable(ui.can_edit && !waiting);
+    const auto apply_label = m_save_and_return ? _L("保存中…") : _L("应用");
+    if (m_beauty_overlay_apply->GetLabel() != apply_label) m_beauty_overlay_apply->SetLabel(apply_label);
+    m_beauty_overlay_apply->Enable(ui.can_edit && !waiting && !m_save_and_return);
     m_beauty_overlay_back->Enable(!m_finishing_running && !m_beauty_restore_running);
     m_beauty_overlay_undo->Enable(editable && m_beauty_session->can_undo_manual_edit());
     m_beauty_overlay_redo->Enable(editable && m_beauty_session->can_redo_manual_edit());
     m_beauty_overlay_reset_view->Enable(!m_finishing_running && !m_beauty_restore_running);
-    const wxString notice = m_save_and_return || m_finishing_running ? _L("正在保存模型版本…")
-        : m_model_preview->cell_editing() ? _L("当前轮廓没有可编辑的耗材槽位。")
-        : m_beauty_color_gate_state != BeautyColorGateState::Compatible ? from_u8(m_beauty_color_gate_message)
-        : m_finishing_status->GetLabelText();
-    if (m_beauty_overlay_notice->GetLabel() != notice) m_beauty_overlay_notice->SetLabel(notice);
-    m_beauty_overlay_notice->Show(!notice.empty());
-    m_beauty_overlay_notice->Raise();
     layout_beauty_overlay();
+}
+
+void ModelGenerationPanel::show_beauty_save_error(const wxString& message)
+{
+    if (!m_workbench_editing || !m_beauty_overlay_mount.active() || message.empty()) return;
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    CallAfter([weak, message, revision = m_sequence, draft = m_beauty_session->revision()] {
+        if (!weak || weak->m_shutdown || !weak->m_workbench_presented || !weak->m_workbench_editing ||
+            weak->m_save_and_return || weak->m_sequence != revision || !weak->m_beauty_session->is_current(draft))
+            return;
+        RedesignConfirmationOptions options;
+        options.actions = {{wxID_OK, _L("关闭"), true}};
+        show_redesign_confirmation(weak->m_beauty_overlay_bar, message, _L("保存模型版本失败"), options);
+    });
 }
 
 void ModelGenerationPanel::paint_beauty_color(const std::vector<size_t>& faces, bool erase)

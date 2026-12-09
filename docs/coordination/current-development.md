@@ -1,6 +1,32 @@
+# PR #106｜外部 3MF 美颜保存
+
+**主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地修复。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-external-3mf-paint-20261209)
+
+**本轮**　外部 3MF 应用返回、历史同盘重开和原生切片交接已实测。底板资源包完成序列化回读回归，原生导入按实际快照回滚。Windows Release 已更新，CTest 314 项通过、3 项跳过。 [验收记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-beauty-publication-20261209/verification.md)
+
+**未结**　首帧失败有自动化覆盖。检查与保存重叠、真实生成的首次预览待实窗补验。下载协议的实窗启动被自动审批拒绝。
+
+**下一步**　从现有隔离验证入口试用外部 3MF 涂色。 [打开 PR106 当前验证版](</D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/desktop-open/打开 PR106 当前验证版.cmd>)
+
+**计划变更**　保存版本随盘绑定到原面索引，用于极窄三角面上的细分涂色交接。
+
+---
+
+# WORKBENCH-RECHECK-BEAUTY｜外部模型复检与美颜蒙层
+
+**主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地改动。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-recheck-beauty-20261209)
+
+**本轮**　外部模型复检回到同一结果表。美颜蒙层重新布局展示卡，释放历史栏宽度，窄窗工具栏避让 3D 导航。Windows Release 和 55 项定向回归通过。 [实窗与构建记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-recheck-beauty-20261209/verification.md)
+
+**未结**　旧分区样本的耗材映射发生卡顿。复检取消和切换模型后的迟到结果仍需实窗核对。
+
+**下一步**　从现有隔离入口验证美颜卡及复检。 [打开 PR106 当前验证版](<D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/desktop-open/打开 PR106 当前验证版.cmd>)
+
+**计划变更**　追加右侧黑块和窄窗色块遮挡修复。
+
 # WORKSPACE-TABS｜工作台、切片与打印
 
-**PR #106 修复**　桌面 3MF 工程确认替换后可在无进度回调时提交。首次生成预览支持没有历史元数据，美颜界面使用画笔可用的耗材槽位。Windows Release 和 365 项定向回归通过，桌面工程实窗取消与重试待补，既有原生计数器并发审查项待处置。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-review-fixes-20261209)
+**PR #106 修复**　桌面 3MF 工程确认替换后可在无进度回调时提交。首次生成预览支持没有历史元数据，美颜界面使用画笔可用的耗材槽位。Windows Release 和 365 项定向回归通过，桌面工程实窗取消与重试见本页首项。既有原生计数器并发审查项待处置。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-review-fixes-20261209)
 
 **主线**　`task/upstream-backport-followups-20261205`。当前改动提交为 `2d11b5e558`，同步团队集成 `18ea321dae`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-team-sync-20261208)
 

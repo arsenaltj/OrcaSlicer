@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BeautyWorkbenchColorGate.hpp"
+#include "libslic3r/MeshResourceBudget.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "slic3r/GUI/AI/Model/SurfaceSelection.hpp"
 
@@ -163,10 +164,24 @@ public:
         // OBJ/GLB can split positions along color or texture seams. The native
         // selector needs shared position indices to return a watertight mesh.
         its_merge_vertices(mesh);
-        if (std::any_of(mesh.indices.begin(), mesh.indices.end(), [](const auto& face) {
-                return face[0] == face[1] || face[0] == face[2] || face[1] == face[2];
-            }))
-            throw std::invalid_argument("Surface paint mesh contains a collapsed triangle.");
+        std::vector<bool> degenerate(mesh.indices.size(), false);
+        for (size_t face = 0; face < mesh.indices.size(); ++face) {
+            auto& indices = mesh.indices[face];
+            const auto a = mesh.vertices[indices[0]].cast<double>();
+            const Vec3d u = mesh.vertices[indices[1]].cast<double>() - a;
+            const Vec3d v = mesh.vertices[indices[2]].cast<double>() - a;
+            if (u.cross(v).squaredNorm() != 0.0) continue;
+            // Keep zero-area faces at their original corners and slot.
+            // Separate their indices so a neighbour cannot split them at a seam.
+            if (!MeshResourceBudget::editable(mesh.vertices.size() + 3, mesh.indices.size()))
+                throw std::length_error("Surface paint mesh exceeds the vertex budget.");
+            degenerate[face] = true;
+            for (int corner = 0; corner < 3; ++corner) {
+                const Vec3f position = mesh.vertices[indices[corner]];
+                indices[corner] = int(mesh.vertices.size());
+                mesh.vertices.push_back(position);
+            }
+        }
         m_mesh = TriangleMesh(std::move(mesh));
         m_entry_slots = entry.face_slots;
         if (!entry.subface_slots.empty()) {
@@ -190,7 +205,7 @@ public:
             for (size_t face = 0; face < entry.face_slots.size(); ++face) {
                 const State state = entry_state(entry.face_slots[face]);
                 const auto children = leaves.find(face);
-                if (children == leaves.end()) legacy.set_facet(int(face), state);
+                if (children == leaves.end() || degenerate[face]) legacy.set_facet(int(face), state);
                 else if (!legacy.set_facet_midpoint_subfaces(int(face), state, children->second))
                     throw std::invalid_argument("Invalid entry subface binding.");
             }

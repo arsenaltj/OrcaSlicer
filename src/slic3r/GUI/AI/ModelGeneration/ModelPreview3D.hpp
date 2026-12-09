@@ -755,10 +755,29 @@ public:
         };
         if (stop_if_canceled()) return false;
         const FileStamp initial_stamp = file_stamp(path);
+        auto record = metadata_path;
+        if (record.empty())
+            record = AI::beauty_metadata_path(path, original_appearance_library_root(path, {}));
+        nlohmann::json restoration_metadata;
+        boost::system::error_code record_error;
+        const auto record_bytes = boost::filesystem::file_size(AI::model_io_path(record), record_error);
+        boost::filesystem::ifstream record_stream(AI::model_io_path(record));
+        // Bound auxiliary state independently of the mesh, before JSON allocates.
+        if (restore_saved_edits && record_stream && !record_error && record_bytes <= 128ULL * 1024 * 1024) {
+            const bool frozen_history = history_metadata && history_metadata->read(record, canceled);
+            if (stop_if_canceled()) return false;
+            restoration_metadata = frozen_history ? history_metadata->restoration_fields()
+                : nlohmann::json::parse(record_stream, nullptr, false);
+        }
+        const std::string current_hash = AI::is_model_artifact(path) ? AI::model_artifact_sha256(path, canceled) : std::string{};
+        if (stop_if_canceled()) return false;
+        prepared.baked_surface_paint = baked_surface_paint ||
+            AI::saved_surface_paint_matches(restoration_metadata, current_hash);
         TriangleMesh mesh;
         ObjInfo current_appearance;
         AI::ModelArtifactTextureSurface current_texture_surface;
-        if (!AI::load_model_artifact(path, mesh, current_appearance, error, canceled, &current_texture_surface) || mesh.empty()) {
+        if (!AI::load_model_artifact(path, mesh, current_appearance, error, canceled, &current_texture_surface,
+                nullptr, prepared.baked_surface_paint) || mesh.empty()) {
             if (error == "Model loading canceled.") error = "Model preview loading canceled.";
             else stop_if_canceled();
             return false;
@@ -774,24 +793,12 @@ public:
         nlohmann::json region_reference, secondary_region_reference, shape_reference, restore_shape_reference,
             block_reference, restore_block_reference, native_partition_reference, region_semantics,
             native_color_reduction, final_slot_binding;
-        nlohmann::json restoration_metadata;
         std::string block_semantic_signature;
         prepared.face_color_overrides = explicit_overrides;
-        auto record = metadata_path;
-        if (record.empty())
-            record = AI::beauty_metadata_path(path, original_appearance_library_root(path, {}));
-        boost::system::error_code record_error;
-        const auto record_bytes = boost::filesystem::file_size(AI::model_io_path(record), record_error);
-        boost::filesystem::ifstream record_stream(AI::model_io_path(record));
-        // Bound auxiliary state independently of the mesh, before JSON allocates.
-        if (restore_saved_edits && record_stream && !record_error && record_bytes <= 128ULL * 1024 * 1024) {
-            const bool frozen_history = history_metadata && history_metadata->read(record, canceled);
-            if (stop_if_canceled()) return false;
-            const auto fallback = frozen_history ? nlohmann::json() : nlohmann::json::parse(record_stream, nullptr, false);
-            const auto& metadata = frozen_history ? history_metadata->restoration_fields() : fallback;
+        if (restore_saved_edits) {
+            const auto& metadata = restoration_metadata;
             std::string state_error;
             if (metadata.is_object()) {
-                restoration_metadata = metadata;
                 if (metadata.contains("portrait_preparation") && metadata["portrait_preparation"].is_object()) {
                     const auto& preparation = metadata["portrait_preparation"];
                     const auto preparation_schema = preparation.value("schema", std::string{});
@@ -874,12 +881,6 @@ public:
         }
         if (stop_if_canceled()) return false;
         trace_stage("saved_state");
-        const std::string current_hash = AI::model_artifact_sha256(path);
-        const auto finishing = restoration_metadata.is_object() ? restoration_metadata.find("finishing") : restoration_metadata.end();
-        prepared.baked_surface_paint = baked_surface_paint ||
-            (finishing != restoration_metadata.end() && finishing->is_object() &&
-             finishing->value("surface_paint", false) && !current_hash.empty() &&
-             restoration_metadata.value("model_sha256", std::string{}) == current_hash);
         const std::string topology = AI::SurfaceSelectionPersistence::topology_fingerprint(its);
         const bool requires_original_resolution = original_appearance_override.has_value() ||
             (restoration_metadata.is_object() &&
@@ -2002,7 +2003,7 @@ public:
             m_deferred_selection = {};
             cancel_surface_selection();
             if (!m_region_prepare_failed) m_region_prepare_status->Hide();
-        } else ensure_region_editor();
+        } else ensure_region_editor(!m_beauty_manual_overlay);
     }
 
     void set_selection_gesture(SelectionGesture gesture, double radius_pixels = 18.0)
@@ -2778,9 +2779,11 @@ public:
         m_render_diagnostics_logged = false;
         if (m_canvas) m_canvas->Refresh(false);
     }
-    void set_beauty_editing_active(bool active) {
-        if (m_beauty_editing_active == active) return;
+    void set_beauty_editing_active(bool active, bool manual_overlay = false) {
+        manual_overlay = manual_overlay && active;
+        if (m_beauty_editing_active == active && m_beauty_manual_overlay == manual_overlay) return;
         m_beauty_editing_active = active;
+        m_beauty_manual_overlay = manual_overlay;
         // Keep partition, paint and history data; only its editing overlay ends.
         if (m_canvas) m_canvas->Refresh(false);
     }
@@ -3020,6 +3023,7 @@ public:
     std::vector<PrinterFilamentPreview::NativeColorSlot> beauty_surface_palette() const;
     void set_beauty_surface_slot(std::optional<size_t> slot) { m_beauty_paint_slot = slot; }
     bool beauty_surface_paint_dirty() const;
+    bool baked_surface_paint() const { return m_baked_surface_paint; }
     std::shared_ptr<const BeautyPaintGeometry> beauty_paint_geometry() const;
     void set_beauty_history_callback(std::function<void(bool)> callback) { m_beauty_history = std::move(callback); }
     std::shared_ptr<const PortraitColorBlocks::Result> portrait_color_blocks() const {return m_color_blocks;}
@@ -4441,7 +4445,8 @@ private:
             m_deferred_selection = [this, origin, direction, operation, settings] { select_ray(origin, direction, operation, settings); };
             return;
         }
-        if (m_beauty_view && m_beauty_editing_active && m_beauty_pick && m_selection_gesture == SelectionGesture::Similar) {
+        if (m_beauty_view && m_beauty_editing_active && !m_beauty_manual_overlay &&
+            m_beauty_pick && m_selection_gesture == SelectionGesture::Similar) {
             m_beauty_pick(*face);
             return;
         }
@@ -5001,7 +5006,7 @@ private:
                         render_beauty_surface_paint(shader);
                     if (restore_dither) glsafe(::glEnable(GL_DITHER));
 
-                    if (!source_view && (!m_beauty_view || m_beauty_editing_active) &&
+                    if (!source_view && !m_beauty_manual_overlay && (!m_beauty_view || m_beauty_editing_active) &&
                         (m_selection_model || m_protection_model) && m_selection_enabled &&
                         m_selection_overlay_visible && !m_selection_preview_suppressed) {
                         shader->set_uniform("gray_view", false);
@@ -5013,7 +5018,7 @@ private:
                         if (m_protection_model) m_protection_model->render(shader);
                         glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
                     }
-                    if (!source_view && m_beauty_view && m_beauty_editing_active &&
+                    if (!source_view && m_beauty_view && m_beauty_editing_active && !m_beauty_manual_overlay &&
                         m_partition_model && !m_selection_preview_suppressed) {
                         shader->set_uniform("gray_view", false);
                         shader->set_uniform("use_uniform_color", true);
@@ -5021,7 +5026,7 @@ private:
                         shader->set_uniform("preview_lighting", false);
                         m_partition_model->render(shader);
                     }
-                    if (!source_view && m_workbench_issue_model) {
+                    if (!source_view && !m_beauty_manual_overlay && m_workbench_issue_model) {
                         shader->set_uniform("gray_view", false);
                         shader->set_uniform("use_uniform_color", true);
                         shader->set_uniform("preview_color_count", 0);
@@ -5349,6 +5354,7 @@ private:
     bool m_color_trial_enabled {false};
     bool m_beauty_view {false};
     bool m_beauty_editing_active {false};
+    bool m_beauty_manual_overlay {false};
     wxColour m_preview_background;
     std::optional<bool> m_workbench_backdrop;
     std::unique_ptr<GLShaderProgram> m_workbench_backdrop_shader;

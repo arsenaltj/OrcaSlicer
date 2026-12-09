@@ -42,7 +42,27 @@
 
 桌面打开支持的 3MF 工程时，暂存期接受取消，确认替换后使用已暂存的模型和配置提交。提交阶段无进度回调也能继续。首次生成预览可在没有历史元数据时完成渲染准备，有历史记录时继续验证外部模型字段。美颜的色板、吸色和当前色块使用画笔接受的入场耗材槽位，旧模型的入场颜色和槽位仍可供擦除恢复。
 
-Windows Release 和 365 项定向回归通过。三角面测试逐面核对混合叶片状态、T 形接缝扩展及按状态筛选，确认原 `out_states` 已正确追加状态。桌面打开工程时取消、同进程重试的实窗验证待补。既有 `PR106-004` 原生计数器并发风险待开发者处置。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/verification.md)
+Windows Release 和 365 项定向回归通过。三角面测试逐面核对混合叶片状态、T 形接缝扩展及按状态筛选，确认原 `out_states` 已正确追加状态。桌面打开工程取消和同进程重试见后续实窗记录。既有 `PR106-004` 原生计数器并发风险待开发者处置。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/verification.md) · [后续实窗](#workbench-pr106-external-3mf-paint-20261209)
+
+<a id="workbench-pr106-external-3mf-paint-20261209"></a>
+
+## 2026-12-09 外部 3MF 美颜保存与 PR #106 审查修复
+
+沿用 `task/upstream-backport-followups-20261205@d65fe33b30`，保留本地复检与美颜蒙层。美颜版本的预览、原色载体和重开使用 OBJ 保序读取。版本按模型坐标校验顶点、面序、颜色和实际耗材槽位。外部模型的退化面按原始角点保留，拓扑结果用于风险提示。版本发布提交当前盘和原面对应关系，停止旧版检查并返回总览。切片交接在原生面写入子面涂色。
+
+原生载入记录本次导入实际创建的撤销快照，追加和替换按快照精确回滚。Windows 实例消息优先处理下载协议，多文件继续提示单文件导入。底板模型和纹理按实际资源包身份生成保存清单，同名能力可以来自不同包。桌面普通打开工程和无历史元数据的首次生成预览已补回归。
+
+固定 Windows Release 已准备。原风险 3MF 与负体积双盘样本均完成应用返回、历史重开和去切片。回读确认原风险样本原生面序及涂色细分，双盘样本保留盘组和当前盘涂色。四份样本原件哈希一致。定向 CTest 314 项通过、3 项符号链接用例跳过。实窗已覆盖保存失败重试、撤销后取消替换、同进程重试与中文路径。首帧失败有自动化验证，检查中保存与真实服务首次生成的实窗结果待补。下载协议实窗启动被自动审批拒绝。当前候选保留在本地工作树。 [逐项验收](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-beauty-publication-20261209/verification.md) · [隔离验证入口](</D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/desktop-open/打开 PR106 当前验证版.cmd>)
+
+<a id="workbench-recheck-beauty-20261209"></a>
+
+## 2026-12-09 外部模型复检与美颜蒙层
+
+以 `d65fe33b30` 为基线。工作台检查状态绑定模型版本和请求，外部模型重新检查沿用只读路径，完成后打开原来的三列结果表。五工具美颜隐藏旧分区绘制和提示，编辑会话继续管理入场颜色、槽位及撤销记录。
+
+美颜蒙层挂载同一展示卡和原生视口。卡片上方留 60 DIP，两侧及底部各留 10 DIP，外围显示捕获的虚化背景。历史栏隐藏后立即重新布局卡片，让视口占满可用宽度。窄窗下底部工具与导航重叠时上移，颜色仍可点选。返回时恢复历史栏和工作台按钮焦点。
+
+最终 Windows Release 来源为 `12d4803a87af`，AI 集成及 55 项 C++ 定向回归通过。100% 验证了横向铺满，最终版本在 125% 窄窗和 200% 最大化验证了工具栏、色板和边界，退出后历史栏恢复。外部 3MF 首次检查和复检使用同一结果表，原始样本 SHA-256 一致。小样本画笔、撤销、重做及保存重开已实测。98 万面旧历史模型在耗材映射期间卡住，分区显示仍待实窗复验。复检取消、迟到回调及风险样本的切片交接待实窗补测。 [实窗与构建记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-recheck-beauty-20261209/verification.md) · [打开 PR106 当前验证版](<D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/desktop-open/打开 PR106 当前验证版.cmd>)
 
 <a id="workspace-tabs-team-sync-20261208"></a>
 

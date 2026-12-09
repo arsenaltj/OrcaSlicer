@@ -6,10 +6,12 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace Slic3r::GUI {
 
 enum class WorkbenchImportPhase { CheckingFilaments, Reading, Colors, Placement, Committing, UpdatingView, Completed, Cancelled, Failed };
+enum class WorkbenchProjectImportResolution { Accept, Rollback };
 
 // The cancellation boundary is the project commit, shared by UI and worker.
 class WorkbenchImportSession
@@ -39,9 +41,24 @@ public:
     }
     void invalidate() { m_valid = false; cancel(); }
 
+    // Main-thread only. The native import owns the project snapshot until the view is ready.
+    using ProjectCompletion = std::function<bool(WorkbenchProjectImportResolution, std::string&)>;
+    void set_project_completion(ProjectCompletion completion) { m_project_completion = std::move(completion); }
+    bool complete_project(WorkbenchProjectImportResolution resolution, std::string& error)
+    {
+        if (resolution == WorkbenchProjectImportResolution::Rollback) {
+            auto completion = std::exchange(m_project_completion, {});
+            return !completion || completion(resolution, error);
+        }
+        if (m_project_completion && !m_project_completion(resolution, error)) return false;
+        m_project_completion = {};
+        return true;
+    }
+
 private:
     std::atomic<WorkbenchImportPhase> m_phase;
     std::atomic<bool> m_valid {true};
+    ProjectCompletion m_project_completion;
 };
 
 using WorkbenchImportProgress = std::function<void(WorkbenchImportPhase, const std::string&)>;

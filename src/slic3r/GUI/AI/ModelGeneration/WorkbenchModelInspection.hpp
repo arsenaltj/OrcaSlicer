@@ -233,14 +233,15 @@ inline bool restore_workbench_appearance_topology(TriangleMesh& mesh,
     const boost::filesystem::path& source = {}, WorkbenchCheckResult* verified = nullptr);
 
 inline WorkbenchCheckResult inspect_workbench_model(const boost::filesystem::path& path,
-    const std::function<bool()>& canceled = {}, const boost::filesystem::path& appearance_source = {})
+    const std::function<bool()>& canceled = {}, const boost::filesystem::path& appearance_source = {},
+    bool preserve_mesh = false)
 {
     WorkbenchCheckResult result;
     const auto hash = AI::model_artifact_sha256(path);
     TriangleMesh mesh;
     ObjInfo colors;
     std::string error;
-    if (hash.empty() || !AI::load_model_artifact(path, mesh, colors, error, canceled)) {
+    if (hash.empty() || !AI::load_model_artifact(path, mesh, colors, error, canceled, nullptr, nullptr, preserve_mesh)) {
         result.status = WorkbenchCheckStatus::Failed;
         result.summary = error.empty() ? "Topology inspection unavailable." : error;
     } else {
@@ -541,7 +542,7 @@ inline bool restore_workbench_appearance_topology(TriangleMesh& mesh,
 inline WorkbenchCheckResult inspect_workbench_publication(const boost::filesystem::path& candidate,
     const boost::filesystem::path& source, const WorkbenchCheckResult* repair,
     const std::function<bool()>& canceled = {},
-    const WorkbenchNativeTopologyCertificate* native = nullptr)
+    const WorkbenchNativeTopologyCertificate* native = nullptr, bool preserve_mesh = false)
 {
     if (native) {
         WorkbenchCheckResult certified;
@@ -572,7 +573,7 @@ inline WorkbenchCheckResult inspect_workbench_publication(const boost::filesyste
             !apply_native_workbench_evidence(mesh, repair->native_repair_evidence, checked))
             throw std::runtime_error("原生修复成果的实际几何与执行凭证不匹配。");
         checked.model_sha256 = AI::model_artifact_sha256(candidate);
-    } else checked = inspect_workbench_model(candidate, canceled, source);
+    } else checked = inspect_workbench_model(candidate, canceled, source, preserve_mesh);
     if (!workbench_topology_accepted(checked))
         throw std::runtime_error("候选最终拓扑检查未通过：" + checked.summary);
     if (repair) {

@@ -508,8 +508,9 @@ namespace MessageHandlerInternal
         const boost::filesystem::path path(filename);
 #endif
         boost::system::error_code error;
-        if (boost::filesystem::is_regular_file(path, error) || is_external_model_file(filename) ||
-            is_gcode_3mf(filename))
+        if (boost::filesystem::is_regular_file(path, error) ||
+            (filename.find("://") == std::string::npos &&
+             (is_external_model_file(filename) || is_gcode_3mf(filename))))
             return path;
 		BOOST_LOG_TRIVIAL(debug) << "is NOT path";
 		return boost::filesystem::path();
@@ -535,13 +536,17 @@ void OtherInstanceMessageHandler::handle_message(const std::string& message)
 	boost::smatch results;
 
 	// Skip the first argument, it is the path to the slicer executable.
-	auto it = args.begin();
-	for (++ it; it != args.end(); ++ it) {
-		boost::filesystem::path p = MessageHandlerInternal::get_path(*it);
-		if (!p.empty())
-			paths.emplace_back(p);
-		else if (boost::regex_search(*it, results, re) || boost::regex_search(*it, results, re2))
-			downloads.emplace_back(*it);
+	for (size_t index = 1; index < args.size(); ++index) {
+		auto& argument = args[index];
+		if (argument.size() >= 2 && argument.front() == '"' && argument.back() == '"')
+			argument = argument.substr(1, argument.size() - 2);
+		// A download payload may end in a supported model extension.
+		if (boost::regex_search(argument, results, re) || boost::regex_search(argument, results, re2)) {
+			downloads.emplace_back(argument);
+			continue;
+		}
+		if (auto path = MessageHandlerInternal::get_path(argument); !path.empty())
+			paths.emplace_back(std::move(path));
 	}
 	if (! paths.empty()) {
 		//wxEvtHandler* evt_handler = wxGetApp().plater(); //assert here?

@@ -93,7 +93,7 @@ bool Plater::load_project(const wxString& filename, const wxString& originfile, 
 
 bool Plater::load_project_impl(const wxString& filename2, const wxString& originfile,
     StagedGeometryFile* prepared,
-    const std::function<bool(int)>& progress, wxString* restore_error)
+    const std::function<bool(int)>& progress, wxString* restore_error, UndoRedo::ActionSnapshotIdentity* import_snapshot)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__;
@@ -166,11 +166,19 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
         // A workbench handoff can still fail while preparing the target frame.
         // Retain the source project as one undo action before replacing it.
         if (prepared) {
-            snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
+            const auto before = undo_redo_stack_main().active_snapshot_time();
+            snapshot.emplace(this, "Load Project", import_snapshot
+                ? UndoRedo::SnapshotType::Action : UndoRedo::SnapshotType::ProjectSeparator);
+            if (import_snapshot && (undo_redo_stack_main().active_snapshot_time() == before ||
+                !latest_main_snapshot_identity("Load Project", *import_snapshot)))
+                throw std::runtime_error("Unable to identify the project replacement history entry.");
         }
         // close_with_confirm() sets it on every path that does not cancel.
         assert(close_project);
-        close_project();
+        if (import_snapshot)
+            model().set_backup_path("");
+        else
+            close_project();
         get_notification_manager()->bbl_close_plateinfo_notification();
         get_notification_manager()->bbl_close_preview_only_notification();
         get_notification_manager()->bbl_close_3mf_warn_notification();
@@ -214,7 +222,7 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     if (!snapshot)
         return false;
 
-    reset_project_dirty_initial_presets();
+    if (!import_snapshot) reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
 
@@ -269,11 +277,13 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
         wxGetApp().app_config->update_config_dir(into_path(originfile).parent_path().string());
     }
 
-    if (!load_restore)
-        up_to_date(true, false);
-    else
-        p->dirty_state.update_from_undo_redo_stack(true);
-    up_to_date(true, true);
+    if (!import_snapshot) {
+        if (!load_restore)
+            up_to_date(true, false);
+        else
+            p->dirty_state.update_from_undo_redo_stack(true);
+        up_to_date(true, true);
+    }
 
     // Clear plate overrides that are incompatible with the selected printer.
     normalize_bed_types(false);
@@ -286,7 +296,7 @@ bool Plater::load_project_impl(const wxString& filename2, const wxString& origin
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
     if (prepared && !res.empty()) {
         p->set_project_filename(_L("Untitled"));
-        reset_project_dirty_initial_presets();
+        if (!import_snapshot) reset_project_dirty_initial_presets();
     }
     return !res.empty() || (prepared && using_exported_file());
 }

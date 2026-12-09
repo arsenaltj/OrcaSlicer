@@ -523,6 +523,7 @@ void BeautyWorkbenchControls::synchronize(const boost::filesystem::path& source,
     m_editable = editable;
     m_processing = processing;
     m_candidate_ready = candidate_ready;
+    if (m_visible && !visible) cancel_partition();
     m_visible = visible;
     if (!m_pending_secondary_partition_source.empty() &&
         source != m_pending_secondary_partition_source)
@@ -548,7 +549,7 @@ void BeautyWorkbenchControls::synchronize(const boost::filesystem::path& source,
         restore_partition_snapshot(std::move(pending));
     }
     update_secondary_details();
-    if (m_ready && !m_partition && source != m_partition_restore_source && !source.empty()) {
+    if (m_visible && m_ready && !m_partition && source != m_partition_restore_source && !source.empty()) {
         m_partition_restore_source = source;
         const auto metadata_path = AI::beauty_metadata_path(source, library_root);
         boost::system::error_code error;
@@ -1001,7 +1002,7 @@ void BeautyWorkbenchControls::synchronize_automatic_basis(const std::string& bas
 
 void BeautyWorkbenchControls::start_partition(const nlohmann::json& saved)
 {
-    if (!m_ready || m_partition_task || m_processing) return;
+    if (!m_visible || !m_ready || m_partition_task || m_processing) return;
     const bool restoring = saved.is_object() && !saved.empty();
     if (!restoring && !m_partition_semantics_attempted) {
         m_partition_semantics_attempted = true;
@@ -1146,9 +1147,11 @@ void BeautyWorkbenchControls::finish_partition()
         task->automatic_basis_signature == m_preview->automatic_color_basis_signature();
     const bool has_surface = bool(task->surface);
     const bool same_locks = task->locks ? current_locks && current_locks->encode() == task->locks->encode() : !current_locks;
-    const bool success = !canceled && task->error.empty() && same_geometry && same_source && same_basis && has_surface && same_locks;
+    const bool success = m_visible && !canceled && task->error.empty() &&
+        same_geometry && same_source && same_basis && has_surface && same_locks;
     if (!success && task->error.empty()) {
         std::vector<std::string> reasons;
+        if (!m_visible) reasons.emplace_back("partition_editor_closed");
         if (canceled) reasons.emplace_back("cancelled");
         if (!same_geometry) reasons.emplace_back("geometry_changed");
         if (!same_source) reasons.emplace_back("source_changed");
@@ -1226,8 +1229,10 @@ void BeautyWorkbenchControls::restore_partition(const AI::BeautyPuzzle& puzzle, 
     m_partition = puzzle;
     m_selected_piece = selected;
     m_selected_pieces = selected ? std::vector<uint32_t>{selected} : std::vector<uint32_t>{};
-    m_preview->set_beauty_partition(puzzle.face_piece, m_surface->face_neighbors);
-    m_preview->set_beauty_pick_callback([this](size_t face) { select_piece(face); });
+    if (m_visible) {
+        m_preview->set_beauty_partition(puzzle.face_piece, m_surface->face_neighbors);
+        m_preview->set_beauty_pick_callback([this](size_t face) { select_piece(face); });
+    }
     if (selected) {
         const auto faces = puzzle.faces(selected);
         auto state = m_preview->selection_state();

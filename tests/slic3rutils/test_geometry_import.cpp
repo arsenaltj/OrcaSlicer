@@ -420,6 +420,7 @@ TEST_CASE("Workbench preserves different subface paints and the selected base ac
           "[GeometryImport][ExternalModelImport]")
 {
     const bool desktop_project = GENERATE(true, false);
+    const bool has_face_map = GENERATE(true, false);
     ScopedSlic3rTemporaryDir folder;
     Model source;
     source.set_backup_path((folder.path() / "source_backup").string());
@@ -467,6 +468,7 @@ TEST_CASE("Workbench preserves different subface paints and the selected base ac
         ObjInfo appearance;
         std::string error;
         REQUIRE(AI::load_model_artifact(preview, mesh, appearance, error));
+        const auto source_face_count = mesh.its.indices.size();
         const auto face = mesh.its.indices.front();
         const Vec3f a = mesh.its.vertices[face[0]];
         const Vec3f b = mesh.its.vertices[face[1]];
@@ -477,15 +479,21 @@ TEST_CASE("Workbench preserves different subface paints and the selected base ac
         mesh.its.indices.erase(mesh.its.indices.begin());
         const auto orange = RGBA{1.f, 136.f / 255.f, 0.f, 1.f};
         std::vector<RGBA> tint(mesh.its.vertices.size(), orange);
-        for (const auto& corners : halves) {
+        for (size_t half = 0; half < halves.size(); ++half) {
+            const auto& corners = halves[half];
             const int vertex = int(mesh.its.vertices.size());
             mesh.its.vertices.insert(mesh.its.vertices.end(), corners.begin(), corners.end());
             tint.insert(tint.end(), 3, orange);
-            mesh.its.indices.emplace_back(vertex, vertex + 1, vertex + 2);
+            if (has_face_map)
+                mesh.its.indices.emplace(mesh.its.indices.begin() + half, vertex, vertex + 1, vertex + 2);
+            else
+                mesh.its.indices.emplace_back(vertex, vertex + 1, vertex + 2);
         }
         const auto job = "paint-" + std::to_string(i);
         const auto path = folder.path() / (job + ".obj");
         REQUIRE(AI::write_model_artifact(path, mesh.its, tint, error));
+        if (has_face_map)
+            bind_external_workbench_paint(edit, edit["sha256"].get<std::string>(), source_face_count, {{0, 1}});
         edit["edited"] = path.filename().string();
         edit["edited_sha256"] = AI::model_artifact_sha256(path);
         edit["edit_job"] = job;
@@ -495,10 +503,11 @@ TEST_CASE("Workbench preserves different subface paints and the selected base ac
         for (size_t slot = 0; slot < colors.size(); ++slot)
             binding.palette.push_back({slot, colors[slot], "PLA", true});
         binding.face_slots.assign(mesh.its.indices.size(), 1);
-        binding.face_slots[binding.face_slots.size() - 2 + i] = 2;
+        binding.face_slots[(has_face_map ? 0 : binding.face_slots.size() - 2) + i] = 2;
         REQUIRE(binding.valid());
         boost::filesystem::ofstream metadata(folder.path() / "downloads" / ("orcaslicer-ai-" + job + ".json"));
-        metadata << nlohmann::json{{"applied_printer_filament_match", AI::encode_model_matched_colors(binding)}}.dump();
+        metadata << nlohmann::json{{"applied_printer_filament_match", AI::encode_model_matched_colors(binding)},
+            {"model_sha256", binding.source_sha256}, {"finishing", {{"surface_paint", true}}}}.dump();
         metadata.close();
         REQUIRE(metadata.good());
     }
@@ -591,6 +600,19 @@ TEST_CASE("Workbench preserves different subface paints and the selected base ac
     const auto reloaded = read(saved_name, saved_plates);
     check_plates(reloaded, saved_plates);
     CHECK(AI::model_artifact_sha256(source_path) == asset.at("sha256").get<std::string>());
+}
+
+TEST_CASE("Resaving external paint composes face splits against the archived preview",
+          "[GeometryImport][ExternalModelImport]")
+{
+    nlohmann::json plate = {{"sha256", "preview"}};
+    bind_external_workbench_paint(plate, "preview", 4, {{1, 2}, {3, 1}});
+    plate["edited_sha256"] = "first version";
+    bind_external_workbench_paint(plate, "first version", 7, {{2, 3}, {4, 1}, {6, 2}});
+    const auto& map = plate.at("paint_face_map");
+    CHECK(map.at("source_faces") == 4);
+    CHECK(map.at("extra_triangles") == nlohmann::json::array({{1, 5}, {2, 1}, {3, 3}}));
+    CHECK_THROWS(bind_external_workbench_paint(plate, "first version", 10, {{0, 1}}));
 }
 
 TEST_CASE("Cancelling an archived source digest prevents import and permits retry", "[GeometryImport][ExternalModelImport]")

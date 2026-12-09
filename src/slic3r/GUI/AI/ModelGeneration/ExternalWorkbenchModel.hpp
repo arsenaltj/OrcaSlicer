@@ -2,6 +2,7 @@
 
 #include <boost/filesystem/path.hpp>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -31,6 +32,9 @@ bool external_workbench_has_texture(const nlohmann::json& document, size_t plate
 bool external_workbench_supports_base(const nlohmann::json& document, size_t plate);
 size_t external_workbench_plate(const nlohmann::json& document, const boost::filesystem::path& root,
     const boost::filesystem::path& preview);
+
+void bind_external_workbench_paint(nlohmann::json& plate, const std::string& source_hash,
+    size_t source_face_count, const std::map<size_t, size_t>& source_face_extra_triangles);
 
 // Verify and convert saved face and subface assignments to native paint before
 // the working project is replaced or any objects are added.

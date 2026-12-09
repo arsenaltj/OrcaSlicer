@@ -242,7 +242,8 @@ PostGenerationUiState ModelGenerationPanel::post_generation_ui_state() const
 
 void ModelGenerationPanel::update_finishing_selection()
 {
-    m_model_preview->set_beauty_editing_active(m_finishing_workbench && m_workbench_editing);
+    m_model_preview->set_beauty_editing_active(m_finishing_workbench && m_workbench_editing,
+        m_beauty_overlay_bar != nullptr);
     if (m_workbench_editing && m_beauty_overlay_bar) {
         // A pending stroke owns its projection and its current tool until it finishes or is cancelled.
         if (!m_model_preview->beauty_edit_input_pending())
@@ -312,7 +313,7 @@ void ModelGenerationPanel::refresh_model_finishing()
     if ((workbench_beauty_editing_available || has_external_workbench_model()) && m_beauty_controls) {
         m_beauty_controls->set_color_gate(m_beauty_color_gate_state, m_beauty_color_gate_message);
         m_beauty_controls->synchronize(beauty_source, ui_state.can_edit,
-            m_finishing_workbench && m_workbench_editing,
+            show_finishing_panel,
             m_busy || m_finishing_running || transaction_busy, pending, generated_models_root());
     }
     const bool editable = ui_state.can_edit && !m_model_preview->selection_busy();
@@ -433,13 +434,14 @@ void ModelGenerationPanel::refresh_model_finishing()
         m_beauty_controls->set_history_permissions(state.can_undo, state.can_redo);
         refresh_post_generation_workbench();
     }
-    if (m_apply_filaments_saving && !m_save_and_return && !m_busy && !m_finishing_running) {
+    if (m_apply_filaments_saving && !m_save_and_return && !m_busy && !m_finishing_running && !m_beauty_restore_running) {
         // Restoration refreshes controls before the export callback sets its
         // final failure message. Wait for that callback to finish before rollback.
         wxWeakRef<ModelGenerationPanel> weak(this);
         CallAfter([weak] {
             if (!weak || weak->m_shutdown || !weak->m_apply_filaments_saving ||
-                weak->m_save_and_return || weak->m_busy || weak->m_finishing_running) return;
+                weak->m_save_and_return || weak->m_busy || weak->m_finishing_running ||
+                weak->m_beauty_restore_running) return;
             weak->m_workbench_operation_notice = into_u8(weak->m_finishing_status->GetLabel());
             weak->finish_printer_filament_application(false);
             weak->refresh_controls();

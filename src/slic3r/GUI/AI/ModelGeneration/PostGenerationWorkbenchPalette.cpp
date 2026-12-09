@@ -1478,6 +1478,11 @@ void ModelGenerationPanel::finish_beauty_color_gate(
         m_beauty_color_gate_message = "模型颜色已逐面绑定到当前耗材，可安全编辑。";
         if (m_beauty_entry_pending) {
             m_beauty_entry_pending = false;
+            if (m_beauty_overlay_bar && !mount_beauty_overlay_host()) {
+                m_status->SetLabel(_L("无法打开美颜工作台，请重试。"));
+                refresh_post_generation_workbench();
+                return;
+            }
             // The session baseline is established before any selection or
             // appearance input. Region restore, discard and history therefore
             // all share the same colors, native slots and protected selection.
@@ -1897,8 +1902,11 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             "耗材已匹配，但预览与点击前模型状态均恢复失败；请重新加载模型", true);
         return;
     }
-    if (m_beauty_controls) m_beauty_controls->synchronize_preview_options();
+    const bool enter_external_beauty = m_beauty_entry_pending && has_external_workbench_model();
+    if (m_beauty_controls && !enter_external_beauty) m_beauty_controls->synchronize_preview_options();
     auto request = capture_beauty_color_gate_request(*staged, *m_model_preview, m_model_preview->model_sha256());
+    const auto identity = enter_external_beauty ? beauty_color_gate_identity(request) : BeautyColorGateIdentity{};
+    const auto gate_request = m_beauty_color_gate_request;
     const auto task = m_beauty_restore_scope.begin(m_displayed_model_path.string(), Presentation::TaskLifetime::Transaction);
     const auto sequence = m_sequence;
     const auto session = m_model_generation_session;
@@ -1919,7 +1927,8 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             if (!files.current()) { result.matched.reset(); result.error = "模型内容已变化，请重新打开模型后重试。"; }
             return result;
         }, [weak, task, sequence, session, path, geometry, edit_revision, signature,
-            before, staged, trial_was_active, rollback_model, continue_to_slice](Presentation::TaskResult<BeautyColorGateResult> outcome) {
+            before, staged, trial_was_active, rollback_model, continue_to_slice, enter_external_beauty,
+            identity, gate_request](Presentation::TaskResult<BeautyColorGateResult> outcome) {
             if (!weak || !weak->m_beauty_restore_scope.owns(task)) return;
             weak->m_beauty_restore_running = false;
             if (weak->m_shutdown || weak->m_sequence != sequence || weak->m_model_generation_session != session ||
@@ -1930,8 +1939,9 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             const bool current = wxGetApp().preset_bundle &&
                 PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature == signature;
             if (!current || outcome.canceled || outcome.error) captured_match.matched.reset();
-            self->m_apply_filaments_match = std::move(captured_match.matched);
-            if (!self->m_apply_filaments_match) {
+            const bool entry_current = !enter_external_beauty ||
+                (self->m_beauty_entry_pending && self->m_beauty_color_gate_request == gate_request);
+            if (!captured_match.matched || !entry_current) {
                 self->m_beauty_entry_pending = false;
                 self->m_model_preview->set_project_configuration_override({});
                 const bool restored = rollback_model();
@@ -1943,6 +1953,15 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
                 self->m_workbench_operation_notice = self->m_workbench_printer_filament_error = message;
                 self->refresh_controls(); self->publish_workbench_state(); return;
             }
+            if (enter_external_beauty) {
+                // The entry match is the baseline of the surface-paint draft.
+                // Apply publishes the edited version together with this binding.
+                self->m_model_preview->set_project_configuration_override({});
+                self->m_beauty_color_gate_expected_key = identity.cache_key();
+                self->finish_beauty_color_gate(gate_request, sequence, path, identity, std::move(captured_match));
+                return;
+            }
+            self->m_apply_filaments_match = std::move(captured_match.matched);
             self->m_apply_filaments_before = before;
             self->m_apply_filaments_staged = staged;
             self->m_apply_filaments_changes.clear();

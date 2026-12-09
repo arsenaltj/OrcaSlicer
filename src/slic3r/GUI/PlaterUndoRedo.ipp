@@ -353,9 +353,9 @@ bool Plater::capture_local_print_placement(ModelImportPlacement::Target& snapsho
 }
 
 bool Plater::commit_local_print_model(const ModelObject& object, const PresetBundle* staged,
-    size_t& index, std::string& error)
+    size_t& index, std::string& error, UndoRedo::ActionSnapshotIdentity* import_snapshot)
 {
-    if (!p->can_begin_project_config_change() || p->undo_redo_stack_main().has_redo_snapshot() ||
+    if (!p->can_begin_project_config_change() || (!import_snapshot && p->undo_redo_stack_main().has_redo_snapshot()) ||
         is_background_process_slicing()) {
         error = "The project is busy or its undo history changed during import.";
         return false;
@@ -388,6 +388,7 @@ bool Plater::commit_local_print_model(const ModelObject& object, const PresetBun
     if (!latest_main_snapshot_identity("Apply local print colors", identity)) {
         error = "Unable to identify the color import history entry."; return false;
     }
+    if (import_snapshot) *import_snapshot = identity;
     try {
         SuppressSnapshots suppress(this);
         if (LocalPrintModelImport::adopt(model(), object, config, cache, bundle,
@@ -407,6 +408,7 @@ bool Plater::commit_local_print_model(const ModelObject& object, const PresetBun
     } catch (const std::exception& exception) { error = exception.what(); }
     std::string rollback;
     if (!rollback_main_snapshot_exact(identity, rollback)) error += " " + rollback;
+    else if (import_snapshot) *import_snapshot = {};
     try {
         SuppressSnapshots suppress(this);
         get_partplate_list().set_filament_count(int(bundle.filament_presets.size()));

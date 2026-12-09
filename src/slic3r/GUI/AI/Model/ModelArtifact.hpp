@@ -37,7 +37,7 @@ std::vector<ModelArtifactTextureSurface::Image> model_texture_mipmaps(const Mode
 bool load_model_artifact(const boost::filesystem::path& path, TriangleMesh& mesh,
                          ObjInfo& colors, std::string& error, const std::function<bool()>& canceled = {},
                          ModelArtifactTextureSurface* texture_surface = nullptr,
-                         TexturedMesh* obj_texture = nullptr);
+                         TexturedMesh* obj_texture = nullptr, bool preserve_mesh = false);
 bool write_model_artifact(const boost::filesystem::path& path, const indexed_triangle_set& mesh,
                           const std::vector<RGBA>& colors, std::string& error);
 // Rebind original colors after coincident vertices were split for face colors.

@@ -304,7 +304,7 @@ struct Plater::priv
     ModelImportPlacement::Target model_import_target(PartPlate* plate = nullptr);
     bool import_external_3mf(const fs::path& path);
     bool commit_external_3mf(StagedGeometryFile& prepared, const std::function<bool(int)>& progress,
-        wxString* import_error);
+        wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr);
     struct ExternalWorkbenchSource;
     enum class Workbench3mfChoice { Geometry, Restore, Cancel };
     Workbench3mfChoice choose_workbench_3mf(Desktop3mfIdentity identity,
@@ -314,7 +314,7 @@ struct Plater::priv
         const Vec2d& position, const std::function<bool()>& canceled,
         const std::function<Workbench3mfChoice(Desktop3mfIdentity, const StagedGeometryFile*, const std::string&)>& choose);
     AI::ModelImportResult commit_external_workbench_source(ExternalWorkbenchSource& prepared,
-        const std::function<bool(int)>& progress);
+        const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr);
     bool has_pending_3mf_colors(bool all_plates) const;
     bool resolve_pending_3mf_colors();
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false,
@@ -404,6 +404,8 @@ struct Plater::priv
 
     // BBS: backup
     bool up_to_date(bool saved, bool backup);
+    size_t project_saved_timestamp() const { return m_saved_timestamp; }
+    void set_project_saved_timestamp(size_t timestamp) { m_saved_timestamp = timestamp; }
 
     void suppress_snapshots()   { m_prevent_snapshots++; }
     void allow_snapshots()      { m_prevent_snapshots--; }

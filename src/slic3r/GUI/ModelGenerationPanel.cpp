@@ -959,6 +959,7 @@ void ModelGenerationPanel::shutdown()
     if (m_shutdown && !m_shutdown_draining)
         return;
     m_shutdown_draining = false;
+    restore_beauty_overlay_host();
     detach_workbench_floating_card();
     if (m_workbench_check_card) {
         m_workbench_check_card->Destroy();

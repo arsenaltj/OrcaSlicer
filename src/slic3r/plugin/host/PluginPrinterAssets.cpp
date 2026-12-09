@@ -6,6 +6,7 @@
 #include "slic3r/plugin/PluginDescriptor.hpp"
 #include "slic3r/plugin/PluginFsUtils.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
+#include "slic3r/plugin/PluginResolver.hpp"
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include "slic3r/plugin/pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.hpp"
 
@@ -194,17 +195,22 @@ std::string resolve_printer_asset_value(const std::string &value)
     return ref ? PluginPrinterAssets::instance().resolve(*ref) : value;
 }
 
-// The name of the ResourcePrinterAsset capability an installed plugin provides for `ref`, enabled or
-// not, or empty when the plugin is not installed here or provides none (or several).
-static std::string installed_capability_name(const PrinterAssetRef &ref)
+// Resolve through the referenced pack. Capability names may be shared by different packs.
+static std::optional<PluginCapabilityRef> installed_asset_capability(const PrinterAssetRef &ref,
+                                                                     std::string name)
 {
     PluginManager   &manager = PluginManager::instance();
     PluginDescriptor descriptor;
     if (!manager.try_get_plugin_descriptor(ref.plugin_id, descriptor))
         return {};
-    const auto capabilities = manager.get_plugin_capabilities(descriptor.plugin_key, PluginCapabilityType::ResourcePrinterAsset,
-                                                              /*only_enabled=*/false);
-    return capabilities.size() == 1 ? capabilities.front()->name() : std::string();
+    if (name.empty()) {
+        const auto capabilities = manager.get_plugin_capabilities(descriptor.plugin_key, PluginCapabilityType::ResourcePrinterAsset,
+                                                                  /*only_enabled=*/false);
+        if (capabilities.size() != 1) return {};
+        name = capabilities.front()->name();
+    }
+    return PluginCapabilityRef{descriptor.is_cloud_plugin() ? descriptor.name : descriptor.plugin_key,
+        std::move(name), descriptor.cloud_uuid()};
 }
 
 // The plugin a manifest entry names: its uuid for a cloud plugin, else its key (the first field).
@@ -245,6 +251,7 @@ void update_printer_asset_plugins(DynamicPrintConfig &config, const ConfigOption
     const std::vector<const ConfigOptionStrings *> manifests{config.option<ConfigOptionStrings>("printer_plugins"), fallback_manifest};
     std::vector<std::string>                       names;
     std::vector<std::string>                       pack_ids;
+    std::vector<std::string>                       installed_refs;
     for (const char *key : {"bed_custom_texture", "bed_custom_model"}) {
         const auto                          *value = config.option<ConfigOptionString>(key);
         const std::optional<PrinterAssetRef> ref   = value != nullptr ? parse_printer_asset_ref(value->value) : std::nullopt;
@@ -252,8 +259,10 @@ void update_printer_asset_plugins(DynamicPrintConfig &config, const ConfigOption
             continue;
         pack_ids.push_back(ref->plugin_id);
         std::string name = PluginPrinterAssets::instance().capability_name(*ref);
-        if (name.empty())
-            name = installed_capability_name(*ref);
+        if (const auto installed = installed_asset_capability(*ref, name)) {
+            name = installed->capability_name;
+            installed_refs.push_back(create_full_ref(*installed));
+        }
         if (name.empty())
             name = manifest_capability_name(manifests, *ref, names_option->values);
         if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end())
@@ -276,28 +285,12 @@ void update_printer_asset_plugins(DynamicPrintConfig &config, const ConfigOption
                 manifest->values.push_back(entry);
         }
 
-    // The entries these packs already have. The resolver finds a capability by name alone, so a loaded pack
-    // of another plugin with the same capability name would answer for a pack that is not loaded here.
-    std::vector<std::pair<std::string, PluginCapabilityRef>> own_entries;
-    for (const std::string &entry : manifest->values)
-        if (std::optional<PluginCapabilityRef> parsed = parse_capability_ref(entry); is_for_these_packs(parsed))
-            own_entries.emplace_back(entry, std::move(*parsed));
-
+    // Keep exact identities available to both the in-memory rebuild and preset serialization.
+    for (const auto& entry : installed_refs)
+        if (std::find(manifest->values.begin(), manifest->values.end(), entry) == manifest->values.end())
+            manifest->values.push_back(entry);
     names_option->values = std::move(names);
     config.update_plugin_manifest();
-
-    for (const auto &[entry, own] : own_entries)
-        for (std::string &value : manifest->values) {
-            const std::optional<PluginCapabilityRef> other = parse_capability_ref(value);
-            if (other && other->capability_name == own.capability_name &&
-                !boost::algorithm::iequals(manifest_plugin_id(*other), manifest_plugin_id(own)))
-                value = entry;
-        }
-    std::vector<std::string> unique;
-    for (std::string &value : manifest->values)
-        if (std::find(unique.begin(), unique.end(), value) == unique.end())
-            unique.push_back(std::move(value));
-    manifest->values = std::move(unique);
 }
 
 } // namespace Slic3r

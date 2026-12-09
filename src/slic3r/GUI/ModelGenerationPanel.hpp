@@ -299,6 +299,7 @@ private:
     std::shared_ptr<std::atomic<bool>> m_workbench_check_cancel;
     std::unordered_set<std::string> m_workbench_repair_attempts;
     bool m_workbench_check_running {false};
+    bool m_external_check_details_open {false};
     bool m_workbench_check_queued {false};
     // Diagnostics only: no permission or business state is derived from this clock.
     std::shared_ptr<DiagnosticStageTimer> m_workbench_check_timing;
@@ -593,7 +594,7 @@ private:
     bool finishing_workbench_layout_ready(bool enabled) const;
     void set_finishing_workbench(bool enabled);
 public:
-    void mount_workbench(wxWindow* parent);
+    void mount_workbench(wxWindow* parent, wxWindow* beauty_overlay_root);
     wxWindow* workbench_import_viewport() const;
     wxWindow* workbench_import_history() const;
     void mount_workbench_import_history(wxWindow* parent);
@@ -625,8 +626,11 @@ private:
     void paint_beauty_color(const std::vector<size_t>& faces, bool erase = false);
     void restore_beauty_entry_color();
     void build_beauty_overlay(wxWindow* viewport);
+    bool mount_beauty_overlay_host();
+    void restore_beauty_overlay_host();
     void refresh_beauty_overlay();
     void layout_beauty_overlay();
+    void show_beauty_save_error(const wxString& message);
     void select_beauty_overlay_tool(size_t tool);
     void open_beauty_overlay_palette();
     void move_beauty_overlay_history(bool redo);
@@ -727,6 +731,7 @@ private:
     WorkbenchPaintedPanel* m_beauty_overlay_bar {nullptr};
     WorkbenchPaintedPanel* m_beauty_overlay_history {nullptr};
     WorkbenchButton* m_beauty_overlay_back {nullptr};
+    wxWindow* m_beauty_overlay_title {nullptr};
     WorkbenchButton* m_beauty_overlay_apply {nullptr};
     WorkbenchButton* m_beauty_overlay_undo {nullptr};
     WorkbenchButton* m_beauty_overlay_redo {nullptr};
@@ -737,7 +742,9 @@ private:
     wxSlider* m_beauty_overlay_size {nullptr};
     WorkbenchLabel* m_beauty_overlay_size_value {nullptr};
     double m_beauty_overlay_swatch_scale {0.0};
-    wxStaticText* m_beauty_overlay_notice {nullptr};
+    wxWeakRef<wxWindow> m_beauty_overlay_root;
+    wxWeakRef<wxWindow> m_beauty_backdrop;
+    Presentation::WindowMountLease m_beauty_overlay_mount;
     size_t m_beauty_overlay_tool {0};
     size_t m_beauty_overlay_paint_tool {0};
     std::optional<size_t> m_beauty_overlay_slot;

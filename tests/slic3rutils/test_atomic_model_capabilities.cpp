@@ -366,6 +366,30 @@ TEST_CASE("Manual check results stay visible until dismissed, including saved mo
     CHECK_FALSE(workbench_check_card_should_show(true, true, true, false, false, result));
 }
 
+TEST_CASE("External model rechecks use the details table for every completed inspection",
+          "[AtomicModelCapabilities][PostGenerationWorkbench][WorkbenchCheckLifecycle]")
+{
+    WorkbenchCheckResult result;
+    result.status = WorkbenchCheckStatus::Running;
+    CHECK_FALSE(workbench_modal_navigation_blocked(true, true, false, false, true, false, false, result, true));
+    CHECK_FALSE(workbench_external_recheck_has_result(result));
+
+    result.source = WorkbenchCheckSource::Manual;
+    CHECK(workbench_floating_card_mode(true, true, false, false, true, false, false, result, true) ==
+          WorkbenchFloatingCardMode::ModelCheck);
+    CHECK_FALSE(workbench_external_recheck_has_result(result));
+
+    for (const auto status : {WorkbenchCheckStatus::Normal, WorkbenchCheckStatus::Attention,
+                             WorkbenchCheckStatus::Invalid, WorkbenchCheckStatus::Failed}) {
+        result.status = status;
+        CHECK(workbench_external_recheck_has_result(result));
+        CHECK_FALSE(workbench_check_card_should_show(true, true, true, false, false, result, true));
+        CHECK_FALSE(workbench_modal_navigation_blocked(true, true, false, true, false, false, false, result, true));
+    }
+    result.issue = WorkbenchCheckIssue::Canceled;
+    CHECK_FALSE(workbench_external_recheck_has_result(result));
+}
+
 TEST_CASE("Portrait source risk checks never become generic failure modals",
           "[AtomicModelCapabilities][PostGenerationWorkbench][WorkbenchArtifactValidation][P0]")
 {
