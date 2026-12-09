@@ -62,10 +62,11 @@ absolute path.
 
 The hidden option `printer_asset_plugins` names the packs the bed files come from. It is
 plugin-backed with type `resource-printer-asset`, so the printer preset manifest
-(`printer_plugins`) lists them and the missing-plugin notice offers the install. A before-save
-hook re-derives the option on every printer preset save. A pack that is not installed here keeps
-the name and the manifest entry already in the saved preset, even when a loaded plugin has a
-capability of the same name. The notice never blocks slicing.
+(`printer_plugins`) lists them and the missing-plugin notice offers the install. The in-memory
+manifest and preset serialization resolve each bed file through its referenced cloud UUID or
+local pack key. A model and texture can depend on separate packs even when both packs export the
+same capability name. A missing pack retains the matching entry from the saved manifest. The bed
+uses the vendor fallback while the pack is unavailable, and slicing can continue.
 
 A preset saved as a diff against its parent writes a manifest derived from its whole resolved
 config, not from the diff, so references inherited from the parent stay listed.
