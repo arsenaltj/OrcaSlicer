@@ -20,6 +20,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include <boost/filesystem.hpp>
 #include <nlohmann/json.hpp>
+#include <cmath>
 #include <wx/button.h>
 #include <wx/checkbox.h>
 #include <wx/choice.h>
@@ -44,6 +45,16 @@ namespace Slic3r::GUI {
 using namespace ModelGenerationPresentation;
 namespace {
 constexpr int beauty_finishing_tools[] = {4, 1, 3, 5, 1};
+using BeautyGesture = ModelPreview3D::SelectionGesture;
+constexpr std::array beauty_overlay_gestures{BeautyGesture::LassoPaint, BeautyGesture::Paint,
+    BeautyGesture::Eyedropper, BeautyGesture::LassoErase, BeautyGesture::BrushErase};
+constexpr int beauty_swatch_dip = 16;
+
+std::string beauty_slot_label(const PrinterFilamentPreview::NativeColorSlot& swatch)
+{
+    return (swatch.mixed ? u8"叠色 " : u8"耗材 ") + std::to_string(swatch.slot + 1);
+}
+
 // Native wrapping may keep an entire CJK sentence as one word. Measure the
 // displayed text so a narrow tool panel never truncates its instructions.
 void wrap_workbench_text(wxStaticText* label, int width, bool preserve_lines = false)
@@ -569,8 +580,14 @@ wxWindow* ModelGenerationPanel::build_model_finishing(wxWindow* parent)
         refresh_model_finishing();
         m_finishing_status->SetLabel(_L("拖动画笔直接涂色；Alt＋左键旋转，右键平移，滚轮缩放。每笔可撤销。"));
     };
-    m_model_preview->set_paint_commit_callback([this](const std::vector<size_t>& faces) { paint_beauty_color(faces); });
+    m_model_preview->set_paint_commit_callback([this](const std::vector<size_t>& faces, bool erase) {
+        paint_beauty_color(faces, erase);
+    });
     m_model_preview->set_beauty_history_callback([this](bool redo) {
+        if (m_workbench_editing && m_beauty_overlay_bar) {
+            move_beauty_overlay_history(redo);
+            return;
+        }
         if (!m_beauty_controls) return;
         if (redo) m_beauty_controls->on_redo(); else m_beauty_controls->on_undo();
     });
@@ -756,129 +773,396 @@ wxWindow* ModelGenerationPanel::build_model_finishing(wxWindow* parent)
     return panel;
 }
 
-void ModelGenerationPanel::paint_beauty_color(const std::vector<size_t>& faces)
+void ModelGenerationPanel::build_beauty_overlay(wxWindow* viewport)
+{
+    const wxColour surface(24, 24, 27);
+    const auto button = [this](wxWindow* parent, const wxString& label, int width, const char* icon = nullptr) {
+        auto* control = workbench_button(parent, label);
+        control->use_keyboard_focus_cue();
+        control->SetCornerRadius(FromDIP(8));
+        control->SetMinSize(FromDIP(wxSize(width, 32)));
+        control->SetPaddingSize(FromDIP(wxSize(6, 0)));
+        if (icon) control->set_scaled_icon(icon, 18);
+        if (parent == m_beauty_overlay_history) control->SetPaddingSize(wxSize(0, 0));
+        return control;
+    };
+
+    m_beauty_overlay_back = button(viewport, _L("返回"), 72);
+    m_beauty_overlay_back->clip_to_canvas();
+    m_beauty_overlay_back->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_return_overview(); });
+    m_beauty_overlay_apply = button(viewport, _L("应用"), 76);
+    m_beauty_overlay_apply->clip_to_canvas();
+    m_beauty_overlay_apply->SetBackgroundColor(StateColor(
+        std::pair<wxColour, int>(wxColour(66, 132, 255), StateColor::Hovered),
+        std::pair<wxColour, int>(wxColour(57, 123, 255), StateColor::Normal),
+        std::pair<wxColour, int>(wxColour(68, 68, 76), StateColor::Disabled)));
+    m_beauty_overlay_apply->SetTextColor(StateColor(*wxWHITE));
+    m_beauty_overlay_apply->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_save_and_return(); });
+
+    const wxColour history_surface(26, 26, 29);
+    m_beauty_overlay_history = new WorkbenchPaintedPanel(viewport, history_surface, 19, wxColour(72, 72, 76));
+    m_beauty_overlay_history->clip_to_canvas();
+    auto* history = new wxBoxSizer(wxHORIZONTAL);
+    history->AddStretchSpacer();
+    m_beauty_overlay_undo = button(m_beauty_overlay_history, wxEmptyString, 32);
+    m_beauty_overlay_redo = button(m_beauty_overlay_history, wxEmptyString, 32);
+    m_beauty_overlay_reset_view = button(m_beauty_overlay_history, wxEmptyString, 32);
+    m_beauty_overlay_undo->set_tinted_icon("figma-ux/beauty-undo", 14);
+    m_beauty_overlay_redo->set_tinted_icon("figma-ux/beauty-redo", 14, true);
+    m_beauty_overlay_reset_view->set_tinted_icon("figma-ux/beauty-reset_view", 20);
+    m_beauty_overlay_undo->SetName(_L("撤销"));
+    m_beauty_overlay_redo->SetName(_L("重做"));
+    m_beauty_overlay_reset_view->SetName(_L("重置视角"));
+    m_beauty_overlay_undo->SetToolTip(_L("撤销（Ctrl+Z）"));
+    m_beauty_overlay_redo->SetToolTip(_L("重做（Ctrl+Y）"));
+    m_beauty_overlay_reset_view->SetToolTip(_L("重置视角"));
+    m_beauty_overlay_undo->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { move_beauty_overlay_history(false); });
+    m_beauty_overlay_redo->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { move_beauty_overlay_history(true); });
+    m_beauty_overlay_reset_view->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        if (m_beauty_reset_view) m_beauty_reset_view();
+        m_model_preview->focus_beauty_canvas();
+    });
+    for (auto* control : {m_beauty_overlay_undo, m_beauty_overlay_redo, m_beauty_overlay_reset_view}) {
+        control->SetMinSize(FromDIP(wxSize(32, 28)));
+        control->SetBackgroundColor(StateColor(
+            std::pair<wxColour, int>(wxColour(47, 47, 53), StateColor::Pressed),
+            std::pair<wxColour, int>(wxColour(39, 39, 44), StateColor::Hovered),
+            std::pair<wxColour, int>(history_surface, StateColor::Normal)));
+        history->Add(control, 0, wxALIGN_CENTER_VERTICAL);
+    }
+    history->AddStretchSpacer();
+    m_beauty_overlay_history->SetSizer(history);
+
+    m_beauty_overlay_bar = new WorkbenchPaintedPanel(viewport, surface, 20);
+    m_beauty_overlay_bar->clip_to_canvas();
+    auto* tools = new wxWrapSizer(wxHORIZONTAL, wxWRAPSIZER_DEFAULT_FLAGS);
+    const std::array labels{_L("套索"), _L("画笔"), _L("吸色"), _L("套索擦除"), _L("橡皮擦")};
+    constexpr std::array icons{"figma-ux/beauty-lasso", "figma-ux/beauty-brush", "figma-ux/beauty-eyedropper",
+        "figma-ux/beauty-lasso_erase", "figma-ux/beauty-eraser"};
+    constexpr std::array widths{74, 74, 74, 100, 88};
+    for (size_t i = 0; i < labels.size(); ++i) {
+        auto* tool = m_beauty_overlay_tools[i] = button(m_beauty_overlay_bar, labels[i], widths[i], icons[i]);
+        tool->SetName(labels[i]);
+        tool->Bind(wxEVT_BUTTON, [this, i](wxCommandEvent&) { select_beauty_overlay_tool(i); });
+        tools->Add(tool, 0, wxALL, FromDIP(3));
+    }
+
+    auto* size = new WorkbenchPaintedPanel(m_beauty_overlay_bar, surface);
+    size->SetName("ai_workbench_surface");
+    auto* size_row = new wxBoxSizer(wxHORIZONTAL);
+    auto* size_label = new WorkbenchLabel(size, _L("大小"), wxALIGN_CENTER_VERTICAL);
+    size_label->DisableFocusFromKeyboard();
+    size_label->SetForegroundColour(wxColour(220, 220, 225));
+    auto* slider = new WorkbenchSlider(size, wxID_ANY, 11, 3, 100, wxColour(26, 102, 255));
+    slider->use_beauty_size_style();
+    slider->SetName(_L("画笔和橡皮擦大小"));
+    m_beauty_overlay_size = slider;
+    m_beauty_overlay_size_value = new WorkbenchLabel(size, "11", wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL);
+    m_beauty_overlay_size_value->DisableFocusFromKeyboard();
+    m_beauty_overlay_size_value->SetMinSize(FromDIP(wxSize(28, -1)));
+    m_beauty_overlay_size_value->SetForegroundColour(wxColour(220, 220, 225));
+    slider->Bind(wxEVT_SLIDER, [this](wxCommandEvent& event) {
+        m_beauty_overlay_size_value->SetLabel(wxString::Format("%d", event.GetInt()));
+        if (m_workbench_editing && !m_model_preview->beauty_edit_input_pending())
+            m_model_preview->set_selection_gesture(beauty_overlay_gestures[m_beauty_overlay_tool],
+                m_model_preview->FromDIP(event.GetInt()));
+    });
+    size_row->Add(size_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(7));
+    size_row->Add(slider, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    size_row->Add(m_beauty_overlay_size_value, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(4));
+    size->SetSizer(size_row);
+    tools->Add(size, 0, wxALL, FromDIP(3));
+    m_beauty_overlay_color = button(m_beauty_overlay_bar, _L("颜色"), 74);
+    m_beauty_overlay_color->SetName(_L("耗材颜色"));
+    m_beauty_overlay_color->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { open_beauty_overlay_palette(); });
+    tools->Add(m_beauty_overlay_color, 0, wxALL, FromDIP(3));
+    m_beauty_overlay_bar->SetSizer(tools);
+
+    m_beauty_overlay_notice = new WorkbenchStaticText(viewport, wxID_ANY, wxEmptyString);
+    m_beauty_overlay_notice->SetBackgroundColour(surface);
+    m_beauty_overlay_notice->SetForegroundColour(wxColour(238, 238, 244));
+    for (wxWindow* window : std::array<wxWindow*, 5>{m_beauty_overlay_bar, m_beauty_overlay_history,
+             m_beauty_overlay_back, m_beauty_overlay_apply, m_beauty_overlay_notice})
+        window->Hide();
+    viewport->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { layout_beauty_overlay(); event.Skip(); });
+
+    m_model_preview->set_eyedropper_callback([this](size_t slot) {
+        if (!m_workbench_editing || !post_generation_ui_state().can_edit) return;
+        const auto palette = m_model_preview->beauty_surface_palette();
+        if (std::none_of(palette.begin(), palette.end(), [slot](const auto& swatch) { return swatch.slot == slot; }))
+            return;
+        m_beauty_overlay_slot = slot;
+        select_beauty_overlay_tool(m_beauty_overlay_paint_tool);
+    });
+    m_model_preview->set_beauty_paint_history_callback([this](auto undo, auto redo) {
+        const auto refresh_dirty = [this] {
+            m_beauty_manual_color_dirty = m_model_preview->beauty_surface_paint_dirty();
+            if (m_beauty_controls) m_beauty_controls->set_dirty(m_beauty_manual_color_dirty);
+        };
+        BeautyWorkbenchTransactionController::Entry history;
+        history.kind = BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor;
+        history.label = "manual surface paint";
+        history.restore_undo = [undo = std::move(undo), refresh_dirty] {
+            if (!undo()) return false;
+            refresh_dirty();
+            return true;
+        };
+        history.restore_redo = [redo = std::move(redo), refresh_dirty] {
+            if (!redo()) return false;
+            refresh_dirty();
+            return true;
+        };
+        m_beauty_session->record_manual_edit(std::move(history));
+        refresh_dirty();
+        m_finishing_status->SetLabel(wxEmptyString);
+        refresh_model_finishing();
+    });
+}
+
+void ModelGenerationPanel::layout_beauty_overlay()
+{
+    if (!m_beauty_overlay_bar || !m_beauty_overlay_bar->IsShown()) return;
+    const auto size = m_beauty_overlay_bar->GetParent()->GetClientSize();
+    const int margin = FromDIP(16);
+    const auto place = [](wxWindow* window, int x, int y, wxSize size) {
+        const wxRect bounds(wxPoint(x, y), size);
+        if (window->GetRect() != bounds) window->SetSize(bounds);
+    };
+    const wxSize back = m_beauty_overlay_back->GetMinSize();
+    const wxSize apply = m_beauty_overlay_apply->GetMinSize();
+    const wxSize history = FromDIP(wxSize(108, 38));
+    place(m_beauty_overlay_back, margin, margin, back);
+    place(m_beauty_overlay_apply, size.x - apply.x - margin, margin, apply);
+    place(m_beauty_overlay_history, (size.x - history.x) / 2, margin, history);
+    m_beauty_overlay_history->Layout();
+    const auto& items = m_beauty_overlay_bar->GetSizer()->GetChildren();
+    int natural_width = 0;
+    for (auto* item : items) natural_width += item->CalcMin().x;
+    const int width = std::min(natural_width, std::max(1, size.x - 2 * margin));
+    int height = 0, row_width = 0, row_height = 0;
+    for (auto* item : items) {
+        const auto minimum = item->CalcMin();
+        if (row_width && row_width + minimum.x > width) {
+            height += row_height;
+            row_width = row_height = 0;
+        }
+        row_width += minimum.x;
+        row_height = std::max(row_height, minimum.y);
+    }
+    height += row_height;
+    place(m_beauty_overlay_bar, (size.x - width) / 2, size.y - height - margin, wxSize(width, height));
+    m_beauty_overlay_bar->Layout();
+    if (m_beauty_overlay_notice->IsShown()) {
+        const auto notice = m_beauty_overlay_notice->GetBestSize();
+        place(m_beauty_overlay_notice, std::max(margin, (size.x - notice.x) / 2),
+            margin + history.y + FromDIP(8), wxSize(std::min(notice.x, std::max(1, size.x - 2 * margin)), notice.y));
+    }
+}
+
+void ModelGenerationPanel::select_beauty_overlay_tool(size_t tool)
+{
+    if (!m_workbench_editing || tool >= m_beauty_overlay_tools.size() ||
+        m_model_preview->beauty_edit_input_pending()) return;
+    m_beauty_overlay_tool = tool;
+    if (tool < 2) m_beauty_overlay_paint_tool = tool;
+    m_model_preview->set_selection_gesture(beauty_overlay_gestures[tool],
+        m_model_preview->FromDIP(m_beauty_overlay_size->GetValue()));
+    refresh_beauty_overlay();
+    m_model_preview->focus_beauty_canvas();
+}
+
+namespace {
+wxBitmap beauty_swatch(const wxColour& color, double scale)
+{
+    const int edge = wxRound(beauty_swatch_dip * scale);
+    wxImage image(edge, edge);
+    image.SetRGB(wxRect(0, 0, edge, edge), color.Red(), color.Green(), color.Blue());
+    image.InitAlpha();
+    const double radius = edge / 2.;
+    for (int y = 0; y < edge; ++y) {
+        for (int x = 0; x < edge; ++x) {
+            const double distance = std::hypot(x + 0.5 - radius, y + 0.5 - radius);
+            const double coverage = std::clamp(radius + 0.5 - distance, 0., 1.);
+            image.SetAlpha(x, y, wxRound(255 * coverage));
+        }
+    }
+    wxBitmap bitmap(image);
+    bitmap.SetScaleFactor(scale);
+    return bitmap;
+}
+}
+
+void ModelGenerationPanel::open_beauty_overlay_palette()
+{
+    if (!m_workbench_editing || !post_generation_ui_state().can_edit ||
+        m_model_preview->beauty_edit_input_pending()) return;
+    wxMenu palette_menu;
+    const auto palette = m_model_preview->beauty_surface_palette();
+    for (const auto& swatch : palette) {
+        const int id = wxWindow::NewControlId();
+        auto* item = new wxMenuItem(&palette_menu, id, from_u8(beauty_slot_label(swatch)));
+        const auto hex = PrinterFilamentPreview::rgb8_hex(PrinterFilamentPreview::rgb8(swatch.color));
+        item->SetBitmap(beauty_swatch(wxColour(from_u8(hex)), m_beauty_overlay_color->GetDPIScaleFactor()));
+        palette_menu.Append(item);
+        palette_menu.Bind(wxEVT_MENU, [this, slot = swatch.slot](wxCommandEvent&) {
+            if (!m_workbench_editing || !beauty_color_match_current()) return;
+            m_beauty_overlay_slot = slot;
+            select_beauty_overlay_tool(m_beauty_overlay_paint_tool);
+        }, id);
+    }
+    if (!palette.empty()) {
+        const bool keyboard = m_beauty_overlay_color->keyboard_focus();
+        m_beauty_overlay_color->PopupMenu(&palette_menu,
+            wxPoint(0, -m_beauty_overlay_color->FromDIP(4 + 24 * int(palette.size()))));
+        m_beauty_overlay_color->set_keyboard_focus(keyboard);
+    }
+}
+
+void ModelGenerationPanel::move_beauty_overlay_history(bool redo)
+{
+    if (!m_workbench_editing || m_model_preview->beauty_edit_input_pending() ||
+        !post_generation_ui_state().can_edit ||
+        !(redo ? m_beauty_session->can_redo_manual_edit() : m_beauty_session->can_undo_manual_edit())) return;
+    if (!(redo ? m_beauty_transactions->redo() : m_beauty_transactions->undo()))
+        m_finishing_status->SetLabel(_L("无法恢复本次编辑记录。"));
+    else m_finishing_status->SetLabel(wxEmptyString);
+    refresh_model_finishing();
+    m_model_preview->focus_beauty_canvas();
+}
+
+void ModelGenerationPanel::refresh_beauty_overlay()
+{
+    if (!m_beauty_overlay_bar) return;
+    const auto ui = post_generation_ui_state();
+    const bool active = m_finishing_workbench && m_workbench_editing;
+    m_beauty_entry_button->Enable(m_workbench_presented && !active && !m_beauty_entry_pending &&
+        ui.can_edit && !m_workbench_check_card_visible && m_finishing_candidate.empty());
+    if (m_beauty_overlay_bar->IsShown() != active) {
+        for (wxWindow* window : std::array<wxWindow*, 4>{m_beauty_overlay_bar, m_beauty_overlay_history,
+                 m_beauty_overlay_back, m_beauty_overlay_apply}) {
+            window->Show(active);
+            if (active) window->Raise();
+        }
+        if (active) {
+            m_beauty_overlay_original = m_model_preview->original_comparison_enabled();
+            m_beauty_overlay_grid = m_model_preview->workbench_grid_visible();
+            m_beauty_reset_view = [this, entry_view = m_model_preview->view_state()] {
+                m_model_preview->cancel_beauty_edit_input();
+                m_model_preview->restore_view(entry_view);
+            };
+            m_model_preview->set_original_comparison(false);
+            m_model_preview->set_workbench_grid_visible(false);
+            if (m_beauty_matched_colors) m_model_preview->prepare_beauty_surface_paint(*m_beauty_matched_colors);
+            m_model_preview->close_workbench_palette_popups();
+            m_model_preview->set_selection_preview_suppressed(true);
+            m_finishing_tool->SetSelection(4);
+            m_beauty_overlay_slot.reset();
+            m_beauty_overlay_size->SetValue(11);
+            m_beauty_overlay_size_value->SetLabel("11");
+            m_finishing_status->SetLabel(wxEmptyString);
+            select_beauty_overlay_tool(0);
+            return;
+        } else {
+            m_model_preview->cancel_beauty_edit_input();
+            m_beauty_reset_view = {};
+            m_model_preview->end_beauty_surface_paint();
+            m_model_preview->set_original_comparison(m_beauty_overlay_original);
+            m_model_preview->set_workbench_grid_visible(m_beauty_overlay_grid);
+            m_beauty_overlay_notice->Hide();
+            m_beauty_entry_button->set_keyboard_focus(false);
+            m_beauty_entry_button->SetFocus();
+        }
+    }
+    if (!active) return;
+    update_finishing_selection();
+    const bool waiting = m_model_preview->beauty_edit_input_pending();
+    const auto palette = m_model_preview->beauty_surface_palette();
+    auto swatch = std::find_if(palette.begin(), palette.end(), [this](const auto& color) {
+        return m_beauty_overlay_slot == color.slot;
+    });
+    if (swatch == palette.end() && !palette.empty()) swatch = palette.begin();
+    if (swatch != palette.end()) {
+        m_beauty_overlay_slot = swatch->slot;
+        const auto hex = PrinterFilamentPreview::rgb8_hex(PrinterFilamentPreview::rgb8(swatch->color));
+        const auto description = from_u8(beauty_slot_label(*swatch) + " " + hex);
+        const double scale = m_beauty_overlay_color->GetDPIScaleFactor();
+        if (m_beauty_overlay_color->GetToolTipText() != description || m_beauty_overlay_swatch_scale != scale) {
+            m_beauty_overlay_color->SetIcon(beauty_swatch(wxColour(from_u8(hex)), scale));
+            m_beauty_overlay_swatch_scale = scale;
+            m_beauty_overlay_color->SetToolTip(description);
+        }
+    } else {
+        m_beauty_overlay_slot.reset();
+        if (m_beauty_overlay_swatch_scale != 0) {
+            m_beauty_overlay_color->SetIcon(wxNullBitmap);
+            m_beauty_overlay_color->SetToolTip(wxEmptyString);
+            m_beauty_overlay_swatch_scale = 0;
+        }
+    }
+    m_model_preview->set_beauty_surface_slot(m_beauty_overlay_slot);
+    const bool editable = ui.can_edit && !waiting && !m_model_preview->cell_editing() && !palette.empty();
+    for (size_t index = 0; index < m_beauty_overlay_tools.size(); ++index) {
+        auto* tool = m_beauty_overlay_tools[index];
+        tool->SetBackgroundColor(StateColor(
+            std::pair<wxColour, int>(wxColour(52, 53, 61), StateColor::Hovered),
+            std::pair<wxColour, int>(index == m_beauty_overlay_tool ? wxColour(40, 49, 72) : wxColour(24, 24, 27), StateColor::Normal)));
+        tool->SetTextColor(StateColor(
+            std::pair<wxColour, int>(wxColour(118, 118, 125), StateColor::Disabled),
+            std::pair<wxColour, int>(index == m_beauty_overlay_tool ? wxColour(83, 147, 255) : wxColour(238, 238, 244), StateColor::Normal)));
+        tool->Enable(editable);
+    }
+    m_beauty_overlay_color->Enable(editable);
+    m_beauty_overlay_size->Enable(editable && (m_beauty_overlay_tool == 1 || m_beauty_overlay_tool == 4));
+    m_beauty_overlay_apply->Enable(ui.can_edit && !waiting);
+    m_beauty_overlay_back->Enable(!m_finishing_running && !m_beauty_restore_running);
+    m_beauty_overlay_undo->Enable(editable && m_beauty_session->can_undo_manual_edit());
+    m_beauty_overlay_redo->Enable(editable && m_beauty_session->can_redo_manual_edit());
+    m_beauty_overlay_reset_view->Enable(!m_finishing_running && !m_beauty_restore_running);
+    const wxString notice = m_save_and_return || m_finishing_running ? _L("正在保存模型版本…")
+        : m_model_preview->cell_editing() ? _L("当前轮廓没有可编辑的耗材槽位。")
+        : m_beauty_color_gate_state != BeautyColorGateState::Compatible ? from_u8(m_beauty_color_gate_message)
+        : m_finishing_status->GetLabelText();
+    if (m_beauty_overlay_notice->GetLabel() != notice) m_beauty_overlay_notice->SetLabel(notice);
+    m_beauty_overlay_notice->Show(!notice.empty());
+    m_beauty_overlay_notice->Raise();
+    layout_beauty_overlay();
+}
+
+void ModelGenerationPanel::paint_beauty_color(const std::vector<size_t>& faces, bool erase)
 {
     if (!m_finishing_workbench || !m_workbench_editing || !post_generation_ui_state().can_edit ||
         !m_model_preview || m_finishing_tool->GetSelection() != 4 || faces.empty() ||
-        !m_beauty_matched_colors || m_beauty_color_gate_state != BeautyColorGateState::Compatible) return;
-    const auto palette = local_recolor_palette();
-    if (m_region_color_index < 0 || size_t(m_region_color_index) >= palette.size()) return;
-    const wxColour color(from_u8(palette[m_region_color_index].color));
-    if (!color.IsOk()) return;
-    const auto geometry = m_model_preview->beauty_geometry_id();
-    const bool leaves = m_model_preview->leaf_editing();
-    const auto before_colors = m_model_preview->face_color_overrides();
-    const auto before_leaves = m_model_preview->leaf_edit_metadata();
-    const bool before_dirty = m_beauty_controls && m_beauty_controls->has_changes();
-    const bool before_manual_dirty = m_beauty_manual_color_dirty;
-    const auto before_match = m_beauty_matched_colors;
-    auto session_source = !m_beauty_session->source() && m_finishing_candidate.empty()
-        ? std::make_shared<BeautyCandidateSnapshot>(capture_beauty_candidate()) : nullptr;
-    const auto painted = m_model_preview->paint_beauty_faces(faces,
-        {color.Red() / 255.f, color.Green() / 255.f, color.Blue() / 255.f, 1.f},
-        palette[size_t(m_region_color_index)].native_slot);
-    if (!painted.changed) {
-        if (m_model_preview->cell_editing())
-            m_finishing_status->SetLabel(_L("当前精细轮廓暂不支持保持原生槽位的局部改色；可返回原面后再改色。"));
-        return;
-    }
-    BeautyPaintSlotChanges slot_changes {painted.faces, painted.subfaces};
-    if (!apply_beauty_paint_slot(*m_beauty_matched_colors, slot_changes,
-            palette[size_t(m_region_color_index)].native_slot)) {
-        if (leaves) m_model_preview->restore_leaf_edits(before_leaves);
-        else m_model_preview->restore_beauty_face_colors(before_colors);
-        m_beauty_matched_colors = before_match;
-        m_finishing_status->SetLabel(_L("槽位身份无法完整更新，本次涂色已撤回。请重新检查耗材匹配。"));
-        refresh_model_finishing();
-        return;
-    }
-    if (session_source) m_beauty_session->start_draft(std::move(session_source));
-    const auto after_colors = m_model_preview->face_color_overrides();
-    const auto after_leaves = m_model_preview->leaf_edit_metadata();
-    const auto after_match = m_beauty_matched_colors;
-    const auto restore = [this, geometry, leaves](const auto& colors, const auto& edits,
-        const auto& matched, bool dirty, bool manual_dirty) {
-        if (!m_model_preview || m_model_preview->beauty_geometry_id() != geometry ||
-            m_model_preview->leaf_editing() != leaves) return false;
-        const bool restored = leaves ? m_model_preview->restore_leaf_edits(edits)
-            : m_model_preview->restore_beauty_face_colors(colors);
-        if (restored) {
-            m_beauty_matched_colors = matched;
-            m_beauty_manual_color_dirty = manual_dirty;
-            if (m_beauty_controls) m_beauty_controls->set_dirty(dirty);
-            if (!m_finishing_candidate.empty()) {
-                m_finishing_candidate_face_overrides = m_model_preview->face_color_overrides();
-                m_finishing_candidate_semantic_faces = m_model_preview->import_face_color_overrides(true);
-                m_finishing_candidate_semantic_subfaces = m_model_preview->import_subface_color_overrides(true);
-            }
-        }
-        return restored;
-    };
-    if (m_beauty_transactions) {
-        BeautyWorkbenchTransactionController::Entry entry;
-        entry.kind = BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor;
-        entry.label = "manual color stroke";
-        entry.restore_undo = [restore, before_colors, before_leaves, before_match, before_dirty, before_manual_dirty] {
-            return restore(before_colors, before_leaves, before_match, before_dirty, before_manual_dirty);
-        };
-        entry.restore_redo = [restore, after_colors, after_leaves, after_match] {
-            return restore(after_colors, after_leaves, after_match, true, true);
-        };
-        m_beauty_transactions->record(std::move(entry));
-    }
-    if (m_beauty_controls) m_beauty_controls->set_dirty(true);
-    m_beauty_manual_color_dirty = true;
-    if (!m_finishing_candidate.empty()) {
-        m_finishing_candidate_face_overrides = after_colors;
-        m_finishing_candidate_semantic_faces = m_model_preview->import_face_color_overrides(true);
-        m_finishing_candidate_semantic_subfaces = m_model_preview->import_subface_color_overrides(true);
-    }
-    m_model_preview->set_selection_preview_suppressed(true);
-    m_finishing_status->SetLabel(wxString::Format(_L("已涂色 %llu 个面；保护区和未涂区域保持不变，可撤销或保存并返回。"),
-        static_cast<unsigned long long>(painted.changed)));
-    refresh_model_finishing();
-}
+        !m_beauty_matched_colors || !m_beauty_session->source()) return;
 
-void ModelGenerationPanel::restore_beauty_entry_color()
-{
-    if (!m_finishing_workbench || !m_workbench_editing || !post_generation_ui_state().can_edit ||
-        m_beauty_color_gate_state != BeautyColorGateState::Compatible || !m_model_preview ||
-        !m_beauty_session->source() || !m_beauty_session->source()->matched_colors ||
-        !m_beauty_matched_colors) {
-        if (m_finishing_status)
-            m_finishing_status->SetLabel(_L("当前没有可恢复的进入时颜色，或耗材匹配已变化。"));
-        return;
-    }
-    const auto faces = m_model_preview->selected_face_indices();
-    if (faces.empty()) {
-        m_finishing_status->SetLabel(_L("请先点选要恢复的区域。"));
-        return;
-    }
+    const auto& entry = *m_beauty_session->source();
+    if (!entry.matched_colors) return;
+    const auto palette = local_recolor_palette();
+    const bool color_available = m_region_color_index >= 0 && size_t(m_region_color_index) < palette.size();
+    if (!erase && !color_available) return;
+
     const auto geometry = m_model_preview->beauty_geometry_id();
     const bool leaves = m_model_preview->leaf_editing();
     const auto before_colors = m_model_preview->face_color_overrides();
     const auto before_leaves = m_model_preview->leaf_edit_metadata();
-    const auto before_match = m_beauty_matched_colors;
+    const auto before_match = *m_beauty_matched_colors;
     const bool before_dirty = m_beauty_controls && m_beauty_controls->has_changes();
-    const bool before_manual_dirty = m_beauty_manual_color_dirty;
-    const auto restored = m_model_preview->restore_beauty_region(
-        faces, m_beauty_session->source()->face_overrides, m_beauty_session->source()->leaf_edits);
-    if (!restored.changed) {
-        m_finishing_status->SetLabel(_L("所选区域已经是进入工作台时的颜色。"));
-        return;
+    const bool before_manual = m_beauty_manual_color_dirty;
+
+    ModelPreview3D::BeautyPaintResult changed;
+    size_t slot = 0;
+    if (erase) {
+        changed = m_model_preview->restore_beauty_region(faces, entry.face_overrides, entry.leaf_edits,
+            before_match, *entry.matched_colors);
+    } else {
+        const auto& swatch = palette[size_t(m_region_color_index)];
+        const auto color = wxColour(from_u8(swatch.color));
+        if (!color.IsOk()) return;
+        slot = swatch.native_slot;
+        changed = m_model_preview->paint_beauty_faces(faces,
+            {color.Red() / 255.f, color.Green() / 255.f, color.Blue() / 255.f, 1.f}, slot, before_match);
     }
-    if (!restore_beauty_paint_slots(*m_beauty_matched_colors,
-            *m_beauty_session->source()->matched_colors,
-            BeautyPaintSlotChanges{restored.faces, restored.subfaces})) {
-        if (leaves) m_model_preview->restore_leaf_edits(before_leaves);
-        else m_model_preview->restore_beauty_face_colors(before_colors);
-        m_beauty_matched_colors = before_match;
-        m_finishing_status->SetLabel(_L("进入时槽位身份无法完整恢复，本次操作已撤回。"));
-        return;
-    }
-    const auto after_colors = m_model_preview->face_color_overrides();
-    const auto after_leaves = m_model_preview->leaf_edit_metadata();
-    const auto after_match = m_beauty_matched_colors;
+    if (!changed.changed) return;
+
     const auto restore = [this, geometry, leaves](const auto& colors, const auto& edits,
         const auto& matched, bool dirty, bool manual_dirty) {
         if (!m_model_preview || m_model_preview->beauty_geometry_id() != geometry ||
@@ -889,26 +1173,53 @@ void ModelGenerationPanel::restore_beauty_entry_color()
         m_beauty_matched_colors = matched;
         m_beauty_manual_color_dirty = manual_dirty;
         if (m_beauty_controls) m_beauty_controls->set_dirty(dirty);
+        if (!m_finishing_candidate.empty()) {
+            m_finishing_candidate_face_overrides = m_model_preview->face_color_overrides();
+            m_finishing_candidate_semantic_faces = m_model_preview->import_face_color_overrides(true);
+            m_finishing_candidate_semantic_subfaces = m_model_preview->import_subface_color_overrides(true);
+        }
         return true;
     };
-    if (m_beauty_transactions) {
-        BeautyWorkbenchTransactionController::Entry entry;
-        entry.kind = BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor;
-        entry.label = "restore entry colors";
-        entry.restore_undo = [restore, before_colors, before_leaves, before_match,
-                              before_dirty, before_manual_dirty] {
-            return restore(before_colors, before_leaves, before_match, before_dirty, before_manual_dirty);
-        };
-        entry.restore_redo = [restore, after_colors, after_leaves, after_match] {
-            return restore(after_colors, after_leaves, after_match, true, true);
-        };
-        m_beauty_transactions->record(std::move(entry));
+
+    const BeautyPaintSlotChanges slots{changed.faces, changed.subfaces};
+    const bool bound = erase ? restore_beauty_paint_slots(*m_beauty_matched_colors, *entry.matched_colors, slots)
+                            : apply_beauty_paint_slot(*m_beauty_matched_colors, slots, slot);
+    if (!bound) {
+        restore(before_colors, before_leaves, before_match, before_dirty, before_manual);
+        m_finishing_status->SetLabel(_L("耗材槽位更新失败，本次修改已撤回。"));
+        refresh_model_finishing();
+        return;
     }
-    m_beauty_manual_color_dirty = true;
-    if (m_beauty_controls) m_beauty_controls->set_dirty(true);
+
+    const auto after_colors = m_model_preview->face_color_overrides();
+    const auto after_leaves = m_model_preview->leaf_edit_metadata();
+    const auto after_match = *m_beauty_matched_colors;
+    const bool dirty = after_colors != entry.face_overrides || after_leaves != entry.leaf_edits ||
+        !same_beauty_surface_slots(after_match, *entry.matched_colors);
+    m_beauty_manual_color_dirty = dirty;
+    if (m_beauty_controls) m_beauty_controls->set_dirty(dirty);
+    if (!m_finishing_candidate.empty()) {
+        m_finishing_candidate_face_overrides = after_colors;
+        m_finishing_candidate_semantic_faces = m_model_preview->import_face_color_overrides(true);
+        m_finishing_candidate_semantic_subfaces = m_model_preview->import_subface_color_overrides(true);
+    }
+    BeautyWorkbenchTransactionController::Entry history;
+    history.kind = BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor;
+    history.label = erase ? "restore entry colors" : "manual color stroke";
+    history.restore_undo = [restore, before_colors, before_leaves, before_match, before_dirty, before_manual] {
+        return restore(before_colors, before_leaves, before_match, before_dirty, before_manual);
+    };
+    history.restore_redo = [restore, after_colors, after_leaves, after_match, dirty] {
+        return restore(after_colors, after_leaves, after_match, dirty, dirty);
+    };
+    m_beauty_session->record_manual_edit(std::move(history));
     m_model_preview->set_selection_preview_suppressed(true);
-    m_finishing_status->SetLabel(wxString::Format(_L("已恢复 %llu 个面或子面进入工作台时的颜色与槽位。"),
-        static_cast<unsigned long long>(restored.changed)));
+    m_finishing_status->SetLabel(wxEmptyString);
     refresh_model_finishing();
+}
+
+void ModelGenerationPanel::restore_beauty_entry_color()
+{
+    if (m_model_preview) paint_beauty_color(m_model_preview->selected_face_indices(), true);
 }
 } // namespace Slic3r::GUI

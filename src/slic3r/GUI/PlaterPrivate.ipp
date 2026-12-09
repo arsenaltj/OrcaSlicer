@@ -62,8 +62,7 @@ struct Plater::priv
     bool m_is_slicing {false};
     // Missing-plugin set signatures (sorted full refs joined by '\n'), one per notification. They
     // gate plugin-load re-validation and avoid needlessly recreating the notification when the set
-    // is unchanged. Whether missing plugins block slicing is derived directly from PluginResolver
-    // (has_missing_plugins()), not cached here.
+    // is unchanged. PluginResolver determines whether a missing dependency blocks slicing.
     std::string m_local_missing_shown_sig;
     std::string m_cloud_missing_shown_sig;
     std::string m_inactive_shown_sig;
@@ -299,9 +298,23 @@ struct Plater::priv
                                    bool* config_loaded_out = nullptr,
                                    // Runs once the import dialogs were answered and the files read, before the model changes.
                                    const std::function<void()>& before_publish = nullptr,
-                                   const std::function<bool(int)>& library_progress = {}, wxString* restore_error = nullptr);
+                                   const std::function<bool(int)>& library_progress = {},
+                                   wxString* restore_error = nullptr,
+                                   StagedGeometryFile* prepared = nullptr);
     ModelImportPlacement::Target model_import_target(PartPlate* plate = nullptr);
-    bool import_external_3mf(const fs::path& path, bool show_notice = true, bool* has_colors = nullptr);
+    bool import_external_3mf(const fs::path& path);
+    bool commit_external_3mf(StagedGeometryFile& prepared, const std::function<bool(int)>& progress,
+        wxString* import_error);
+    struct ExternalWorkbenchSource;
+    enum class Workbench3mfChoice { Geometry, Restore, Cancel };
+    Workbench3mfChoice choose_workbench_3mf(Desktop3mfIdentity identity,
+        const StagedGeometryFile* prepared, const std::string& read_error);
+    static std::unique_ptr<ExternalWorkbenchSource> prepare_external_workbench_source(
+        const AI::ModelImportRequest& request, const fs::path& root, const std::vector<std::string>& colors,
+        const Vec2d& position, const std::function<bool()>& canceled,
+        const std::function<Workbench3mfChoice(Desktop3mfIdentity, const StagedGeometryFile*, const std::string&)>& choose);
+    AI::ModelImportResult commit_external_workbench_source(ExternalWorkbenchSource& prepared,
+        const std::function<bool(int)>& progress);
     bool has_pending_3mf_colors(bool all_plates) const;
     bool resolve_pending_3mf_colors();
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false,

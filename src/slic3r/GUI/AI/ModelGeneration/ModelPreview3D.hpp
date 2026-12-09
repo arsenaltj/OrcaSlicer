@@ -87,10 +87,12 @@
 #include <vector>
 
 namespace Slic3r::GUI {
+struct BeautyPaintGeometry;
+
 class ModelPreview3D final : public wxPanel
 {
 public:
-    enum class SelectionGesture { Lasso, Brush, Protect, Similar, Orbit, Paint };
+    enum class SelectionGesture { Lasso, Brush, Protect, Similar, Orbit, Paint, LassoPaint, LassoErase, BrushErase, Eyedropper };
     using SelectionState = AI::SurfaceSelectionPersistence::SelectionState;
     using FaceColorOverrides = AI::SurfaceSelectionPersistence::FaceColorOverrides;
     using SubfaceColorOverrides = AI::SemanticColoring::SubfaceColors;
@@ -129,12 +131,14 @@ public:
             [weak](const Transform3d& rotation) {
                 if (!weak) return;
                 weak->set_auto_rotation(false);
+                weak->invalidate_beauty_paint_view();
                 weak->m_camera_rotation.set(rotation);
                 weak->m_canvas->Refresh(false);
             },
             [weak] { return weak && !weak->viewport_layout_pending() && weak->viewport_shown(); });
     }
     enum class InitialView { Automatic, WorkbenchFront };
+    enum class WorkbenchShading { Palette, White, Material, Normals };
 
     explicit ModelPreview3D(wxWindow* parent, bool retain_surface_attributes = false,
                             InitialView initial_view = InitialView::Automatic)
@@ -299,10 +303,12 @@ public:
         trace_stage("gl_context");
         m_canvas->Bind(wxEVT_PAINT, &ModelPreview3D::on_paint, this);
         m_canvas->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+            invalidate_beauty_paint_view();
             request_viewport_refresh();
             event.Skip();
         });
         m_canvas->Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+            invalidate_beauty_paint_view();
             request_viewport_refresh();
             event.Skip();
         });
@@ -318,18 +324,22 @@ public:
             const bool edit_view = point_in_edit_view(event.GetPosition());
             if (edit_view && m_selection_enabled && !selection_busy() && !event.AltDown() &&
                 m_selection_gesture != SelectionGesture::Orbit &&
-                m_selection_gesture != SelectionGesture::Similar)
+                m_selection_gesture != SelectionGesture::Similar && m_selection_gesture != SelectionGesture::Eyedropper &&
+                !beauty_color_stroke(m_selection_gesture))
                 set_selection_preview_suppressed(false);
             m_dragging = true;
             m_drag_moved = false;
             m_drag_start = event.GetPosition();
             m_last_mouse = event.GetPosition();
             m_drawing_selection = edit_view && m_selection_enabled && !selection_busy() && !event.AltDown() &&
-                m_selection_gesture != SelectionGesture::Orbit && m_selection_gesture != SelectionGesture::Similar;
+                m_selection_gesture != SelectionGesture::Orbit && m_selection_gesture != SelectionGesture::Similar &&
+                m_selection_gesture != SelectionGesture::Eyedropper;
             if (m_drawing_selection) {
                 m_stroke.clear();
                 const wxPoint point = edit_view_point(event.GetPosition());
                 m_stroke.emplace_back(point.x, point.y);
+                if (m_beauty_paint_entry && beauty_color_stroke(m_selection_gesture) && !begin_beauty_paint_drag())
+                    m_drawing_selection = false;
                 m_canvas->Refresh(false);
             }
             if (!m_canvas->HasCapture())
@@ -342,10 +352,13 @@ public:
             if (m_drawing_selection) {
                 const wxPoint point = edit_view_point(event.GetPosition());
                 m_stroke.emplace_back(point.x, point.y);
-                submit_surface_selection();
+                if (m_beauty_paint_entry && beauty_color_stroke(m_selection_gesture))
+                    commit_beauty_paint_drag();
+                else submit_surface_selection();
             } else if (m_selection_enabled && !m_drag_moved && !event.AltDown() &&
-                       m_selection_gesture == SelectionGesture::Similar && point_in_edit_view(event.GetPosition())) {
-                set_selection_preview_suppressed(false);
+                       (m_selection_gesture == SelectionGesture::Similar || m_selection_gesture == SelectionGesture::Eyedropper) &&
+                       point_in_edit_view(event.GetPosition())) {
+                if (m_selection_gesture == SelectionGesture::Similar) set_selection_preview_suppressed(false);
                 select_at(event.GetPosition());
             }
             finish_drag();
@@ -363,6 +376,7 @@ public:
                 const double radius = std::max(0.001, 0.5 * bounds.size().norm());
                 const double scale = 2.0 * fitted_half_height(bounds, edit_view_width(), m_canvas->GetClientSize().y)
                     / std::max(1, m_canvas->GetClientSize().y) / radius;
+                invalidate_beauty_paint_view();
                 m_pan_x += (current.x - m_last_mouse.x) * scale;
                 m_pan_y -= (current.y - m_last_mouse.y) * scale;
                 m_last_mouse = current; m_canvas->Refresh(false); return;
@@ -372,8 +386,10 @@ public:
             const wxPoint current = event.GetPosition();
             if (m_drawing_selection) {
                 const wxPoint point = edit_view_point(current);
-                if ((Vec2d(point.x, point.y) - m_stroke.back()).squaredNorm() >= 4.0)
+                if ((Vec2d(point.x, point.y) - m_stroke.back()).squaredNorm() >= 4.0) {
                     m_stroke.emplace_back(point.x, point.y);
+                    if (m_beauty_paint_entry) advance_beauty_paint_drag();
+                }
                 m_canvas->Refresh(false);
                 return;
             }
@@ -384,6 +400,7 @@ public:
             if (!m_drag_moved)
                 return;
             if (m_navigator) m_navigator->reset();
+            invalidate_beauty_paint_view();
             m_camera_rotation.orbit((current.x - m_last_mouse.x) * 0.012,
                                     (current.y - m_last_mouse.y) * 0.012);
             m_last_mouse = current;
@@ -392,7 +409,9 @@ public:
         m_canvas->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& event) {
             if (m_workbench_input_locked) return;
             if (handle_navigator_mouse(event)) return;
-            if (m_drawing_selection) return;
+            if (m_drawing_selection && !m_beauty_paint_entry) return;
+            if (m_drawing_selection) finish_drag();
+            invalidate_beauty_paint_view();
             const int delta = event.GetWheelDelta();
             if (delta == 0)
                 return;
@@ -414,6 +433,7 @@ public:
         });
         m_canvas->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent&) {
             if (m_navigator) m_navigator->reset();
+            cancel_beauty_paint_drag();
             m_dragging = false; m_drawing_selection = false; m_stroke.clear(); m_canvas->Refresh(false);
         });
         m_canvas->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
@@ -435,9 +455,12 @@ public:
                 return;
             }
             if (event.GetKeyCode() == WXK_ESCAPE) {
-                if (m_drawing_selection || selection_busy()) {
-                    cancel_surface_selection(); finish_drag(); notify_selection_changed();
-                } else clear_selection();
+                if (m_drawing_selection || selection_busy() || m_deferred_selection) {
+                    finish_drag();
+                    m_deferred_selection = {};
+                    cancel_surface_selection(); notify_selection_changed();
+                } else if (!beauty_color_stroke(m_selection_gesture) && m_selection_gesture != SelectionGesture::Eyedropper)
+                    clear_selection();
                 return;
             }
             event.Skip();
@@ -478,6 +501,8 @@ public:
         }
         clear();
         if (m_context && m_canvas) m_canvas->SetCurrent(*m_context);
+        m_workbench_backdrop_geometry.reset();
+        m_workbench_backdrop_shader.reset();
         m_navigator.reset();
     }
 
@@ -492,6 +517,7 @@ public:
                 m_pan_x, m_pan_y, m_camera_rotation.navigator};
     }
     void restore_view(const ViewState& state) {
+        invalidate_beauty_paint_view();
         m_camera_rotation.reset(state.yaw, state.pitch);
         m_camera_rotation.navigator = state.navigator_rotation;
         if (m_navigator) m_navigator->reset();
@@ -679,6 +705,7 @@ public:
         bool shapes_unlocked {false};
         bool has_source_appearance {false};
         bool current_appearance_distinct {false};
+        bool baked_surface_paint {false};
         bool round_base_enabled {false};
         OriginalAppearanceReference original_appearance;
         std::string original_appearance_error;
@@ -686,7 +713,7 @@ public:
 
         void prepare_default_workbench_palette()
         {
-            if (!has_source_appearance || !trial_histogram || color_trial || history_colors ||
+            if (baked_surface_paint || !has_source_appearance || !trial_histogram || color_trial || history_colors ||
                 printer_filament_restore || color_blocks || shape_details || !face_color_overrides.empty() ||
                 !saved_semantic_faces.empty() || !saved_semantic_subfaces.empty() || !leaf_edits.empty()) return;
             const auto native_basis = [this](size_t count) -> std::optional<PreviewPalette::AutomaticColorBasis> {
@@ -703,7 +730,8 @@ public:
                               std::string& error, const FaceColorOverrides& explicit_overrides = {},
                               const boost::filesystem::path& metadata_path = {}, bool restore_saved_edits = true,
                               const std::function<bool()>& canceled = {}, ModelHistoryMetadata* history_metadata = nullptr,
-                              const std::optional<OriginalAppearanceReference>& original_appearance_override = std::nullopt)
+                              const std::optional<OriginalAppearanceReference>& original_appearance_override = std::nullopt,
+                              bool baked_surface_paint = false)
     {
         if (history_metadata) history_metadata->clear();
         const auto started = std::chrono::steady_clock::now();
@@ -847,6 +875,11 @@ public:
         if (stop_if_canceled()) return false;
         trace_stage("saved_state");
         const std::string current_hash = AI::model_artifact_sha256(path);
+        const auto finishing = restoration_metadata.is_object() ? restoration_metadata.find("finishing") : restoration_metadata.end();
+        prepared.baked_surface_paint = baked_surface_paint ||
+            (finishing != restoration_metadata.end() && finishing->is_object() &&
+             finishing->value("surface_paint", false) && !current_hash.empty() &&
+             restoration_metadata.value("model_sha256", std::string{}) == current_hash);
         const std::string topology = AI::SurfaceSelectionPersistence::topology_fingerprint(its);
         const bool requires_original_resolution = original_appearance_override.has_value() ||
             (restoration_metadata.is_object() &&
@@ -1321,7 +1354,7 @@ public:
         if (!same_stamp(initial_stamp, prepared.stamp))
             prepared.stamp.valid = false;
         prepared.mesh = std::move(mesh.its);
-        prepared.vertex_colors = source_is_current
+        prepared.vertex_colors = (source_is_current || prepared.baked_surface_paint)
             ? std::move(current_appearance.vertex_colors)
             : std::move(resolved_appearance.carrier_appearance.vertex_colors);
         trace_stage("publish");
@@ -1456,6 +1489,7 @@ public:
         m_bounds = prepared.bounds;
         m_pending_mesh = std::move(prepared.mesh);
         m_pending_vertex_colors = std::move(prepared.vertex_colors);
+        m_baked_surface_paint = prepared.baked_surface_paint;
         m_geometry_id = std::move(prepared.geometry_id);
         m_round_base_preview.reset(m_geometry_id);
         m_round_base_material_color.reset();
@@ -1623,6 +1657,7 @@ public:
         m_manual_corner_normals = std::move(cached->manual_corner_normals);
         m_pending_mesh = std::move(cached->mesh);
         m_pending_vertex_colors = std::move(cached->vertex_colors);
+        m_baked_surface_paint = cached->baked_surface_paint;
         m_geometry_id = std::move(cached->geometry_id);
         m_round_base_preview.reset(m_geometry_id);
         m_round_base_material_color.reset();
@@ -1753,6 +1788,7 @@ private:
         ++m_after_preview_sequence;
         m_after_preview_frame = {};
         cancel_surface_selection();
+        end_beauty_surface_paint();
         const std::string semantic_context = m_semantic_submission_context;
         const std::string semantic_geometry = m_semantic_submission_geometry;
         if (m_semantic_controller) m_semantic_controller->cancel();
@@ -1823,6 +1859,7 @@ private:
         m_region_editor = std::make_shared<AI::VertexColorRegionEditor>();
         m_pending_mesh = indexed_triangle_set {};
         m_pending_vertex_colors = std::vector<RGBA> {};
+        m_baked_surface_paint = false;
         m_selection_history.clear();
         m_palette.clear();
         m_has_model = false;
@@ -1862,6 +1899,14 @@ public:
         if (m_canvas != nullptr) m_canvas->Refresh(false);
     }
 
+    void set_workbench_backdrop(bool enabled, bool history_open)
+    {
+        const auto backdrop = enabled ? std::optional<bool>(history_open) : std::nullopt;
+        if (m_workbench_backdrop == backdrop) return;
+        m_workbench_backdrop = backdrop;
+        if (m_canvas) m_canvas->Refresh(false);
+    }
+
     // Native GL dimensions, rendering and hit testing share this safe area.
     // Reserving sibling controls changes layout, never the stored view/edit state.
     void set_overlay_insets(int top, int bottom)
@@ -1871,7 +1916,7 @@ public:
         if (m_overlay_top->GetMinSize() == top_size && m_overlay_bottom->GetMinSize() == bottom_size) return;
         m_overlay_top->SetMinSize(top_size);
         m_overlay_bottom->SetMinSize(bottom_size);
-        Layout();
+        m_preview_host->Layout();
         m_canvas->Refresh(false);
     }
 
@@ -1952,8 +1997,7 @@ public:
         if (selection_enabled == m_selection_enabled)
             return;
         m_selection_enabled = selection_enabled;
-        if (m_canvas != nullptr)
-            m_canvas->SetCursor(wxCursor(m_selection_enabled ? wxCURSOR_CROSS : wxCURSOR_ARROW));
+        update_selection_cursor();
         if (!m_selection_enabled) {
             m_deferred_selection = {};
             cancel_surface_selection();
@@ -1963,9 +2007,24 @@ public:
 
     void set_selection_gesture(SelectionGesture gesture, double radius_pixels = 18.0)
     {
+        if (m_selection_gesture != gesture &&
+            (beauty_color_stroke(m_selection_gesture) || m_selection_gesture == SelectionGesture::Eyedropper))
+            cancel_beauty_edit_input();
         m_selection_gesture = gesture;
         m_brush_radius = std::clamp(radius_pixels, 3.0, 100.0);
+        update_selection_cursor();
     }
+    bool beauty_edit_input_pending() const {
+        return selection_busy() || bool(m_deferred_selection) ||
+            (m_beauty_paint_entry && m_drawing_selection);
+    }
+    void cancel_beauty_edit_input() {
+        m_deferred_selection = {};
+        if (m_drawing_selection || m_dragging) finish_drag();
+        cancel_surface_selection();
+        if (m_region_prepare_status && !m_region_prepare_failed) m_region_prepare_status->Hide();
+    }
+    void focus_beauty_canvas() { if (m_canvas) m_canvas->SetFocus(); }
     SelectionState selection_state() const {
         if (!m_region_editor->ready() && m_pending_selection) return *m_pending_selection;
         return {m_region_editor->selected_faces(), m_protected_faces, m_foreground_faces, m_selection_domain};
@@ -2752,6 +2811,16 @@ public:
         if (m_canvas) m_canvas->Refresh(false);
     }
     bool workbench_grid_visible() const { return m_workbench_grid_visible; }
+    WorkbenchShading workbench_shading() const { return m_workbench_shading; }
+    void toggle_workbench_shading(WorkbenchShading shading) {
+        m_workbench_shading = m_workbench_shading == shading ? WorkbenchShading::Palette : shading;
+        m_canvas->Refresh(false);
+    }
+    bool workbench_lighting() const { return m_workbench_lighting; }
+    void set_workbench_lighting(bool enabled) {
+        m_workbench_lighting = enabled;
+        m_canvas->Refresh(false);
+    }
     bool has_model() const { return m_has_model; }
     bool round_base_preview_available(std::string* reason = nullptr) const {
         return m_round_base_preview.available(m_bounds, reason);
@@ -2935,11 +3004,23 @@ public:
         std::vector<AI::ModelSubfaceSlot> subfaces;
     };
     BeautyPaintResult paint_beauty_faces(const std::vector<size_t>& faces, const RGBA& color,
-                                         size_t native_slot);
+                                        size_t native_slot, const AI::ModelMatchedColors& matched);
     BeautyPaintResult restore_beauty_region(const std::vector<size_t>& faces,
-        const FaceColorOverrides& baseline_faces, const nlohmann::json& baseline_leaf_edits);
+        const FaceColorOverrides& baseline_faces, const nlohmann::json& baseline_leaf_edits,
+        const AI::ModelMatchedColors& matched, const AI::ModelMatchedColors& baseline_slots);
     bool restore_beauty_face_colors(const FaceColorOverrides& colors);
-    void set_paint_commit_callback(std::function<void(const std::vector<size_t>&)> callback) { m_paint_commit = std::move(callback); }
+    void set_paint_commit_callback(std::function<void(const std::vector<size_t>&, bool)> callback) { m_paint_commit = std::move(callback); }
+    using BeautyPaintRestore = std::function<bool()>;
+    void set_beauty_paint_history_callback(std::function<void(BeautyPaintRestore, BeautyPaintRestore)> callback) {
+        m_beauty_paint_history_commit = std::move(callback);
+    }
+    void set_eyedropper_callback(std::function<void(size_t)> callback) { m_eyedropper = std::move(callback); }
+    void prepare_beauty_surface_paint(const AI::ModelMatchedColors& entry);
+    void end_beauty_surface_paint();
+    std::vector<PrinterFilamentPreview::NativeColorSlot> beauty_surface_palette() const;
+    void set_beauty_surface_slot(std::optional<size_t> slot) { m_beauty_paint_slot = slot; }
+    bool beauty_surface_paint_dirty() const;
+    std::shared_ptr<const BeautyPaintGeometry> beauty_paint_geometry() const;
     void set_beauty_history_callback(std::function<void(bool)> callback) { m_beauty_history = std::move(callback); }
     std::shared_ptr<const PortraitColorBlocks::Result> portrait_color_blocks() const {return m_color_blocks;}
     std::shared_ptr<const NativePortrait::NativePortraitPartition> native_portrait_partition() const {
@@ -3165,10 +3246,21 @@ public:
     bool wireframe_view() const {return m_wireframe_view;}
     bool auto_rotation() const {return m_rotation_timer.IsRunning();}
     void set_wireframe_view(bool enabled) {m_wireframe_view=enabled;m_canvas->Refresh(false);}
+    void set_auto_rotation_changed_callback(std::function<void(bool)> changed) {
+        m_auto_rotation_changed = std::move(changed);
+    }
     void set_auto_rotation(bool enabled) {
-        if(enabled && m_has_model && IsShownOnScreen()) {
-            m_rotation_tick=std::chrono::steady_clock::now();m_rotation_timer.Start(33);
-        } else m_rotation_timer.Stop();
+        const bool should_rotate = enabled && m_has_model && IsShownOnScreen() && !m_workbench_input_locked;
+        const bool was_rotating = auto_rotation();
+        if (should_rotate == was_rotating) return;
+        if (should_rotate) {
+            m_rotation_tick = std::chrono::steady_clock::now();
+            m_rotation_timer.Start(33);
+        } else {
+            m_rotation_timer.Stop();
+        }
+        if (m_auto_rotation_changed && auto_rotation() != was_rotating)
+            m_auto_rotation_changed(auto_rotation());
     }
     void set_gray_view(bool enabled) { m_gray_view = enabled; m_canvas->Refresh(false); }
     void set_selection_overlay_visible(bool visible) { m_selection_overlay_visible = visible; m_canvas->Refresh(false); }
@@ -3265,9 +3357,6 @@ public:
     std::optional<FilamentColorPack> current_color_pack() const { return m_color_trial->current_color_pack(); }
     const HonorFilamentSuite* active_honor_filament_suite() const {
         return m_color_trial ? m_color_trial->active_honor_suite() : nullptr;
-    }
-    const HonorFilamentSuite* selected_honor_filament_suite_in_catalog() const {
-        return m_color_trial ? m_color_trial->selected_honor_suite_in_catalog() : nullptr;
     }
     bool honor_suite_v2_appearance_active() const {
         if (!m_color_blocks || !m_semantic_ready ||
@@ -3384,7 +3473,7 @@ public:
         return {page, frame.generation, layout, frame.size.x, frame.size.y,
             int(std::lround(frame.dpi_scale * 1000.))};
     }
-    void observe_presentation_frame(std::function<void()> observer) {
+    void observe_presentation_frame(std::function<void(bool)> observer) {
         ++m_presentation_observer_sequence;
         m_presentation_frame_observer = std::move(observer);
         if (m_presentation_frame_observer) {
@@ -3411,7 +3500,8 @@ public:
         if (m_workbench_input_locked == locked) return;
         m_workbench_input_locked = locked;
         if (locked) {
-            close_workbench_palette_details();
+            close_workbench_palette_popups();
+            cancel_beauty_paint_drag();
             if (m_navigator) m_navigator->reset();
             set_auto_rotation(false);
             if (m_canvas && m_canvas->HasCapture()) m_canvas->ReleaseMouse();
@@ -3466,6 +3556,10 @@ public:
         }
         rebuild_semantic_preview_from_cached_result();
     }
+    void set_external_workbench_colors(bool external, bool has_texture) {
+        m_external_workbench = external;
+        m_color_trial->set_external_workbench_colors(external, has_texture);
+    }
     void set_workbench_palette_editable(bool editable) { m_color_trial->set_workbench_editable(editable); }
     bool workbench_palette_details_available() const {
         return m_has_model && m_color_trial->workbench_palette_details_available();
@@ -3480,8 +3574,8 @@ public:
     void present_workbench_palette_details() {
         if (m_color_trial) m_color_trial->present_workbench_palette_details();
     }
-    void close_workbench_palette_details() {
-        if (m_color_trial) m_color_trial->close_workbench_palette_details();
+    void close_workbench_palette_popups() {
+        if (m_color_trial) m_color_trial->close_workbench_palette_popups();
     }
     nlohmann::json color_trial_metadata() const {
         const auto saved = m_color_trial->state();
@@ -3730,6 +3824,7 @@ private:
         std::shared_ptr<const PortraitShapeDetails> shape_details;
         bool shapes_unlocked {false};
         bool has_source_appearance {false};
+        bool baked_surface_paint {false};
         OriginalAppearanceReference original_appearance;
         std::string original_appearance_error;
         std::string original_comparison_error;
@@ -3838,6 +3933,7 @@ private:
         m_cached_preview->manual_color_model = std::move(m_manual_color_model);
         m_cached_preview->manual_corner_normals = std::move(m_manual_corner_normals);
         m_cached_preview->semantic_source = m_semantic_source;
+        m_cached_preview->baked_surface_paint = m_baked_surface_paint;
         m_cached_preview->region_evidence = m_region_evidence;
         m_cached_preview->region_runtime_identity = m_region_runtime_identity;
         m_cached_preview->region_evidence_error = m_region_evidence_error;
@@ -4067,6 +4163,7 @@ private:
 
     void finish_drag()
     {
+        cancel_beauty_paint_drag();
         m_dragging = false;
         m_drawing_selection = false;
         m_stroke.clear();
@@ -4092,8 +4189,26 @@ private:
         std::chrono::steady_clock::time_point started;
     };
 
+    static bool lasso_gesture(SelectionGesture gesture) {
+        return gesture == SelectionGesture::Lasso || gesture == SelectionGesture::LassoPaint ||
+               gesture == SelectionGesture::LassoErase;
+    }
+    static bool beauty_color_stroke(SelectionGesture gesture) {
+        return gesture == SelectionGesture::Paint || gesture == SelectionGesture::LassoPaint ||
+               gesture == SelectionGesture::LassoErase || gesture == SelectionGesture::BrushErase;
+    }
+    void update_selection_cursor() {
+        if (m_canvas)
+            m_canvas->SetCursor(wxCursor(!m_selection_enabled ? wxCURSOR_ARROW :
+                m_selection_gesture == SelectionGesture::Eyedropper ? wxCURSOR_BULLSEYE : wxCURSOR_CROSS));
+    }
+    static std::optional<AI::VertexColorRegionEditor::SurfaceHit> pick_edit_surface(
+        const AI::VertexColorRegionEditor& editor, const Vec3d& origin, const Vec3d& direction,
+        const std::optional<WorkbenchRoundBaseLayout>& base);
+
     void cancel_surface_selection()
     {
+        cancel_beauty_paint_drag();
         if (m_surface_task) m_surface_task->canceled = true;
         m_drawing_selection = false;
         m_stroke.clear();
@@ -4117,18 +4232,34 @@ private:
         if (base)
             view = view * base->body_transform;
         auto request = [this, stroke = selection_outline(), gesture = m_selection_gesture,
-                        brush_radius = m_brush_radius, view, half_height, width, height] {
-            start_surface_selection(stroke, gesture, brush_radius, view, half_height, width, height);
+                        brush_radius = m_brush_radius, view, half_height, width, height, base] {
+            if (lasso_gesture(gesture) && beauty_color_stroke(gesture) && stroke.size() < 3) return;
+            start_surface_selection(stroke, gesture, brush_radius, view, half_height, width, height, base);
         };
         if (!ensure_region_editor()) {
             m_deferred_selection = std::move(request);
             show_region_preparation_status(_L("已记住本次范围，模型准备好后自动选择；可按 Esc 取消。"));
+            notify_selection_changed();
         } else request();
     }
 
     std::vector<Vec2d> selection_outline() const
     {
-        if (m_selection_gesture != SelectionGesture::Lasso || m_stroke.size() < 2) return m_stroke;
+        if (!lasso_gesture(m_selection_gesture) || m_stroke.size() < 2) return m_stroke;
+        if (beauty_color_stroke(m_selection_gesture)) {
+            const auto& first = m_stroke.front();
+            const auto& last = m_stroke.back();
+            const Vec2d size = (last - first).cwiseAbs();
+            const double tolerance = FromDIP(2);
+            if (size.minCoeff() > tolerance && std::all_of(m_stroke.begin(), m_stroke.end(),
+                    [&](const Vec2d& p) {
+                        return (AI::SurfaceSelection::detail::closest(p, first, last) - p).norm() <= tolerance;
+                    })) {
+                const Vec2d lo = first.cwiseMin(last), hi = first.cwiseMax(last);
+                return {lo, Vec2d(hi.x(), lo.y()), hi, Vec2d(lo.x(), hi.y())};
+            }
+            return m_stroke;
+        }
         Vec2d lo = m_stroke.front(), hi = lo;
         double area = 0;
         for (size_t i=0; i<m_stroke.size(); ++i) {
@@ -4144,7 +4275,8 @@ private:
     }
 
     void start_surface_selection(const std::vector<Vec2d>& stroke, SelectionGesture gesture, double brush_radius,
-                                 const Transform3d& view, double half_height, int width, int height)
+                                 const Transform3d& view, double half_height, int width, int height,
+                                 const std::optional<WorkbenchRoundBaseLayout>& base)
     {
         if (m_surface_worker.joinable()) {
             if (m_surface_task && !m_surface_task->done) return;
@@ -4159,7 +4291,7 @@ private:
         const Transform3d inverse = view.inverse();
         const double half_width = half_height * double(width) / height;
         try {
-        m_surface_worker = std::thread([task, editor, stroke, brush_radius, view, inverse, half_width, half_height, width, height] {
+        m_surface_worker = std::thread([task, editor, stroke, brush_radius, view, inverse, half_width, half_height, width, height, base] {
             try {
                 auto project = [=](const Vec3f& point) -> std::optional<Vec2d> {
                     const Vec3d p = view * point.cast<double>();
@@ -4169,10 +4301,11 @@ private:
                 auto pick = [=](const Vec2d& point) -> std::optional<size_t> {
                     const Vec3d origin = inverse * Vec3d((2 * point.x() / width - 1) * half_width,
                         (1 - 2 * point.y() / height) * half_height, 0);
-                    return editor->pick_face(origin, inverse.linear() * Vec3d(0, 0, -1));
+                    const auto hit = pick_edit_surface(*editor, origin, inverse.linear() * Vec3d(0, 0, -1), base);
+                    return hit ? std::optional<size_t>(hit->face) : std::nullopt;
                 };
                 auto canceled = [task] { return task->canceled.load(); };
-                task->result = task->gesture == SelectionGesture::Lasso && stroke.size() >= 3
+                task->result = lasso_gesture(task->gesture) && stroke.size() >= 3
                     ? AI::SurfaceSelection::visible_polygon_faces(editor->mesh(), stroke, project, pick, canceled)
                     : AI::SurfaceSelection::visible_brush_faces(editor->mesh(), stroke, brush_radius, project, pick, canceled);
             } catch (const std::exception& e) { task->error = e.what(); }
@@ -4204,9 +4337,11 @@ private:
             BOOST_LOG_TRIVIAL(warning) << "Surface selection failed: " << task->error;
             notify_selection_changed(); return;
         }
-        if (task->gesture == SelectionGesture::Paint) {
+        if (beauty_color_stroke(task->gesture)) {
             // Paint only this stroke, not a previously selected whole partition.
-            if (m_paint_commit) m_paint_commit(task->result.faces);
+            if (m_beauty_editing_active && m_selection_enabled && m_selection_gesture == task->gesture && m_paint_commit)
+                m_paint_commit(task->result.faces, task->gesture == SelectionGesture::LassoErase ||
+                    task->gesture == SelectionGesture::BrushErase);
             m_region_prepare_status->Hide();
             notify_selection_changed(); m_canvas->Refresh(false); return;
         }
@@ -4269,6 +4404,10 @@ private:
         const Transform3d inverse = view_model.inverse();
         const Vec3d origin = inverse * Vec3d(screen_x * half_width, screen_y * half_height, 0.0);
         const Vec3d direction = inverse.linear() * Vec3d(0.0, 0.0, -1.0);
+        if (m_selection_gesture == SelectionGesture::Eyedropper) {
+            sample_beauty_surface(origin, direction, base);
+            return;
+        }
         if (!ensure_region_editor()) {
             if (region_editing_ready()) {
                 // Save the model-space ray, not screen coordinates: users may
@@ -4496,6 +4635,30 @@ private:
             m_preview_frame.current(frame, m_canvas->GetClientSize(), m_canvas->GetDPIScaleFactor(), viewport_shown());
     }
 
+    void render_workbench_backdrop()
+    {
+        if (!m_workbench_backdrop || m_beauty_editing_active || m_preview_background.IsOk()) return;
+        if (!m_workbench_backdrop_shader) {
+            auto shader = std::make_unique<GLShaderProgram>();
+            if (!initialize_workbench_backdrop_shader(*shader)) return;
+            m_workbench_backdrop_shader = std::move(shader);
+            GLModel::Geometry triangle;
+            triangle.format = {GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P2};
+            triangle.add_vertex(Vec2f(-1.f, -1.f));
+            triangle.add_vertex(Vec2f(3.f, -1.f));
+            triangle.add_vertex(Vec2f(-1.f, 3.f));
+            triangle.add_triangle(0, 1, 2);
+            m_workbench_backdrop_geometry.init_from(std::move(triangle));
+        }
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        glsafe(::glDisable(GL_CULL_FACE));
+        auto* shader = m_workbench_backdrop_shader.get();
+        shader->start_using();
+        shader->set_uniform("history_open", *m_workbench_backdrop);
+        m_workbench_backdrop_geometry.render(shader);
+        shader->stop_using();
+    }
+
     // Only called from paint while the viewport's context is current.
     void present_resize_frame(const ModelPreviewFrameState::Frame& frame, const wxSize& pixels)
     {
@@ -4511,10 +4674,12 @@ private:
         glsafe(::glDisable(GL_CULL_FACE));
         glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
         const wxColour background = m_preview_background.IsOk() ? m_preview_background :
+            m_beauty_editing_active ? wxColour(32, 32, 37) :
             m_beauty_view ? wxColour(49, 49, 54) : wxGetApp().get_window_default_clr();
         glsafe(::glClearColor(background.Red() / 255.f, background.Green() / 255.f,
                              background.Blue() / 255.f, 1.f));
         glsafe(::glClear(GL_COLOR_BUFFER_BIT));
+        render_workbench_backdrop();
         glsafe(::glActiveTexture(GL_TEXTURE0));
         // Framebuffer texture rows already run bottom to top.
         const GLTexture::Quad_UVs uvs {{0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}};
@@ -4524,6 +4689,21 @@ private:
             m_canvas->SwapBuffers();
         // This transition must neither complete a model waiter nor replace the
         // cached full frame. The already queued paint owns both operations.
+    }
+
+    void notify_presentation_frame(const ModelPreviewFrameState::Frame& frame, bool rendered)
+    {
+        if (!m_presentation_frame_observer || !m_has_model) return;
+        const auto sequence = m_presentation_observer_sequence;
+        const auto identity = m_model_sha256;
+        wxWeakRef<ModelPreview3D> weak(this);
+        CallAfter([weak, frame, sequence, identity, rendered] {
+            if (!weak || sequence != weak->m_presentation_observer_sequence ||
+                !weak->m_presentation_frame_observer || !weak->m_has_model ||
+                identity != weak->m_model_sha256 || !weak->preview_frame_current(frame)) return;
+            auto observer = weak->m_presentation_frame_observer;
+            observer(rendered);
+        });
     }
 
     void on_paint(wxPaintEvent&)
@@ -4544,6 +4724,10 @@ private:
         if (!preview_frame_current(frame)) return;
         m_in_paint = true;
         const Slic3r::ScopeGuard paint_guard([this] { m_in_paint = false; });
+        const auto fail_frame = [this, &frame] {
+            fail_model_installation_frame();
+            notify_presentation_frame(frame, false);
+        };
         const bool context_ok = m_context != nullptr && m_context->IsOK();
         const bool current_ok = context_ok && m_canvas->SetCurrent(*m_context);
         if (!m_paint_diagnostics_logged) {
@@ -4558,7 +4742,7 @@ private:
             return;
         }
         if (!current_ok || !wxGetApp().init_opengl()) {
-            fail_model_installation_frame();
+            fail_frame();
             return;
         }
 
@@ -4582,7 +4766,6 @@ private:
                 try { m_gpu_upload_pending = !step(); }
                 catch (const std::exception& error) {
                     m_gpu_upload_failed = true;
-                    fail_model_installation_frame();
                     BOOST_LOG_TRIVIAL(error) << "[UiUpload] failed: " << error.what();
                 }
             }
@@ -4597,7 +4780,8 @@ private:
             }
             if (m_gpu_upload_pending) {
                 present_resize_frame(frame, wxSize(width, height));
-                if (!m_gpu_upload_failed) m_canvas->Refresh(false);
+                if (m_gpu_upload_failed) fail_frame();
+                else m_canvas->Refresh(false);
                 return;
             }
         }
@@ -4615,10 +4799,12 @@ private:
         glsafe(::glDepthFunc(GL_LESS));
         glsafe(::glViewport(0, 0, width, height));
         const wxColour background = m_preview_background.IsOk() ? m_preview_background :
+            m_beauty_editing_active ? wxColour(32, 32, 37) :
             m_beauty_view ? wxColour(49, 49, 54) : wxGetApp().get_window_default_clr();
         glsafe(::glClearColor(background.Red() / 255.0f, background.Green() / 255.0f, background.Blue() / 255.0f, 1.0f));
         glsafe(::glClearDepth(1.0));
         glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+        render_workbench_backdrop();
 
         bool navigation_animating = false;
         if (m_beauty_view && m_has_model && (!m_navigator || !m_navigator->has_surface())) {
@@ -4628,6 +4814,7 @@ private:
                 !m_workbench_input_locked && !m_drawing_selection && !m_dragging);
             if (navigation_animating) {
                 set_auto_rotation(false);
+                invalidate_beauty_paint_view();
                 m_camera_rotation.set(rotation);
             }
         }
@@ -4637,7 +4824,7 @@ private:
                 if (!initialize_model_color_shader(*m_color_shader)) {
                     BOOST_LOG_TRIVIAL(error) << "AI model vertex-color shader could not be initialized";
                     m_color_shader.reset();
-                    fail_model_installation_frame();
+                    fail_frame();
                 }
             }
             GLShaderProgram* shader = m_color_shader.get();
@@ -4704,6 +4891,11 @@ private:
                     shader->set_uniform("view_model_matrix", view_model);
                     shader->set_uniform("projection_matrix", projection_for(viewport_width));
                     shader->set_uniform("view_normal_matrix", normal_matrix);
+                    shader->set_uniform("preview_normals", false);
+                    shader->set_uniform("preview_material", false);
+                    const bool overview = m_beauty_view && !m_beauty_editing_active;
+                    const bool lighting = overview ? m_workbench_lighting :
+                        m_beauty_view ? m_beauty_lighting : m_color_trial->lighting();
                     if (m_beauty_view && m_workbench_grid_visible && m_workbench_grid) {
                         shader->set_uniform("use_uniform_color", true);
                         shader->set_uniform("preview_texture_enabled", false);
@@ -4724,8 +4916,8 @@ private:
                         shader->set_uniform("preview_unlit_overlay", false);
                         shader->set_uniform("preview_boundary_stroke", false);
                         shader->set_uniform("preview_color_count", 0);
-                        shader->set_uniform("preview_lighting", m_beauty_view ? m_beauty_lighting : m_color_trial->lighting());
-                        shader->set_uniform("beauty_unlit", m_beauty_view && !m_beauty_lighting);
+                        shader->set_uniform("preview_lighting", lighting);
+                        shader->set_uniform("beauty_unlit", m_beauty_view && !lighting);
                         shader->set_uniform("gray_view", false);
                         shader->set_uniform("exact_surface_colors", false);
                         m_round_base_model->render(shader);
@@ -4737,17 +4929,24 @@ private:
                     shader->set_uniform("view_normal_matrix",
                         Matrix3d(body_view.matrix().block(0, 0, 3, 3).inverse().transpose()));
 
-                    const bool gray_view = !source_view && m_gray_view;
+                    const auto shading = overview && !source_view ? m_workbench_shading : WorkbenchShading::Palette;
+                    const bool gray_view = !source_view && (m_gray_view || shading == WorkbenchShading::White);
+                    const bool normals = shading == WorkbenchShading::Normals;
+                    const bool material = shading == WorkbenchShading::Material;
+                    const bool diagnostic = gray_view || normals;
+                    const bool wireframe = !source_view && m_wireframe_view && !m_beauty_editing_active;
                     shader->set_uniform("use_uniform_color", false);
                     shader->set_uniform("preview_texture_enabled", false);
                     shader->set_uniform("preview_unlit_overlay", false);
                     shader->set_uniform("preview_boundary_stroke", false);
                     shader->set_uniform("exact_surface_colors", !source_view && m_exact_surface_display);
                     shader->set_uniform("gray_view", gray_view);
-                    shader->set_uniform("preview_lighting", m_beauty_view ? m_beauty_lighting : m_color_trial->lighting());
-                    shader->set_uniform("beauty_unlit", m_beauty_view && !m_beauty_lighting);
+                    shader->set_uniform("preview_lighting", lighting);
+                    shader->set_uniform("beauty_unlit", m_beauty_view && !lighting);
+                    shader->set_uniform("preview_normals", normals);
+                    shader->set_uniform("preview_material", material);
                     shader->set_uniform("preview_lightness_weight", PreviewPalette::lightness_weight);
-                    const int palette_count = !source_view && m_color_trial_enabled && !gray_view
+                    const int palette_count = !source_view && m_color_trial_enabled && !diagnostic
                         ? int(m_trial_palette.size()) : 0;
                     shader->set_uniform("preview_color_count", palette_count);
                     if (palette_count > 0) for (size_t i = 0; i < m_trial_palette.size(); ++i) {
@@ -4756,13 +4955,12 @@ private:
                                             PreviewPalette::to_lab(m_color_trial->mapping_colors()[i]));
                     }
 
-                    const bool pure_separation = !source_view && m_color_trial_enabled &&
-                        !gray_view && !m_color_trial->lighting();
+                    const bool pure_separation = !source_view && m_color_trial_enabled && !diagnostic && !lighting;
                     const bool restore_dither = pure_separation && ::glIsEnabled(GL_DITHER);
                     if (pure_separation) glsafe(::glDisable(GL_DITHER));
                     GLint polygon_mode[2] = {GL_FILL, GL_FILL};
                     ::glGetIntegerv(GL_POLYGON_MODE, polygon_mode);
-                    if (!source_view && m_wireframe_view)
+                    if (wireframe)
                         glsafe(::glPolygonMode(GL_FRONT_AND_BACK, GL_LINE));
                     if (source_view) {
                         if (m_direct_original_reuses_current) {
@@ -4773,24 +4971,21 @@ private:
                         } else if (m_direct_original_model) {
                             m_direct_original_model->render(shader);
                         }
-                    } else if (m_semantic_ready && m_semantic_model && !gray_view &&
+                    } else if (m_semantic_ready && m_semantic_model && !diagnostic &&
                                (honor_suite_v2_appearance_active() || (m_leaf_editing &&
                                 (!m_manual_leaf_colors.empty() || !m_manual_cell_colors.empty())))) {
                         m_semantic_model->render(shader);
-                    } else if (!m_color_trial_enabled && m_current_appearance_model && !gray_view && !m_exact_surface_display) {
+                    } else if (!m_color_trial_enabled && m_current_appearance_model && !diagnostic && !m_exact_surface_display) {
                         if (m_current_appearance_texture_model)
                             m_current_appearance_texture_model->render(shader, body_view);
                         else
                             m_current_appearance_model->render(shader);
-                    } else if (m_texture_model && !gray_view && !m_exact_surface_display) {
+                    } else if (m_texture_model && !diagnostic && !m_exact_surface_display) {
                         m_texture_model->render(shader, body_view);
                     } else {
                         for (const std::unique_ptr<GLModel>& model : m_models) model->render(shader);
                     }
-                    if (!source_view && m_wireframe_view)
-                        glsafe(::glPolygonMode(GL_FRONT_AND_BACK, polygon_mode[0]));
-
-                    if (!source_view && m_manual_color_model && !gray_view) {
+                    if (!source_view && m_manual_color_model && !diagnostic) {
                         shader->set_uniform("preview_texture_enabled", false);
                         GLint depth_func = GL_LESS;
                         glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
@@ -4798,6 +4993,12 @@ private:
                         m_manual_color_model->render(shader);
                         glsafe(::glDepthFunc(depth_func));
                     }
+                    if (wireframe)
+                        glsafe(::glPolygonMode(GL_FRONT_AND_BACK, polygon_mode[0]));
+                    shader->set_uniform("preview_normals", false);
+                    shader->set_uniform("preview_material", false);
+                    if (!source_view && m_beauty_editing_active && !diagnostic)
+                        render_beauty_surface_paint(shader);
                     if (restore_dither) glsafe(::glEnable(GL_DITHER));
 
                     if (!source_view && (!m_beauty_view || m_beauty_editing_active) &&
@@ -4858,7 +5059,11 @@ private:
                 }
                 shader->stop_using();
                 glsafe(::glDisable(GL_DEPTH_TEST));
-                if (m_drawing_selection && !m_stroke.empty()) {
+                if (m_drawing_selection && !m_stroke.empty() && m_beauty_paint_entry &&
+                    beauty_color_stroke(m_selection_gesture)) {
+                    glsafe(::glViewport(0, 0, current_width, height));
+                    render_beauty_paint_feedback(shader);
+                } else if (m_drawing_selection && !m_stroke.empty()) {
                     glsafe(::glViewport(0, 0, current_width, height));
                     GLModel::Geometry line;
                     line.format = {GLModel::Geometry::EPrimitiveType::Lines, GLModel::Geometry::EVertexLayout::P3N3};
@@ -4869,7 +5074,7 @@ private:
                     const auto outline = selection_outline();
                     for (const auto& p : outline) add_point(p);
                     for (unsigned int i = 1; i < outline.size(); ++i) line.add_line(i-1, i);
-                    if (m_selection_gesture == SelectionGesture::Lasso && outline.size() > 2)
+                    if (lasso_gesture(m_selection_gesture) && outline.size() > 2)
                         line.add_line(unsigned(outline.size()-1), 0);
                     else {
                         const unsigned int base = unsigned(line.vertices_count());
@@ -4953,7 +5158,7 @@ private:
         } catch (const std::exception& failure) {
             BOOST_LOG_TRIVIAL(error) << "Model installation navigation frame failed: " << failure.what();
             if (m_context && preview_frame_current(frame)) m_canvas->SetCurrent(*m_context);
-            fail_model_installation_frame();
+            fail_frame();
             return;
         }
         if (!preview_frame_current(frame)) {
@@ -4961,8 +5166,8 @@ private:
             return;
         }
         if (m_context) m_canvas->SetCurrent(*m_context);
-        if (!frame_submitted || (m_navigator && m_navigator->presentation_failed()))
-            fail_model_installation_frame();
+        const bool frame_failed = !frame_submitted || (m_navigator && m_navigator->presentation_failed());
+        if (frame_failed) fail_frame();
         if (frame_submitted && navigation_submitted && m_has_model && m_color_shader &&
             !m_gpu_upload_pending && !m_gpu_upload_failed && m_installation_frame_completion.pending()) {
             const auto token = m_installation_frame_completion.token();
@@ -4986,19 +5191,8 @@ private:
                 weak->m_overlay_frame_completion.complete(token);
             });
         }
-        if (frame_submitted && navigation_submitted && m_has_model && m_color_shader && m_presentation_frame_observer) {
-            const auto sequence = m_presentation_observer_sequence;
-            const auto identity = m_model_sha256;
-            wxWeakRef<ModelPreview3D> weak(this);
-            CallAfter([weak, frame, sequence, identity] {
-                if (!weak || sequence != weak->m_presentation_observer_sequence ||
-                    !weak->m_presentation_frame_observer || !weak->m_has_model ||
-                    identity != weak->m_model_sha256 ||
-                    !weak->preview_frame_current(frame)) return;
-                auto observer = weak->m_presentation_frame_observer;
-                observer();
-            });
-        }
+        if (!frame_failed && navigation_submitted && m_color_shader && !m_gpu_upload_pending && !m_gpu_upload_failed)
+            notify_presentation_frame(frame, true);
         if (frame_submitted && navigation_submitted && m_has_model && m_color_shader &&
             !m_gpu_upload_pending && !m_gpu_upload_failed && m_diagnostic_frame_observer) {
             const auto sequence = m_diagnostic_frame_sequence;
@@ -5067,7 +5261,7 @@ private:
     std::array<unsigned int, 2> m_resize_frame_size {0, 0};
     bool m_resize_frame_valid {false};
     std::uint64_t m_after_preview_sequence {0};
-    std::function<void()> m_presentation_frame_observer;
+    std::function<void(bool)> m_presentation_frame_observer;
     ModelPreviewOverlayCompletion m_overlay_frame_completion;
     ModelPreviewInstallationCompletion m_installation_frame_completion;
     std::uint64_t m_presentation_observer_sequence {0};
@@ -5113,6 +5307,7 @@ private:
     std::function<void(bool)> m_honor_suite_application_complete;
     std::shared_ptr<PortraitOptimizationTask> m_portrait_progress;
     std::function<void()> m_portrait_input_changed, m_after_preview_frame;
+    std::function<void(bool)> m_auto_rotation_changed;
     std::shared_ptr<const AI::SemanticColoring::MeshSnapshot> m_semantic_source;
     std::shared_ptr<const PortraitShapeDetails> m_portrait_shapes;
     std::shared_ptr<AI::BeautyLeafEditing> m_leaf_editing;
@@ -5155,7 +5350,12 @@ private:
     bool m_beauty_view {false};
     bool m_beauty_editing_active {false};
     wxColour m_preview_background;
+    std::optional<bool> m_workbench_backdrop;
+    std::unique_ptr<GLShaderProgram> m_workbench_backdrop_shader;
+    GLModel m_workbench_backdrop_geometry;
     bool m_workbench_grid_visible {true};
+    WorkbenchShading m_workbench_shading {WorkbenchShading::Palette};
+    bool m_workbench_lighting {true};
     std::unique_ptr<GLModel> m_workbench_grid;
     std::string m_workbench_grid_geometry;
     WorkbenchRoundBasePreviewState m_round_base_preview;
@@ -5164,6 +5364,7 @@ private:
     std::uint64_t m_color_trial_revision {0};
     bool m_beauty_lighting {true};
     bool m_original_comparison {false};
+    bool m_external_workbench {false};
     bool m_has_source_appearance {false};
     std::unique_ptr<GLModel> m_comparison_divider;
     bool m_gray_view {false};
@@ -5184,7 +5385,24 @@ private:
     std::unique_ptr<GLModel> m_workbench_issue_model;
     std::unique_ptr<GLModel> m_manual_color_model;
     std::vector<Vec3f> m_manual_corner_normals;
-    std::function<void(const std::vector<size_t>&)> m_paint_commit;
+    std::function<void(const std::vector<size_t>&, bool)> m_paint_commit;
+    struct BeautyPaintInput;
+    std::shared_ptr<BeautyPaintInput> m_beauty_paint_input;
+    bool m_baked_surface_paint {false};
+    std::optional<AI::ModelMatchedColors> m_beauty_paint_entry;
+    std::optional<size_t> m_beauty_paint_slot;
+    std::function<void(size_t)> m_eyedropper;
+    std::function<void(BeautyPaintRestore, BeautyPaintRestore)> m_beauty_paint_history_commit;
+    bool ensure_beauty_surface_paint();
+    bool begin_beauty_paint_drag();
+    void advance_beauty_paint_drag();
+    void commit_beauty_paint_drag();
+    void cancel_beauty_paint_drag();
+    void invalidate_beauty_paint_view();
+    void sample_beauty_surface(const Vec3d& origin, const Vec3d& direction,
+                               const std::optional<WorkbenchRoundBaseLayout>& base);
+    void render_beauty_surface_paint(GLShaderProgram* shader);
+    void render_beauty_paint_feedback(GLShaderProgram* shader);
     std::function<void(bool)> m_beauty_history;
     std::unique_ptr<GLModel> m_protection_model;
     std::unique_ptr<GLModel> m_partition_model;

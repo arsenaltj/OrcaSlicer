@@ -37,10 +37,27 @@ public:
         m_source = std::move(source);
         m_undo_base = m_transactions.undo_count();
         m_file_base = m_candidate_files.size();
+        m_manual_history = false;
         ++m_revision;
+    }
+    bool can_undo_manual_edit() const {
+        return m_source && m_manual_history && m_transactions.undo_count() > m_undo_base;
+    }
+    bool can_redo_manual_edit() const {
+        return m_source && m_manual_history && m_transactions.redo_count() > 0;
+    }
+    void record_manual_edit(BeautyWorkbenchTransactionController::Entry entry) {
+        if (!m_source || m_transactions.processing()) return;
+        const auto count = m_transactions.undo_count();
+        m_transactions.record(std::move(entry));
+        m_manual_history = m_manual_history || m_transactions.undo_count() > count;
+    }
+    void close_manual_history() {
+        if (m_source && m_manual_history) m_transactions.truncate_to(m_undo_base);
     }
     void clear_draft() {
         m_source.reset();
+        m_manual_history = false;
         ++m_revision;
     }
     void reset() {
@@ -149,6 +166,7 @@ private:
     std::shared_ptr<Snapshot> m_source;
     std::vector<boost::filesystem::path> m_candidate_files, m_accepted_files;
     size_t m_undo_base {0}, m_file_base {0};
+    bool m_manual_history {false};
     Revision m_revision {0};
     std::shared_ptr<const char> m_lifetime {std::make_shared<const char>(0)};
 };

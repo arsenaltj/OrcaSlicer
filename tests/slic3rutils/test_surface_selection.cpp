@@ -3,6 +3,9 @@
 #include "slic3r/GUI/AI/Model/SurfaceSelection.hpp"
 #include "slic3r/GUI/AI/Model/SurfaceSelectionRefinement.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
+#include "slic3r/AI/Contracts/ColorIntent.hpp"
+#include "slic3r/GUI/AI/ModelGeneration/BeautyPaintVersion.hpp"
+#include "test_utils.hpp"
 #include "slic3r/GUI/AI/Model/VertexColorRegionEditor.hpp"
 
 #include <nlohmann/json.hpp>
@@ -24,10 +27,10 @@ void add_triangle(indexed_triangle_set& mesh, const Vec3f& a, const Vec3f& b, co
     mesh.indices.emplace_back(first, first + 1, first + 2);
 }
 
-struct Surface {
+struct PickSurfaceFixture {
     AI::VertexColorRegionEditor editor;
     double scale {1.0};
-    explicit Surface(indexed_triangle_set mesh, double scale_ = 1.0) : scale(scale_)
+    explicit PickSurfaceFixture(indexed_triangle_set mesh, double scale_ = 1.0) : scale(scale_)
     {
         std::string error;
         for (auto& v : mesh.vertices) v *= float(scale);
@@ -50,7 +53,7 @@ TEST_CASE("A screen brush selects the front surface without painting an occluded
     indexed_triangle_set mesh;
     add_triangle(mesh, {0, 0, 0}, {10, 0, 0}, {0, 10, 0});
     add_triangle(mesh, {0, 0, 1}, {10, 0, 1}, {0, 10, 1});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     const auto result = selection::visible_brush_faces(surface.editor.mesh(), {{2, 2}}, 0.2, surface.project(), surface.pick());
     REQUIRE(result.faces == std::vector<size_t> {1});
     REQUIRE_FALSE(result.canceled);
@@ -61,7 +64,7 @@ TEST_CASE("A small lasso selects an intersected large triangle even when its cen
 {
     indexed_triangle_set mesh;
     add_triangle(mesh, {0, 0, 0}, {10, 0, 0}, {0, 10, 0});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     const auto result = selection::visible_polygon_faces(surface.editor.mesh(), {{1, 1}, {2, 1}, {2, 2}, {1, 2}},
                                                           surface.project(), surface.pick());
     REQUIRE(result.faces == std::vector<size_t> {0});
@@ -71,7 +74,7 @@ TEST_CASE("A crossing lasso selects faces whose vertices and center are outside 
 {
     indexed_triangle_set mesh;
     add_triangle(mesh, {0, 0, 0}, {10, 0, 0}, {0, 10, 0});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     const auto result = selection::visible_polygon_faces(surface.editor.mesh(), {{-1, 1}, {11, 1}, {11, 1.2}, {-1, 1.2}},
                                                           surface.project(), surface.pick());
     REQUIRE(result.faces == std::vector<size_t> {0});
@@ -83,7 +86,7 @@ TEST_CASE("A concave lasso excludes the open notch while selecting both arms", "
     add_triangle(mesh, {0.2f, 2, 0}, {0.8f, 2, 0}, {0.2f, 2.6f, 0});
     add_triangle(mesh, {3.2f, 2, 0}, {3.8f, 2, 0}, {3.2f, 2.6f, 0});
     add_triangle(mesh, {1.2f, 2, 0}, {1.8f, 2, 0}, {1.2f, 2.6f, 0});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     const std::vector<Vec2d> polygon {{0, 0}, {4, 0}, {4, 4}, {3, 4}, {3, 1}, {1, 1}, {1, 4}, {0, 4}};
     const auto result = selection::visible_polygon_faces(surface.editor.mesh(), polygon, surface.project(), surface.pick());
     REQUIRE(result.faces == std::vector<size_t> {0, 1});
@@ -94,7 +97,7 @@ TEST_CASE("A continuous brush covers a fast drag without crossing to nearby same
     indexed_triangle_set mesh;
     add_triangle(mesh, {4, 0, 0}, {6, 0, 0}, {4, 2, 0});
     add_triangle(mesh, {4, 3, 0}, {6, 3, 0}, {4, 5, 0});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     const auto result = selection::visible_brush_faces(surface.editor.mesh(), {{-10, 0.4}, {10, 0.4}}, 0.1,
                                                        surface.project(), surface.pick());
     REQUIRE(result.faces == std::vector<size_t> {0});
@@ -107,7 +110,7 @@ TEST_CASE("Screen brush coverage remains consistent when model dimensions change
     indexed_triangle_set mesh;
     add_triangle(mesh, {0, 0, 0}, {10, 0, 0}, {0, 10, 0});
     add_triangle(mesh, {20, 0, 0}, {30, 0, 0}, {20, 10, 0});
-    Surface surface(std::move(mesh), scale);
+    PickSurfaceFixture surface(std::move(mesh), scale);
     const auto result = selection::visible_brush_faces(surface.editor.mesh(), {{1, 1}}, 0.5, surface.project(), surface.pick());
     REQUIRE(result.faces == std::vector<size_t> {0});
 }
@@ -117,7 +120,7 @@ TEST_CASE("Selection cancellation discards the partial selection", "[SurfaceSele
     indexed_triangle_set mesh;
     for (int i = 0; i < 300; ++i)
         add_triangle(mesh, {float(i), 0, 0}, {float(i) + 0.5f, 0, 0}, {float(i), 0.5f, 0});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     size_t calls = 0;
     const auto result = selection::visible_brush_faces(surface.editor.mesh(), {{-1, 0.1}, {301, 0.1}}, 0.5,
         surface.project(), surface.pick(), [&]() { return ++calls >= 3; });
@@ -130,7 +133,7 @@ TEST_CASE("Invalid gestures and projections produce no selected faces", "[Surfac
 {
     indexed_triangle_set mesh;
     add_triangle(mesh, {0, 0, 0}, {10, 0, 0}, {0, 10, 0});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     const auto no_projection = [](const Vec3f&) -> std::optional<Vec2d> { return std::nullopt; };
     REQUIRE(selection::visible_brush_faces(surface.editor.mesh(), {{1, 1}}, 1.0, no_projection, surface.pick()).faces.empty());
     REQUIRE(selection::visible_brush_faces(surface.editor.mesh(), {{1, 1}}, -1.0, surface.project(), surface.pick()).faces.empty());
@@ -143,7 +146,7 @@ TEST_CASE("Selection requires a successful visibility hit even when the lasso co
 {
     indexed_triangle_set mesh;
     add_triangle(mesh, {0, 0, 0}, {10, 0, 0}, {0, 10, 0});
-    Surface surface(std::move(mesh));
+    PickSurfaceFixture surface(std::move(mesh));
     const auto missed = [](const Vec2d&) -> std::optional<size_t> { return std::nullopt; };
     const auto result = selection::visible_polygon_faces(surface.editor.mesh(), {{-1, -1}, {11, -1}, {11, 11}, {-1, 11}},
                                                           surface.project(), missed);
@@ -260,4 +263,197 @@ TEST_CASE("An explicitly supplied local artifact supports measured visible surfa
         } else metrics["refinement_skipped"] = "The two test brushes overlap every candidate face.";
     } else metrics["refinement_skipped"] = "The central ROI is outside the 2 to 150000 face benchmark range.";
     std::cout << "LOCAL_EDIT_BENCHMARK " << metrics.dump() << '\n';
+}
+
+namespace {
+AI::ModelMatchedColors paint_entry(const indexed_triangle_set& mesh, const std::vector<size_t>& slots)
+{
+    AI::ModelMatchedColors matched;
+    matched.source_sha256.assign(64, 'a');
+    matched.geometry_id = AI::SurfaceSelectionPersistence::geometry_fingerprint(mesh);
+    matched.palette = {{0, "#F0F0F0", "PLA", true}, {1, "#D03030", "PLA", true},
+                       {2, "#D03030", "PLA", true}, {3, "#004FCC", "PLA", true}};
+    matched.face_slots = slots;
+    return matched;
+}
+
+GUI::BeautySurfacePaint::View paint_view(const PickSurfaceFixture& surface)
+{
+    return {surface.editor.mesh(), [](const Vec3f& p) { return Vec3d(p.x(), p.y(), p.z() - 100.0); }, 128, 128};
+}
+}
+
+TEST_CASE("Fine paint records a continuous stroke and restores the entry slot", "[SurfaceSelection][BeautySurfacePaint]")
+{
+    indexed_triangle_set mesh;
+    add_triangle(mesh, {0, 0, 0}, {100, 0, 0}, {0, 100, 0});
+    const PickSurfaceFixture surface(mesh);
+    GUI::BeautySurfacePaint paint(mesh, paint_entry(mesh, {1}));
+    const auto view = paint_view(surface);
+    const auto baseline = paint.snapshot();
+    REQUIRE(paint.paint(view, {{10, 12}, {10, 12}, 3}, 2, surface.pick(), 2));
+    CHECK(paint.slot_at(0, {10, 12, 0}) == 2);
+    CHECK(paint.slot_at(0, {21, 12, 0}) == 1);
+    REQUIRE(paint.paint(view, {{10, 12}, {68, 12}, 3}, 2, surface.pick(), 2));
+    for (float x : {10.f, 25.f, 38.f, 55.f, 68.f}) CHECK(paint.slot_at(0, {x, 12, 0}) == 2);
+    CHECK(paint.slot_at(0, {38, 20, 0}) == 1);
+    REQUIRE(paint.geometry().mesh.indices.size() > 1);
+    const auto painted = paint.snapshot();
+    paint.restore(baseline);
+    CHECK_FALSE(paint.dirty());
+    CHECK(paint.slot_at(0, {25, 12, 0}) == 1);
+    paint.restore(painted);
+    CHECK(paint.slot_at(0, {25, 12, 0}) == 2);
+    REQUIRE(paint.paint(view, {{10, 12}, {68, 12}, 7}, 2, surface.pick(), std::nullopt));
+    CHECK_FALSE(paint.dirty());
+    CHECK(paint.snapshot() == baseline);
+}
+
+TEST_CASE("The paint palette exposes encodable bound slots and erases to legacy slots",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    indexed_triangle_set mesh;
+    add_triangle(mesh, {0, 0, 0}, {100, 0, 0}, {0, 100, 0});
+    const PickSurfaceFixture surface(mesh);
+    const size_t last_slot = size_t(EnforcerBlockerType::ExtruderMax) - 1;
+    const size_t legacy_slot = last_slot + 1;
+    auto entry = paint_entry(mesh, {1});
+    entry.palette.back().compatible = false;
+    for (size_t slot = legacy_slot; slot < legacy_slot + size_t(EnforcerBlockerType::ExtruderMax); ++slot)
+        entry.mixed_recipes.push_back({"#D03030", {{1, 0.5}, {2, 0.5}}, slot});
+    entry.mixed_recipes.push_back({"#D03030", {{1, 0.5}, {2, 0.5}}, last_slot});
+    entry.subface_slots = {{0, 1, 0, legacy_slot}};
+    REQUIRE(entry.valid());
+    const auto slots = GUI::BeautySurfacePaint::paintable_slots(entry);
+    std::vector<size_t> ids;
+    for (const auto& slot : slots) ids.push_back(slot.slot);
+    REQUIRE(ids == std::vector<size_t>{0, 1, 2, last_slot});
+    CHECK(slots.back().mixed);
+
+    GUI::BeautySurfacePaint paint(mesh, entry);
+    const auto view = paint_view(surface);
+    const GUI::BeautySurfacePaint::Footprint stroke({10, 10}, {10, 10}, 7);
+    CHECK(paint.slot_at(0, {10, 10, 0}) == legacy_slot);
+    CHECK_THROWS_AS(paint.paint(view, stroke, 2, surface.pick(), legacy_slot), std::invalid_argument);
+    CHECK_THROWS_AS(paint.paint(view, stroke, 2, surface.pick(), 3), std::invalid_argument);
+    CHECK_FALSE(paint.dirty());
+    REQUIRE(paint.paint(view, stroke, 2, surface.pick(), last_slot));
+    CHECK(paint.slot_at(0, {10, 10, 0}) == last_slot);
+    const auto painted = paint.geometry();
+    CHECK(std::count(painted.slots.begin(), painted.slots.end(), last_slot) > 0);
+    REQUIRE(paint.paint(view, {{10, 10}, {10, 10}, 10}, 2, surface.pick(), std::nullopt));
+    CHECK(paint.slot_at(0, {10, 10, 0}) == legacy_slot);
+    CHECK_FALSE(paint.dirty());
+}
+
+TEST_CASE("Fine lasso avoids a concave notch and a front surface obscuring part of a face",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    indexed_triangle_set mesh;
+    add_triangle(mesh, {0, 0, 0}, {120, 0, 0}, {0, 120, 0});
+    add_triangle(mesh, {12, 26, 3}, {20, 26, 3}, {12, 34, 3});
+    const PickSurfaceFixture surface(mesh);
+    GUI::BeautySurfacePaint paint(mesh, paint_entry(mesh, {0, 1}));
+    const auto view = paint_view(surface);
+    const std::vector<Vec2d> contour{{5, 5}, {55, 5}, {55, 50}, {42, 50},
+        {42, 17}, {25, 17}, {25, 50}, {5, 50}};
+    REQUIRE(paint.paint(view, GUI::BeautySurfacePaint::Footprint(contour), 2, surface.pick(), 3));
+    CHECK(paint.slot_at(0, {13, 22, 0}) == 3);
+    CHECK(paint.slot_at(0, {48, 29, 0}) == 3);
+    CHECK(paint.slot_at(0, {32, 28, 0}) == 0);
+    CHECK(paint.slot_at(0, {14, 28, 0}) == 0);
+    CHECK(paint.slot_at(1, {14, 28, 3}) == 3);
+}
+
+TEST_CASE("Fine paint restores and samples a previously saved midpoint subface",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    indexed_triangle_set mesh;
+    add_triangle(mesh, {0, 0, 0}, {100, 0, 0}, {0, 100, 0});
+    const PickSurfaceFixture surface(mesh);
+    auto entry = paint_entry(mesh, {1});
+    entry.subface_slots = {{0, 1, 0, 2}};
+    GUI::BeautySurfacePaint paint(mesh, entry);
+    const auto view = paint_view(surface);
+    const auto previous = paint.slot_at(0, {10, 10, 0});
+    REQUIRE(previous == 2);
+    REQUIRE(paint.paint(view, {{10, 10}, {10, 10}, 7}, 2, surface.pick(), 3));
+    CHECK(paint.slot_at(0, {10, 10, 0}) == 3);
+    REQUIRE(paint.paint(view, {{10, 10}, {10, 10}, 10}, 2, surface.pick(), std::nullopt));
+    CHECK(paint.slot_at(0, {10, 10, 0}) == previous);
+    CHECK_FALSE(paint.dirty());
+}
+
+TEST_CASE("Fine paint saves the same geometry ordering and explicit same-color slots",
+          "[SurfaceSelection][BeautySurfacePaint]")
+{
+    const auto root = boost::filesystem::temp_directory_path();
+    ScopedTemporaryFile source(".obj"), output(".obj"), carrier(".obj");
+    indexed_triangle_set mesh;
+    add_triangle(mesh, {0, 0, 0}, {100, 0, 0}, {0, 100, 0});
+    std::string error;
+    REQUIRE(AI::write_model_artifact(source.path(), mesh, std::vector<RGBA>(3, RGBA{1.f, 1.f, 1.f, 1.f}), error));
+    const PickSurfaceFixture surface(mesh);
+    auto entry = paint_entry(mesh, {1});
+    entry.source_sha256 = AI::model_artifact_sha256(source.path());
+    GUI::BeautySurfacePaint paint(mesh, entry);
+    REQUIRE(paint.paint(paint_view(surface), {{12, 16}, {12, 16}, 4}, 2, surface.pick(), 2));
+    const auto draft = paint.geometry();
+    GUI::BeautyPaintVersionFiles files(output.path(), carrier.path());
+    const auto result = GUI::write_beauty_paint_version(files, source.path(), root, {}, draft, entry);
+    CHECK(AI::model_artifact_sha256(source.path()) == entry.source_sha256);
+    CHECK(result.matched.face_slots == draft.slots);
+    CHECK(result.matched.subface_slots.empty());
+    CHECK(std::count(draft.slots.begin(), draft.slots.end(), size_t(1)) > 0);
+    CHECK(std::count(draft.slots.begin(), draft.slots.end(), size_t(2)) > 0);
+    TriangleMesh reopened;
+    ObjInfo color;
+    REQUIRE(AI::load_model_artifact(output.path(), reopened, color, error));
+    REQUIRE(reopened.its.indices.size() == draft.mesh.indices.size());
+    for (size_t i = 0; i < draft.mesh.indices.size(); ++i)
+        for (int corner = 0; corner < 3; ++corner)
+            CHECK(reopened.its.vertices[reopened.its.indices[i][corner]] == draft.mesh.vertices[draft.mesh.indices[i][corner]]);
+    GUI::ResolvedOriginalAppearance original;
+    REQUIRE(GUI::resolve_original_appearance_reference(result.appearance, reopened.its, root, original, error));
+    CHECK(original.reference.origin_sha256 == entry.source_sha256);
+    REQUIRE_FALSE(original.carrier_appearance.vertex_colors.empty());
+    CHECK(original.carrier_appearance.vertex_colors.front() == RGBA{1.f, 1.f, 1.f, 1.f});
+}
+
+TEST_CASE("Fine paint triangulates shared boundaries without opening the solid", "[SurfaceSelection][BeautySurfacePaint]")
+{
+    const auto mesh = its_make_cube(100, 100, 30);
+    const PickSurfaceFixture surface(mesh);
+    std::vector<size_t> slots(mesh.indices.size(), 0);
+    GUI::BeautySurfacePaint paint(mesh, paint_entry(mesh, slots));
+    const auto view = paint_view(surface);
+    REQUIRE(paint.paint(view, {{18, 23}, {82, 77}, 4}, 2, surface.pick(), 3));
+    const auto geometry = paint.geometry();
+    REQUIRE(geometry.mesh.indices.size() > mesh.indices.size());
+    CHECK(geometry.slots.size() == geometry.mesh.indices.size());
+    const auto neighbors = its_face_neighbors(geometry.mesh);
+    for (const auto& face : neighbors) CHECK(face.minCoeff() >= 0);
+}
+
+TEST_CASE("A canceled fine paint save removes unpublished files", "[SurfaceSelection][BeautySurfacePaint]")
+{
+    const auto root = boost::filesystem::temp_directory_path();
+    ScopedTemporaryFile source(".obj"), output(".obj"), carrier(".obj");
+    const auto mesh = its_make_cube(30, 30, 30);
+    const PickSurfaceFixture surface(mesh);
+    std::string error;
+    REQUIRE(AI::write_model_artifact(source.path(), mesh, std::vector<RGBA>(mesh.vertices.size(),
+        RGBA{1.f, 1.f, 1.f, 1.f}), error));
+    auto entry = paint_entry(mesh, std::vector<size_t>(mesh.indices.size(), 0));
+    entry.source_sha256 = AI::model_artifact_sha256(source.path());
+    GUI::BeautySurfacePaint paint(mesh, entry);
+    REQUIRE(paint.paint(paint_view(surface), {{11, 12}, {19, 13}, 3}, 2, surface.pick(), 3));
+    {
+        GUI::BeautyPaintVersionFiles files(output.path(), carrier.path());
+        CHECK_THROWS(GUI::write_beauty_paint_version(files, source.path(), root, {}, paint.geometry(), entry,
+            [&] { return files.owns_model; }));
+    }
+    CHECK_FALSE(boost::filesystem::exists(output.path()));
+    CHECK_FALSE(boost::filesystem::exists(carrier.path()));
+    CHECK(AI::model_artifact_sha256(source.path()) == entry.source_sha256);
 }

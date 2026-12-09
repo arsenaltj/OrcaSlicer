@@ -23,4 +23,19 @@ private:
     bool m_paused {false};
 };
 
+// A history-open transaction waits for the frame or an explicit outcome.
+class RedesignWorkbenchFrameWait {
+public:
+    using Clock = RedesignPresentationDeadline::Clock;
+    void begin(Clock::time_point now) { m_delay.begin(now); m_notified = false; }
+    bool show_slow_notice(Clock::time_point now, bool paused) {
+        if (m_notified || !m_delay.observe(now, paused) || paused) return false;
+        m_notified = true;
+        return true;
+    }
+private:
+    RedesignPresentationDeadline m_delay;
+    bool m_notified {false};
+};
+
 } // namespace Slic3r::GUI

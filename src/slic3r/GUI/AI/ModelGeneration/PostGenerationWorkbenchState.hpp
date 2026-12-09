@@ -357,6 +357,7 @@ struct WorkbenchPrinterFilaments {
 };
 
 struct PostGenerationWorkbenchState {
+    bool external_model {false};
     PostGenerationUiState actions;
     std::uint64_t revision {0};
     std::string asset_id;

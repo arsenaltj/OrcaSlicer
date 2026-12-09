@@ -256,6 +256,7 @@ inline BeautyColorGateIdentity beauty_color_gate_identity(const BeautyColorGateR
 
 struct WorkbenchImportColorComparison {
     std::vector<uint32_t> missing;
+    std::vector<uint32_t> ambiguous;
     std::vector<PrinterFilamentPreview::NativeColorSlot> matched;
     std::vector<PrinterFilamentPreview::NativeColorSlot> unused;
 };
@@ -271,7 +272,8 @@ struct BeautyColorGateResult {
     bool compatible() const { return matched.has_value() && !canceled && error.empty(); }
     bool can_show_import_comparison() const
     {
-        return !matched && !canceled && error.empty() && !import_comparison.missing.empty();
+        return !matched && !canceled &&
+            (!import_comparison.ambiguous.empty() || (error.empty() && !import_comparison.missing.empty()));
     }
 };
 
@@ -401,18 +403,15 @@ inline BeautyColorGateResult match_beauty_workbench_colors(
     faces.ambiguous.merge(subfaces.ambiguous);
     for (uint32_t key : faces.missing) result.missing_colors.push_back(PrinterFilamentPreview::rgb8_hex(key));
     for (uint32_t key : faces.ambiguous) result.ambiguous_colors.push_back(PrinterFilamentPreview::rgb8_hex(key));
-    if (!result.ambiguous_colors.empty()) {
-        result.error = "模型中存在相同 RGB 但槽位身份不明确的区域，请先用当前耗材适配模型或恢复带槽位记录的版本。";
-        return result;
-    }
-    if (!faces.missing.empty()) {
+    if (!faces.missing.empty() || !faces.ambiguous.empty()) {
+        if (!faces.ambiguous.empty())
+            result.error = "模型中存在相同 RGB 但槽位身份不明确的区域，请先用当前耗材适配模型或恢复带槽位记录的版本。";
         if (include_import_comparison) {
-            // The comparison reports the exact partial bindings, including
-            // preferred slots and subfaces. Display names play no part in matching.
             std::set<size_t> used(faces.slots.begin(), faces.slots.end());
             used.insert(subfaces.slots.begin(), subfaces.slots.end());
             auto& comparison = result.import_comparison;
             comparison.missing.assign(faces.missing.begin(), faces.missing.end());
+            comparison.ambiguous.assign(faces.ambiguous.begin(), faces.ambiguous.end());
             for (const auto& candidate : candidates) {
                 auto& group = used.count(candidate.slot) ? comparison.matched : comparison.unused;
                 group.push_back(candidate);
@@ -426,6 +425,9 @@ inline BeautyColorGateResult match_beauty_workbench_colors(
         const auto& child = request.subfaces[index];
         matched.subface_slots.push_back({child.face_id, child.depth, child.path, subfaces.slots[index]});
     }
+    std::sort(matched.subface_slots.begin(), matched.subface_slots.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.face_id, a.depth, a.path) < std::tie(b.face_id, b.depth, b.path);
+    });
     if (!matched.valid()) {
         result.error = "当前耗材映射没有生成完整的面级和子面级绑定。";
         return result;
@@ -438,6 +440,36 @@ struct BeautyPaintSlotChanges {
     std::vector<size_t> faces;
     std::vector<AI::ModelSubfaceSlot> subfaces;
 };
+
+// The color gate and both edit operations keep live bindings sorted by surface key.
+inline std::optional<size_t> beauty_surface_slot(const AI::ModelMatchedColors& matched,
+                                                size_t face, uint8_t depth = 0, uint8_t path = 0)
+{
+    if (face >= matched.face_slots.size() || depth > 4 || unsigned(path) >= (1u << (2 * depth)))
+        return std::nullopt;
+    while (depth > 0) {
+        const auto key = std::make_tuple(face, depth, path);
+        const auto hit = std::lower_bound(matched.subface_slots.begin(), matched.subface_slots.end(), key,
+            [](const auto& child, const auto& target) {
+                return std::tie(child.face_id, child.depth, child.path) < target;
+            });
+        if (hit != matched.subface_slots.end() && std::tie(hit->face_id, hit->depth, hit->path) == key)
+            return hit->slot;
+        --depth;
+        path >>= 2;
+    }
+    return matched.face_slots[face];
+}
+
+inline bool same_beauty_surface_slots(const AI::ModelMatchedColors& a, const AI::ModelMatchedColors& b)
+{
+    return a.face_slots == b.face_slots && std::equal(
+        a.subface_slots.begin(), a.subface_slots.end(), b.subface_slots.begin(), b.subface_slots.end(),
+        [](const auto& left, const auto& right) {
+            return std::tie(left.face_id, left.depth, left.path, left.slot) ==
+                   std::tie(right.face_id, right.depth, right.path, right.slot);
+        });
+}
 
 inline bool apply_beauty_paint_slot(AI::ModelMatchedColors& matched,
                                     const BeautyPaintSlotChanges& changes,

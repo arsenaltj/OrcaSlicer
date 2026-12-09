@@ -213,19 +213,14 @@ bool Plater::open_desktop_files_with_3mf(const std::vector<fs::path>& paths)
         else projects.emplace_back(path, identity);
     }
     bool any_import = false;
-    bool any_color = false;
     auto external = [&](const fs::path& path) {
-        bool has_color = false;
-        if (!p->import_external_3mf(path, false, &has_color)) return false;
+        if (!p->import_external_3mf(path)) return false;
         any_import = true;
-        any_color = any_color || has_color;
         return true;
     };
     ScopeGuard notify([&] {
         if (any_import)
-            get_notification_manager()->push_notification(into_u8(any_color ?
-                _L("Imported external 3MF geometry and colors. Slicing will use the current printer, filament, and process presets.") :
-                _L("Imported external 3MF")));
+            show_external_3mf_import_notice(wxGetApp().mainframe);
     });
     for (const auto& [path, identity] : projects) {
         wxString reason;
@@ -234,13 +229,9 @@ bool Plater::open_desktop_files_with_3mf(const std::vector<fs::path>& paths)
             if (load_project(from_path(path), "<desktop>", &reason)) continue;
             if (reason.empty()) return false;
         } else {
-            reason = identity == Desktop3mfIdentity::Unsupported ? _L("This Honor Forge project uses an unsupported 3MF project version.") :
-                _L("This Honor Forge project contains conflicting 3MF project versions.");
+            reason = desktop_3mf_version_error(identity);
         }
-        MessageDialog choice(this, reason, _L("Load 3MF"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
-        choice.SetButtonLabel(wxID_YES, _L("Import geometry only"));
-        choice.SetButtonLabel(wxID_NO, _L("Cancel"));
-        if (choice.ShowModal() != wxID_YES || !external(path)) return false;
+        if (!confirm_external_3mf_geometry(this, reason) || !external(path)) return false;
     }
     bool success = true;
     for (const auto& path : models) {
@@ -269,6 +260,9 @@ int Plater::get_3mf_file_count(std::vector<fs::path> paths)
 
 void Plater::add_file()
 {
+#ifdef __WXMSW__
+    wxGetApp().mainframe->request_external_model_import({});
+#else
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " entry";
     wxArrayString input_files;
     wxGetApp().import_model(this, input_files);
@@ -325,4 +319,20 @@ void Plater::add_file()
     }
     default:break;
     }
+#endif
+}
+
+void Plater::open_files_from_other_instance(const std::vector<fs::path>& paths)
+{
+    auto* frame = wxGetApp().mainframe;
+    frame->Show();
+    if (frame->IsIconized()) frame->Iconize(false);
+    frame->Raise();
+#ifdef __WXMSW__
+    frame->request_external_model_import(paths);
+#else
+    wxArrayString input_files;
+    for (const auto& path : paths) input_files.push_back(from_path(path));
+    load_files(input_files);
+#endif
 }

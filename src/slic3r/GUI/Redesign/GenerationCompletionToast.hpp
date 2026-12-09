@@ -51,6 +51,7 @@ public:
     explicit GenerationCompletionToast(wxWindow* owner);
     void present();
     void present_error(const wxString& message);
+    void present_info(const wxString& message);
     void dismiss();
     void position();
 private:
@@ -73,7 +74,8 @@ private:
     unsigned m_presentation {0};
     std::optional<unsigned> m_queued_position;
     wxBitmap m_icon;
-    bool m_error {false};
+    enum class Kind { GenerationComplete, Error, Info };
+    Kind m_kind {Kind::GenerationComplete};
     wxString m_message;
     std::vector<wxString> m_lines;
     wxSize m_body;

@@ -420,7 +420,8 @@ void DropDown::render(wxDC &dc)
             if (item.group_key != group)
                 continue;
         }
-        bool is_hover = index == hover_item;
+        const bool is_hover = index == hover_item;
+        const bool is_selected = index == selected_item;
         ++index;
         if (rcContent.GetBottom() < 0) {
             rcContent.y += rowSize.y;
@@ -476,7 +477,8 @@ void DropDown::render(wxDC &dc)
             dc.SetFont(GetFont());
             // Dimmed items stay selectable, so they only borrow the disabled text tone rather
             // than taking the disabled state itself.
-            const int text_states = (item.style & DD_ITEM_STYLE_DIMMED) ? (states2 & ~StateColor::Enabled) : states2;
+            int text_states = (item.style & DD_ITEM_STYLE_DIMMED) ? (states2 & ~StateColor::Enabled) : states2;
+            if (is_selected) text_states |= StateColor::Checked;
             dc.SetTextForeground(text_color.colorForStates(text_states));
             dc.DrawText(text, pt);
             if (group.IsEmpty() && !item.group_key.IsEmpty()) {

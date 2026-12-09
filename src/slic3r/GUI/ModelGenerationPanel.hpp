@@ -32,6 +32,7 @@
 #include "AI/ModelGeneration/WorkbenchOpenRequest.hpp"
 #include "Presentation/UiRuntime.hpp"
 #include "DiagnosticStageTimer.hpp"
+#include "Widgets/Label.hpp"
 #include "Presentation/WindowMountLease.hpp"
 #include "AI/ModelGeneration/WorkbenchImportSession.hpp"
 
@@ -86,7 +87,9 @@ class wxToggleButton;
 namespace Slic3r::GUI {
 
 class ModelPreview3D;
+struct BeautyPaintCandidate;
 class BeautyWorkbenchControls;
+class WorkbenchPaintedPanel;
 class WorkbenchButton;
 class WorkbenchIndeterminateProgress;
 class WorkbenchLabel;
@@ -115,7 +118,7 @@ public:
     void mount_assets(wxWindow* parent);
     bool request_library_action(ModelLibraryCommand command, const ModelLibraryEntry& entry);
     bool library_asset_switch_allowed() const { return can_replace_model_asset(); }
-    void request_library_local_import();
+    void request_library_local_import(const boost::filesystem::path& source = {});
     void set_smart_creation_presentation(bool smart);
     void set_smart_creation_presented(bool presented);
     void note_smart_input_tab_changed();
@@ -155,11 +158,11 @@ public:
     bool request_open_workbench();
     void set_workbench_presented(bool presented);
     void present_workbench_restore_frame();
-    void prepare_workbench_presentation(std::function<void()> ready);
+    void prepare_workbench_presentation(std::function<void(bool)> complete);
     void cancel_workbench_presentation();
     void raise_workbench_modal();
     bool request_enter_beauty();
-    bool request_return_overview();
+    bool request_return_overview(std::function<void()> after_return = {});
     bool request_workbench_color_matching();
     bool request_enable_portrait(bool enabled);
     bool request_semantic_mode(SemanticMode mode);
@@ -322,7 +325,7 @@ private:
     bool m_workbench_check_card_visible {false};
     bool m_workbench_presented {false};
     bool m_workbench_preparing {false};
-    std::function<void()> m_workbench_preparation_ready;
+    std::function<void(bool)> m_workbench_preparation_complete;
     std::uint64_t m_workbench_surface_revision {0};
     std::uint64_t m_workbench_presentation_sequence {0};
     WorkbenchFloatingCardMode m_workbench_floating_card_mode {WorkbenchFloatingCardMode::None};
@@ -394,7 +397,6 @@ private:
         bool enabled {false};
     };
     std::vector<WorkbenchFilamentRowView> m_workbench_filament_rows;
-    wxStaticText* m_workbench_mixed_filament_title {nullptr};
     wxPanel* m_workbench_project_colors {nullptr};
     wxStaticText* m_workbench_project_summary {nullptr};
     WorkbenchButton* m_workbench_apply_project_filaments {nullptr};
@@ -410,7 +412,7 @@ private:
     void finish_beauty_color_gate(std::uint64_t request_id, std::uint64_t model_sequence,
                                   boost::filesystem::path source, BeautyColorGateIdentity identity,
                                   BeautyColorGateResult result);
-    void show_beauty_color_gate_guide(const BeautyColorGateResult& result);
+    void show_beauty_color_gate_guide(const BeautyColorGateResult& result, const BeautyColorGateIdentity& identity);
     void cancel_beauty_color_gate();
     bool beauty_color_match_current() const;
     void update_workbench_round_base_color(const WorkbenchPrinterFilaments& configuration);
@@ -431,6 +433,7 @@ private:
     void invalidate_printer_filament_trial_for_model_change();
     wxTimer m_workbench_sync_timer;
     bool m_save_and_return {false};
+    std::function<void()> m_after_beauty_save;
     std::string m_workbench_operation_notice;
     bool m_apply_filaments_saving {false};
     bool m_apply_filaments_continue_to_slice {false};
@@ -483,7 +486,7 @@ private:
     wxWindow* build_preview_panel(wxWindow* parent);
     wxWindow* build_model_library(wxWindow* parent);
     void choose_local_model();
-    void import_local_model(const boost::filesystem::path& source, bool open_beauty);
+    void import_local_model(const boost::filesystem::path& source);
     bool can_replace_model_asset() const;
 
     void on_choose_image(wxCommandEvent& event);
@@ -605,6 +608,9 @@ private:
     void redo_model_finishing();
     void undo_model_finishing();
     void export_semantic_candidate();
+    void export_beauty_paint_candidate();
+    void clear_beauty_paint_candidate();
+    std::shared_ptr<BeautyPaintCandidate> m_beauty_paint_candidate;
     std::vector<BeautyColorItem> local_recolor_palette() const;
     void update_region_mode();
     wxWindow* build_workbench_history(wxWindow* parent);
@@ -616,8 +622,14 @@ private:
     void delete_workbench_history_entry(const std::string& key);
     void rescale_post_generation_workbench();
     void preview_model_finishing();
-    void paint_beauty_color(const std::vector<size_t>& faces);
+    void paint_beauty_color(const std::vector<size_t>& faces, bool erase = false);
     void restore_beauty_entry_color();
+    void build_beauty_overlay(wxWindow* viewport);
+    void refresh_beauty_overlay();
+    void layout_beauty_overlay();
+    void select_beauty_overlay_tool(size_t tool);
+    void open_beauty_overlay_palette();
+    void move_beauty_overlay_history(bool redo);
     void show_finishing_version_async(const boost::filesystem::path& path, std::function<void(bool)> complete,
         std::function<bool()> may_install = {});
     void discard_model_finishing_async(std::function<void(bool)> complete = {});
@@ -678,7 +690,11 @@ private:
     wxWindow* m_finishing_selection_section {nullptr};
     bool m_finishing_selection_open {false};
     wxWindow* build_post_generation_workbench(wxWindow* parent);
-    void show_workbench_model_info();
+    void build_workbench_overview(wxWindow* viewport);
+    void layout_workbench_overview();
+    void refresh_workbench_view_tools(bool can_edit, bool original_available, const wxString& original_reason);
+    bool can_download_workbench_model() const;
+    void download_workbench_model();
     void refresh_post_generation_workbench();
     wxWindow* m_generation_header {nullptr};
     wxWindow* m_result_panel {nullptr};
@@ -687,30 +703,50 @@ private:
     wxPanel* m_workbench_shell {nullptr};
     wxStaticBitmap* m_workbench_logo {nullptr};
     wxPanel* m_workbench_settings {nullptr};
-    wxPanel* m_workbench_check_host {nullptr};
+    WorkbenchPaintedPanel* m_workbench_stage {nullptr};
+    WorkbenchPaintedPanel* m_workbench_check_host {nullptr};
     wxScrolledWindow* m_workbench_settings_scroll {nullptr};
     wxBoxSizer* m_workbench_settings_sections {nullptr};
-    std::array<wxBoxSizer*, 3> m_workbench_settings_groups {};
+    std::array<wxBoxSizer*, 2> m_workbench_settings_groups {};
     bool m_workbench_settings_editing {false};
-    wxStaticText* m_workbench_beauty_heading {nullptr};
     wxStaticText* m_workbench_palette_heading {nullptr};
-    WorkbenchButton* m_workbench_check_info {nullptr};
-    wxStaticBitmap* m_workbench_beauty_info {nullptr};
-    wxToggleButton* m_workbench_base {nullptr};
-    WorkbenchButton* m_workbench_model_info {nullptr};
-    wxToggleButton* m_workbench_grid {nullptr};
+    WorkbenchPaintedPanel* m_workbench_model_info {nullptr};
+    std::array<WorkbenchLabel*, 4> m_workbench_model_info_values {};
     wxPanel* m_workbench_footer {nullptr};
     void layout_workbench_history_toggle(bool force = false);
     bool update_workbench_history_visibility();
     void toggle_workbench_history();
     void reveal_workbench_history();
     wxStaticText* m_workbench_state_status {nullptr};
-    wxStaticText* m_workbench_model_status {nullptr};
-    wxStaticText* m_workbench_check_status {nullptr};
+    std::unique_ptr<wxBoxSizer> m_workbench_view_tools;
+    enum class ViewTool { White, Material, Normals, Wireframe, Grid, AutoRotate, Environment, Base, Original, Count };
+    std::array<WorkbenchButton*, static_cast<size_t>(ViewTool::Count)> m_workbench_view_buttons {};
+    WorkbenchPaintedPanel* m_workbench_overview_actions {nullptr};
+    WorkbenchButton* m_workbench_download {nullptr};
+    WorkbenchButton* m_beauty_entry_button {nullptr};
+    WorkbenchPaintedPanel* m_beauty_overlay_bar {nullptr};
+    WorkbenchPaintedPanel* m_beauty_overlay_history {nullptr};
+    WorkbenchButton* m_beauty_overlay_back {nullptr};
+    WorkbenchButton* m_beauty_overlay_apply {nullptr};
+    WorkbenchButton* m_beauty_overlay_undo {nullptr};
+    WorkbenchButton* m_beauty_overlay_redo {nullptr};
+    WorkbenchButton* m_beauty_overlay_reset_view {nullptr};
+    std::function<void()> m_beauty_reset_view;
+    std::array<WorkbenchButton*, 5> m_beauty_overlay_tools {};
+    WorkbenchButton* m_beauty_overlay_color {nullptr};
+    wxSlider* m_beauty_overlay_size {nullptr};
+    WorkbenchLabel* m_beauty_overlay_size_value {nullptr};
+    double m_beauty_overlay_swatch_scale {0.0};
+    wxStaticText* m_beauty_overlay_notice {nullptr};
+    size_t m_beauty_overlay_tool {0};
+    size_t m_beauty_overlay_paint_tool {0};
+    std::optional<size_t> m_beauty_overlay_slot;
+    bool m_beauty_overlay_original {false};
+    bool m_beauty_overlay_grid {true};
     wxStaticText* m_workbench_palette_status {nullptr};
-    wxWindow* m_workbench_check {nullptr};
+    WorkbenchButton* m_workbench_check {nullptr};
+    wxStaticText* m_workbench_check_heading {nullptr};
     wxWindow* m_workbench_palette_details {nullptr};
-    wxToggleButton* m_workbench_original {nullptr};
     wxWindow* m_workbench_slicing {nullptr};
     bool m_open_smart_slicing_after_import {false};
     wxWindow* m_workbench_history_toggle {nullptr};
@@ -839,7 +875,6 @@ private:
     std::shared_ptr<BeautyCandidateSnapshot> m_portrait_preview_draft;
     bool m_beauty_manual_color_dirty {false};
 
-    std::thread m_library_import_worker;
     wxStaticText*   m_prompt_label { nullptr };
     wxTextCtrl*     m_prompt { nullptr };
     wxChoice*       m_style { nullptr };
@@ -949,7 +984,7 @@ private:
     wxButton*       m_retry_service { nullptr };
     wxStaticText*   m_progress_percent { nullptr };
     wxGauge*        m_generation_progress { nullptr };
-    wxStaticText*   m_status { nullptr };
+    Label*          m_status { nullptr };
     wxButton*       m_import { nullptr };
     wxButton*       m_discard { nullptr };
     wxScrolledWindow* m_preview_area { nullptr };
@@ -996,6 +1031,14 @@ private:
     boost::filesystem::path m_raw_preview_path;
     boost::filesystem::path m_artifact_path;
     boost::filesystem::path m_color_intent_path;
+    nlohmann::json m_external_workbench_model;
+    size_t m_external_workbench_plate {0};
+    WorkbenchChoice* m_workbench_plate_selector {nullptr};
+    void refresh_workbench_plate_selector(bool compact);
+    bool has_external_workbench_model() const;
+    bool external_workbench_color_texture() const;
+    void show_external_model_check_details();
+    void select_external_workbench_plate(size_t plate);
     boost::filesystem::path m_displayed_model_path;
     boost::filesystem::path m_last_imported_model_path;
     wxImage m_reference_image;

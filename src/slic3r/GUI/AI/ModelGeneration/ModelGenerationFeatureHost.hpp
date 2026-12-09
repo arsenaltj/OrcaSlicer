@@ -100,15 +100,16 @@ public:
     bool import_workbench_model_async(const AI::ModelImportRequest& request,
         std::shared_ptr<WorkbenchImportSession> session, WorkbenchImportProgress progress,
         WorkbenchImportCompletion completion);
+    void request_external_model_import(const boost::filesystem::path& source);
     bool request_open_workbench();
     void present_existing_workbench();
     void set_workbench_presented(bool presented);
     void present_workbench_restore_frame();
-    void prepare_workbench_presentation(std::function<void()> ready);
+    void prepare_workbench_presentation(std::function<void(bool)> complete);
     void cancel_workbench_presentation();
     void raise_workbench_modal();
     bool request_enter_beauty();
-    bool request_return_overview();
+    bool request_return_overview(std::function<void()> after_return = {});
     bool request_workbench_color_matching();
     bool request_enable_portrait(bool enabled);
     bool request_semantic_mode(SemanticMode mode);

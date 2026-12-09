@@ -258,7 +258,10 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
     // Paint only after all synchronous layout/visibility changes have
     // settled. Hidden editor children must not paint an intermediate frame.
     if (Presentation::has(flags, Presentation::Dirty::Content)) weak->apply_workbench_snapshot();
-    else if (!weak->m_workbench_preparing) weak->update_workbench_check_card();
+    else {
+        weak->layout_workbench_overview();
+        if (!weak->m_workbench_preparing) weak->update_workbench_check_card();
+    }
     if (Presentation::has(flags, Presentation::Dirty::Layout) || Presentation::has(flags, Presentation::Dirty::Viewport))
         weak->layout_workbench_history_toggle(true);
     auto* viewport = weak->workbench_import_viewport();
@@ -276,7 +279,7 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
         // Installing the observer invalidates the frame once. Sample afterwards
         // so the stamp describes the frame we are actually waiting for.
         auto stamp = std::make_shared<Presentation::PresentationStamp>();
-        weak->m_model_preview->observe_presentation_frame([weak, revision, model_path, stamp] {
+        weak->m_model_preview->observe_presentation_frame([weak, revision, model_path, stamp](bool rendered) {
             if (!weak || weak->m_shutdown || !weak->m_workbench_preparing) return;
             if (revision != weak->m_workbench_surface_revision ||
                 model_path != weak->m_displayed_model_path ||
@@ -287,8 +290,8 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
             }
             if (!weak->m_model_preview_ready || weak->m_preview_loading ||
                 !weak->m_model_preview->showing_model(model_path)) return;
-            auto ready = weak->m_workbench_preparation_ready;
-            if (ready) ready();
+            auto complete = weak->m_workbench_preparation_complete;
+            if (complete) complete(rendered);
         });
         *stamp = weak->m_model_preview->presentation_stamp(
             weak->m_workbench_presentation_sequence, revision);
@@ -307,7 +310,7 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
             if (!weak || weak->m_shutdown || !parent || !leaf ||
                 (!weak->m_workbench_presented && !weak->m_workbench_preparing) ||
                 weak->m_workbench_shell->GetParent() != parent.get() ||
-                leaf->GetParent() != weak->m_workbench_shell || !leaf->IsShownOnScreen() ||
+                leaf->GetParent() != weak->m_model_preview->workbench_overlay_parent() || !leaf->IsShownOnScreen() ||
                 leaf->GetRect() != bounds || !(stamp == weak->m_model_preview->presentation_stamp(
                     weak->m_workbench_presentation_sequence, weak->m_workbench_surface_revision))) return;
             leaf->Raise();
@@ -575,8 +578,8 @@ public:
         SetSizer(viewport);
     }
 
-    int row_height() const { return std::max(FromDIP(32), m_scroll->GetCharHeight() + FromDIP(12)); }
-    size_t row_count() const { return m_colors.missing.size() + m_colors.matched.size() + m_colors.unused.size(); }
+    int row_height() const { return std::max(FromDIP(42), 2 * m_scroll->GetCharHeight() + FromDIP(8)); }
+    size_t row_count() const { return m_colors.missing.size() + m_colors.ambiguous.size() + m_colors.matched.size() + m_colors.unused.size(); }
 
     void layout_rows()
     {
@@ -615,48 +618,67 @@ private:
 
     void draw_row(wxDC& dc, const wxRect& rect, size_t index) const
     {
-        const bool missing = index < m_colors.missing.size();
-        const size_t matched_end = m_colors.missing.size() + m_colors.matched.size();
+        const size_t missing_end = m_colors.missing.size();
+        const size_t unresolved_end = missing_end + m_colors.ambiguous.size();
+        const size_t matched_end = unresolved_end + m_colors.matched.size();
+        const bool missing = index < missing_end;
+        const bool unresolved = index < unresolved_end;
         const bool unused = index >= matched_end;
-        const auto* filament = missing ? nullptr : unused ? &m_colors.unused[index - matched_end]
-            : &m_colors.matched[index - m_colors.missing.size()];
-        const uint32_t rgb = missing ? m_colors.missing[index] : PrinterFilamentPreview::rgb8(filament->color);
+        const auto* filament = unresolved ? nullptr : unused ? &m_colors.unused[index - matched_end]
+            : &m_colors.matched[index - unresolved_end];
+        const uint32_t rgb = missing ? m_colors.missing[index] : unresolved
+            ? m_colors.ambiguous[index - missing_end] : PrinterFilamentPreview::rgb8(filament->color);
         const wxString name = _L(workbench_import_color_name(rgb));
+        const bool ambiguous = std::binary_search(m_colors.ambiguous.begin(), m_colors.ambiguous.end(), rgb);
         const auto columns = column_bounds(rect);
         dc.SetTextForeground(wxColour(238, 240, 244));
         if (unused) draw_cell(dc, columns[0], _L("—"));
         else draw_cell(dc, columns[0], name, rgb);
-        if (missing) draw_cell(dc, columns[1], _L("无对应色"));
-        else draw_cell(dc, columns[1], filament->mixed ? wxString::Format(_L("%s · 叠色"), name) : name, rgb);
-        dc.SetTextForeground(missing ? wxColour(255, 194, 39) : wxColour(183, 183, 189));
-        draw_cell(dc, columns[2], missing ? _L("缺少") : unused ? _L("模型未使用") : _L("已匹配"));
+        if (!filament) draw_cell(dc, columns[1], missing ? _L("无对应色") : _L("多个同色槽"));
+        else draw_cell(dc, columns[1], name, rgb, filament->slot);
+        dc.SetTextForeground(unresolved || (unused && ambiguous) ? wxColour(255, 194, 39) : wxColour(183, 183, 189));
+        draw_cell(dc, columns[2], missing ? _L("缺少") : unresolved || (unused && ambiguous)
+            ? _L("待映射") : unused ? _L("未使用") : _L("已匹配"));
         dc.SetPen(wxPen(wxColour(51, 51, 55)));
         dc.DrawLine(rect.x, rect.GetBottom(), rect.GetRight() + 1, rect.GetBottom());
     }
 
     std::array<wxRect, 3> column_bounds(const wxRect& rect) const
     {
-        const int width = std::max(0, rect.width - FromDIP(10));
-        const int colors_width = std::max(0, width - FromDIP(94));
+        const int width = rect.width;
+        const int status = std::clamp(width / 6, FromDIP(48), FromDIP(82));
+        const int colors_width = std::max(0, width - status);
         return {wxRect(rect.x, rect.y, colors_width / 2, rect.height),
                 wxRect(rect.x + colors_width / 2, rect.y, colors_width - colors_width / 2, rect.height),
-                wxRect(rect.x + colors_width, rect.y, width - colors_width, rect.height)};
+                wxRect(rect.x + colors_width, rect.y, status, rect.height)};
     }
 
-    void draw_cell(wxDC& dc, const wxRect& bounds, const wxString& text, std::optional<uint32_t> rgb = {}) const
+    void draw_cell(wxDC& dc, const wxRect& bounds, const wxString& text,
+                   std::optional<uint32_t> rgb = {}, std::optional<size_t> slot = {}) const
     {
-        int x = bounds.x + FromDIP(12);
+        const int inset = FromDIP(bounds.width < FromDIP(140) ? 4 : 10);
+        int x = bounds.x + inset;
+        const int line = dc.GetCharHeight();
+        const int y = bounds.y + (bounds.height - (rgb ? 2 : 1) * line) / 2;
+        wxString label = text;
         if (rgb) {
+            const auto code = wxString::Format("#%06X", unsigned(*rgb));
             const wxColour color(uint8_t(*rgb >> 16), uint8_t(*rgb >> 8), uint8_t(*rgb));
-            const int size = FromDIP(16);
+            const int size = FromDIP(14);
             dc.SetPen(wxPen(wxColour(112, 112, 118)));
             dc.SetBrush(wxBrush(color));
             dc.DrawRoundedRectangle(x, bounds.y + (bounds.height - size) / 2, size, size, FromDIP(3));
-            x += FromDIP(24);
+            x += size + FromDIP(4);
+            const int code_x = std::max(bounds.x + inset, std::min(x,
+                bounds.x + bounds.width - inset - dc.GetTextExtent(code).x));
+            dc.DrawText(code, code_x, y + line);
+            if (slot) label = wxString::Format(_L("%s · 槽%llu"), text, static_cast<unsigned long long>(*slot + 1));
+            if (slot && dc.GetTextExtent(label).x > bounds.GetRight() - x - inset)
+                label = wxString::Format(_L("槽%llu %s"), static_cast<unsigned long long>(*slot + 1), text);
         }
-        const auto label = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END,
-            std::max(1, bounds.GetRight() - x - FromDIP(5)));
-        dc.DrawText(label, x, bounds.y + (bounds.height - dc.GetCharHeight()) / 2);
+        label = wxControl::Ellipsize(label, dc, wxELLIPSIZE_END,
+            std::max(1, bounds.GetRight() - x - inset));
+        dc.DrawText(label, x, y);
     }
 
     const WorkbenchImportColorComparison& m_colors;
@@ -666,7 +688,7 @@ private:
 }
 
 WorkbenchImportColorAction show_workbench_import_color_comparison(
-    wxWindow* parent, const WorkbenchImportColorComparison& comparison)
+    wxWindow* parent, const WorkbenchImportColorComparison& comparison, WorkbenchColorDestination destination)
 {
     auto* owner = wxGetTopLevelParent(parent);
     WorkbenchFloatingCard dialog(owner);
@@ -686,17 +708,7 @@ WorkbenchImportColorAction show_workbench_import_color_comparison(
     heading->Add(close, 0, wxALIGN_CENTER_VERTICAL);
     root->Add(heading, 0, wxEXPAND | wxBOTTOM);
 
-    wxString names;
-    std::set<wxString> shown_names;
-    const size_t shown = std::min<size_t>(3, comparison.missing.size());
-    for (size_t index = 0; index < shown; ++index) {
-        const wxString name = _L(workbench_import_color_name(comparison.missing[index]));
-        if (!shown_names.insert(name).second) continue;
-        if (!names.empty()) names += _L("、");
-        names += name;
-    }
-    const auto summary = wxString::Format(comparison.missing.size() > shown
-        ? _L("当前耗材缺少%s等颜色。") : _L("当前耗材缺少%s。"), names);
+    const auto summary = _L("模型配色与当前耗材槽位不完全对应。");
     auto* summary_label = label(wxEmptyString, false, wxST_NO_AUTORESIZE);
     root->Add(summary_label, 0, wxEXPAND | wxBOTTOM);
 
@@ -720,16 +732,15 @@ WorkbenchImportColorAction show_workbench_import_color_comparison(
     table->SetSizer(table_sizer);
     root->Add(table, 1, wxEXPAND | wxBOTTOM);
 
-    const wxString next_step = _L("选择保留模型配色或映射到当前耗材，确认后继续进入切片页。");
-    auto* next_step_label = label(wxEmptyString, false, wxST_NO_AUTORESIZE);
-    root->Add(next_step_label, 0, wxEXPAND | wxBOTTOM);
     auto* actions = new wxBoxSizer(wxHORIZONTAL);
-    auto* map_to_model = workbench_button(&dialog, _L("映射耗材并去切片"));
+    auto* map_to_model = workbench_button(&dialog, destination == WorkbenchColorDestination::Beauty
+        ? _L("映射耗材并进入美颜") : _L("映射耗材并去切片"));
     map_to_model->SetBackgroundColor(StateColor(
         std::pair<wxColour, int>(wxColour(255, 208, 80), StateColor::Hovered),
         std::pair<wxColour, int>(wxColour(255, 194, 39), StateColor::Normal)));
     map_to_model->SetTextColor(StateColor(wxColour(25, 25, 28)));
-    auto* import_to_filaments = workbench_button(&dialog, _L("保留模型配色并去切片"));
+    auto* import_to_filaments = workbench_button(&dialog, destination == WorkbenchColorDestination::Beauty
+        ? _L("将模型配色导入到耗材") : _L("保留模型配色并去切片"));
     actions->Add(map_to_model, 1, wxEXPAND);
     auto* action_gap = actions->AddSpacer(0);
     actions->Add(import_to_filaments, 1, wxEXPAND);
@@ -749,10 +760,9 @@ WorkbenchImportColorAction show_workbench_import_color_comparison(
         const int text_width = std::max(1, width - 2 * margin);
         outer->GetItem(root)->SetBorder(margin);
         for (auto* item : {root->GetItem(heading), root->GetItem(summary_label),
-                           root->GetItem(table), root->GetItem(next_step_label)})
+                           root->GetItem(table)})
             item->SetBorder(inset);
         set_wrapped_workbench_text(summary_label, summary, text_width);
-        set_wrapped_workbench_text(next_step_label, next_step, text_width);
         close->SetMinSize(dialog.FromDIP(wxSize(68, 32)));
         map_to_model->SetMinSize(dialog.FromDIP(wxSize(-1, 32)));
         import_to_filaments->SetMinSize(dialog.FromDIP(wxSize(-1, 32)));
@@ -795,9 +805,128 @@ WorkbenchImportColorAction show_workbench_import_color_comparison(
     }
 }
 
+namespace {
+
+wxString external_check_status(const WorkbenchCheckResult& result)
+{
+    if (result.status == WorkbenchCheckStatus::NotRun || result.status == WorkbenchCheckStatus::Running)
+        return _L("检查中");
+    if (result.status == WorkbenchCheckStatus::Attention || result.status == WorkbenchCheckStatus::Invalid)
+        return _L("有风险");
+    if (result.status == WorkbenchCheckStatus::Normal && result.self_intersections_checked)
+        return _L("检查通过");
+    return _L("检查未完成");
+}
+
+} // namespace
+
+void ModelGenerationPanel::show_external_model_check_details()
+{
+    const auto check = m_workbench_check_result;
+    WorkbenchFloatingCard dialog(m_workbench_shell);
+    dialog.SetTitle(_L("模型检查结果"));
+    dialog.SetFont(m_workbench_shell->GetFont());
+    auto* root = new wxBoxSizer(wxVERTICAL);
+    auto* title = new WorkbenchStaticText(&dialog, wxID_ANY, dialog.GetTitle());
+    title->SetForegroundColour(wxColour(238, 240, 244));
+    title->SetFont(wxGetApp().bold_font());
+    root->Add(title, 0, wxEXPAND | wxBOTTOM, dialog.FromDIP(8));
+    auto* status = new WorkbenchStaticText(&dialog, wxID_ANY, external_check_status(check));
+    status->SetForegroundColour(wxColour(195, 195, 202));
+    root->Add(status, 0, wxEXPAND | wxBOTTOM, dialog.FromDIP(8));
+
+    auto* scroller = new wxScrolledWindow(&dialog, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxBORDER_NONE);
+    scroller->SetBackgroundColour(wxColour(36, 36, 40));
+    scroller->SetScrollRate(0, dialog.FromDIP(12));
+    auto* table = new wxFlexGridSizer(3, dialog.FromDIP(6), dialog.FromDIP(12));
+    table->AddGrowableCol(2);
+    std::vector<WorkbenchStaticText*> impacts;
+    const auto row = [&](const wxString& issue, const wxString& count, const wxString& impact, bool heading = false) {
+        for (size_t column = 0; column < 3; ++column) {
+            auto* label = new WorkbenchStaticText(scroller, wxID_ANY,
+                column == 0 ? issue : column == 1 ? count : impact);
+            label->SetForegroundColour(heading ? wxColour(235, 235, 235) : wxColour(183, 183, 189));
+            if (heading) label->SetFont(wxGetApp().bold_font());
+            if (!heading && column == 2) impacts.push_back(label);
+            table->Add(label, 0, column == 1 ? wxALIGN_RIGHT : wxEXPAND);
+        }
+    };
+    row(_L("问题"), _L("数量"), _L("可能影响"), true);
+    const auto defect = [&](size_t count, const wxString& name, const wxString& impact) {
+        if (count) row(name, wxNumberFormatter::ToString(wxLongLong_t(count)), impact);
+    };
+    defect(check.boundary_edges, _L("开放边"), _L("开口附近可能缺少外壳或填充。"));
+    defect(check.nonmanifold_edges, _L("非流形边"), _L("多个表面共用边，切片可能出现断面。"));
+    defect(check.nonmanifold_vertices, _L("非流形顶点"), _L("表面只在点处连接，局部可能分离。"));
+    if (check.self_intersections)
+        row(_L("表面自交"), _L("≥1"), _L("重叠区域可能产生多余或缺失的刀路。"));
+    defect(check.degenerate_faces, _L("退化面"), _L("面积为零的面可能被切片忽略。"));
+    defect(check.duplicate_faces, _L("重复面"), _L("重复的表面可能导致轮廓重叠。"));
+    defect(check.inconsistent_edges, _L("面方向不一致"), _L("内外表面可能识别错误。"));
+    if (check.status == WorkbenchCheckStatus::Running || check.status == WorkbenchCheckStatus::NotRun)
+        row(_L("拓扑检查"), "—", _L("正在检查，结果尚未生成。"));
+    else if (check.status == WorkbenchCheckStatus::Failed)
+        row(_L("拓扑检查"), "—", check.issue == WorkbenchCheckIssue::Canceled ? _L("已取消，可重新检查。") : _L("检查未完成，可重新检查。"));
+    else if (!check.self_intersections_checked)
+        row(_L("表面自交"), "—", _L("当前检查未能确认自交情况。"));
+
+    const int monitor = wxDisplay::GetFromWindow(wxGetTopLevelParent(m_workbench_shell));
+    const auto screen = wxDisplay(monitor == wxNOT_FOUND ? 0 : monitor).GetClientArea();
+    const int width = std::min(dialog.FromDIP(492), screen.width - dialog.FromDIP(24));
+    for (auto* text : impacts) text->Wrap(std::max(dialog.FromDIP(80), width - dialog.FromDIP(202)));
+    if (!impacts.empty()) {
+        auto* table_border = new wxBoxSizer(wxVERTICAL);
+        table_border->Add(table, 1, wxEXPAND | wxALL, dialog.FromDIP(10));
+        scroller->SetSizer(table_border);
+        scroller->SetMinSize(wxSize(1, std::min(table_border->CalcMin().y, std::max(dialog.FromDIP(64), screen.height / 2))));
+        scroller->FitInside();
+        root->Add(scroller, 1, wxEXPAND | wxBOTTOM, dialog.FromDIP(12));
+    } else {
+        scroller->Hide();
+    }
+    const auto action = [&dialog](const wxString& label) {
+        auto* button = workbench_button(&dialog, label);
+        button->SetBorderWidth(dialog.FromDIP(1));
+        auto border = StateColor(
+            std::pair<wxColour, int>(wxColour(96, 151, 255), StateColor::Focused),
+            std::pair<wxColour, int>(wxColour(45, 45, 49), StateColor::Normal));
+        border.setTakeFocusedAsHovered(false);
+        button->SetBorderColor(border);
+        return button;
+    };
+    auto* footer = new wxBoxSizer(wxHORIZONTAL);
+    if (can_start_workbench_check()) {
+        auto* recheck = action(_L("重新检查"));
+        footer->Add(recheck, 0);
+        recheck->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_APPLY); });
+    }
+    footer->AddStretchSpacer();
+    auto* close = action(_L("关闭"));
+    footer->Add(close, 0);
+    close->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_CANCEL); });
+    dialog.Bind(wxEVT_CHAR_HOOK, [&dialog](wxKeyEvent& event) {
+        if (event.GetKeyCode() == WXK_ESCAPE) dialog.EndModal(wxID_CANCEL);
+        else event.Skip();
+    });
+    root->Add(footer, 0, wxEXPAND);
+    auto* outer = new wxBoxSizer(wxVERTICAL);
+    outer->Add(root, 1, wxEXPAND | wxALL, dialog.FromDIP(14));
+    dialog.SetSizerAndFit(outer);
+    dialog.SetClientSize(width, outer->CalcMin().y);
+    dialog.Layout();
+    apply_workbench_floating_card_shape(&dialog, 8, dialog.GetBackgroundColour());
+    dialog.CenterOnParent();
+    close->SetFocus();
+    if (dialog.ShowModal() == wxID_APPLY) request_check_workbench();
+}
+
 void ModelGenerationPanel::show_workbench_check_details()
 {
     if (!m_workbench_shell) return;
+    if (has_external_workbench_model()) {
+        show_external_model_check_details();
+        return;
+    }
     hide_workbench_check_card();
     const auto& check = m_workbench_check_result;
     const auto model_hash = check.model_sha256;
@@ -870,6 +999,12 @@ void ModelGenerationPanel::show_workbench_check_details()
         locate->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_APPLY); });
         footer->Add(locate, 0, wxALIGN_CENTER_VERTICAL);
     }
+    WorkbenchButton* retry = nullptr;
+    if (can_start_workbench_check()) {
+        retry = workbench_button(&dialog, _L("重新检查"));
+        retry->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_RETRY); });
+        footer->Add(retry, 0, wxALIGN_CENTER_VERTICAL);
+    }
     footer->AddStretchSpacer();
     auto* close = workbench_button(&dialog, _L("关闭"));
     close->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_CLOSE); });
@@ -894,6 +1029,7 @@ void ModelGenerationPanel::show_workbench_check_details()
         const int text_width = std::max(1, width - 2 * (margin + inset));
         for (const auto& [label, value] : wrapped_rows) set_wrapped_workbench_text(label, value, text_width);
         close->SetMinSize(dialog.FromDIP(wxSize(68, 32)));
+        if (retry) retry->SetMinSize(dialog.FromDIP(wxSize(84, 32)));
         if (locate) locate->SetMinSize(dialog.FromDIP(wxSize(120, 32)));
         const auto minimum = outer->CalcMin();
         dialog.SetClientSize(wxSize(std::max(width, minimum.x), minimum.y));
@@ -911,7 +1047,10 @@ void ModelGenerationPanel::show_workbench_check_details()
     resize();
     dialog.CenterOnParent();
     close->SetFocus();
-    if (dialog.ShowModal() == wxID_APPLY && !m_preview_loading &&
+    const auto action = dialog.ShowModal();
+    if (action == wxID_RETRY) {
+        request_check_workbench();
+    } else if (action == wxID_APPLY && !m_preview_loading &&
         m_model_preview && m_model_preview->model_sha256() == model_hash) {
         m_model_preview->show_workbench_issue_faces(issue_faces);
     }
@@ -1045,7 +1184,6 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
         window->SetFont(window->GetFont());
         if (auto* button = dynamic_cast<WorkbenchButton*>(window)) button->rescale_workbench();
         else if (auto* toggle = dynamic_cast<WorkbenchSwitch*>(window)) toggle->rescale_workbench();
-        else if (auto* stepper = dynamic_cast<WorkbenchNumberStepper*>(window)) stepper->rescale_workbench();
         else if (auto* button = dynamic_cast<Button*>(window)) button->Rescale();
         if (auto* choice = dynamic_cast<ComboBox*>(window)) choice->Rescale();
         else if (auto* input = dynamic_cast<TextInput*>(window)) input->Rescale();
@@ -1054,12 +1192,16 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
         window->InvalidateBestSize();
     };
     rescale(rescale, m_workbench_shell);
-    rescale(rescale, m_workbench_history_toggle);
     rescale(rescale, m_workbench_check_card);
-    for (auto* control : {m_workbench_apply_project_filaments, m_workbench_printer_filament_trial}) {
+    if (m_workbench_view_tools)
+        for (auto* item : m_workbench_view_tools->GetChildren()) rescale(rescale, item->GetWindow());
+    rescale(rescale, m_workbench_model_info);
+    rescale(rescale, m_workbench_check_host);
+    rescale(rescale, m_workbench_overview_actions);
+    for (auto* control : {static_cast<WorkbenchButton*>(m_workbench_palette_details),
+                         m_workbench_apply_project_filaments, m_workbench_printer_filament_trial}) {
         if (!control) continue;
-        control->SetFont(Label::Body_14);
-        static_cast<WorkbenchButton*>(control)->SetIconSpacing(FromDIP(5));
+        control->SetIconSpacing(FromDIP(4));
     }
     if (m_workbench_check_card) {
         m_workbench_check_card->Fit();
@@ -1070,14 +1212,6 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
         m_workbench_logo->SetBitmap(create_scaled_bitmap("workbench_logo", m_workbench_logo, 36));
         m_workbench_logo->SetMinSize(FromDIP(wxSize(36, 36)));
     }
-    if (m_workbench_beauty_info) {
-        m_workbench_beauty_info->SetBitmap(create_scaled_bitmap("workbench_info", m_workbench_beauty_info, 12));
-        m_workbench_beauty_info->SetMinSize(FromDIP(wxSize(12, 12)));
-    }
-    const wxSize status_size = FromDIP(wxSize(100, 24));
-    m_workbench_model_status->SetFont(wxGetApp().bold_font());
-    m_workbench_model_status->SetMinSize(status_size);
-    m_workbench_model_status->SetMaxSize(status_size);
     auto* search = static_cast<TextInput*>(m_workbench_history_search->GetParent());
     auto search_icon = ScalableBitmap(search, "workbench_search", 12).bmp().ConvertToImage();
     search_icon.Replace(0, 0, 0, 235, 235, 235);
@@ -1091,8 +1225,9 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
     search_text->SetMinSize(wxSize(-1, text_height));
     search_text->SetSize(wxSize(search_text->GetSize().x, text_height));
     search->SetSize(wxSize(search->GetSize().x, FromDIP(26)));
-    m_workbench_settings->SetMinSize(FromDIP(wxSize(280, -1)));
-    m_workbench_history_panel->SetMinSize(FromDIP(wxSize(280, 200)));
+    m_workbench_settings->SetMinSize(FromDIP(wxSize(workbench_overview_settings_width, -1)));
+    m_workbench_shell->GetSizer()->GetItem(m_workbench_settings)->SetBorder(FromDIP(workbench_overview_panel_gap));
+    m_workbench_history_panel->SetMinSize(FromDIP(wxSize(workbench_overview_history_width, 200)));
     static_cast<wxScrolledWindow*>(m_workbench_shell)->SetScrollRate(FromDIP(12), 0);
     if (m_finishing_workbench) {
         m_model_preview->GetParent()->SetMinSize(FromDIP(wxSize(420, 480)));
@@ -1112,23 +1247,29 @@ void ModelGenerationPanel::layout_workbench_history_toggle(bool force)
         layout_mounted_workbench_history_sidebar();
         return;
     }
-    if (!m_workbench_shell || m_workbench_history_home || m_shutdown ||
+    if (!m_workbench_stage || !m_workbench_shell || m_workbench_history_home || m_shutdown ||
         !m_workbench_shell->IsShownOnScreen()) return;
     bool layout_needed = update_workbench_history_visibility() || force;
+    if (layout_needed) m_workbench_stage->Layout();
     auto* viewport = m_model_preview->workbench_viewport_window();
     if (!viewport) return;
-    const wxRect viewport_rect(m_workbench_shell->ScreenToClient(viewport->ClientToScreen(wxPoint())),
-        viewport->GetClientSize());
-    const wxSize toggle_size = m_workbench_shell->FromDIP(workbench_history_handle_size());
-    const auto toggle_rect = workbench_history_toggle_bounds(m_workbench_shell->GetClientSize(),
-        viewport_rect, toggle_size, m_workbench_history_panel->IsShown()
-            ? std::optional<int>(m_workbench_shell->ScreenToClient(
-                m_workbench_history_panel->ClientToScreen(wxPoint())).x) : std::nullopt);
+    auto* overlay = m_workbench_history_toggle->GetParent();
+    const wxRect viewport_rect = viewport->GetRect();
+    wxRect visible = viewport_rect;
+    visible.Intersect(overlay->GetClientRect());
+    visible.Intersect(wxRect(overlay->ScreenToClient(m_workbench_shell->ClientToScreen(wxPoint())),
+        m_workbench_shell->GetClientSize()));
+    const wxSize toggle_size = overlay->FromDIP(workbench_history_handle_size());
+    const auto toggle_rect = workbench_history_toggle_bounds(visible.GetSize(),
+        wxRect(viewport_rect.GetPosition() - visible.GetPosition(), viewport_rect.GetSize()),
+        toggle_size, std::nullopt);
     if (!toggle_rect) return;
     m_workbench_history_toggle->SetMinSize(toggle_size);
     m_workbench_history_toggle->SetMaxSize(toggle_size);
-    if (m_workbench_history_toggle->GetRect() != *toggle_rect) {
-        m_workbench_history_toggle->SetSize(*toggle_rect);
+    wxRect bounds(*toggle_rect);
+    bounds.Offset(visible.GetPosition());
+    if (m_workbench_history_toggle->GetRect() != bounds) {
+        m_workbench_history_toggle->SetSize(bounds);
         layout_needed = true;
     }
     if (layout_needed) {
@@ -1163,84 +1304,56 @@ void ModelGenerationPanel::apply_workbench_snapshot()
         ? model_hint + _L("：") + from_u8(m_model_preview->original_appearance_error()) : model_hint;
     m_model_preview->set_workbench_palette_hint(original_appearance_reason);
     update_workbench_history_actions();
-    const auto title_path = !m_finishing_candidate.empty() && !m_finishing_source.empty()
-        ? m_finishing_source : m_displayed_model_path;
-    bool accepted = !m_finishing_accepted_path.empty() && title_path == m_finishing_accepted_path;
-    for (const auto& entry : m_library_entries) {
-        if (entry.model_path != title_path) continue;
-        accepted = accepted || entry.accepted_finishing;
-        break;
+    if (!model_unavailable && m_model_preview->has_model()) {
+        const auto format_count = [](size_t value) {
+            return wxNumberFormatter::ToString(static_cast<wxLongLong_t>(value));
+        };
+        const auto dimensions = m_model_preview->workbench_display_dimensions();
+        const std::array values{
+            _L("三角面"),
+            format_count(m_model_preview->triangle_count()),
+            format_count(m_model_preview->vertex_count()),
+            wxString::Format(_L("%.1f×%.1f×%.1fmm"), dimensions.x(), dimensions.y(), dimensions.z())
+        };
+        for (size_t row = 0; row < values.size(); ++row)
+            layout_changed = set_workbench_label(m_workbench_model_info_values[row], values[row]) || layout_changed;
     }
-    const wxString check_status = from_u8(workbench_check_status_line(snapshot.check));
-    const bool check_canceled = snapshot.check.issue == WorkbenchCheckIssue::Canceled;
-    wxString model_status;
-    switch (state.status) {
-    case PostGenerationUiState::Status::Empty: model_status = _L("未加载"); break;
-    case PostGenerationUiState::Status::Loading: model_status = _L("加载中"); break;
-    case PostGenerationUiState::Status::Ready: model_status = accepted ? _L("已处理") : _L("就绪"); break;
-    case PostGenerationUiState::Status::Editing: model_status = _L("编辑中"); break;
-    case PostGenerationUiState::Status::Processing: model_status = _L("处理中"); break;
-    case PostGenerationUiState::Status::CandidateReady: model_status = _L("候选就绪"); break;
-    case PostGenerationUiState::Status::ComparingBefore: model_status = _L("处理前"); break;
-    case PostGenerationUiState::Status::Error: model_status = _L("加载失败"); break;
-    }
-    auto status_tone = post_generation_status_tone(
-        state.status, m_model_preview && m_model_preview->original_comparison_enabled());
-    if (state.status == PostGenerationUiState::Status::Ready ||
-        (state.status == PostGenerationUiState::Status::CandidateReady && m_workbench_auto_repair)) {
-        switch (workbench_check_outcome(snapshot.check, m_native_workbench_partition_running ||
-                m_workbench_check_running || (m_workbench_auto_repair && m_finishing_running))) {
-        case WorkbenchCheckOutcome::Pending:
-            model_status = _L("等待检查"); status_tone = PostGenerationStatusTone::Accent; break;
-        case WorkbenchCheckOutcome::Processing:
-            model_status = _L("检查处理中"); status_tone = PostGenerationStatusTone::Accent; break;
-        case WorkbenchCheckOutcome::Passed:
-            model_status = check_status; status_tone = PostGenerationStatusTone::Success; break;
-        case WorkbenchCheckOutcome::Failed:
-            model_status = check_status;
-            status_tone = check_canceled ? PostGenerationStatusTone::Neutral : PostGenerationStatusTone::Error;
-            break;
-        }
-    }
-    set_workbench_label(m_workbench_model_status, model_status);
-    set_workbench_tooltip(m_workbench_model_status, model_status);
-    const wxColour status_colour = workbench_status_colour(status_tone);
-    if (m_workbench_model_status->GetForegroundColour() != status_colour) {
-        m_workbench_model_status->SetForegroundColour(status_colour);
-        m_workbench_model_status->Refresh(false);
-    }
-    if (m_workbench_model_info) set_workbench_enabled(m_workbench_model_info, !model_unavailable);
-    const bool show_loading_status = m_workbench_load_error || m_preview_loading;
+    // The history transition supplies its own progress and cancel card.
+    const bool show_loading_status = m_workbench_load_error || (m_preview_loading && !m_history_open);
     const bool show_filament_error = !model_unavailable && !m_workbench_printer_filament_error.empty();
-    const bool show_status = show_loading_status || show_filament_error;
-    layout_changed = set_workbench_shown(m_workbench_state_status, show_status) || layout_changed;
-    if (show_status) {
-        const wxString message = show_loading_status ? m_status->GetLabel() : from_u8(m_workbench_printer_filament_error);
-        set_workbench_tooltip(m_workbench_state_status,
-            m_workbench_load_error ? m_result_summary->GetLabel() : message);
-        layout_changed = set_wrapped_workbench_text(m_workbench_state_status, message,
-            std::max(FromDIP(200), m_workbench_view_host->GetClientSize().x - FromDIP(16)), true) || layout_changed;
-    }
-    if (m_workbench_settings_editing != m_workbench_editing) {
-        // Move whole sizer groups, keeping their controls and Beauty session alive.
-        for (size_t index = 1; index < m_workbench_settings_groups.size(); ++index)
-            m_workbench_settings_sections->Detach(m_workbench_settings_groups[index]);
-        for (size_t index = 0; index < 2; ++index)
-            m_workbench_settings_sections->Insert(index,
-                m_workbench_settings_groups[m_workbench_editing ? 2 - index : 1 + index], 0, wxEXPAND);
-        m_workbench_settings_editing = m_workbench_editing;
-        if (m_workbench_beauty_heading)
-            m_workbench_beauty_heading->SetLabel(m_workbench_editing ? _L("模型美化") : _L("3D 美颜"));
-        m_workbench_palette_heading->SetLabel(m_workbench_editing ? _L("目标色数") : _L("多色模型"));
+    const bool show_beauty_entry_check = m_beauty_entry_pending && m_beauty_color_gate_state == BeautyColorGateState::Checking;
+    wxString status_message;
+    if (show_loading_status)
+        status_message = m_status->GetUnwrappedLabel();
+    else if (show_beauty_entry_check)
+        status_message = from_u8(m_beauty_color_gate_message);
+    else if (show_filament_error)
+        status_message = from_u8(m_workbench_printer_filament_error);
+    set_workbench_tooltip(m_workbench_state_status,
+        m_workbench_load_error ? m_result_summary->GetLabel() : status_message);
+    status_message.Replace("\r", "");
+    status_message.Replace("\n", " ");
+    if (m_workbench_state_status->GetLabelText() != status_message)
+        m_workbench_state_status->SetLabelText(status_message);
+    const bool legacy_editing = m_workbench_editing && !m_beauty_overlay_bar;
+    if (m_workbench_settings_editing != legacy_editing) {
+        for (auto* group : m_workbench_settings_groups)
+            m_workbench_settings_sections->Detach(group);
+        for (size_t index = 0; index < m_workbench_settings_groups.size(); ++index)
+            m_workbench_settings_sections->Add(
+                m_workbench_settings_groups[legacy_editing ? 1 - index : index], 0, wxEXPAND);
+        m_workbench_settings_editing = legacy_editing;
+        m_workbench_palette_heading->SetLabel(legacy_editing ? _L("目标色数") : _L("多色模型"));
         m_workbench_settings_scroll->Scroll(-1, 0);
         layout_changed = true;
     }
-    layout_changed = set_workbench_shown(m_workbench_settings, true) || layout_changed;
+    const bool overview = !m_workbench_editing;
+    layout_changed = set_workbench_shown(m_workbench_settings, overview) || layout_changed;
     const bool finishing_ready = m_model_preview_ready && is_nonempty_model(m_displayed_model_path);
-    const bool show_finishing_panel = m_workbench_editing &&
+    const bool show_finishing_panel = m_workbench_editing && !m_beauty_overlay_bar &&
         (finishing_ready || m_finishing_running || !m_finishing_candidate.empty());
     layout_changed = set_workbench_shown(m_finishing_panel, show_finishing_panel) || layout_changed;
-    const bool show_beauty_actions = m_workbench_editing && !m_workbench_check_running &&
+    const bool show_beauty_actions = m_workbench_editing && !m_beauty_overlay_bar && !m_workbench_check_running &&
         !(m_workbench_auto_repair && (m_finishing_running || !m_finishing_candidate.empty()));
     layout_changed = set_workbench_shown(m_workbench_footer, show_beauty_actions) || layout_changed;
     const bool history_was_shown = m_workbench_history_panel->IsShown();
@@ -1255,27 +1368,60 @@ void ModelGenerationPanel::apply_workbench_snapshot()
         device ? _L("使用原生设备耗材同步流程") : _L("当前没有可同步的同型号设备；可离线配置耗材"));
     const bool check_processing = m_native_workbench_partition_running || m_workbench_check_running ||
         (m_workbench_auto_repair && m_finishing_running);
-    const bool topology_normal = !check_processing && snapshot.check.status == WorkbenchCheckStatus::Normal &&
-        snapshot.check.candidate_status != RepairCandidateStatus::Ready && snapshot.candidate_path.empty() && !snapshot.dirty;
-    layout_changed = set_workbench_label(m_workbench_check,
-        m_workbench_check_running ? _L("取消") : topology_normal ? _L("通过") :
-        check_canceled ? _L("重新检查") : _L("检查")) || layout_changed;
-    wxColour check_colour(190, 190, 196);
-    if (check_processing || snapshot.check.candidate_status == RepairCandidateStatus::Ready ||
-        snapshot.check.status == WorkbenchCheckStatus::Running ||
-        snapshot.check.status == WorkbenchCheckStatus::Attention)
-        check_colour = wxColour(255, 194, 39);
-    else if (snapshot.check.status == WorkbenchCheckStatus::Normal)
-        check_colour = wxColour(91, 205, 137);
-    else if (!check_canceled && (snapshot.check.status == WorkbenchCheckStatus::Invalid ||
-                                 snapshot.check.status == WorkbenchCheckStatus::Failed))
-        check_colour = wxColour(255, 128, 112);
-    if (m_workbench_check_status->GetForegroundColour() != check_colour) {
-        static_cast<WorkbenchButton*>(m_workbench_check)->SetTextColor(StateColor(check_colour));
-        m_workbench_check_status->SetForegroundColour(check_colour);
+    const bool canceling_check = (m_workbench_check_running && m_workbench_check_cancel &&
+            m_workbench_check_cancel->load()) ||
+        (m_native_workbench_partition_running && m_native_workbench_partition_cancel &&
+            m_native_workbench_partition_cancel->load()) ||
+        (m_workbench_auto_repair && m_finishing_running && m_finishing_canceled &&
+            m_finishing_canceled->load());
+    const auto check_outcome = workbench_check_outcome(snapshot.check, check_processing);
+    auto tone = PostGenerationStatusTone::Neutral;
+    switch (check_outcome) {
+    case WorkbenchCheckOutcome::Pending: break;
+    case WorkbenchCheckOutcome::Processing: tone = PostGenerationStatusTone::Accent; break;
+    case WorkbenchCheckOutcome::Passed: tone = PostGenerationStatusTone::Success; break;
+    case WorkbenchCheckOutcome::Failed:
+        if (snapshot.check.issue != WorkbenchCheckIssue::Canceled) tone = PostGenerationStatusTone::Error;
+        break;
     }
-    set_workbench_enabled(m_workbench_check,
-        m_workbench_check_running || can_start_workbench_check());
+    if (snapshot.external_model && !model_unavailable) {
+        switch (snapshot.check.status) {
+        case WorkbenchCheckStatus::Attention:
+        case WorkbenchCheckStatus::Invalid: tone = PostGenerationStatusTone::Information; break;
+        case WorkbenchCheckStatus::Normal:
+            tone = snapshot.check.self_intersections_checked ? PostGenerationStatusTone::Success : PostGenerationStatusTone::Neutral;
+            break;
+        case WorkbenchCheckStatus::Failed: tone = PostGenerationStatusTone::Neutral; break;
+        default: tone = PostGenerationStatusTone::Accent; break;
+        }
+    }
+    layout_changed = set_workbench_label(m_workbench_check_heading,
+        snapshot.external_model ? _L("模型检查") : _L("修复结果")) || layout_changed;
+    const auto check_colour = workbench_status_colour(tone);
+    if (m_workbench_check->GetForegroundColour() != check_colour) {
+        m_workbench_check->SetForegroundColour(check_colour);
+        m_workbench_check->SetTextColor(StateColor(check_colour));
+    }
+    const bool check_has_result = !model_unavailable &&
+        (snapshot.external_model || check_outcome == WorkbenchCheckOutcome::Passed ||
+            check_outcome == WorkbenchCheckOutcome::Failed);
+    const bool can_check = can_start_workbench_check();
+    set_workbench_enabled(m_workbench_check, check_processing ? !canceling_check : check_has_result || can_check);
+    const auto check_status = snapshot.external_model && !model_unavailable
+        ? external_check_status(snapshot.check) : from_u8(workbench_check_status_line(snapshot.check));
+    wxString check_label = check_status;
+    if (check_processing)
+        check_label = canceling_check ? _L("取消中…") :
+            snapshot.external_model ? _L("检查中") : _L("取消检查");
+    else if (!snapshot.external_model && check_outcome == WorkbenchCheckOutcome::Pending)
+        check_label = can_check ? _L("检查") : _L("待检查");
+    else if (tone == PostGenerationStatusTone::Success)
+        check_label.Prepend(wxString::FromUTF8("●  "));
+    layout_changed = set_workbench_label(m_workbench_check, check_label) || layout_changed;
+    const bool download_available = can_download_workbench_model();
+    set_workbench_enabled(m_workbench_download, download_available);
+    set_workbench_tooltip(m_workbench_download, download_available ? _L("下载当前已保存的 GLB 模型") :
+        _L("当前模型就绪且编辑已保存后可以下载。"));
     for (wxWindow* color : m_workbench_project_colors->GetChildren())
         set_workbench_enabled(color, snapshot.can_edit_project_colors);
     if (m_workbench_apply_project_filaments) {
@@ -1289,11 +1435,9 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     wxString suite_capacity_hint;
     if (m_workbench_printer_filament_trial) {
         const auto* honor_suite = m_model_preview ? m_model_preview->active_honor_filament_suite() : nullptr;
-        const auto* catalog_choice = m_model_preview ? m_model_preview->selected_honor_filament_suite_in_catalog() : nullptr;
-        const auto* capacity_suite = catalog_choice ? catalog_choice : honor_suite;
         const auto* bundle = wxGetApp().preset_bundle;
-        const auto suite_compatibility = capacity_suite && bundle
-            ? PrinterFilamentConfig::honor_suite_compatibility(*bundle, *capacity_suite)
+        const auto suite_compatibility = honor_suite && bundle
+            ? PrinterFilamentConfig::honor_suite_compatibility(*bundle, *honor_suite)
             : PrinterFilamentConfig::HonorSuiteCompatibility{};
         const bool capacity_blocked = !model_unavailable && suite_compatibility.needs_more_physical_nozzles;
         const auto card = m_model_preview
@@ -1327,16 +1471,17 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     }
     if (m_workbench_project_summary) {
         const auto& filaments = snapshot.printer_filaments;
-        wxString summary = wxString::FromUTF8(filaments.printer)+
-            wxString::Format(_L("\n%llu 个喷嘴 · %llu 个实体槽位"),static_cast<unsigned long long>(filaments.nozzles),
+        wxString summary = wxString::Format(_L("%llu 个喷嘴 · %llu 个实体槽位"),
+                static_cast<unsigned long long>(filaments.nozzles),
                 static_cast<unsigned long long>(filaments.physical_count)) +
             (filaments.idle_nozzles ? wxString::Format(_L(" · %llu 个喷嘴空闲"), static_cast<unsigned long long>(filaments.idle_nozzles)) : wxString{}) +
             (model_unavailable || snapshot.apply_filaments_reason.empty()
                 ? wxString{} : "\n" + wxString::FromUTF8(snapshot.apply_filaments_reason));
         if (!suite_capacity_hint.empty())
             summary += "\n" + suite_capacity_hint;
+        set_workbench_tooltip(m_workbench_project_summary, wxString::FromUTF8(filaments.printer));
         layout_changed = set_wrapped_workbench_text(m_workbench_project_summary, summary,
-            FromDIP(235), true) || layout_changed;
+            FromDIP(292), true) || layout_changed;
     }
     set_workbench_enabled(m_workbench_palette_details,
         state.can_edit && m_finishing_candidate.empty() && original_appearance_available &&
@@ -1344,33 +1489,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     set_workbench_tooltip(m_workbench_palette_details, original_appearance_available
         ? _L("查看和调整当前模型配色") : original_appearance_reason);
     m_model_preview->set_workbench_palette_editable(state.can_edit && m_finishing_candidate.empty());
-    if (m_workbench_base) {
-        std::string base_reason;
-        const bool base_available = m_model_preview->round_base_preview_available(&base_reason);
-        const bool base_enabled = m_model_preview->round_base_preview_enabled();
-        if (m_workbench_base->GetValue() != base_enabled)
-            m_workbench_base->SetValue(base_enabled);
-        set_workbench_enabled(m_workbench_base, state.can_edit && base_available);
-        set_workbench_tooltip(m_workbench_base, base_available
-            ? _L("添加 3 mm 圆形底座，保留主体尺寸")
-            : wxString::FromUTF8(base_reason));
-    }
-    if (m_workbench_original) {
-        const bool comparison_available = original_appearance_available;
-        const bool comparison_enabled = m_model_preview->original_comparison_enabled();
-        if (m_workbench_original->GetValue() != comparison_enabled)
-            m_workbench_original->SetValue(comparison_enabled);
-        set_workbench_enabled(m_workbench_original, comparison_available);
-        set_workbench_tooltip(m_workbench_original, comparison_available
-            ? _L("并排显示当前模型与导入时的原贴图、顶点色或材质色")
-            : original_appearance_reason);
-    }
-    if (m_workbench_grid) {
-        const bool grid_visible = m_model_preview->workbench_grid_visible();
-        if (m_workbench_grid->GetValue() != grid_visible)
-            m_workbench_grid->SetValue(grid_visible);
-        set_workbench_enabled(m_workbench_grid, m_model_preview->has_model());
-    }
+    refresh_workbench_view_tools(state.can_edit, original_appearance_available, original_appearance_reason);
     const bool can_import = snapshot.can_import_for_slicing && is_nonempty_model(m_displayed_model_path);
     if (auto* portrait = FindWindowByName("portrait_r6_entry", m_workbench_shell)) {
         set_workbench_enabled(portrait, snapshot.actions.can_edit && snapshot.portrait_available);
@@ -1382,28 +1501,14 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     }
     layout_changed = set_workbench_label(m_workbench_slicing, _L("去切片")) || layout_changed;
     set_workbench_enabled(m_workbench_slicing, can_import);
-    set_workbench_tooltip(m_workbench_check, topology_normal
-        ? _L("拓扑正常；点击重新检查") : _L("检查并修复模型，复检通过后自动保存新版本；原模型保留。"));
     const auto* honor_progress = workbench_honor_optimization_status();
-    wxString check_text = honor_progress ? from_u8(honor_progress) :
+    wxString check_tooltip = canceling_check ? _L("正在取消检查修复……") : honor_progress ? from_u8(honor_progress) :
         m_native_workbench_partition_running ? from_u8(m_workbench_operation_notice) :
         m_workbench_auto_repair && m_finishing_running ? _L("正在保存修复结果……") :
         check_status;
-    wxString check_tooltip = check_text;
-    if (!honor_progress && !m_native_workbench_partition_running && !m_finishing_running) {
-        const auto next_step = workbench_check_next_step(snapshot.check);
-        if (!next_step.empty()) check_tooltip += "\n" + from_u8(next_step);
-    }
-    set_workbench_tooltip(m_workbench_check_status, check_tooltip);
-    layout_changed = set_wrapped_workbench_text(m_workbench_check_status, check_text,
-        FromDIP(210), false) || layout_changed;
-    if (m_workbench_check_info) {
-        const bool has_details = snapshot.check.status != WorkbenchCheckStatus::NotRun ||
-            !snapshot.check.summary.empty() || !snapshot.check.repair_reason.empty();
-        set_workbench_enabled(m_workbench_check_info, has_details);
-        set_workbench_tooltip(m_workbench_check_info,
-            has_details ? _L("查看检查详情") : _L("完成一次模型检查后可查看详情"));
-    }
+    if (check_has_result && !check_processing)
+        check_tooltip += "\n" + (snapshot.external_model ? _L("点击查看检查结果") : _L("点击查看修复详情"));
+    set_workbench_tooltip(m_workbench_check, check_tooltip);
     const auto trial = m_model_preview->color_trial_state();
     const bool honor_suite_active = m_model_preview->active_honor_filament_suite() != nullptr;
     const size_t palette_count = m_model_preview->workbench_palette_color_count();
@@ -1423,16 +1528,22 @@ void ModelGenerationPanel::apply_workbench_snapshot()
             ? _L("当前预览使用的逻辑颜色数量") : trial.honor_suite_fallback_reason
         : original_appearance_reason);
     layout_changed = set_wrapped_workbench_text(m_workbench_palette_status, palette_status,
-        FromDIP(210), true) || layout_changed;
-    layout_changed = set_workbench_shown(m_workbench_palette_status, !palette_status.empty()) || layout_changed;
+        FromDIP(292), true) || layout_changed;
+    const bool show_palette_status = appearance_state != WorkbenchOriginalAppearanceState::Available ||
+        honor_suite_active || palette_count == 0;
+    layout_changed = set_workbench_shown(m_workbench_palette_status, show_palette_status && !palette_status.empty()) ||
+        layout_changed;
     if (layout_changed) {
         m_workbench_shell->Layout();
+        m_workbench_view_host->Layout();
         layout_workbench_history_toggle(true);
     } else layout_workbench_history_toggle();
     if (!history_was_shown && m_workbench_history_scroller->IsShownOnScreen())
         request_library_thumbnails(true);
-    // The card uses the final viewport, after footer/history layout is complete.
+    layout_workbench_overview();
+    // The check dialog uses the final viewport after the history layout.
     update_workbench_check_card();
+    refresh_beauty_overlay();
     publish_workbench_state();
     m_refreshing_workbench_layout = false;
     queue_workbench_check();

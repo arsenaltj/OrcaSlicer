@@ -23,6 +23,7 @@ enum class LoadStrategy
     AssembleParts = 256,
     External3mfGeometry = 512,
     DesktopProject = 1024,
+    PreserveMesh = 2048,
 
     Restore = 0x10000 | LoadModel | LoadConfig | LoadAuxiliary | Silence,
 };

@@ -1,3 +1,5 @@
+#include "ExternalWorkbenchModel.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/ModelGenerationPanel.hpp"
 #include "slic3r/GUI/Redesign/RedesignMessageDialog.hpp"
 #include "BeautyWorkbenchControls.hpp"
@@ -104,7 +106,7 @@ bool ModelGenerationPanel::update_workbench_history_visibility()
     bool changed = false;
     if (!m_workbench_import_feedback && m_workbench_history_panel->IsShown() != open)
         changed = m_workbench_history_panel->Show(open);
-    const bool show_toggle = mounted || m_finishing_workbench;
+    const bool show_toggle = mounted || (m_finishing_workbench && !m_workbench_editing);
     if (toggle->IsShown() != show_toggle)
         changed = toggle->Show(show_toggle) || changed;
     const bool return_history = !mounted && m_workbench_editing;
@@ -160,6 +162,8 @@ void ModelGenerationPanel::restore_workbench_import_history()
     if (!m_history_mount_lease.restore()) return;
     auto* home = m_workbench_history_home;
     m_workbench_history_home = nullptr;
+    if (home == m_workbench_stage)
+        m_workbench_history_panel->SetBackgroundColour(workbench_overview_history_fill);
     update_workbench_history_visibility();
     home->Layout();
     layout_workbench_history_toggle(true);
@@ -212,6 +216,7 @@ void ModelGenerationPanel::mount_workbench_history_sidebar(wxWindow* parent)
         return;
     }
 
+    m_workbench_history_toggle->Hide();
     layout_mounted_workbench_history_sidebar();
     load_library_entries(true);
     refresh_workbench_history();
@@ -364,10 +369,41 @@ void ModelGenerationPanel::update_region_mode()
 }
 
 
+bool ModelGenerationPanel::has_external_workbench_model() const
+{
+    return !m_displayed_model_path.empty() && external_workbench_model(m_external_workbench_model);
+}
+
+bool ModelGenerationPanel::external_workbench_color_texture() const
+{
+    return external_workbench_has_texture(m_external_workbench_model, m_external_workbench_plate);
+}
+
+void ModelGenerationPanel::select_external_workbench_plate(size_t plate)
+{
+    if (!can_download_workbench_model() || !has_external_workbench_model() || plate == m_external_workbench_plate ||
+        plate >= m_external_workbench_model["plates"].size()) return;
+    const auto& target = m_external_workbench_model["plates"][plate];
+    try {
+        const auto path = external_workbench_path(ModelGenerationPresentation::generated_models_root(),
+            target.value("edited", target.value("preview", std::string())));
+        const auto hash = target.value("edited_sha256", target.value("sha256", std::string()));
+        auto request = std::make_shared<ModelHistoryOpenRequest>();
+        request->external_model = m_external_workbench_model;
+        const auto job = target.value("edit_job", m_external_workbench_model.value("job", m_displayed_model_job_id));
+        if (!load_library_entry(path, {}, {}, {}, {}, false, {}, {}, {}, job, from_path(path.filename()),
+                false, {}, request, hash))
+            throw std::runtime_error("The archived preview could not be opened.");
+    } catch (const std::exception&) {
+        wxMessageBox(_L("无法读取这个预览盘。"), _L("模型读取失败"), wxOK | wxICON_ERROR, wxGetTopLevelParent(this));
+    }
+}
+
 PostGenerationWorkbenchState ModelGenerationPanel::workbench_snapshot() const
 {
     PostGenerationWorkbenchState state;
     state.actions = post_generation_ui_state();
+    state.external_model = has_external_workbench_model();
     state.revision = m_sequence;
     state.asset_id = m_displayed_model_job_id;
     state.model_path = m_displayed_model_path.string();
@@ -388,7 +424,8 @@ PostGenerationWorkbenchState ModelGenerationPanel::workbench_snapshot() const
     }
     state.editing = m_workbench_editing;
     state.workbench_presented = m_workbench_presented;
-    state.modal_blocking = workbench_modal_navigation_blocked(m_finishing_workbench,
+    state.modal_blocking = (m_finishing_workbench && m_workbench_presented && m_workbench_editing) ||
+        workbench_modal_navigation_blocked(m_finishing_workbench,
         m_workbench_presented, workbench_honor_optimization_status() != nullptr, m_workbench_check_card_visible,
         m_workbench_check_running, m_workbench_auto_repair && m_finishing_running,
         m_native_workbench_partition_running, m_workbench_check_result);
@@ -434,9 +471,9 @@ PostGenerationWorkbenchState ModelGenerationPanel::workbench_snapshot() const
     const bool candidate_pending = !state.candidate_path.empty() ||
         state.check.candidate_status == RepairCandidateStatus::Generating ||
         state.check.candidate_status == RepairCandidateStatus::Ready;
-    const bool topology_safe = workbench_topology_accepted(state.check);
+    const bool topology_safe = state.external_model || workbench_topology_accepted(state.check);
     state.can_import_for_slicing = state.actions.can_import && !candidate_pending && !state.dirty && topology_safe;
-    if (!m_workbench_check_running && !m_native_workbench_partition_running &&
+    if (!state.external_model && !m_workbench_check_running && !m_native_workbench_partition_running &&
         (state.check.status == WorkbenchCheckStatus::Attention || state.check.status == WorkbenchCheckStatus::Invalid))
         state.check.status = WorkbenchCheckStatus::Failed;
     if (m_model_preview && !m_model_preview->project_matching_valid() &&
@@ -460,7 +497,7 @@ PostGenerationWorkbenchState ModelGenerationPanel::workbench_snapshot() const
 
 bool ModelGenerationPanel::settings_printer_switch_blocked() const
 {
-    return m_workbench_import_running || m_workbench_import_feedback || m_workbench_check_card_visible ||
+    return m_workbench_editing || m_workbench_import_running || m_workbench_import_feedback || m_workbench_check_card_visible ||
         m_apply_filaments_saving || m_beauty_restore_running || m_finishing_running ||
         !m_finishing_candidate.empty() || m_portrait_draft_before || m_workbench_honor_semantic_active ||
         m_honor_suite_partition_pending ||
@@ -471,9 +508,10 @@ bool ModelGenerationPanel::settings_printer_switch_blocked() const
 bool ModelGenerationPanel::can_replace_model_asset() const
 {
     if (m_asset_replace_guard && !m_asset_replace_guard()) return false;
-    return !m_shutdown && !m_library_removals->active() && !m_history_open && !m_preview_loading && !m_beauty_restore_running && !m_workbench_import_feedback && !m_portrait_draft_before &&
+    return !m_shutdown && !m_workbench_editing && !m_library_removals->active() && !m_history_open && !m_preview_loading && !m_beauty_restore_running && !m_workbench_import_feedback && !m_portrait_draft_before &&
         !(m_portrait_task && m_portrait_task->snapshot().running()) && post_generation_asset_switch_allowed(
-        m_busy || m_preview_download_in_flight || m_workbench_check_running || m_workbench_import_running,
+        m_busy || m_preview_download_in_flight || (m_workbench_check_running && !has_external_workbench_model()) ||
+            m_workbench_import_running,
         m_finishing_running,
         (m_beauty_transactions && m_beauty_transactions->processing()) ||
             (m_model_preview && m_model_preview->semantic_processing()),
@@ -496,6 +534,7 @@ void ModelGenerationPanel::set_workbench_listener(PostGenerationWorkbenchListene
 
 void ModelGenerationPanel::publish_workbench_state()
 {
+    if (!m_save_and_return && m_workbench_editing) m_after_beauty_save = {};
     if (!m_shutdown && m_workbench_listener) m_workbench_listener(workbench_snapshot());
 }
 
@@ -520,9 +559,11 @@ void ModelGenerationPanel::set_workbench_presented(bool presented)
     m_workbench_presented = active;
     ++m_workbench_presentation_sequence;
     if (!active) {
+        if (m_beauty_entry_pending) cancel_beauty_color_gate();
+        if (m_workbench_editing && m_model_preview) m_model_preview->cancel_beauty_edit_input();
         m_native_workbench_partition_retry.reset();
         finish_workbench_check_timing("presentation-left");
-        if (m_model_preview) m_model_preview->close_workbench_palette_details();
+        if (m_model_preview) m_model_preview->set_workbench_palette_editable(false);
         if (m_model_preview) m_model_preview->observe_overlay_frame({});
         if (m_model_preview) m_model_preview->cancel_view_navigation();
         m_workbench_check_card_visible = false;
@@ -531,20 +572,22 @@ void ModelGenerationPanel::set_workbench_presented(bool presented)
         m_workbench_honor_semantic_context.clear();
         m_workbench_honor_semantic_geometry.clear();
         m_workbench_honor_semantic_message.clear();
+        layout_workbench_overview();
         hide_workbench_check_card();
     } else {
         reveal_workbench_history();
         queue_workbench_surface_refresh(true);
         ensure_workbench_check();
     }
+    refresh_beauty_overlay();
     publish_workbench_state();
 }
 
-void ModelGenerationPanel::prepare_workbench_presentation(std::function<void()> ready)
+void ModelGenerationPanel::prepare_workbench_presentation(std::function<void(bool)> complete)
 {
     set_workbench_presented(false);
     m_workbench_preparing = true;
-    m_workbench_preparation_ready = std::move(ready);
+    m_workbench_preparation_complete = std::move(complete);
     reveal_workbench_history();
     queue_workbench_surface_refresh();
 }
@@ -559,7 +602,7 @@ void ModelGenerationPanel::present_workbench_restore_frame()
 void ModelGenerationPanel::cancel_workbench_presentation()
 {
     m_workbench_preparing = false;
-    m_workbench_preparation_ready = {};
+    m_workbench_preparation_complete = {};
     ++m_workbench_surface_revision;
     if (m_model_preview) {
         m_model_preview->observe_presentation_frame({});
@@ -603,13 +646,16 @@ bool ModelGenerationPanel::request_open_workbench()
 
 bool ModelGenerationPanel::request_enter_beauty()
 {
-    if (!post_generation_ui_state().can_edit) return false;
+    if (!m_workbench_presented || m_workbench_editing || m_beauty_entry_pending ||
+        m_workbench_check_card_visible || !m_finishing_candidate.empty() || !post_generation_ui_state().can_edit)
+        return false;
     return request_beauty_color_gate(true);
 }
 
-bool ModelGenerationPanel::request_return_overview()
+bool ModelGenerationPanel::request_return_overview(std::function<void()> after_return)
 {
     if (m_shutdown) return false;
+    if (m_workbench_editing && m_beauty_overlay_bar) m_model_preview->cancel_beauty_edit_input();
     const auto ui = post_generation_ui_state();
     const bool processing = ui.status == PostGenerationUiState::Status::Loading ||
         ui.status == PostGenerationUiState::Status::Processing ||
@@ -627,14 +673,14 @@ bool ModelGenerationPanel::request_return_overview()
     // to do with it so Save always operates on the edited version.
     if (m_workbench_editing && m_finishing_before) {
         wxWeakRef<ModelGenerationPanel> weak(this);
-        auto restored = [weak](bool ok) {
+        auto restored = [weak, after_return = std::move(after_return)](bool ok) mutable {
             if (!weak || weak->m_shutdown) return;
             if (!ok) {
                 weak->m_workbench_operation_notice = "无法恢复修改后预览，已留在美颜工作台。";
                 weak->refresh_model_finishing(); return;
             }
             weak->m_beauty_compare_draft.reset(); weak->m_finishing_before = false;
-            weak->request_return_overview();
+            weak->request_return_overview(std::move(after_return));
         };
         if (m_beauty_compare_draft) restore_beauty_candidate_async(*m_beauty_compare_draft, std::move(restored));
         else if (!m_finishing_candidate.empty()) show_finishing_version_async(m_finishing_candidate, std::move(restored));
@@ -660,39 +706,67 @@ bool ModelGenerationPanel::request_return_overview()
                 ? _L("当前修改尚未保存。保存会生成新版本，原模型不会被覆盖。")
                 : _L("当前耗材配置与模型配色不兼容，无法保存。可以放弃修改并返回，或留在此处恢复兼容配置。"),
             _L("返回模型总览"), options);
-        if (can_save && answer == wxID_YES) return request_save_and_return();
+        if (can_save && answer == wxID_YES) {
+            const bool accepted = request_save_and_return();
+            if (accepted && m_save_and_return)
+                m_after_beauty_save = std::move(after_return);
+            else if (accepted && !m_workbench_editing && after_return)
+                CallAfter(std::move(after_return));
+            return accepted;
+        }
         if (answer != wxID_NO) return false;
         wxWeakRef<ModelGenerationPanel> weak(this);
-        discard_model_finishing_async([weak](bool restored) {
-            if (weak && !weak->m_shutdown && restored && !weak->beauty_session_has_changes())
+        discard_model_finishing_async([weak, after_return = std::move(after_return)](bool restored) {
+            if (weak && !weak->m_shutdown && restored && !weak->beauty_session_has_changes()) {
                 weak->complete_return_overview();
+                if (after_return) weak->CallAfter(after_return);
+            }
         });
         return false;
     }
     complete_return_overview();
+    if (after_return) CallAfter(std::move(after_return));
     return true;
 }
 
 void ModelGenerationPanel::complete_return_overview()
 {
+    auto after_save = std::exchange(m_after_beauty_save, {});
     m_beauty_entry_pending = false;
     m_beauty_compare_draft.reset();
+    if (m_workbench_editing && m_beauty_overlay_bar) m_beauty_session->close_manual_history();
     m_beauty_session->clear_draft();
     m_finishing_before = false;
     m_workbench_editing = false;
     update_finishing_selection();
     refresh_model_finishing();
     refresh_post_generation_workbench();
+    if (after_save) CallAfter(std::move(after_save));
 }
 
 bool ModelGenerationPanel::request_workbench_color_matching()
 {
     const auto state = workbench_snapshot();
     if (!state.can_import_for_slicing || (!m_color_matching && !m_workbench_import)) return false;
+    if (state.external_model && m_workbench_import) {
+        AI::ModelImportRequest request;
+        request.artifact.local_path = m_displayed_model_path.string();
+        request.artifact.job_id = m_displayed_model_job_id;
+        request.external_workbench_source = m_external_workbench_model;
+        request.external_workbench_source["selected_plate"] = m_external_workbench_plate;
+        request.topology_check_sha256 = m_model_preview->model_sha256();
+        request.apply_round_base_preparation = m_model_preview->round_base_preview_enabled() &&
+            external_workbench_supports_base(m_external_workbench_model, m_external_workbench_plate);
+        m_model_preview->close_workbench_palette_popups();
+        return m_workbench_import([request = std::move(request)](const auto&, WorkbenchImportPrepared prepared) {
+            prepared(request);
+            return true;
+        });
+    }
     if (!m_workbench_import) return finish_workbench_color_matching(nullptr, {});
 
     // A floating palette should not be part of the retained workbench frame.
-    m_model_preview->close_workbench_palette_details();
+    m_model_preview->close_workbench_palette_popups();
     wxWeakRef<ModelGenerationPanel> weak(this);
     return m_workbench_import([weak](std::shared_ptr<WorkbenchImportSession> session, WorkbenchImportPrepared prepared) {
         const auto discard = [prepared] { prepared(std::nullopt); };
@@ -754,8 +828,7 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
         }
         const auto& match = *prepared_match;
         if (!match.matched) {
-            const bool ambiguous = !match.ambiguous_colors.empty();
-            if (!ambiguous && !match.can_show_import_comparison()) {
+            if (!match.can_show_import_comparison()) {
                 m_workbench_operation_notice = match.error.empty()
                     ? "当前没有可用的打印机耗材配置。" : match.error;
                 refresh_post_generation_workbench();
@@ -773,21 +846,8 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
             };
             prepared(std::nullopt);
             if (!current()) return true;
-            auto action = WorkbenchImportColorAction::Close;
-            if (ambiguous) {
-                RedesignConfirmationOptions options;
-                options.style = 0;
-                options.dismiss_result = wxID_CANCEL;
-                style_workbench_color_confirmation(options);
-                options.actions = {{wxID_YES, _L("映射耗材并去切片"), true},
-                                   {wxID_CANCEL, _L("返回工作台"), false}};
-                if (show_redesign_confirmation(m_workbench_shell,
-                        _L("模型颜色对应多个同色耗材槽位。确认映射后将保存模型版本并进入切片页。"),
-                        _L("确认耗材映射"), options) == wxID_YES)
-                    action = WorkbenchImportColorAction::MapToModel;
-            } else {
-                action = show_workbench_import_color_comparison(m_workbench_shell, match.import_comparison);
-            }
+            const auto action = show_workbench_import_color_comparison(
+                m_workbench_shell, match.import_comparison, WorkbenchColorDestination::Slice);
             if (action == WorkbenchImportColorAction::Close) return true;
             if (!current()) {
                 if (weak && !weak->m_shutdown) {
@@ -841,6 +901,12 @@ bool ModelGenerationPanel::prepare_workbench_import_request_async(AI::ModelImpor
 {
     Presentation::assert_gui_thread();
     if (m_shutdown || !m_model_preview || !session || !session->valid()) return false;
+    if (request.external_workbench_source.is_object()) {
+        wxGetApp().CallAfter([completion = std::move(completion), request = std::move(request)]() mutable {
+            completion(std::move(request), {});
+        });
+        return true;
+    }
     const auto portrait = capture_portrait_import_preparation(request);
     nlohmann::json native_reference, native_check;
     if (native_workbench_context_matches(m_native_workbench_context) &&
@@ -921,6 +987,7 @@ bool ModelGenerationPanel::request_enable_portrait(bool enabled)
 
 bool ModelGenerationPanel::request_save_and_return()
 {
+    if (m_workbench_editing && m_beauty_overlay_bar && m_model_preview->beauty_edit_input_pending()) return false;
     if (!post_generation_ui_state().can_edit) return false;
     if (m_workbench_editing) {
         if (!beauty_color_match_current()) {
@@ -952,7 +1019,8 @@ bool ModelGenerationPanel::request_save_and_return()
             m_save_and_return = false;
             return false;
         }
-        export_semantic_candidate();
+        if (m_model_preview->beauty_surface_paint_dirty()) export_beauty_paint_candidate();
+        else export_semantic_candidate();
         if (!m_finishing_running) m_save_and_return = false;
     }
     else if (!m_finishing_candidate.empty()) accept_model_finishing();

@@ -41,6 +41,7 @@ add_executable(${_TEST_NAME}_tests
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
     test_lazy.cpp
+    test_labeled_static_box.cpp
     test_prebuild_queue.cpp
     test_staged_build.cpp
     test_network_versions.cpp
@@ -108,6 +109,7 @@ add_executable(${_TEST_NAME}_tests
     test_plugin_install.cpp
     test_plugin_lifecycle.cpp
     test_plugin_resource_texture.cpp
+    test_plugin_printer_asset.cpp
     test_plugin_printer_agent.cpp
     test_post_processor.cpp
     test_printhost.cpp

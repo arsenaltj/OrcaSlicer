@@ -35,6 +35,20 @@ public:
     bool start_discovery(bool start, bool sending) override;
     PrinterDiscoveryBackendStatus discovery_status() const override;
 
+    struct DiscoveredDevice {
+        std::string id;
+        std::string name;
+        std::string address;
+    };
+    struct DiscoverySnapshot {
+        PrinterDiscoveryBackendStatus status;
+        std::vector<DiscoveredDevice> devices;
+    };
+
+    // The picker can run discovery without publishing into the live DeviceManager.
+    uint64_t start_read_only_discovery();
+    DiscoverySnapshot discovery_snapshot() const;
+
     enum class ProbeError {
         None = 0,
         AuthenticationRequired,
@@ -69,7 +83,8 @@ private:
     };
 
     void worker_loop();
-    void run_discovery(uint64_t generation);
+    uint64_t queue_discovery(bool start, bool read_only);
+    void run_discovery(uint64_t generation, bool read_only);
     ProbeBatchResult probe_candidates(const PrinterDiscoveryRequest& request,
                                       const std::vector<PrinterDiscoveryCandidate>& candidates,
                                       const std::function<bool()>& cancelled) const;
@@ -82,7 +97,9 @@ private:
     mutable std::mutex m_discovery_mutex;
     std::condition_variable m_discovery_changed;
     PrinterDiscoveryBackendStatus m_discovery_status;
+    std::vector<DiscoveredDevice> m_discovered_devices;
     bool m_request_pending {false};
+    bool m_read_only_request {false};
     bool m_shutdown {false};
     std::atomic<uint64_t> m_generation {0};
     std::thread m_discovery_thread;

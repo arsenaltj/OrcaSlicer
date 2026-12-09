@@ -268,6 +268,7 @@ void ModelGenerationPanel::queue_honor_suite_after_native_partition()
 bool ModelGenerationPanel::ensure_native_workbench_partition(
     NativeWorkbenchPartitionConsumers consumers)
 {
+    if (has_external_workbench_model()) return false;
     const auto has_consumer = [consumers](NativeWorkbenchPartitionConsumer consumer) {
         return PP::native_workbench_partition_requested(consumers, consumer);
     };

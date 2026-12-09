@@ -1,3 +1,63 @@
+# WORKSPACE-TABS｜工作台、切片与打印
+
+**PR #106 修复**　桌面 3MF 工程确认替换后可在无进度回调时提交。首次生成预览支持没有历史元数据，美颜界面使用画笔可用的耗材槽位。Windows Release 和 365 项定向回归通过，桌面工程实窗取消与重试待补，既有原生计数器并发审查项待处置。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-review-fixes-20261209)
+
+**主线**　`task/upstream-backport-followups-20261205`。当前改动提交为 `2d11b5e558`，同步团队集成 `18ea321dae`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-team-sync-20261208)
+
+**本轮**　同步团队的智能和高级创作页签。合并参考图文件框、历史输入回填和工作台首帧事务，保留外部 3MF 盘组、当前预设及顶部提示。
+
+**未结**　运行中切换到 125% 时已有预览一度偏移，重切后恢复。工程暂存后的首帧失败与取消、工作台和导航的完整缩放走查仍待实窗复测。
+
+**下一步**　从隔离入口试用。源版本和实窗覆盖见验证记录。 [合并验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/team-integration-sync-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
+
+**计划变更**　导入和原生工程交接复用已验收的 3MF 规则，创作页输入由原历史选择回填。 [3MF 导入规则](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-3mf-policy-20261208)
+
+
+---
+
+# BEAUTY-OVERVIEW-SYNC｜美颜总览与 3MF 分盘
+
+**主线**　本地候选 `3be93fb097` 已合入团队集成 `430fe958a17`，包含远端开发主线 `12c4f82d594`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#beauty-overview-sync-20261207)
+
+**本轮**　修复安装版外部多色 3MF 预览描述超限和读取期间停在切片页。Windows Release、358 项定向回归、原复现样本 962,590 面回读、隔离主窗冷启动与工程切片交接通过。新版安装包和便携包已生成并完成核验。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/installed-import-fix-20261208/verification.md) · [交付记录](D:/TEST/packages/current/beauty-workbench-import-fix/delivery.json)
+
+**未结**　新安装包的资源管理器冷启动、已有窗口及文件选择的加载阶段实窗，取消和错误后重试。切回已切片盘的原生侧栏文案、切盘取消和 100%/125% 完整走查待复核。旧包及 CPack 中间文件清理受到自动审批拒绝。
+
+**下一步**　安装修复包，用资源管理器和软件内文件选择补验读取阶段工作台显示及失败重试。 [新版安装包](D:/TEST/packages/current/beauty-workbench-import-fix/Honor_Forge_Studio_Internal_1.0.0.6_20261208-3be93fb097-snapshot-1f009e65c4_x64.exe)
+
+**计划变更**　外部模型接受时即进入工作台，沿用历史打开事务提交和恢复模型。原生多色预览改为保序顶点色编码。 [安装版故障修复](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#installed-external-import-fix-20261208)
+
+---
+
+
+# EXTERNAL-WORKBENCH-IMPORT｜外部模型单文件导入
+
+**主线**　`task/upstream-backport-followups-20261205@27155a443ea`。[主计划](../plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-workbench-import-20261207)
+
+**本轮**　接通 Windows 单文件入口、源文件归档、只读检查和多盘 3MF。固定 Release 和 105 项定向回归通过。
+
+**未结**　安装关联和 DPI 矩阵。同步团队主线后的集成与文件关联自动检查已通过。
+
+**下一步**　用当前候选补资源管理器关联实窗。双盘切换、历史重开和去切片已在最新隔离版验收。[验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/verification.md)
+
+**计划变更**　外部来源的拓扑检查提供风险信息，工程与原始几何通过原生读取器交接。
+
+---
+
+# WORKBENCH-IMPORT-20261207｜工作台导入等待与重试
+
+**主线**　后三笔回补本地候选 `task/upstream-backport-followups-20261205@f7ea1c779c1`。[主计划](../plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-import-20261207)
+
+**本轮**　修复工作台计时器绑定。两套 Windows Release 重建，73 项原生定向回归通过。新版隔离窗口的同一进程连续导入两份模型，两次均提交工作台。
+
+**未结**　原复现 OBJ 文件框重叠、取消和坏文件后重试，以及历史重开。
+
+**下一步**　从隔离入口完成剩余实窗用例。通过后更新原候选入口。[隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/打开导入修复隔离版.cmd)
+
+**计划变更**　首帧超过 15 秒显示慢加载提示，模态退出后继续当前请求。
+
+---
+
 # JOURNEY-BREAKPOINTS｜工作台到本地导出（2026-12-05）
 
 **主线**　复用 `task/mainline-bugfix` 向 `codex/team/integration` 提交，实窗基线为 `16337e566b`。[主计划与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#journey-breakpoints-20261205)

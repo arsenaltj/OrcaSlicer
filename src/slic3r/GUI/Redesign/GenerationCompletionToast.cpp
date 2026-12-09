@@ -88,7 +88,7 @@ GenerationCompletionToast::GenerationCompletionToast(wxWindow* owner)
 wxWindow* GenerationCompletionToast::layout_window()
 {
 #ifdef __WXMSW__
-    if (m_error) return m_owner;
+    if (m_kind != Kind::GenerationComplete) return m_owner;
 #endif
     return this;
 }
@@ -176,8 +176,8 @@ bool GenerationCompletionToast::update_native_surface() {
 
 bool GenerationCompletionToast::update_layout([[maybe_unused]] bool use_layered_text) {
     auto* window = layout_window();
-    m_icon = create_scaled_bitmap(m_error ? "inline_generation_error" : "inline_generation_success", window, icon_dip);
-    if (!m_error) {
+    m_icon = create_scaled_bitmap(m_kind == Kind::Error ? "inline_generation_error" : "inline_generation_success", window, icon_dip);
+    if (m_kind == Kind::GenerationComplete) {
         m_body = window->FromDIP(wxSize(298, 48));
         m_lines = {wxString::FromUTF8("模型生成完成啦～快去工作台编辑吧！")};
         return false;
@@ -217,15 +217,15 @@ void GenerationCompletionToast::place_window() {
     const auto& window = *layout_window();
     const auto size = m_body + window.FromDIP(wxSize(20, 22));
     const auto origin = m_owner->ClientToScreen(wxPoint(0, 0));
-    wxPoint point(origin.x + (m_owner->GetClientSize().x - size.x) / 2, origin.y + window.FromDIP(m_error ? 64 : 6));
-    if (m_error) {
+    wxPoint point(origin.x + (m_owner->GetClientSize().x - size.x) / 2, origin.y + window.FromDIP(m_kind == Kind::Error ? 64 : 6));
+    if (m_kind != Kind::GenerationComplete) {
         const int display_index = wxDisplay::GetFromWindow(m_owner);
         const auto area = wxDisplay(static_cast<unsigned>(display_index == wxNOT_FOUND ? 0 : display_index)).GetClientArea();
         point.x = std::clamp(point.x, area.x, std::max(area.x, area.GetRight() - size.x + 1));
         point.y = std::clamp(point.y, area.y, std::max(area.y, area.GetBottom() - size.y + 1));
     }
 #ifdef __WXMSW__
-    if (m_error) {
+    if (m_kind != Kind::GenerationComplete) {
         // Apply the final physical bounds after the move's DPI notification.
         if (GetScreenPosition() != point) Move(point);
         const wxRect bounds(point, size);
@@ -269,10 +269,13 @@ void GenerationCompletionToast::position() {
     Refresh(false);
 }
 void GenerationCompletionToast::present() {
-    m_error = false; m_message.clear(); show_for_interval();
+    m_kind = Kind::GenerationComplete; m_message.clear(); show_for_interval();
 }
 void GenerationCompletionToast::present_error(const wxString& message) {
-    m_error = true; m_message = message; show_for_interval();
+    m_kind = Kind::Error; m_message = message; show_for_interval();
+}
+void GenerationCompletionToast::present_info(const wxString& message) {
+    m_kind = Kind::Info; m_message = message; show_for_interval();
 }
 void GenerationCompletionToast::show_for_interval() {
     if (!m_owner->IsShownOnScreen()) return;
@@ -292,7 +295,8 @@ void GenerationCompletionToast::trace(const char* action) const {
     wxString enabled;
     if (wxGetEnv("ORCASLICER_UI_LATENCY_TRACE", &enabled) && enabled == "1")
         BOOST_LOG_TRIVIAL(info) << "[UiGenerationToast] action=" << action
-            << " kind=" << (m_error ? "error" : "success") << " presentation=" << m_presentation
+            << " kind=" << (m_kind == Kind::Error ? "error" : m_kind == Kind::Info ? "info" : "success")
+            << " presentation=" << m_presentation
             << " elapsed_ms=" << m_timing.elapsed_ms(GenerationToastTiming::Clock::now())
             << " body_width_dip=" << ToDIP(m_body.x) << " body_height_dip=" << ToDIP(m_body.y);
 }

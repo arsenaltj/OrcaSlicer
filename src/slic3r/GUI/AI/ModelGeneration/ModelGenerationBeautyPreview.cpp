@@ -89,6 +89,10 @@ void apply_workbench_parameter_theme(wxWindow* parameters)
 }
 void ModelGenerationPanel::preview_model_finishing()
 {
+    if (has_external_workbench_model() && m_finishing_tool && m_finishing_tool->GetSelection() == 3) {
+        m_finishing_status->SetLabel(_L("外部模型可运行只读检查。"));
+        return;
+    }
     if (m_busy || m_shutdown || m_beauty_restore_running || m_workbench_check_running || !m_model_preview_ready) return;
     if (!m_finishing_workbench && !m_finishing_candidate.empty() && !m_finishing_before &&
         !m_model_preview->showing_model(m_finishing_source)) {

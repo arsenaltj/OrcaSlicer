@@ -231,6 +231,8 @@ struct ModelImportRequest
     bool topology_risk_confirmed {false};
     std::string topology_risk_reason;
     std::string topology_check_sha256;
+    // Verified native source and per-plate workbench version references.
+    nlohmann::json external_workbench_source;
 };
 
 enum class ModelImportOutcome

@@ -64,11 +64,7 @@
 
 !macro HFA_AppValues OP ROOT HANDLE BASE
   !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}" "FriendlyAppName" "@HONOR_PRODUCT_NAME@"
-  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}\SupportedTypes" ".obj" ""
-  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}\SupportedTypes" ".glb" ""
-  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}\SupportedTypes" ".stl" ""
-  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}\SupportedTypes" ".3mf" ""
-!macroend
+@HONOR_MODEL_ASSOC_SUPPORTED_TYPES@!macroend
 
 !macro HFA_AddType ROOT HANDLE BASE EXT ID DESCRIPTION
   !insertmacro HFA_Add ${ROOT} ${HANDLE} "${BASE}" "${ID}\shell\open\command" "" `${HFA_COMMAND}`

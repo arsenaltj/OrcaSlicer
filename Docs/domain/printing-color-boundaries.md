@@ -24,6 +24,7 @@
 - 当前生成请求默认输出GLB，本地模型加载与后处理支持OBJ/GLB；具体格式以任务产物元数据和实际文件为准。`color-intent.v1.json`是OBJ交接链路的伴随契约，不能假定每个GLB都具有该文件。客户端schema/hash校验只证明检查覆盖的文件关联，不证明SmartSlicing已使用意图生成配方。
 - 生成模型不等于Orca项目3MF。项目3MF包含项目/配置语义，生成模块不应自行拥有这些状态；已实现的GLB载入和候选导出，与制造母版的完整目标分别判断。
 - 生成阶段结束于产物交付；导入、试切、正式切片/G-code 和机器执行分别需要证据。导入成功不应隐式改变预设或触发切片。
+- 美颜蒙层从入场时已确认的耗材绑定取色。色板、当前色块和吸色共用可涂槽位，按实际槽号区分同 RGB 耗材。新笔划可用的槽位限于 Orca 能编码的第 1–32 槽。历史模型已有的面级和子面级槽位随入场外观一起保留，供擦除还原。[表面涂色](../../src/slic3r/GUI/AI/ModelGeneration/BeautySurfacePaint.hpp)
 
 依据：[生成产物](../../src/slic3r/AI/Contracts/GeneratedModelArtifact.hpp)、[请求默认格式](../../src/slic3r/GUI/AIModelGenerationClient.hpp)、[客户端校验](../../src/slic3r/GUI/AIModelGenerationClient.cpp)、[OBJ/GLB载入](../../src/slic3r/GUI/AI/Model/ModelArtifact.cpp)、[候选导出](../../src/slic3r/GUI/AI/ModelGeneration/ModelGenerationBeautyExport.cpp)、[Orca适配器](../../src/slic3r/GUI/AI/Orca/OrcaWorkspaceAdapter.cpp)。
 

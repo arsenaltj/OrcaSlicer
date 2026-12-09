@@ -6,6 +6,7 @@ CMake and CPack on PATH also exercise the real production hook wiring.
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -21,6 +22,9 @@ PRODUCT = json.loads((ROOT / "config/product.json").read_text(encoding="utf-8"))
 EXE = f"{PRODUCT}.exe"
 APP = rf"Applications\{EXE}"
 FORMATS = ("obj", "glb", "stl", "3mf")
+SUPPORTED_TYPES = tuple(re.findall(r'"(\.[a-z0-9]+)"',
+    re.search(r"external_model_extensions\s*\{([^}]+)\}",
+              (ROOT / "src/libslic3r/Format/ExternalModelFileTypes.hpp").read_text(encoding="utf-8"))[1]))
 MAKENSIS = os.environ.get("NSIS_MAKENSIS") or shutil.which("makensis.exe")
 CMAKE = shutil.which("cmake.exe")
 CPACK = shutil.which("cpack.exe") or (str(Path(CMAKE).with_name("cpack.exe")) if CMAKE else None)
@@ -38,8 +42,13 @@ class AssociationTests(unittest.TestCase):
         self.install.mkdir()
         (self.install / EXE).touch()
         template = (ROOT / "cmake/WindowsModelFileAssociations.nsh.in").read_text(encoding="utf-8")
+        supported = "".join(
+            rf'  !insertmacro ${{OP}} ${{ROOT}} ${{HANDLE}} "${{BASE}}" "${{HFA_APP}}\SupportedTypes" "{suffix}" ""' + "\n"
+            for suffix in SUPPORTED_TYPES
+        )
         (self.directory / "association.nsh").write_text(
-            template.replace("@HONOR_PRODUCT_NAME@", PRODUCT).replace("@HONOR_PRODUCT_EXE@", EXE),
+            template.replace("@HONOR_PRODUCT_NAME@", PRODUCT).replace("@HONOR_PRODUCT_EXE@", EXE)
+            .replace("@HONOR_MODEL_ASSOC_SUPPORTED_TYPES@", supported),
             encoding="utf-8",
         )
         for action in ("Register", "Unregister"):
@@ -115,9 +124,10 @@ SectionEnd
             (APP, "FriendlyAppName"): PRODUCT,
             (APP + r"\shell\open\command", ""): command,
         }
+        for suffix in SUPPORTED_TYPES:
+            values[(APP + r"\SupportedTypes", suffix)] = ""
         for ext in FORMATS:
             progid = "HonorForgeStudio." + ext.upper()
-            values[(APP + r"\SupportedTypes", "." + ext)] = ""
             values[(progid, "")] = ext.upper() + " 3D Model"
             values[(progid, "FriendlyTypeName")] = ext.upper() + " 3D Model"
             values[(progid + r"\DefaultIcon", "")] = f'"{exe}",0'

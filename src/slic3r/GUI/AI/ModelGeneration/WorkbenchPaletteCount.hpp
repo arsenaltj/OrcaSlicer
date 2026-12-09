@@ -9,6 +9,15 @@
 
 namespace Slic3r::GUI {
 
+inline int workbench_wheel_color_count(int current, int rotation, int wheel_delta, int& remainder)
+{
+    const auto movement = static_cast<std::int64_t>(remainder) + rotation;
+    const int delta = std::max(1, wheel_delta);
+    remainder = int(movement % delta);
+    const auto count = std::int64_t(current) + movement / delta;
+    return int(std::clamp(count, std::int64_t(1), std::int64_t(PreviewPalette::max_preview_colors)));
+}
+
 // GUI-thread input queue. Keep the active slot occupied until completion,
 // including when its model or selection has already been invalidated.
 class WorkbenchPaletteCountRequests {

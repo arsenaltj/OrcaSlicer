@@ -1,4 +1,7 @@
     bool is_redesign_shell_active() const { return m_redesign_shell_active; }
+#ifdef __WXMSW__
+    void request_external_model_import(const std::vector<boost::filesystem::path>& files);
+#endif
     bool settings_printer_switch_blocked() const;
     void settings_printer_switch_applied();
     void SetTitle(const wxString& title) override;

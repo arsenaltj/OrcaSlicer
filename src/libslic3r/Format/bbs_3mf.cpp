@@ -1334,6 +1334,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_invalid_reserved_plate_metadata { false };
         std::vector<std::string> m_config_xml_path;
         PlateDataMaps m_plater_data;
+        std::map<const PlateData*, std::map<std::pair<int, int>, int>> m_plate_instances;
         PlateData* m_curr_plater;
         CurrentInstance m_curr_instance;
 
@@ -1617,6 +1618,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_curr_characters.clear();
         //BBS: plater data init
         m_plater_data.clear();
+        m_plate_instances.clear();
         m_curr_instance.object_id = -1;
         m_curr_instance.instance_id = -1;
         m_curr_instance.identify_id = 0;
@@ -2673,21 +2675,19 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
             }
             const auto& archive_profiles = it->second->workbench_layer_profiles;
+            const auto& members = m_plate_instances[it->second];
 
             current_plate_data = plate_data_list[it->first - 1];
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", top_thumbnail_file=%1%, pick_thumbnail_file=%2%")%plate_data_list[it->first-1]->top_file %plate_data_list[it->first-1]->pick_file;
             it++;
 
-            //update the arrange order
-            std::map<int, std::pair<int, int>>::iterator map_it = current_plate_data->obj_inst_map.begin();
-            while (map_it != current_plate_data->obj_inst_map.end()) {
-                int obj_index, obj_id = map_it->first, inst_index = map_it->second.first;
+            for (const auto& [member, identify_id] : members) {
+                const auto [obj_id, inst_index] = member;
                 IndexToPathMap::iterator index_iter = m_index_paths.find(obj_id);
                 if (index_iter == m_index_paths.end()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__
                         << boost::format(", can not find object from plate's obj_map, id=%1%, skip this object")%obj_id;
-                    map_it++;
                     continue;
                 }
                 Id temp_id = std::make_pair(index_iter->second, index_iter->first);
@@ -2695,27 +2695,26 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 if (object_item == m_objects.end()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__
                         << boost::format(", can not find object from plate's obj_map, ID <%1%, %2%>, skip this object")%index_iter->second %index_iter->first;
-                    map_it++;
                     continue;
                 }
-                obj_index = object_item->second;
+                const auto obj_index = object_item->second;
 
                 if (obj_index >= m_model->objects.size()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__ << boost::format("invalid object id %1%\n")%obj_index;
-                    map_it++;
                     continue;
                 }
-                ModelObject* obj =  m_model->objects[obj_index];
-                if (inst_index >= obj->instances.size()) {
+                ModelObject* obj = m_model->objects[obj_index];
+                if (inst_index < 0 || size_t(inst_index) >= obj->instances.size()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__ << boost::format("invalid instance id %1%\n")%inst_index;
-                    map_it++;
                     continue;
                 }
-                ModelInstance* inst =  obj->instances[inst_index];
-                inst->loaded_id = map_it->second.second;
+                obj->instances[inst_index]->loaded_id = identify_id;
+                // External geometry already copied the raw plate members above,
+                // including invalid or duplicate assignments for caller validation.
+                if (plate_id <= 0 && !m_external_geometry)
+                    current_plate_data->objects_and_instances.emplace_back(obj_index, inst_index);
                 if (const auto curve = archive_profiles.find(obj_id); curve != archive_profiles.end())
                     current_plate_data->workbench_layer_profiles.emplace(obj->id().id, curve->second);
-                map_it++;
             }
             if (archive_profiles.size() != current_plate_data->workbench_layer_profiles.size())
                 BOOST_LOG_TRIVIAL(warning) << "Ignoring workbench layer profiles without a matching plate object";
@@ -5325,6 +5324,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         if (m_external_geometry)
             m_curr_plater->objects_and_instances.emplace_back(m_curr_instance.object_id, m_curr_instance.instance_id);
         m_curr_plater->obj_inst_map.emplace(m_curr_instance.object_id, std::make_pair(m_curr_instance.instance_id, m_curr_instance.identify_id));
+        m_plate_instances[m_curr_plater].emplace(
+            std::make_pair(m_curr_instance.object_id, m_curr_instance.instance_id), m_curr_instance.identify_id);
         m_curr_instance.object_id = m_curr_instance.instance_id = -1;
         m_curr_instance.identify_id = 0;
         return true;
@@ -10182,8 +10183,20 @@ bool load_bbs_3mf(const char* path, DynamicPrintConfig* config, ConfigSubstituti
                     bool* is_bbl_3mf, bool* is_orca_3mf, Semver* file_version, Import3mfProgressFn proFn, LoadStrategy strategy, BBLProject *project, int plate_id)
 {
     g_last_bbs_error.clear();
-    if (path == nullptr || config == nullptr || model == nullptr)
+    if (path == nullptr || config == nullptr || config_substitutions == nullptr || model == nullptr)
         return false;
+
+    PlateDataPtrs discarded_plates;
+    std::vector<Preset*> discarded_presets;
+    Semver discarded_version;
+    ScopeGuard release_discarded([&] {
+        release_PlateData_list(discarded_plates);
+        for (auto* preset : discarded_presets)
+            delete preset;
+    });
+    if (plate_data_list == nullptr) plate_data_list = &discarded_plates;
+    if (project_presets == nullptr) project_presets = &discarded_presets;
+    if (file_version == nullptr) file_version = &discarded_version;
 
     // All import should use "C" locales for number formatting.
     CNumericLocalesSetter locales_setter;

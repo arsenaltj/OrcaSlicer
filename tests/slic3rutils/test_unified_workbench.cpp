@@ -52,26 +52,27 @@ TEST_CASE("Failed replacement and library handoffs preserve the committed creati
     CHECK(context.anchor()->advanced);
 }
 
-TEST_CASE("Page round trips retain the workflow lock and remembered workbench view", "[UnifiedWorkbench][CreationWorkflow][UiRedesign]")
+TEST_CASE("Tab round trips retain the workflow lock and remembered Slice view", "[UnifiedWorkbench][CreationWorkflow][UiRedesign]")
 {
-    const auto view = GENERATE(RedesignModelView::Workbench, RedesignModelView::Slicing, RedesignModelView::Preview);
+    const auto view = GENERATE(RedesignModelView::Slicing, RedesignModelView::Preview);
     RedesignPageCoordinator pages;
     CreationWorkbenchContext context;
     WorkbenchOpenRequest request;
     request.origin = WorkbenchOpenRequest::Origin::Smart;
     request.entry.job_id = "job"; request.entry.model_path = "model.obj"; request.return_context = "smart";
     context.stage(request); context.finish(true);
-    pages.select_view(view);
+    pages.select_route(RedesignWorkspacePage::Slice, view);
     for (int i = 0; i < 20; ++i) {
-        pages.select_page(RedesignWorkspacePage::Image);
+        pages.select_route(RedesignWorkspacePage::Image);
         CHECK(context.locked());
-        pages.select_page(RedesignWorkspacePage::Model);
-        CHECK(pages.view() == view);
+        pages.select_route(RedesignWorkspacePage::Model);
+        CHECK(pages.view() == RedesignModelView::Workbench);
+        CHECK(pages.slice_view() == view);
         CHECK(context.locked());
     }
     context.restore_editing();
     CHECK_FALSE(context.locked());
-    CHECK(pages.view() == view);
+    CHECK(pages.slice_view() == view);
 }
 
 TEST_CASE("An explicit return prevents old handoff completion from relocking creation", "[UnifiedWorkbench][CreationWorkflow]")

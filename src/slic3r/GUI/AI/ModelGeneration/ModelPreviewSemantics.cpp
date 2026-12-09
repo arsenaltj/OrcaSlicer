@@ -1,5 +1,9 @@
 #include "ModelPreview3D.hpp"
 #include "BeautyColorPaint.hpp"
+#include "BeautySurfacePaint.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Tesselate.hpp"
+#include "BeautyWorkbenchColorGate.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/stdpaths.h>
 
@@ -259,11 +263,12 @@ ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palett
     WorkbenchSurfacePalette result;
     const auto& mesh = m_semantic_source ? m_semantic_source->mesh :
         m_region_editor->ready() ? m_region_editor->mesh() : m_pending_mesh;
-    const auto& vertex = m_semantic_source ? m_semantic_source->vertex_colors :
+    const auto trial = m_color_trial->state();
+    const bool baked = m_baked_surface_paint && !trial.enabled;
+    const auto& vertex = !baked && m_semantic_source ? m_semantic_source->vertex_colors :
         m_region_editor->ready() ? m_region_editor->vertex_colors() : m_pending_vertex_colors;
     if (mesh.indices.empty()) return result;
 
-    const auto trial = m_color_trial->state();
     std::map<size_t, size_t> honor_face_slots;
     std::map<std::tuple<size_t, uint8_t, uint8_t>, size_t> honor_subface_slots;
     if (trial.source == 1 && honor_suite_v2_appearance_active() &&
@@ -316,7 +321,7 @@ ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palett
     result.faces.reserve(mesh.indices.size());
     for (size_t face = 0; face < mesh.indices.size(); ++face) {
         PreviewPalette::Color color {.7f, .7f, .7f};
-        if (m_semantic_source && m_semantic_source->face_colors.size() == mesh.indices.size()) {
+        if (!baked && m_semantic_source && m_semantic_source->face_colors.size() == mesh.indices.size()) {
             const auto& rgba = m_semantic_source->face_colors[face];
             color = {rgba[0], rgba[1], rgba[2]};
         } else if (vertex.size() == mesh.vertices.size()) {
@@ -410,8 +415,362 @@ bool ModelPreview3D::restore_beauty_face_colors(const FaceColorOverrides& colors
     }
 }
 
+struct ModelPreview3D::BeautyPaintInput {
+    std::shared_ptr<const AI::VertexColorRegionEditor> editor;
+    BeautySurfacePaint paint;
+    std::shared_ptr<const BeautySurfacePaint::Snapshot> committed;
+    std::unique_ptr<BeautySurfacePaint::View> view;
+    BeautySurfacePaint::Pick pick;
+    std::optional<size_t> slot;
+    float edge_limit {0.f};
+    bool base_visible {false};
+    bool dragging {false}, changed {false}, needs_upload {false};
+    std::vector<std::unique_ptr<GLModel>> models;
+
+    BeautyPaintInput(std::shared_ptr<const AI::VertexColorRegionEditor> source,
+                     const AI::ModelMatchedColors& entry)
+        : editor(std::move(source)), paint(editor->mesh(), entry),
+          committed(std::make_shared<const BeautySurfacePaint::Snapshot>())
+    {}
+
+    void apply(const BeautySurfacePaint::Footprint& footprint)
+    {
+        if (paint.paint(*view, footprint, edge_limit, pick, slot, base_visible))
+            changed = needs_upload = true;
+    }
+
+    void restore(const std::shared_ptr<const BeautySurfacePaint::Snapshot>& state)
+    {
+        paint.restore(*state);
+        committed = state;
+        changed = dragging = false;
+        needs_upload = true;
+    }
+};
+
+void ModelPreview3D::prepare_beauty_surface_paint(const AI::ModelMatchedColors& entry)
+{
+    end_beauty_surface_paint();
+    m_beauty_paint_entry = entry;
+    ensure_region_editor(false);
+}
+
+void ModelPreview3D::end_beauty_surface_paint()
+{
+    m_beauty_paint_slot.reset();
+    m_beauty_paint_entry.reset();
+    m_beauty_paint_input.reset();
+    if (m_canvas) m_canvas->Refresh(false);
+}
+
+std::vector<PrinterFilamentPreview::NativeColorSlot> ModelPreview3D::beauty_surface_palette() const
+{
+    return m_beauty_paint_entry ? BeautySurfacePaint::paintable_slots(*m_beauty_paint_entry)
+                               : std::vector<PrinterFilamentPreview::NativeColorSlot>{};
+}
+
+bool ModelPreview3D::ensure_beauty_surface_paint()
+{
+    if (m_beauty_paint_input) return true;
+    if (!m_beauty_paint_entry || !ensure_region_editor(false) || cell_editing()) return false;
+    const auto& editor = m_leaf_editing ? m_leaf_editing->canonical_editor : m_region_editor;
+    try {
+        m_beauty_paint_input = std::make_shared<BeautyPaintInput>(editor, *m_beauty_paint_entry);
+    } catch (const std::exception& error) {
+        BOOST_LOG_TRIVIAL(warning) << "Beauty paint preparation failed: " << error.what();
+        show_region_preparation_status(_L("无法准备当前模型的表面涂色。"));
+        return false;
+    }
+    return true;
+}
+
+bool ModelPreview3D::beauty_surface_paint_dirty() const
+{
+    return m_beauty_paint_input && !m_beauty_paint_input->committed->triangles_to_split.empty();
+}
+
+std::shared_ptr<const BeautyPaintGeometry> ModelPreview3D::beauty_paint_geometry() const
+{
+    return beauty_surface_paint_dirty() && !m_beauty_paint_input->dragging
+        ? std::make_shared<const BeautyPaintGeometry>(m_beauty_paint_input->paint.geometry()) : nullptr;
+}
+
+bool ModelPreview3D::begin_beauty_paint_drag()
+{
+    const bool erase = m_selection_gesture == SelectionGesture::LassoErase ||
+        m_selection_gesture == SelectionGesture::BrushErase;
+    if ((!erase && !m_beauty_paint_slot) || !ensure_beauty_surface_paint()) return false;
+    auto& input = *m_beauty_paint_input;
+    try {
+        if (!input.view) {
+            const int width = edit_view_width(), height = std::max(1, m_canvas->GetClientSize().y);
+            const auto base = m_round_base_preview.layout(m_geometry_id, m_bounds);
+            const auto& bounds = base ? base->bounds : m_bounds;
+            const double radius = std::max(0.001, 0.5 * bounds.size().norm());
+            const double half_height = fitted_half_height(bounds, width, height);
+            const double units_per_pixel = 2.0 * half_height / height;
+            Transform3d view = Geometry::translation_transform(Vec3d(m_pan_x * radius, m_pan_y * radius, -3 * radius)) *
+                view_rotation() * Geometry::translation_transform(-bounds.center());
+            if (base) view = view * base->body_transform;
+            const Transform3d inverse = view.inverse();
+            const Vec3d direction = inverse.linear() * -Vec3d::UnitZ();
+            const auto project = [view, width, height, units_per_pixel](const Vec3f& point) {
+                const Vec3d p = view * point.cast<double>();
+                return Vec3d(p.x() / units_per_pixel + 0.5 * width, 0.5 * height - p.y() / units_per_pixel, p.z());
+            };
+            input.pick = [inverse, direction, base, width, height, units_per_pixel, editor = input.editor](const Vec2d& p)
+                -> std::optional<size_t> {
+                const Vec3d origin = inverse * Vec3d((p.x() - 0.5 * width) * units_per_pixel,
+                    (0.5 * height - p.y()) * units_per_pixel, 0);
+                const auto hit = pick_edit_surface(*editor, origin, direction, base);
+                return hit ? std::optional<size_t>(hit->face) : std::nullopt;
+            };
+            const double scale = view.linear().colwise().norm().maxCoeff();
+            input.edge_limit = float(FromDIP(2) * units_per_pixel / scale);
+            input.base_visible = bool(base);
+            input.view = std::make_unique<BeautySurfacePaint::View>(input.editor->mesh(), project, width, height);
+        }
+        input.slot = erase ? std::nullopt : m_beauty_paint_slot;
+        input.dragging = true;
+        if (!lasso_gesture(m_selection_gesture))
+            input.apply(BeautySurfacePaint::Footprint(m_stroke.back(), m_stroke.back(), m_brush_radius));
+        return true;
+    } catch (const std::exception& error) {
+        input.restore(input.committed);
+        BOOST_LOG_TRIVIAL(warning) << "Beauty paint could not start: " << error.what();
+        show_region_preparation_status(_L("本次涂色未开始，请缩小范围后重试。"));
+        return false;
+    }
+}
+
+void ModelPreview3D::advance_beauty_paint_drag()
+{
+    if (!m_beauty_paint_input || !m_beauty_paint_input->dragging ||
+        lasso_gesture(m_selection_gesture) || m_stroke.size() < 2) return;
+    auto& input = *m_beauty_paint_input;
+    try {
+        input.apply(BeautySurfacePaint::Footprint(m_stroke[m_stroke.size() - 2], m_stroke.back(), m_brush_radius));
+    } catch (const std::exception& error) {
+        input.restore(input.committed);
+        BOOST_LOG_TRIVIAL(warning) << "Beauty paint could not continue: " << error.what();
+        show_region_preparation_status(_L("本次涂色已撤回，请缩小范围后重试。"));
+    }
+}
+
+void ModelPreview3D::commit_beauty_paint_drag()
+{
+    if (!m_beauty_paint_input || !m_beauty_paint_input->dragging) return;
+    auto& input = *m_beauty_paint_input;
+    const auto before = input.committed;
+    try {
+        if (lasso_gesture(m_selection_gesture)) {
+            const auto outline = selection_outline();
+            if (outline.size() >= 3) input.apply(BeautySurfacePaint::Footprint(outline));
+        } else {
+            advance_beauty_paint_drag();
+        }
+        input.dragging = false;
+        m_drawing_selection = false;
+        if (!input.changed) return;
+        input.changed = false;
+        const auto after = std::make_shared<const BeautySurfacePaint::Snapshot>(input.paint.snapshot());
+        if (*after == *before) return;
+        input.committed = after;
+        const auto restore = [this, owner = std::weak_ptr<BeautyPaintInput>(m_beauty_paint_input)](auto state) {
+            return [this, owner, state] {
+                const auto target = owner.lock();
+                if (!target || m_beauty_paint_input != target || target->dragging) return false;
+                target->restore(state);
+                m_canvas->Refresh(false);
+                return true;
+            };
+        };
+        if (m_beauty_paint_history_commit) m_beauty_paint_history_commit(restore(before), restore(after));
+    } catch (const std::exception& error) {
+        input.restore(before);
+        BOOST_LOG_TRIVIAL(warning) << "Beauty paint commit failed: " << error.what();
+        show_region_preparation_status(_L("本次涂色已撤回，请缩小范围后重试。"));
+    }
+}
+
+void ModelPreview3D::cancel_beauty_paint_drag()
+{
+    if (!m_beauty_paint_input || !m_beauty_paint_input->dragging) return;
+    auto& input = *m_beauty_paint_input;
+    if (input.changed) input.restore(input.committed);
+    input.dragging = false;
+    if (m_canvas) m_canvas->Refresh(false);
+}
+
+void ModelPreview3D::invalidate_beauty_paint_view()
+{
+    if (!m_beauty_paint_input) return;
+    if (m_drawing_selection) finish_drag();
+    m_beauty_paint_input->view.reset();
+    m_beauty_paint_input->pick = {};
+}
+
+void ModelPreview3D::sample_beauty_surface(const Vec3d& origin, const Vec3d& direction,
+    const std::optional<WorkbenchRoundBaseLayout>& base)
+{
+    if (!m_eyedropper || !ensure_beauty_surface_paint()) return;
+    const auto& input = *m_beauty_paint_input;
+    if (const auto hit = pick_edit_surface(*input.editor, origin, direction, base)) {
+        const Vec3f point = (origin + hit->distance * direction).cast<float>();
+        if (const auto slot = input.paint.slot_at(hit->face, point)) m_eyedropper(*slot);
+    }
+}
+
+void ModelPreview3D::render_beauty_surface_paint(GLShaderProgram* shader)
+{
+    if (!m_beauty_paint_input) return;
+    auto& input = *m_beauty_paint_input;
+    if (input.needs_upload) {
+        input.needs_upload = false;
+        input.models.clear();
+        std::map<RGBA, GLModel::Geometry> layers;
+        input.paint.visit_paint([&layers](const auto& vertices, const RGBA& color) {
+            auto& geometry = layers[color];
+            const Vec3f normal = (vertices[1] - vertices[0]).cross(vertices[2] - vertices[0]).normalized();
+            const auto first = unsigned(geometry.vertices_count());
+            for (const auto& vertex : vertices) geometry.add_vertex(vertex, normal);
+            geometry.add_triangle(first, first + 1, first + 2);
+        });
+        for (auto& [color, geometry] : layers) {
+            auto model = std::make_unique<GLModel>();
+            model->init_from(std::move(geometry));
+            model->set_color(ColorRGBA(color[0], color[1], color[2], 1.f));
+            input.models.push_back(std::move(model));
+        }
+    }
+    if (input.models.empty()) return;
+    shader->set_uniform("use_uniform_color", true);
+    shader->set_uniform("preview_texture_enabled", false);
+    shader->set_uniform("preview_color_count", 0);
+    glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+    glsafe(::glPolygonOffset(-1.f, -1.f));
+    for (const auto& model : input.models) model->render(shader);
+    glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+}
+
+void ModelPreview3D::render_beauty_paint_feedback(GLShaderProgram* shader)
+{
+    const double width = edit_view_width(), height = std::max(1, m_canvas->GetClientSize().y);
+    const bool lasso = lasso_gesture(m_selection_gesture);
+    std::vector<Vec2d> path;
+    if (lasso) {
+        path = selection_outline();
+    } else {
+        constexpr unsigned segments = 48;
+        for (unsigned i = 0; i < segments; ++i) {
+            const double angle = (6.283185307179586 / segments) * i;
+            path.emplace_back(m_stroke.back() + m_brush_radius * Vec2d(std::cos(angle), std::sin(angle)));
+        }
+    }
+    if (path.size() < 2) return;
+
+    const auto add = [&](GLModel::Geometry& geometry, const Vec2d& p) {
+        geometry.add_vertex(Vec3f(float(2 * p.x() / width - 1), float(1 - 2 * p.y() / height), 0.f),
+                            Vec3f(0.f, 0.f, 1.f));
+    };
+    const auto render = [&](GLModel::Geometry geometry, const ColorRGBA& color) {
+        if (geometry.is_empty()) return;
+        GLModel model;
+        model.init_from(std::move(geometry));
+        model.set_color(color);
+        model.render(shader);
+    };
+    const auto stroke = [&](double thickness, const ColorRGBA& color) {
+        GLModel::Geometry geometry;
+        for (size_t i = 0; i < path.size(); ++i) {
+            const auto& a = path[i];
+            const auto& b = path[(i + 1) % path.size()];
+            const Vec2d delta = b - a;
+            if (delta.squaredNorm() < 1e-10) continue;
+            const Vec2d offset = Vec2d(-delta.y(), delta.x()).normalized() * (0.5 * thickness);
+            const auto first = unsigned(geometry.vertices_count());
+            add(geometry, a - offset); add(geometry, a + offset);
+            add(geometry, b + offset); add(geometry, b - offset);
+            geometry.add_triangle(first, first + 1, first + 2);
+            geometry.add_triangle(first, first + 2, first + 3);
+        }
+        render(std::move(geometry), color);
+    };
+
+    const bool depth = ::glIsEnabled(GL_DEPTH_TEST), cull = ::glIsEnabled(GL_CULL_FACE);
+    const bool blend = ::glIsEnabled(GL_BLEND);
+    GLint src_rgb, dst_rgb, src_alpha, dst_alpha;
+    glsafe(::glGetIntegerv(GL_BLEND_SRC_RGB, &src_rgb));
+    glsafe(::glGetIntegerv(GL_BLEND_DST_RGB, &dst_rgb));
+    glsafe(::glGetIntegerv(GL_BLEND_SRC_ALPHA, &src_alpha));
+    glsafe(::glGetIntegerv(GL_BLEND_DST_ALPHA, &dst_alpha));
+    glsafe(::glDisable(GL_DEPTH_TEST));
+    glsafe(::glDisable(GL_CULL_FACE));
+    glsafe(::glEnable(GL_BLEND));
+    glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+    shader->start_using();
+    shader->set_uniform("view_model_matrix", Transform3d::Identity());
+    shader->set_uniform("projection_matrix", Transform3d::Identity());
+    shader->set_uniform("view_normal_matrix", Matrix3d(Matrix3d::Identity()));
+    shader->set_uniform("use_uniform_color", true);
+    shader->set_uniform("preview_texture_enabled", false);
+    shader->set_uniform("preview_color_count", 0);
+    shader->set_uniform("preview_lighting", false);
+    shader->set_uniform("preview_unlit_overlay", true);
+    shader->set_uniform("gray_view", false);
+    if (lasso && path.size() >= 3) {
+        Polygon poly;
+        for (const auto& p : path) poly.points.emplace_back(scaled(p.x()), scaled(p.y()));
+        GLModel::Geometry fill;
+        const auto triangles = triangulate_expolygons_2d(union_ex(Polygons{std::move(poly)}, pftEvenOdd));
+        for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
+            add(fill, triangles[i]); add(fill, triangles[i + 1]); add(fill, triangles[i + 2]);
+            fill.add_triangle(unsigned(i), unsigned(i + 1), unsigned(i + 2));
+        }
+        render(std::move(fill), ColorRGBA(0.28f, 0.56f, 1.f, 0.22f));
+    }
+    stroke(FromDIP(lasso ? 4 : 3), ColorRGBA(0.06f, 0.09f, 0.14f, 1.f));
+    stroke(FromDIP(lasso ? 2 : 1), ColorRGBA(0.94f, 0.97f, 1.f, 1.f));
+    shader->stop_using();
+    glsafe(::glBlendFuncSeparate(src_rgb, dst_rgb, src_alpha, dst_alpha));
+    if (!blend) glsafe(::glDisable(GL_BLEND));
+    if (cull) glsafe(::glEnable(GL_CULL_FACE));
+    if (depth) glsafe(::glEnable(GL_DEPTH_TEST));
+}
+
+std::optional<AI::VertexColorRegionEditor::SurfaceHit> ModelPreview3D::pick_edit_surface(
+    const AI::VertexColorRegionEditor& editor, const Vec3d& origin, const Vec3d& direction,
+    const std::optional<WorkbenchRoundBaseLayout>& base)
+{
+    const auto hit = editor.pick_surface(origin, direction);
+    if (!hit || !base) return hit;
+
+    const Vec3d start = base->body_transform * origin - base->base_transform.translation();
+    double enter_distance = 0.0;
+    double exit_distance = hit->distance;
+    constexpr double epsilon = 1e-10;
+    if (std::abs(direction.z()) > epsilon) {
+        const double bottom = -start.z() / direction.z();
+        const double top = (base->height - start.z()) / direction.z();
+        enter_distance = std::max(enter_distance, std::min(bottom, top));
+        exit_distance = std::min(exit_distance, std::max(bottom, top));
+    } else if (start.z() < 0.0 || start.z() > base->height) return hit;
+
+    const double a = direction.head<2>().squaredNorm();
+    const double c = start.head<2>().squaredNorm() - base->radius * base->radius;
+    if (a > epsilon) {
+        const double b = start.head<2>().dot(direction.head<2>());
+        const double discriminant = b * b - a * c;
+        if (discriminant < 0.0) return hit;
+        const double root = std::sqrt(discriminant);
+        enter_distance = std::max(enter_distance, (-b - root) / a);
+        exit_distance = std::min(exit_distance, (-b + root) / a);
+    } else if (c > 0.0) return hit;
+    return enter_distance <= exit_distance && enter_distance < hit->distance ? std::nullopt : hit;
+}
+
 ModelPreview3D::BeautyPaintResult ModelPreview3D::paint_beauty_faces(
-    const std::vector<size_t>& faces, const RGBA& color, size_t native_slot)
+    const std::vector<size_t>& faces, const RGBA& color, size_t native_slot, const AI::ModelMatchedColors& matched)
 {
     BeautyPaintResult painted;
     if (!m_beauty_view || !m_region_editor->ready() || selection_busy() || semantic_processing() ||
@@ -422,20 +781,17 @@ ModelPreview3D::BeautyPaintResult ModelPreview3D::paint_beauty_faces(
     constrain_shape_selection(selection);
     const std::array<float, 3> target {color[0], color[1], color[2]};
     if (!m_leaf_editing) {
-        const std::map<size_t, std::array<float, 3>> before(
-            m_face_color_overrides.begin(), m_face_color_overrides.end());
-        const auto result = paint_beauty_face_colors(m_face_color_overrides, selection, faces, target);
-        if (!result.changed || !restore_beauty_face_colors(result.colors)) return painted;
-        // restore_beauty_face_colors already installed result.colors. The
-        // operation's eligible list is the authoritative changed domain.
         for (size_t face : faces) {
             if (face >= selection.selected.size() || !selection.selected[face] ||
                 (face < selection.protected_faces.size() && selection.protected_faces[face])) continue;
-            const auto found = before.find(face);
-            if (found == before.end() || found->second != target) painted.faces.push_back(face);
+            const auto slot = beauty_surface_slot(matched, face);
+            if (slot && *slot != native_slot) painted.faces.push_back(face);
         }
+        if (painted.faces.empty()) return painted;
         std::sort(painted.faces.begin(), painted.faces.end());
         painted.faces.erase(std::unique(painted.faces.begin(), painted.faces.end()), painted.faces.end());
+        const auto result = paint_beauty_face_colors(m_face_color_overrides, selection, painted.faces, target);
+        if (result.changed && !restore_beauty_face_colors(result.colors)) return {};
         painted.changed = painted.faces.size();
         return painted;
     }
@@ -448,8 +804,8 @@ ModelPreview3D::BeautyPaintResult ModelPreview3D::paint_beauty_faces(
     auto colors = m_manual_leaf_colors;
     for (const auto& item : eligible.colors) {
         const auto& key = m_leaf_editing->keys[item.first];
-        const auto found = colors.find(key);
-        if (found != colors.end() && found->second == target) continue;
+        const auto slot = beauty_surface_slot(matched, key.source_face_id, key.depth, key.path);
+        if (!slot || *slot == native_slot) continue;
         colors[key] = target;
         if (key.depth == 0) painted.faces.push_back(key.source_face_id);
         else painted.subfaces.push_back({key.source_face_id, key.depth, key.path, native_slot});
@@ -465,7 +821,8 @@ ModelPreview3D::BeautyPaintResult ModelPreview3D::paint_beauty_faces(
 
 ModelPreview3D::BeautyPaintResult ModelPreview3D::restore_beauty_region(
     const std::vector<size_t>& faces, const FaceColorOverrides& baseline_faces,
-    const nlohmann::json& baseline_leaf_edits)
+    const nlohmann::json& baseline_leaf_edits, const AI::ModelMatchedColors& matched,
+    const AI::ModelMatchedColors& baseline_slots)
 {
     BeautyPaintResult restored;
     if (!m_beauty_view || !m_region_editor->ready() || selection_busy() || semantic_processing() ||
@@ -478,6 +835,22 @@ ModelPreview3D::BeautyPaintResult ModelPreview3D::restore_beauty_region(
         return face < selection.selected.size() && selection.selected[face] &&
             (face >= selection.protected_faces.size() || !selection.protected_faces[face]);
     };
+    const auto restore_override = [](auto& colors, const auto& baseline, const auto& key) {
+        const auto source = baseline.find(key);
+        const auto existing = colors.find(key);
+        if (source == baseline.end()) {
+            if (existing == colors.end()) return false;
+            colors.erase(existing);
+        } else {
+            if (existing != colors.end() && existing->second == source->second) return false;
+            colors[key] = source->second;
+        }
+        return true;
+    };
+    const auto slot_changed = [&](size_t face, uint8_t depth, uint8_t path) {
+        return beauty_surface_slot(matched, face, depth, path) !=
+               beauty_surface_slot(baseline_slots, face, depth, path);
+    };
 
     if (!m_leaf_editing) {
         std::map<size_t, std::array<float, 3>> current(
@@ -486,16 +859,8 @@ ModelPreview3D::BeautyPaintResult ModelPreview3D::restore_beauty_region(
             baseline_faces.begin(), baseline_faces.end());
         for (size_t face : faces) {
             if (!eligible(face)) continue;
-            const auto source = baseline.find(face);
-            const auto existing = current.find(face);
-            if (source == baseline.end()) {
-                if (existing == current.end()) continue;
-                current.erase(existing);
-            } else {
-                if (existing != current.end() && existing->second == source->second) continue;
-                current[face] = source->second;
-            }
-            restored.faces.push_back(face);
+            if (restore_override(current, baseline, face) || slot_changed(face, 0, 0))
+                restored.faces.push_back(face);
         }
         std::sort(restored.faces.begin(), restored.faces.end());
         restored.faces.erase(std::unique(restored.faces.begin(), restored.faces.end()), restored.faces.end());
@@ -520,15 +885,8 @@ ModelPreview3D::BeautyPaintResult ModelPreview3D::restore_beauty_region(
     for (size_t face : faces) {
         if (!eligible(face) || face >= m_leaf_editing->keys.size()) continue;
         const auto& key = m_leaf_editing->keys[face];
-        const auto source = baseline.find(key);
-        const auto existing = colors.find(key);
-        if (source == baseline.end()) {
-            if (existing == colors.end()) continue;
-            colors.erase(existing);
-        } else {
-            if (existing != colors.end() && existing->second == source->second) continue;
-            colors[key] = source->second;
-        }
+        if (!restore_override(colors, baseline, key) && !slot_changed(key.source_face_id, key.depth, key.path))
+            continue;
         if (key.depth == 0) restored.faces.push_back(key.source_face_id);
         else restored.subfaces.push_back({key.source_face_id, key.depth, key.path, 0});
     }
@@ -646,11 +1004,12 @@ nlohmann::json ModelPreview3D::portrait_color_blocks_metadata() const
 void ModelPreview3D::update_semantic_coloring()
 {
     const bool honor_request = m_color_trial && m_color_trial->honor_suite_request_pending();
-    if (honor_request && !active_honor_filament_suite()->semantic_coloring()) {
+    if (honor_request && (m_external_workbench || !active_honor_filament_suite()->semantic_coloring())) {
         if (m_semantic_controller) m_semantic_controller->cancel();
         m_semantic_timer.Stop();
         m_suppress_semantic_change = true;
-        const bool applied = m_color_trial->commit_honor_suite_nearest();
+        const bool applied = m_color_trial->commit_honor_suite_nearest(
+            m_external_workbench ? _L("已按贴图近色映射荣耀耗材") : wxString());
         m_suppress_semantic_change = false;
         if (applied) {
             m_color_blocks.reset();

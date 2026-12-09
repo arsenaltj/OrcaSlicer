@@ -12,6 +12,7 @@ class wxWindow;
 namespace Slic3r {
 class AppConfig;
 class Model;
+enum class Desktop3mfIdentity;
 
 namespace GUI {
 
@@ -46,6 +47,9 @@ struct GeometryImportNamePolicy {
 std::string geometry_import_format(const std::string& path);
 // Inspect the ZIP directory only, so CAD files do not enter the project-opening path.
 bool is_geometry_only_3mf(const std::string& path);
+wxString desktop_3mf_version_error(Desktop3mfIdentity identity);
+bool confirm_external_3mf_geometry(wxWindow* parent, const wxString& reason);
+void show_external_3mf_import_notice(wxWindow* owner);
 GeometryImportOptions geometry_import_options(const AppConfig& config, const std::string& format);
 GeometryImportNamePolicy geometry_import_name_policy(const AppConfig& config);
 bool show_geometry_import_options(wxWindow* parent, const std::string& format, GeometryImportOptions& options);

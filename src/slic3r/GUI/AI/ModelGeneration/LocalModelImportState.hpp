@@ -11,7 +11,6 @@ namespace Slic3r::GUI {
 // its cancellation token, never the control or a second generation-task owner.
 struct LocalModelImportState final : wxClientData {
     std::shared_ptr<std::atomic<bool>> cancel;
-    bool open_beauty = false;
     bool parsing = false;
     // UI may roll back after joining a completed worker during shutdown.
     std::function<void()> rollback_after_join;

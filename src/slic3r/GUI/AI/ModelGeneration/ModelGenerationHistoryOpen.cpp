@@ -1,4 +1,6 @@
 #include "slic3r/GUI/ModelGenerationPanel.hpp"
+#include "LocalModelImportState.hpp"
+#include "ExternalWorkbenchModel.hpp"
 #include "BeautyWorkbenchControls.hpp"
 #include "ModelGenerationPresentation.hpp"
 #include "ModelLibraryObservations.hpp"
@@ -33,6 +35,8 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
                                                std::shared_ptr<ModelHistoryOpenRequest> restoration,
                                                const std::string& expected_model_sha256, bool generated)
 {
+    const bool importing = restoration && bool(restoration->before_parse);
+    const bool restoring = restoration && restoration->restoring;
     if (m_role != Role::WorkbenchAssets && !restoration && !model_path.empty()) {
         if (!m_asset_open) return false;
         WorkbenchOpenRequest request;
@@ -47,7 +51,7 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
         entry.job_id = job_id; entry.title = title; entry.repair_index = std::move(repairs);
         return m_asset_open(std::move(request));
     }
-    if (m_model_preview == nullptr || m_shutdown || m_preview_loading || (m_history_open && !restoration)) return false;
+    if (m_model_preview == nullptr || m_shutdown || m_preview_loading || (m_history_open && !restoring)) return false;
     ModelLibraryEntry selected; selected.model_path = model_path; selected.job_id = job_id;
     if (m_library_removals->blocked(selected)) return false;
     if (model_path.empty()) {
@@ -59,14 +63,14 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
     // This keeps history loading to one action even when a restored image
     // preview is still waiting for its paid-generation decision.
     boost::system::error_code ec;
-    if (!restoration && !boost::filesystem::is_regular_file(model_path, ec)) {
+    if (!restoring && !importing && !boost::filesystem::is_regular_file(model_path, ec)) {
         m_workbench_load_error = true;
         m_status->SetLabel(_L("历史模型文件已不存在。"));
         m_result_summary->SetLabel(_L("请刷新历史列表或恢复模型文件后重试。"));
         refresh_controls();
         return false;
     }
-    if (!restoration && !can_replace_model_asset()) return false;
+    if (!restoring && !can_replace_model_asset()) return false;
     auto request = restoration ? restoration : std::make_shared<ModelHistoryOpenRequest>();
     request->generated = generated;
     request->started = std::chrono::steady_clock::now();
@@ -87,17 +91,17 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
     request->selection = request->entry;
     request->removal_revision = m_library_removals->revision();
     request->repairs = std::move(repairs);
-    if (!request->repairs && !restoration) {
+    if (!request->repairs && !restoring && !importing) {
         const auto found = std::find_if(m_library_entries.begin(), m_library_entries.end(),
             [&](const auto& entry) { return entry.model_path == model_path; });
         if (found != m_library_entries.end()) request->repairs = found->repair_index;
     }
     const bool direct_history = bool(m_history_model_open) && (m_role == Role::WorkbenchAssets || !new_asset);
-    if (direct_history || restoration) {
+    if (direct_history || restoring) {
         request->generation = ++m_history_open_generation;
         BOOST_LOG_TRIVIAL(info) << "[ModelHistoryOpen] accepted request=" << request->generation
-            << " asset=" << request->selected_asset << " rollback=" << bool(restoration);
-        if (!restoration) {
+            << " asset=" << request->selected_asset << " rollback=" << restoring;
+        if (!restoring) {
             const auto previous = std::find_if(m_library_entries.begin(), m_library_entries.end(),
                 [&](const auto& entry) { return entry.model_path == m_displayed_model_path; });
             if (previous != m_library_entries.end()) request->previous = *previous;
@@ -107,13 +111,14 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
                 request->previous.palette = m_displayed_model_palette;
                 request->previous.palette_roles = m_displayed_model_palette_roles;
             }
+            request->previous_external_model = m_external_workbench_model;
             if (m_workbench_check_path == m_displayed_model_path.string() &&
                 m_workbench_check_revision == m_sequence) request->previous_check = m_workbench_check_result;
             const bool previous_workbench = m_finishing_workbench;
             const bool previous_editing = m_workbench_editing;
             const auto previous_view = m_model_preview->view_state();
             const auto previous_stats = m_model_stats->GetLabel();
-            const auto previous_status = m_status->GetLabel();
+            const auto previous_status = m_status->GetUnwrappedLabel();
             const auto previous_summary = m_result_summary->GetLabel();
             const bool previous_load_error = m_workbench_load_error;
             request->restore_presentation = [this, previous_workbench, previous_editing, previous_view,
@@ -129,14 +134,16 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
             };
             m_history_open = request;
             // Dismiss the floating palette before the transition captures the visible page.
-            m_model_preview->close_workbench_palette_details();
-            if (!m_history_model_open({request->generation, request->selected_asset, ModelHistoryOpenEvent::Phase::Begin})) {
+            m_model_preview->close_workbench_palette_popups();
+            ModelHistoryOpenEvent begin {request->generation, request->selected_asset, ModelHistoryOpenEvent::Phase::Begin};
+            begin.local_import = importing;
+            if (!m_history_model_open(begin)) {
                 m_history_open.reset();
                 return false;
             }
         } else m_history_open = request;
     } else if (m_history_navigation) m_history_navigation(false);
-    if (direct_history && !restoration) {
+    if (direct_history && !restoring) {
         wxWeakRef<ModelGenerationPanel> weak(this);
         request->progress = [weak, generation = request->generation, asset = request->selected_asset](ModelHistoryOpenEvent::Stage stage) {
             wxGetApp().CallAfter([weak, generation, asset, stage] {
@@ -309,6 +316,10 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
     if (m_use_printable_colors != nullptr)
         m_use_printable_colors->SetValue(use_printable_colors);
     m_displayed_model_path = model_path;
+    m_external_workbench_model = request->external_model.is_object() ? request->external_model :
+        metadata.is_object() ? metadata.value("external_model", nlohmann::json{}) : nlohmann::json{};
+    m_external_workbench_plate = external_workbench_plate(m_external_workbench_model, request->root, model_path);
+    m_model_preview->set_external_workbench_colors(has_external_workbench_model(), external_workbench_color_texture());
     m_displayed_model_job_id = job_id;
     m_workbench_library_binding = {request->selection, request->entry};
     m_displayed_model_palette = palette;
@@ -349,6 +360,7 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
     m_model_preview->refresh();
     // Restore evidence before controls, presentation or automatic checking can
     // observe the new asset identity. Uncertified originals use the normal check.
+    if (has_external_workbench_model()) request->check.reset();
     m_workbench_check_result = request->check.value_or(WorkbenchCheckResult{});
     m_workbench_check_path = request->check ? model_path.string() : std::string{};
     m_workbench_check_revision = request->check ? m_sequence : 0;
@@ -359,11 +371,16 @@ bool ModelGenerationPanel::load_library_entry(const boost::filesystem::path& mod
         if (m_history_open == request) m_history_open.reset();
         if (request->restored) request->restored();
     } else if (direct_history && m_history_open == request) {
-        m_history_model_open({request->generation, request->selected_asset, ModelHistoryOpenEvent::Phase::Loaded,
-            ModelHistoryOpenEvent::Stage::Displaying, job_id});
+        ModelHistoryOpenEvent loaded {request->generation, request->selected_asset, ModelHistoryOpenEvent::Phase::Loaded,
+            ModelHistoryOpenEvent::Stage::Displaying, job_id};
+        loaded.external_3mf_import = importing && external_workbench_is_3mf(m_external_workbench_model) &&
+            !m_external_workbench_model.value("project", false);
+        m_history_model_open(loaded);
     }
     const uint64_t sequence = m_sequence;
     wxWeakRef<ModelGenerationPanel> weak(this);
+    if (importing) queue_library_commit(job_id, ModelLibraryCommitReason::Imported);
+    if (has_external_workbench_model()) return;
     m_client.get_status(job_id,
         [weak, sequence, job_id](AIModelGenerationClient::JobStatus status) mutable {
             if (!weak) return;
@@ -430,6 +447,8 @@ void ModelGenerationPanel::finish_history_model_open(bool accepted, std::functio
             BOOST_LOG_TRIVIAL(info) << "[ModelPreviewLoad] cancel requested request="
                 << m_history_open->generation << " worker_pending=" << m_history_open->worker_pending;
         wxWeakRef<ModelGenerationPanel> weak(this);
+        if (auto* local = local_model_import_state(m_library_import); local && local->cancel &&
+            m_history_open->before_parse) local->cancel->store(true);
         if (m_history_open->cancel_after_drain([weak, complete] {
                 if (weak && !weak->m_shutdown) weak->finish_history_model_open(false, complete);
             })) return;
@@ -437,6 +456,10 @@ void ModelGenerationPanel::finish_history_model_open(bool accepted, std::functio
     auto request = std::move(m_history_open);
     m_history_open.reset();
     if (!request) { if (complete) complete(); return; }
+    if (request->before_parse) {
+        if (auto* local = local_model_import_state(m_library_import); local && local->cancel)
+            complete_local_model_import(m_library_import, local->cancel, !accepted && !request->installed);
+    }
     if (!request->restoring) {
         finish_workbench_check_timing(accepted ? "history-committed" : "history-canceled");
         if (accepted && std::getenv("ORCASLICER_UI_LATENCY_TRACE"))
@@ -468,6 +491,7 @@ void ModelGenerationPanel::finish_history_model_open(bool accepted, std::functio
         return;
     }
     auto restoration = std::make_shared<ModelHistoryOpenRequest>();
+    restoration->external_model = request->previous_external_model;
     restoration->restoring = true;
     restoration->previous_check = request->previous_check;
     restoration->restored = [request, complete = std::move(complete)] {

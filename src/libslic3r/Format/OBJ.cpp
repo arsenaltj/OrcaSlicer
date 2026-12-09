@@ -36,7 +36,7 @@
 namespace Slic3r {
 
 bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::string &message, ObjParser::MtlData *out_mtl,
-              const std::function<bool()>& canceled)
+              const std::function<bool()>& canceled, bool preserve_mesh)
 {
     if (meshptr == nullptr)
         return false;
@@ -257,7 +257,7 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
         message = _L("This OBJ file couldn't be read because it's empty.");
         return false;
     }
-    if (meshptr->volume() < 0) {
+    if (!preserve_mesh && meshptr->volume() < 0) {
         meshptr->flip_triangles();
         // Flipping swaps corners 1 and 2 of every face, so the UVs have to follow.
         for (std::array<Vec2f, 3> &uv : obj_info.uvs)
@@ -270,11 +270,11 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
     return true;
 }
 
-bool load_obj(const char *path, Model *model, ObjInfo& obj_info, std::string &message, const char *object_name_in, ObjParser::MtlData *out_mtl)
+bool load_obj(const char *path, Model *model, ObjInfo& obj_info, std::string &message, const char *object_name_in, ObjParser::MtlData *out_mtl, bool preserve_mesh)
 {
     TriangleMesh mesh;
 
-    bool ret = load_obj(path, &mesh, obj_info, message, out_mtl);
+    bool ret = load_obj(path, &mesh, obj_info, message, out_mtl, {}, preserve_mesh);
 
     if (ret) {
         std::string  object_name;
@@ -294,9 +294,11 @@ bool obj_to_textured_mesh(
     const indexed_triangle_set& its,
     const ObjParser::MtlData& mtl_data,
     const std::string& obj_directory,
-    TexturedMesh& out)
+    TexturedMesh& out, bool allow_untextured_materials)
 {
-    if (its.vertices.empty() || its.indices.empty() || !obj_info.has_uv_png)
+    if (its.vertices.empty() || its.indices.empty() ||
+        (!obj_info.has_uv_png && (!allow_untextured_materials ||
+            (obj_info.usemtls.empty() && obj_info.vertex_colors.empty()))))
         return false;
 
     const size_t nv = its.vertices.size();
@@ -416,7 +418,7 @@ bool obj_to_textured_mesh(
         }
     }
 
-    if (out.textures.empty()) {
+    if (out.textures.empty() && !allow_untextured_materials) {
         BOOST_LOG_TRIVIAL(warning) << "obj_to_textured_mesh: no textures loaded";
         return false;
     }

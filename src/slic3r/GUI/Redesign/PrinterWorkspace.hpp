@@ -25,6 +25,8 @@ class wxWebRequestEvent;
 class wxWebView;
 class PrinterFileSystem;
 
+namespace Slic3r { class HonorForgePrinterAgent; }
+
 namespace Slic3r::GUI {
 
 class MediaPlayCtrl;
@@ -44,7 +46,7 @@ public:
     void show_monitor();
     void show_media();
     void refresh_state();
-    void set_return_to_preview_handler(std::function<void()> handler);
+    void set_slice_navigation(std::function<void()> handler, std::function<bool()> current_result);
     wxPanel* preview_host() const { return m_interactive_host; }
     void set_interactive_preview_handler(std::function<bool(bool, bool, bool)> handler);
     void set_preparation_notice(const wxString& notice);
@@ -72,6 +74,7 @@ private:
     void apply_state(const PrinterWorkspaceSnapshot& state);
     void request_discovery(PrinterDiscoveryTrigger trigger);
     void choose_printer();
+    void select_printer_after_discovery();
     void request_start();
     void request_task_action(PrinterTaskAction action);
     void request_detection(bool value);
@@ -93,6 +96,14 @@ private:
     void fetch_media_url(int index);
 
     OrcaPrinterAdapter m_adapter;
+    std::unique_ptr<HonorForgePrinterAgent> m_honor_discovery;
+    struct PendingPrinterSelection {
+        std::string id;
+        std::uint64_t request_id;
+        std::function<bool()> project_current;
+        std::chrono::steady_clock::time_point deadline;
+    };
+    std::optional<PendingPrinterSelection> m_pending_printer_selection;
     PrinterWorkspaceSnapshot m_state;
     wxTimer m_timer;
     bool m_active { false };
@@ -164,6 +175,7 @@ private:
     RoundedActionButton* m_prepare_back { nullptr };
     RoundedActionButton* m_preview_back { nullptr };
     std::function<void()> m_return_to_preview;
+    std::function<bool()> m_slice_result_current;
     RoundedActionButton* m_file_toggle { nullptr };
     RoundedActionButton* m_pause { nullptr };
     RoundedActionButton* m_stop { nullptr };
