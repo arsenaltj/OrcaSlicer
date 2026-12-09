@@ -124,6 +124,13 @@ COMMON_RULES = {'solid_background': 'Use one uniform opaque solid-color studio b
                         'cast shadows, reflections or highlights into geometry. Use every explicitly '
                         'requested subject and preserve their relative placement; do not merge separate '
                         'bodies for connectivity.',
+ 'print_color_lighting': ' For downstream print color matching, remove obvious lighting artifacts as fully as possible: '
+                         'specular highlights, mirror and environmental reflections, cast and contact shadows, and directional '
+                         'color casts. Use broad, even, neutral diffuse light and keep only very gentle lighting variation '
+                         'needed to read the shape. Keep the base color of each uniform material consistent across lit and '
+                         'shaded areas. Preserve the selected style, intentional color and value masses, real material '
+                         'gradients, markings, patterns, text, and structural detail. Honor explicitly requested lighting '
+                         'and intentional shading in the selected style. ',
  'source_inventory': '\n'
                      'Honor explicitly requested changes; preserve all other source structure under the '
                      'following rules. Treat the source as a closed visual inventory: preserve requested '

@@ -68,18 +68,32 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
         self.assertEqual(selected["subject.text"], "TEXT_RULES.preserve")
         matte = api.build_geometry_reference_prompt_layers("glass vase", "realistic", preprocessing_options={"material_proxy": True})
         self.assertEqual(next(layer["rule"] for layer in matte if layer["id"] == "material.reference"), "MATERIAL_RULES.matte_proxy")
+        self.assertNotIn(rules.COMMON_RULES["print_color_lighting"], "".join(layer["text"] for layer in matte))
 
     def test_layer_composition_covers_routes_aliases_custom_and_portrait_crop(self):
+        lighting_rule = rules.COMMON_RULES["print_color_lighting"]
         for subject in ("adult portrait", "rabbit", "castle", "umbrella", "bonsai", "logo", "scene", "smoke", "unspecified subject"):
             for style in (*api.STYLE_PROFILES, "custom"):
                 with self.subTest(subject=subject, style=style):
                     custom = "hand-carved clay" if style == "custom" else ""
                     layers = api.build_geometry_reference_prompt_layers(subject, style, custom)
-                    self.assertEqual("".join(layer["text"] for layer in layers), api.build_geometry_reference_prompt(subject, style, custom))
+                    prompt = api.build_geometry_reference_prompt(subject, style, custom)
+                    self.assertEqual("".join(layer["text"] for layer in layers), prompt)
                     self.assertEqual(len({layer["id"] for layer in layers}), len(layers))
+                    self.assertEqual(prompt.count(lighting_rule), int(style != "sculpture"))
         portrait = {layer["id"]: layer for layer in api.build_geometry_reference_prompt_layers("adult portrait", "realistic")}
         self.assertEqual(portrait["portrait.source_crop"]["rule"], "PORTRAIT_RULES.source_crop")
         self.assertIn("do not invent", portrait["portrait.source_crop"]["text"])
+
+    def test_text_geometry_references_keep_style_and_apply_print_color_lighting(self):
+        lighting_rule = rules.COMMON_RULES["print_color_lighting"]
+        for style in (*api.STYLE_PROFILES, "custom"):
+            with self.subTest(style=style):
+                custom = "Two-tone glaze with intentional painted shading" if style == "custom" else ""
+                prompt = api.build_text_geometry_reference_prompt("An enamel bird", style, custom)
+                profile = rules.STYLE_PROFILES[style] if style != "custom" else custom
+                self.assertIn(profile, prompt)
+                self.assertEqual(prompt.count(lighting_rule), int(style != "sculpture"))
 
     def test_print_scale_is_an_explicit_nonportrait_layer(self):
         settings = {"width_mm": 150, "nozzle_mm": .4, "line_width_mm": .4, "minimum_feature_mm": .8}
