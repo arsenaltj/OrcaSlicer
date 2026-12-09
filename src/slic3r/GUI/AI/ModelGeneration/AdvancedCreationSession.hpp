@@ -29,7 +29,8 @@ public:
     void set_model_options(ModelOptions options);
     bool draft_dirty() const { return m_draft_dirty; }
     void mark_draft_saved(const DesignDraft& saved);
-    void defer_uploads_for_text(const std::string& operation, const std::array<std::uint64_t, 4>& revisions);
+    void defer_uploads_for_text(const std::string& operation, const std::array<std::uint64_t, 4>& revisions,
+                                const std::array<bool, 4>& targets);
     bool has_deferred_uploads() const;
     bool inputs_match_results() const;
     void arm_initial_design_guidance(const CallbackContext& context,

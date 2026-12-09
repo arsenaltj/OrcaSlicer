@@ -3820,7 +3820,7 @@ TEST_CASE("Accepted text results are usable with a pending reference replacement
     front.attempt_state = "succeeded";
     auto stale = response;
     stale.views[0].version_operation_id = "other-operation";
-    session.defer_uploads_for_text("text-operation", session.draft().upload_revisions);
+    session.defer_uploads_for_text("text-operation", session.draft().upload_revisions, {true, false, false, false});
     REQUIRE(session.apply_snapshot(stale, session.context()));
     CHECK(session.effective_model_views().empty());
     response.revision++;
@@ -3834,6 +3834,113 @@ TEST_CASE("Accepted text results are usable with a pending reference replacement
     CHECK(restored.effective_model_views() == std::vector<ViewId>{ViewId::Front});
     REQUIRE(restored.set_upload(ViewId::Front, "another.png", true));
     CHECK(restored.effective_model_views().empty());
+}
+
+TEST_CASE("A new pure text attempt preserves the verified design until a new image is usable", "[AdvancedCreation][Regression]")
+{
+    const auto state = GENERATE("failed", "stopped", "succeeded");
+    const Capabilities capabilities {true, true, true, true, true};
+    const HostGuards guards {true, true, true};
+    auto session = ready_session();
+    REQUIRE(session.set_upload(ViewId::Front, "replacement.png", true));
+    REQUIRE(session.select_input_mode(InputMode::Text));
+    auto a = complete_group();
+    ++a.revision;
+    auto& published = a.views[0];
+    published.version_id = "front-a";
+    published.operation_id = published.version_operation_id = "operation-a";
+    published.pure_text_version = true;
+    published.attempt_state = "succeeded";
+    session.defer_uploads_for_text("operation-a", session.draft().upload_revisions, {true, false, false, false});
+    REQUIRE(session.apply_snapshot(a, session.context()));
+    REQUIRE(session.group()->views[0].version_id == "front-a");
+
+    auto b = a;
+    ++b.revision;
+    b.active_operation_id = "operation-b";
+    auto& front = b.views[0];
+    front.operation_id = "operation-b";
+    front.attempt_state = "submitting";
+    session.defer_uploads_for_text("operation-b", session.draft().upload_revisions, {true, false, false, false});
+    REQUIRE(session.apply_snapshot(b, session.context()));
+    CHECK(session.group()->views[0].version_id == "front-a");
+    CHECK(session.group()->views[0].attempt_state == "submitting");
+
+    ++b.revision;
+    b.active_operation_id.clear();
+    front.attempt_state = state;
+    if (std::string_view(state) == "succeeded") {
+        front.canonical_version_id = "front-b";
+        front.version_id = "front-b";
+        front.version_operation_id = "operation-b";
+        auto pending = b;
+        pending.views[0].asset_pending = true;
+        pending.views[0].usable = false;
+        REQUIRE(session.apply_snapshot(pending, session.context()));
+        CHECK(session.group()->views[0].version_id == "front-a");
+        CHECK(session.model_selection_entry_eligibility(capabilities, guards).model_reason == "missing_current_view");
+    }
+    REQUIRE(session.apply_snapshot(b, session.context()));
+    CHECK(session.group()->views[0].version_id == (std::string_view(state) == "succeeded" ? "front-b" : "front-a"));
+    CHECK(session.model_selection_entry_eligibility(capabilities, guards).generate_model);
+}
+
+TEST_CASE("A partial text retry updates only its affected view bindings", "[AdvancedCreation][Regression]")
+{
+    auto session = ready_session();
+    REQUIRE(session.set_upload(ViewId::Front, "front-reference.png", true));
+    REQUIRE(session.set_upload(ViewId::Left, "left-reference.png", true));
+    const auto revisions = session.draft().upload_revisions;
+    session.defer_uploads_for_text("initial-text", revisions, {true, true, false, false});
+    auto group = complete_group();
+    ++group.revision;
+    auto& front = group.views[0];
+    front.version_id = "text-front";
+    front.operation_id = front.version_operation_id = "initial-text";
+    // Use a response without the optional provenance to prove the initial binding survives.
+    REQUIRE(session.apply_snapshot(group, session.context()));
+    REQUIRE(session.group()->views[0].usable);
+    session.defer_uploads_for_text("retry-left", revisions, {false, true, false, false});
+    ++group.revision;
+    group.views[1] = {};
+    group.views[1].operation_id = "retry-left";
+    group.views[1].attempt_state = "failed";
+    REQUIRE(session.apply_snapshot(group, session.context()));
+    CHECK(session.group()->views[0].version_id == "text-front");
+    CHECK(session.group()->views[1].attempt_state == "failed");
+    CHECK(session.local_draft().deferred_text_operations[0] == "initial-text");
+    CHECK(session.local_draft().deferred_text_operations[1] == "retry-left");
+}
+
+TEST_CASE("Affected history reopens only the verified text version of the current view", "[AdvancedCreation][Regression]")
+{
+    auto group = complete_group();
+    auto& front = group.views[0];
+    front.version_id = "old-text-front";
+    front.version_operation_id = "published-a";
+    front.operation_id = "stopped-b";
+    front.attempt_state = "stopped";
+    const auto evidence = GENERATE("verified", "wrong-source", "invalidated", "missing-file");
+    front.pure_text_version = std::string_view(evidence) != "wrong-source";
+    if (std::string_view(evidence) == "missing-file") {
+        front.usable = false;
+        front.asset_pending = true;
+    }
+    auto local = ready_session().local_draft();
+    local.dirty = true;
+    local.input.uploads[0] = "local-reference.png";
+    local.invalidated_uploads[0] = true;
+    local.deferred_text_operations[0] = "stopped-b";
+    if (std::string_view(evidence) == "invalidated") local.invalidated_versions[0] = front.version_id;
+    Session session;
+    REQUIRE(session.apply_snapshot(group, session.begin_open(group.id), true));
+    session.restore_local_draft(local);
+    const bool expected = std::string_view(evidence) == "verified";
+    CHECK(session.group()->views[0].usable == expected);
+    const Capabilities capabilities {true, true, true, true, true};
+    const HostGuards guards {true, true, true};
+    CHECK(session.model_selection_entry_eligibility(capabilities, guards).generate_model == expected);
+    CHECK(session.draft().uploads[0] == "local-reference.png");
 }
 
 TEST_CASE("Advanced whole-input descriptions use service whitespace rules and retain the raw draft", "[AdvancedCreation][PR104Regression]")

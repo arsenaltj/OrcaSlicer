@@ -75,6 +75,8 @@ struct DesignView {
     bool asset_pending {false};
     bool display_error {false};
     std::string version_operation_id;
+    // Provenance of the canonical version, independent of the latest attempt.
+    bool pure_text_version {false};
     std::string operation_id;
     std::string attempt_state;
     std::string error_code;
