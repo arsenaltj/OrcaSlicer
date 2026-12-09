@@ -1391,10 +1391,12 @@ def build_geometry_reference_prompt(
     *,
     print_settings: Mapping[str, Any] | None = None,
     preprocessing_options: Mapping[str, Any] | None = None,
+    apply_print_color_lighting: bool = True,
 ) -> str:
     """Return the unrestricted creation prompt used by the production path."""
-    return _unrestricted_creation_prompt(instruction, style, custom_style, from_image=True,
-                                         print_settings=print_settings, preprocessing_options=preprocessing_options)
+    return "".join(layer["text"] for layer in build_geometry_reference_prompt_layers(
+        instruction, style, custom_style, print_settings=print_settings, preprocessing_options=preprocessing_options,
+        apply_print_color_lighting=apply_print_color_lighting))
 
 
 def build_geometry_reference_prompt_layers(
@@ -1404,6 +1406,7 @@ def build_geometry_reference_prompt_layers(
     *,
     print_settings: Mapping[str, Any] | None = None,
     preprocessing_options: Mapping[str, Any] | None = None,
+    apply_print_color_lighting: bool = True,
 ) -> list[dict[str, str]]:
     """Expose exact ordered production prompt parts and their editable rule keys.
 
@@ -1414,20 +1417,23 @@ def build_geometry_reference_prompt_layers(
         raise OpenAIPreprocessorError("An image-generation instruction is required.")
     policy = image_preprocessing_policy(instruction, style, custom_style=custom_style,
                                         print_settings=print_settings, preprocessing_options=preprocessing_options)
-    if policy["specialized"]:
-        return _nonportrait_creation_layers(instruction, style, custom_style, policy)
-    if policy["material_proxy"]:
-        raise OpenAIPreprocessorError("Matte geometry mode requires an explicitly identified non-portrait subject.")
     canonical = LEGACY_STYLE_ALIASES.get(style, style)
-    layers = _style_preview_layers(instruction, (), style, custom_style=custom_style, geometry_reference=True)
-    layers.append(_prompt_layer("portrait.surface", "PORTRAIT_RULES.surface",
-                                prompt_rules.PORTRAIT_RULES["surface"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
-    layers.append(_prompt_layer("portrait.source_lighting", "PORTRAIT_RULES.source_lighting",
-                                prompt_rules.PORTRAIT_RULES["source_lighting"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
-    layers.append(_prompt_layer("material.unrestricted", "MATERIAL_RULES.unrestricted_creation",
-                                prompt_rules.MATERIAL_RULES["unrestricted_creation"]))
-    layers.append(_prompt_layer("style.sculpture_tonal", "MATERIAL_RULES.sculpture_tonal",
-                                prompt_rules.MATERIAL_RULES["sculpture_tonal"] if canonical == "sculpture" else ""))
+    if policy["material_proxy"] and not policy["specialized"]:
+        raise OpenAIPreprocessorError("Matte geometry mode requires an explicitly identified non-portrait subject.")
+    if policy["specialized"]:
+        layers = _nonportrait_creation_layers(instruction, style, custom_style, policy)
+    else:
+        layers = _style_preview_layers(instruction, (), style, custom_style=custom_style, geometry_reference=True)
+        layers.append(_prompt_layer("portrait.surface", "PORTRAIT_RULES.surface",
+                                    prompt_rules.PORTRAIT_RULES["surface"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
+        layers.append(_prompt_layer("portrait.source_lighting", "PORTRAIT_RULES.source_lighting",
+                                    prompt_rules.PORTRAIT_RULES["source_lighting"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
+        layers.append(_prompt_layer("material.unrestricted", "MATERIAL_RULES.unrestricted_creation",
+                                    prompt_rules.MATERIAL_RULES["unrestricted_creation"]))
+        layers.append(_prompt_layer("style.sculpture_tonal", "MATERIAL_RULES.sculpture_tonal",
+                                    prompt_rules.MATERIAL_RULES["sculpture_tonal"] if canonical == "sculpture" else ""))
+    lighting = _print_color_lighting(canonical) if apply_print_color_lighting and not policy["material_proxy"] else ""
+    layers.append(_prompt_layer("common.print_color_lighting", "COMMON_RULES.print_color_lighting", lighting))
     return layers
 
 
@@ -1481,6 +1487,10 @@ def _nonportrait_creation_layers(instruction: str, style: str, custom_style: str
     ]
 
 
+def _print_color_lighting(canonical_style: str) -> str:
+    return prompt_rules.COMMON_RULES["print_color_lighting"] if canonical_style != "sculpture" else ""
+
+
 def _unrestricted_creation_prompt(
     instruction: str, style: str, custom_style: str, *, from_image: bool,
     print_settings: Mapping[str, Any] | None = None,
@@ -1489,23 +1499,24 @@ def _unrestricted_creation_prompt(
     if not isinstance(instruction, str) or not instruction.strip():
         raise OpenAIPreprocessorError("An image-generation instruction is required.")
     if from_image:
-        return "".join(layer["text"] for layer in build_geometry_reference_prompt_layers(
-            instruction, style, custom_style, print_settings=print_settings, preprocessing_options=preprocessing_options))
+        return build_geometry_reference_prompt(
+            instruction, style, custom_style, print_settings=print_settings, preprocessing_options=preprocessing_options)
     # Keep the tested identity, composition and geometry rules. Only the color
     # policy changes; a new palette mode must not redesign the subject.
     prompt = (
         _text_image_prompt(instruction, (), style, custom_style=custom_style, geometry_reference=True)
     )
+    canonical = LEGACY_STYLE_ALIASES.get(style, style)
     portrait_surface = (
         prompt_rules.PORTRAIT_RULES['surface']
-        if LEGACY_STYLE_ALIASES.get(style, style) in IDENTITY_FIRST_PORTRAIT_STYLES else ""
+        if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""
     )
     return prompt + portrait_surface + (
         prompt_rules.MATERIAL_RULES['unrestricted_creation']
     ) + (
         prompt_rules.MATERIAL_RULES['sculpture_tonal']
-        if LEGACY_STYLE_ALIASES.get(style, style) == "sculpture" else ""
-    )
+        if canonical == "sculpture" else ""
+    ) + _print_color_lighting(canonical)
 
 
 def _text_image_prompt(

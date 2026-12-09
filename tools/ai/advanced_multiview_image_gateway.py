@@ -118,7 +118,8 @@ def design_prompt(request: DesignImageRequest) -> str:
     if (projected and infer_view) or previous_side:
         base_prompt = _target_view_base_prompt(request, user_instruction, projected=projected)
     elif request.references:
-        base_prompt = gpt.build_geometry_reference_prompt(user_instruction, request.style, request.custom_style)
+        base_prompt = gpt.build_geometry_reference_prompt(
+            user_instruction, request.style, request.custom_style, apply_print_color_lighting=request.initial)
     else:
         base_prompt = gpt.build_text_geometry_reference_prompt(user_instruction, request.style, request.custom_style)
     if request.local_prompt is not None and request.local_prompt.strip():
