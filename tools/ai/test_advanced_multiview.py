@@ -2250,6 +2250,7 @@ class MultiviewTests(unittest.TestCase):
     def test_edit_prompt_preserves_current_target_view_and_only_applies_requested_change(self):
         from advanced_multiview_design_workflow import DesignImageRequest
         from advanced_multiview_image_gateway import design_prompt
+        from image_preprocessing_prompts import COMMON_RULES
         from openai_preprocessor import build_geometry_reference_prompt
         path = Path(self.temporary.name) / "current.png"
         path.write_bytes(png())
@@ -2260,7 +2261,9 @@ class MultiviewTests(unittest.TestCase):
         self.assertIn("camera viewpoint, rotation", prompt)
         self.assertIn("framing, crop", prompt)
         self.assertIn("Change the jacket color", prompt)
-        self.assertIn(build_geometry_reference_prompt("Change the jacket color", "realistic"), prompt)
+        self.assertIn(build_geometry_reference_prompt(
+            "Change the jacket color", "realistic", apply_print_color_lighting=False), prompt)
+        self.assertNotIn(COMMON_RULES["print_color_lighting"], prompt)
         self.assertIn("uniform opaque solid-color studio background", prompt)
         self.assertNotIn("signed yaw", prompt)
 
