@@ -277,7 +277,8 @@ TEST_CASE("Workbench retains OBJ vertex colors without enabling texture coloring
     CHECK_THAT(appearance.vertex_colors[0][1], Catch::Matchers::WithinAbs(0.0, 0.001));
 }
 
-TEST_CASE("Workbench 3MF previews distinguish marked projects from external archives with print settings", "[GeometryImport][ExternalModelImport]")
+TEST_CASE("Workbench 3MF geometry keeps plate membership and saved paint with or without a project marker",
+          "[GeometryImport][ExternalModelImport]")
 {
     const bool desktop_project = GENERATE(true, false);
     ScopedSlic3rTemporaryDir folder;
@@ -285,6 +286,7 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
     auto* first = source.add_object();
     first->name = "First";
     auto* initial = first->add_volume(make_cube(10., 10., 10.));
+    first->config.set("wall_loops", 7);
     first->add_instance()->set_offset(Vec3d(12., 24., 0.));
     auto* second = source.add_object();
     second->name = "Second";
@@ -299,7 +301,7 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
     initial->mmu_segmentation_facets.set(selector);
 
     DynamicPrintConfig project;
-    project.set_deserialize_strict("layer_height", "0.24");
+    project.set_deserialize_strict({{"layer_height", "0.24"}, {"printer_settings_id", "External test printer"}});
     const std::vector<std::string> project_palette{"#EEEEEE", "#FF8800", "#FF8800"};
     project.set_key_value("filament_colour", new ConfigOptionStrings(project_palette));
     PlateData plate_a, plate_b;
@@ -334,14 +336,21 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
     PlateDataPtrs plates;
     ScopeGuard release([&] { release_PlateData_list(plates); });
     DynamicPrintConfig settings;
-    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::EnableSilent};
-    En3mfType type = En3mfType::From_BBS;
-    const auto policy = desktop_project ? LoadStrategy::LoadConfig | LoadStrategy::DesktopProject : LoadStrategy::External3mfGeometry;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    En3mfType type = En3mfType::From_Other;
     auto loaded = Model::read_from_archive(original.string(), &settings, &substitutions, type,
-        LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances | policy, &plates);
+        LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances | LoadStrategy::KeepOriginalNames |
+        LoadStrategy::PreserveMesh | LoadStrategy::External3mfGeometry, &plates);
     REQUIRE(loaded.objects.size() == 2);
     REQUIRE(plates.size() == 2);
-    const auto first_paint = loaded.objects[0]->volumes[0]->mmu_segmentation_facets.get_data();
+    REQUIRE(plates[0]->objects_and_instances.size() == 1);
+    CHECK(plates[0]->objects_and_instances.front() == std::make_pair(0, 0));
+    CHECK_FALSE(loaded.objects[0]->config.has("wall_loops"));
+    const auto* read_palette = settings.option<ConfigOptionStrings>("filament_colour");
+    REQUIRE(read_palette);
+    CHECK(read_palette->values == project_palette);
+    CHECK_FALSE(settings.has("layer_height"));
+    CHECK_FALSE(settings.has("printer_settings_id"));
     TriangleMesh first_plate, second_plate;
     ObjInfo colors;
     std::string error;
@@ -387,6 +396,7 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
     REQUIRE(metadata.good());
     const auto* target = loaded.objects[1]->volumes[0];
     const auto target_mesh = target->mesh().its;
+    asset["project"] = false;
     apply_external_workbench_edits(loaded, asset, folder.path(), project_palette, {}, plates);
     REQUIRE(loaded.objects.size() == 3);
     REQUIRE(plates[1]->objects_and_instances.size() == 2);
@@ -394,7 +404,6 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
     CHECK(plates[1]->objects_and_instances[1] == std::make_pair(2, 0));
     const auto& replica = *loaded.objects[2]->volumes[0];
     CHECK_FALSE(replica.mmu_segmentation_facets.has_facets(replica, EnforcerBlockerType::Extruder3));
-    if (desktop_project) CHECK(loaded.objects[0]->volumes[0]->mmu_segmentation_facets.get_data() == first_paint);
     CHECK(target->mesh().its.indices == target_mesh.indices);
     CHECK(target->mesh().its.vertices == target_mesh.vertices);
     TriangleSelector refined(target->mesh());
@@ -408,12 +417,6 @@ TEST_CASE("Workbench 3MF previews distinguish marked projects from external arch
     EnforcerBlockerType color = EnforcerBlockerType::NONE;
     REQUIRE(painted.facet_state(0, color));
     CHECK(color == EnforcerBlockerType::Extruder2);
-    if (desktop_project) {
-        CHECK_THAT(settings.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.24, 0.00001));
-    } else {
-        CHECK_FALSE(settings.has("layer_height"));
-        CHECK_FALSE(settings.has("printer_settings_id"));
-    }
 }
 
 TEST_CASE("Workbench preserves different subface paints and the selected base across shared instances",

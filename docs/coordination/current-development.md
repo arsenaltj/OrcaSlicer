@@ -1,3 +1,17 @@
+# 外部 3MF｜工作台去切片
+
+**主线**　`task/external-3mf-workbench-handoff` 基于 `1e3a3d071d8`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-3mf-workbench-handoff-20261210)
+
+**本轮**　工作台交接按盘追加 3MF 的几何、颜色和美颜涂色，沿用当前预设。Windows Release 构建及运行检查通过，22 项定向回归通过。
+
+**未结**　隔离主窗已载入带工程标记的双盘样本，实窗交接和另存回读待验证。
+
+**下一步**　在隔离主窗点击「去切片」，核对两盘、颜色和当前预设。
+
+**计划变更**　工作台统一按外部模型交接。完整工程恢复由桌面「打开工程」承接。
+
+---
+
 # PR #106｜外部 3MF 美颜保存
 
 **主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地修复。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-external-3mf-paint-20261209)

@@ -26,6 +26,16 @@
 
 定向回归覆盖标记识别、盘组去重、涂色优先级和取消。双盘 Bambu 与无标记文件的追加、有效标记工程恢复、缺预设回退和虚拟打印机发现均有隔离实窗记录。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-3mf-policy-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
 
+<a id="external-3mf-workbench-handoff-20261210"></a>
+
+## 2026-12-10 外部 3MF 去切片沿用当前预设
+
+本次修复在 `task/external-3mf-workbench-handoff` 进行，基于 `task/upstream-backport-followups-20261205@1e3a3d071d8`。当前独立工作树负责 Plater 工作台导入、定向回归和维护文档。页面过渡开发在原分支接续。
+
+导入工作台的 3MF 通过「去切片」按原生外部模型规则追加到当前工程，保留几何、盘组、可读颜色及已保存的美颜涂色，使用当前打印机、工艺和耗材预设。带工程标记的样本和旧历史沿用同一交接，去切片时省去工程替换及自定义预设确认。桌面「打开工程」按原生规则恢复受支持的 Honor Forge 工程。
+
+Plater 在后台核验归档并准备模型，主线程完成追加，切片首帧事务使用本次导入的原生快照。Windows Release 构建及运行检查通过。22 项定向回归通过，覆盖双盘带标记和无标记 3MF、同色槽位与子面涂色，以及取消和首帧回滚。隔离主窗已载入带工程标记的双盘样本，实窗交接和另存回读待验证。 [构建回执](../../.tmp/dev/logs/20261210-173659-021/result.json) · [定向回归](../../.tmp/dev/logs/20261210-173446-527/cpp-tests.log)
+
 <a id="workbench-pr106-fixes-20261208"></a>
 
 ## 2026-12-08 PR #106 审查修复

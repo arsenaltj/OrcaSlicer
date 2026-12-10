@@ -306,13 +306,9 @@ struct Plater::priv
     bool commit_external_3mf(StagedGeometryFile& prepared, const std::function<bool(int)>& progress,
         wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr);
     struct ExternalWorkbenchSource;
-    enum class Workbench3mfChoice { Geometry, Restore, Cancel };
-    Workbench3mfChoice choose_workbench_3mf(Desktop3mfIdentity identity,
-        const StagedGeometryFile* prepared, const std::string& read_error);
     static std::unique_ptr<ExternalWorkbenchSource> prepare_external_workbench_source(
         const AI::ModelImportRequest& request, const fs::path& root, const std::vector<std::string>& colors,
-        const Vec2d& position, const std::function<bool()>& canceled,
-        const std::function<Workbench3mfChoice(Desktop3mfIdentity, const StagedGeometryFile*, const std::string&)>& choose);
+        const Vec2d& position, const std::function<bool()>& canceled);
     AI::ModelImportResult commit_external_workbench_source(ExternalWorkbenchSource& prepared,
         const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr);
     bool has_pending_3mf_colors(bool all_plates) const;
