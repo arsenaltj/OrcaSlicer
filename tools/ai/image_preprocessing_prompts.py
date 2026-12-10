@@ -225,6 +225,15 @@ PORTRAIT_RULES = {'display_base': 'Portrait base policy: every generated portrai
                     'freckles, lip color, makeup, clothing patterns, and gentle three-dimensional '
                     'shading. Preserve soft, even lighting when these artifacts are absent. Honor '
                     'explicitly requested lighting or intentional color. ',
+ 'face_base_color': ' For a reference showing one human portrait or bust with a clearly visible face, use the '
+                    'following base-color treatment for exposed facial skin. Apply the general lighting rule to all '
+                    'other subjects and surfaces. Remove visible lighting-only color changes on skin, including cast '
+                    'shadows, glare, and color casts, using the base skin color from a clearly unaffected area of the '
+                    "same person's skin. Keep true local variation, the depth of the original skin tone, freckles, "
+                    'moles, makeup, brows, beard, and the edges of eyes, lips, hair, and glasses. Keep the source color '
+                    'where a reliable skin-color reference is unavailable or the difference could be an actual feature, '
+                    'including around glasses, stubble, or beard edges. Keep the shape readable through the original '
+                    'contours, facial structure, and occlusion. Honor explicitly requested lighting and intentional color. ',
  'source_crop': 'Apply these source-dependent framing rules: if the complete person, animal, or object is '
                 'visible, preserve the complete head-to-toe or whole-object form and its existing pose. If '
                 'a person is cropped before the knees or only the upper body is visible, create a '
