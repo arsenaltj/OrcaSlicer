@@ -30,13 +30,13 @@ namespace Slic3r {
 void PressureEqualizer::set_tool_routing(const PrintConfig &config,const std::vector<unsigned> &active,unsigned initial_logical)
 {
     m_honor_tools=HonorForgeToolRouting::enabled(config);
+    m_tool_routing=m_honor_tools?HonorForgeToolRouting::from_config(config):HonorForgeToolRouting::Routing();
     if(!m_honor_tools)return;
-    m_tool_map=config.filament_map.values;
     m_active_materials=active;
-    HonorForgeToolRouting::validate(m_tool_map);
     for(const auto logical:active)
-        if(logical>=m_tool_map.size() || logical>=m_filament_crossections.size())
+        if(logical>=config.filament_map.values.size() || logical>=m_filament_crossections.size())
             throw std::runtime_error("HONOR_LOGICAL_MATERIAL_UNMAPPED");
+        else (void)m_tool_routing.physical(logical);
     if(std::find(active.begin(),active.end(),initial_logical)==active.end())
         throw std::runtime_error("HONOR_LOGICAL_MATERIAL_INACTIVE");
     // The planner already supplies a logical ID. Never invert it a second time.
@@ -484,7 +484,7 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
         line=parsed.ptr;
         if(m_honor_tools) {
             if(new_extruder<0)throw std::runtime_error("HONOR_PHYSICAL_TOOL_INVALID");
-            new_extruder=int(HonorForgeToolRouting::logical_active(m_tool_map,unsigned(new_extruder),m_active_materials));
+            new_extruder=int(m_tool_routing.logical_active(unsigned(new_extruder),m_active_materials));
         }
         if(new_extruder<0 || size_t(new_extruder)>=m_filament_crossections.size()) {
             if(m_honor_tools)throw std::runtime_error("HONOR_LOGICAL_MATERIAL_UNMAPPED");

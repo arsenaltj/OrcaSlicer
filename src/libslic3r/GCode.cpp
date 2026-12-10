@@ -4431,7 +4431,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         sort_remove_duplicates(honor_startup_filaments);
         std::set<unsigned int> physical_heads;
         for (const unsigned int logical : honor_startup_filaments)
-            physical_heads.insert(HonorForgeToolRouting::physical(m_config.filament_map.values, logical));
+            physical_heads.insert(HonorForgeToolRouting::from_config(m_config).physical(logical));
         if (physical_heads.size() > 1) {
             int custom_temperature = -1;
             // Keep the normal custom-temperature suppression rule. The exact
