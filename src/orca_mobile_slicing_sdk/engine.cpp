@@ -156,12 +156,14 @@ LoadedProject load(const Json& request,const std::string& workspace,const std::f
         request.value("transforms",Json::array()),workspace,request.value("projectCommands",Json::array()),text(request,"selectedPlateId"),check,
         request.value("texturedSource",Json::object()));
     if (request.contains("inputSha256") && request["inputSha256"]!=project.inputSha256) throw std::runtime_error("INPUT_IDENTITY_MISMATCH");
-    if(sourceExecution)restore_source_execution_config(project,request);
     project.metadata["projectId"]=request.value("projectId",Json());
     project.metadata["revision"]=request.value("projectRevision",request.value("revision",Json(1)));
     project.metadata["quality"]=text(request,"quality","standard");
     for(const char* key:{"devicePresetId","materialPresetId","devicePresetSourceRefs","materialPresetSourceRefs","devicePresetUnsupportedSourceOptions","materialPresetUnsupportedSourceOptions","presetCatalogVersion","costCurrency","smartSliceContext","multiMaterialConfirmed"})
         if(request.contains(key)) project.metadata[key]=request[key];
+    // Plan recomputation reads project identity, including revision, through
+    // prepare_color_config. Initialize metadata before restoring the plan.
+    if(sourceExecution)restore_source_execution_config(project,request);
     return project;
 }
 stdfs::path root(const Json& request,const std::string& workspace)

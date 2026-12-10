@@ -1073,16 +1073,24 @@ TEST_CASE("Source material producer retains five logical colors and two ordered 
     CHECK(ordinary.config.option("bbl_use_printhost")!=nullptr);
     CHECK(config_json(ordinary.config).at("layer_height")=="0.23");
     auto execution=request;execution["config"]=plan.at("manufacturingConfig");execution["expectedPlanSha256"]=plan.at("planSha256");
+    execution["projectRevision"]=7;
     execution["executeEffectiveConfig"]=true;execution["confirmMaterialMapping"]=true;execution["outputDir"]=(directory/"replayed").u8string();
     for(const char* operation:{"update","analyze"}) {
         execution["operation"]=operation;
         const auto replayed=engine.execute(execution,{});
+        CHECK(replayed.at("project").at("projectId")=="source-plan");
+        CHECK(replayed.at("project").at("revision")==7);
         CHECK(replayed.at("project").at("config")==plan.at("manufacturingConfig"));
         CHECK(replayed.at("project").at("colors")==colors);
         CHECK(replayed.at("project").at("projectCommands")==request.at("projectCommands"));
         CHECK(replayed.at("project").at("transforms")==request.at("transforms"));
         CHECK(replayed.at("project").at("objects").at(0).at("config").at("wall_loops")=="2");
     }
+    auto fallbackRevision=execution;fallbackRevision["operation"]="update";
+    fallbackRevision.erase("projectRevision");fallbackRevision["revision"]=12;
+    CHECK(engine.execute(fallbackRevision,{}).at("project").at("revision")==12);
+    fallbackRevision.erase("revision");
+    CHECK(engine.execute(fallbackRevision,{}).at("project").at("revision")==1);
     auto drift=execution;drift["config"]["layer_height"]="0.21";
     CHECK_THROWS_WITH(engine.execute(drift,{}),"SOURCE_MATERIAL_EXECUTION_CONFIG_CHANGED");
     drift=execution;drift["expectedPlanSha256"]=std::string(64,'0');
