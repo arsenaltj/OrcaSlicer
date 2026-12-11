@@ -1,3 +1,17 @@
+# UX/REDESIGN-PAGE-TRANSITION-20261210｜页面切换与加载连续性
+
+**主线**　`task/upstream-backport-followups-20261205@1e3a3d071d`，当前工作树保留本轮未提交改动。
+
+**本轮**　补修主窗四周白边与 Windows 任务栏图标。125% 和 200% 的四边、DPI 往返和系统图标查询通过，200% 核对了 Windows 快照和原生缩放命中。Windows Release 与 187 项定向回归通过。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-border-verification/verification.md)
+
+**未结**　125% 最大化与账号入口点击，原生任务栏还原动画的逐帧记录。淡出开关的可见反馈对照继续待验。
+
+**下一步**　从已更新的原入口打开 DLL 前缀 `e6a7014a68f0` 的隔离版，可复核最大化与任务栏动画。 [打开页面切换验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/打开页面切换验证.cmd)
+
+**计划变更**　追加四边单独取样与系统任务栏图标验证。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#retained-workspace-pages-20261210)
+
+---
+
 # PR #106｜外部 3MF 美颜保存
 
 **主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地修复。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-external-3mf-paint-20261209)

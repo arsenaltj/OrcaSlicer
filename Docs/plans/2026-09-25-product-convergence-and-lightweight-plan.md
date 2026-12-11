@@ -1,3 +1,49 @@
+<a id="retained-workspace-pages-20261210"></a>
+
+# UX/REDESIGN-PAGE-TRANSITION-20261210｜常驻已排版页面
+
+本轮在 `task/upstream-backport-followups-20261205@1e3a3d071d` 的本地工作树实施。RedesignShell 页面协调器保留导航、布局和焦点。普通页展示之前，在首屏之后分批预排版，边界或 DPI 变化时更新受影响的布局。AI 创作和工作台的历史栏共用数据、筛选和操作，各自持有控件和滚动位置。模型库在空闲时预热本地 WebView。
+
+原生 Plater 继续持有工程、盘位和刀路。预览复用已呈现的刀路和匹配的画布几何。失效时使用局部遮罩等待有效帧，导入与历史加载卡保留 300 ms 门槛。侧栏蓝条跟随已提交页，动效约 140 ms，遵循 Windows 动画设置。Windows 主窗保留自绘标题栏，最小化、最大化和还原交给系统。
+
+旧候选同一小样本的工作台 → AI 创作准备耗时 268–469 ms，揭示 P95 为 497 ms，共 16 次。新版验收要求普通页稳定尺寸往返时无同步准备，首个可见反馈 ≤50 ms，热切页揭示目标 P95 ≤50 ms、门槛 180 ms。另记录首次进入、3D 有效首帧、启动、内存及实窗焦点、连点、DPI、窗口动效和无闪帧表现。 [对照基线](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/retained-page-verification/baseline-timings.json) · [隔离验证说明](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/README.md)
+
+## Windows 自绘标题栏、侧栏蓝条与白闪修复
+
+上一隔离候选记录到 30 次普通页热切换均复用布局，应用侧揭示 P95 为 13 ms。实窗录屏确认激活或还原期间曾露出经典 Windows 标题栏，AI 设置区与模型历史栏也出现白块。
+
+主窗在首次显示前配置原生窗口样式，统一两种非客户区计算和标题栏绘制。左侧蓝条在现有宽度内使用独立的 2 DIP 绘制区，跟随已提交页面和系统动画偏好。启动缓冲及出现白闪的区域在创建后接管背景绘制。冷启动交接提交自绘标题栏和已选工作区，任务栏还原走合并后的局部重绘，GL 画布使用现有首帧保护。
+
+第一次实窗复测确认蓝条已经显示，经典标题栏和展开白闪仍可见。AI 创作、工作台切换的提交耗时为 13–18 ms，随后仍有约 400 ms 的界面事件间隔。后续候选在尺寸或 DPI 变化时预绘 AI 引导图，绘制消息复用缓存。工作台随页面保留视口和内部控件。深色设置区及历史栏直接处理 Windows 的背景擦除请求。原生窗口动效与非客户区绘制通过各自的 Windows 路径控制。 [第一次实窗日志](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/retained-page-verification/profile/log/debug_Thu_Dec_10_19_14_27_7120.log.0:4384)
+
+原生控件在重新显示时仍会收到绘制请求。Windows 隔离实窗采样定位到小控件多次清理和复制大尺寸共享 DIB。AI 创作与工作台的自绘控件使用当前控件尺寸的双缓冲。历史栏创建时同步搜索框的内外底色，200% 实窗已验证搜索、过滤和切回焦点。 [搜索框截图](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-visual-verification/ai-history-search-200.png) · [测试和采样记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-visual-verification/verification.md)
+
+最新 Windows Release 的 DLL SHA-256 前缀为 `76b8400aef00`。同一样本记录到 67 次切换复用布局，其中进入模型库和 AI 创作 30 次，提交 P95 为 25 ms，最慢 30 ms。进工作台后仍有 172–236 ms 界面事件间隔，蓝条也有慢样本。录屏逐帧确认的首个可见反馈和无闪帧验收继续待办。 [隔离验证统计](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-visual-verification/client-sized-buffer-timings.json)
+
+使用同一隔离样本在 125%／200% 验收冷启动、最小化／还原、最大化／还原、失焦／激活和减少动画。稳定尺寸下覆盖鼠标、键盘和快速连点，复核前述热切换门槛。 [实窗反馈基线](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/retained-page-verification/profile/log/debug_Thu_Dec_10_18_39_17_46408.log.0:4372)
+
+## 最大化与任务栏还原白闪、切页淡出
+
+用户确认任务栏还原仍闪白，切页仍卡顿。旧候选 `9e847ce23d36` 的 125% 窗口录到工作台画布、设置区与历史卡片先后露白。17 次普通页热切提交 P95 为 20 ms，零同步布局准备。预览回工作台附近仍出现 1,040 ms 界面线程事件间隔。 [复现短片](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/maximize-fade-verification/9e847ce2-125-taskbar-restore-reproduction.mp4) · [计时](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/maximize-fade-verification/9e847ce2-user-reproduction-timings.json)
+
+最新候选为实际露白的视口和历史控件指定主题底色，同尺寸还原复用现有布局。切页时把目标页放到最前再隐藏来源页，工作台按内容与视口的变更范围刷新。已接入 15% 暗层和 120 ms 淡出，以进程开关试用。Windows Release、189 项定向 C++ 回归及 AI 集成检查通过。独立运行目录绑定 DLL `125724f119af`，旧隔离窗口仍可继续使用。 [构建与验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/maximize-fade-verification/verification.md)
+
+新版隔离入口默认关闭淡出，待人工打开后继续 125%／200% 的最大化、还原和首个可见反馈复测。保持每种淡出模式至少 20 次热切换的对照门槛。 [新版验证入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/打开页面切换验证.cmd)
+
+## 任务栏深色还原与侧栏 DPI
+
+Windows 主窗在执行最小化前提交深色客户区。深色层由主窗的分层子窗口持有，随系统还原动画移动。普通控件与当前 GL 帧就绪后一次揭示，超过 300 ms 显示恢复提示，1 秒后允许先揭示已就绪的普通控件。快速往返、尺寸及 DPI 变化会使旧帧回调失效。
+
+200% 隔离实窗的十次还原中，九次先录到完整深色客户区，另一次的首次可判读样本在应用揭示后。记录中未见旧版的大块控件露白。200% 转 125% 复现账号头像消失和底部位图尺寸异常，已按新 DPI 更新账号头像、通知、设置和帮助图标。最新版 DLL 前缀 `eebd890cd601` 已绑定原验证入口，200% 桌面已恢复，Windows Release、193 项界面与恢复回归和 5 项生命周期回归通过。 [实窗、构建与回归](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/dark-restore-verification/verification.md)
+
+新版的 125% 逐帧还原和侧栏往返仍需实窗复核。淡出关闭时，25 次普通页热切换应用提交 P95 为 70 ms，稳定尺寸零同步准备。保留 50 ms 优化目标及淡出开关配对验收。
+
+## 主窗四周白边与 Windows 任务栏图标
+
+在同一分支接管自绘主窗的非客户区边条。常规重绘、窗口激活和快照均按实际客户区外缘填主题色。Windows 支持时关闭合成器细轮廓。系统 DPI 变化后从现有品牌图标组重新提交窗口大小图标。
+
+隔离 DLL `e6a7014a68f0` 通过 Windows Release 与 187 项定向回归，原验证入口已更新。125% 与 200% 下四边取样均无白像素，两档 DPI 的 EXE 与窗口图标为荣耀标识。200% 核对了窗口快照、四边四角缩放命中和最大化后恢复普通窗，125% 核对了从最小化恢复后窗口的四边。125% 最大化及原生任务栏还原动画的逐帧复核继续待验。 [四边对照与验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-border-verification/verification.md)
+
 <a id="workspace-tabs-20261208"></a>
 
 # WORKSPACE-TABS｜工作台、切片与打印

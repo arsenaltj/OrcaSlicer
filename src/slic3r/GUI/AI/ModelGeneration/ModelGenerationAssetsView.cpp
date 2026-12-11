@@ -25,7 +25,7 @@ bool ModelGenerationPanel::report_library_deletion_error(const wxString& message
 {
     if (m_shutdown) return false;
     if (m_status) m_status->SetLabel(message);
-    if (m_workbench_history_status) m_workbench_history_status->SetLabel(message);
+    set_workbench_history_status(message);
     show_redesign_confirmation(wxGetTopLevelParent(this), message, _L("无法删除模型"),
         {wxOK, 105, {{wxID_OK, _L("知道了"), true}}});
     return false;

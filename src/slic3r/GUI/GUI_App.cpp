@@ -2,6 +2,7 @@
 #include <windows.h>
 #endif
 
+#include "Redesign/RedesignPaintPanel.hpp"
 #include "Presentation/UiRuntime.hpp"
 #include "Redesign/GenerationForeground.hpp"
 #include "CloudProvider.hpp"
@@ -1020,6 +1021,7 @@ public:
         if (RedesignFeatureFlags::surface_enabled("STARTUP_BUFFER")) {
             SetBackgroundColour(RedesignTheme::flow_background_colour());
             SetBackgroundStyle(wxBG_STYLE_PAINT);
+            prepare_redesign_restore_background(this);
             Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
                 wxAutoBufferedPaintDC dc(this);
                 dc.SetBackground(wxBrush(GetBackgroundColour()));
@@ -1029,6 +1031,7 @@ public:
             m_review = review_env && std::string_view(review_env) == "1";
             auto* layout = new wxBoxSizer(wxVERTICAL);
             m_buffer = new StartupBufferView(this, static_cast<wxTopLevelWindow*>(parent));
+            prepare_redesign_restore_background(m_buffer);
             layout->Add(m_buffer, 1, wxEXPAND);
             SetSizer(layout);
             SetSize(parent->GetClientRect());
@@ -1104,7 +1107,8 @@ public:
 #ifdef __WXMSW__
         if (m_buffer && GetHandle()) {
             clip_siblings();
-            ::RedrawWindow(GetHandle(), nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            ::RedrawWindow(GetHandle(), nullptr, nullptr,
+                RDW_INVALIDATE | RDW_NOERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
             return;
         }
 #endif
@@ -1391,7 +1395,6 @@ void GUI_App::advance_startup(wxTimerEvent&)
                 log_stage("selected_page_frame");
             }
             m_startup_stage = StartupStage::Ready;
-            mainframe->set_workspace_enabled(true);
 #ifdef __WXMSW__
             if (open_workbench_file) {
                 // Open the target page and its loading card while the startup
@@ -1401,16 +1404,17 @@ void GUI_App::advance_startup(wxTimerEvent&)
                     << (mainframe->selected_tab_id() == TAB_ID_GENERATE_3D ? "workbench" : "unavailable");
             }
 #endif
+            mainframe->Layout();
             if (m_startup_loading) {
                 m_startup_loading->Hide();
                 m_startup_loading->Destroy();
                 m_startup_loading = nullptr;
             }
+            mainframe->set_workspace_enabled(true);
             // The home page starts its visible timeout from idle after the
             // notebook is enabled and the native startup cover is gone.
             wxWakeUpIdle();
-            mainframe->Layout();
-            mainframe->Refresh();
+            mainframe->Refresh(false);
             update_publish_status();
             log_startup_timing("workspace_revealed");
             if (m_redesign_restore_pending && mainframe->is_redesign_shell_active())

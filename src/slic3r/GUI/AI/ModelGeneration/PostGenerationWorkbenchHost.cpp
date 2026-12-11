@@ -61,7 +61,7 @@ void ModelGenerationPanel::unmount_workbench()
 {
     restore_beauty_overlay_host();
     set_workbench_presented(false);
-    restore_workbench_history_sidebar();
+    set_creation_history_sidebar(nullptr);
     restore_workbench_import_history();
     if (!m_workbench_shell || m_workbench_shell->GetParent() == this) return;
     if (!m_workbench_mount_lease.restore()) return;
@@ -72,19 +72,15 @@ wxWindow* ModelGenerationPanel::workbench_import_viewport() const
 {
     return m_model_preview ? m_model_preview->workbench_viewport_window() : m_workbench_view_host;
 }
-wxWindow* ModelGenerationPanel::workbench_import_history() const { return m_workbench_history_panel; }
+wxWindow* ModelGenerationPanel::workbench_import_history() const { return m_workbench_history.panel; }
 
 void ModelGenerationPanel::toggle_workbench_history()
 {
     if (m_workbench_import_feedback || m_workbench_import_running) return;
-    m_workbench_history_state.toggle(m_workbench_history_sidebar_mounted, m_workbench_editing);
-    if (m_workbench_history_sidebar_mounted) {
-        layout_mounted_workbench_history_sidebar();
-        return;
-    }
+    m_workbench_history_state.toggle(false, m_workbench_editing);
     if (!m_workbench_editing) {
         update_workbench_history_visibility();
-        if (m_workbench_history_panel->IsShown()) reveal_workbench_history();
+        if (m_workbench_history.panel->IsShown()) reveal_workbench_history();
         else {
             m_workbench_shell->Layout();
             static_cast<wxScrolledWindow*>(m_workbench_shell)->Scroll(0, -1);
@@ -100,19 +96,16 @@ void ModelGenerationPanel::toggle_workbench_history()
 
 bool ModelGenerationPanel::update_workbench_history_visibility()
 {
-    if (!m_workbench_history_panel || !m_workbench_history_toggle ||
-        (m_workbench_history_home && !m_workbench_history_sidebar_mounted)) return false;
-    const bool mounted = m_workbench_history_sidebar_mounted;
-    auto* toggle = mounted ? m_creation_history_toggle.get() : m_workbench_history_toggle;
-    if (!toggle) return false;
-    const bool open = m_workbench_history_state.panel_visible(mounted, m_finishing_workbench, m_workbench_editing);
+    if (!m_workbench_history.panel || !m_workbench_history_toggle || m_workbench_history_home) return false;
+    auto* toggle = m_workbench_history_toggle;
+    const bool open = m_workbench_history_state.panel_visible(false, m_finishing_workbench, m_workbench_editing);
     bool changed = false;
-    if (!m_workbench_import_feedback && m_workbench_history_panel->IsShown() != open)
-        changed = m_workbench_history_panel->Show(open);
-    const bool show_toggle = mounted || (m_finishing_workbench && !m_workbench_editing);
+    if (!m_workbench_import_feedback && m_workbench_history.panel->IsShown() != open)
+        changed = m_workbench_history.panel->Show(open);
+    const bool show_toggle = m_finishing_workbench && !m_workbench_editing;
     if (toggle->IsShown() != show_toggle)
         changed = toggle->Show(show_toggle) || changed;
-    const bool return_history = !mounted && m_workbench_editing;
+    const bool return_history = m_workbench_editing;
     const wxString action = return_history ? _L("返回历史模型") :
         open ? _L("收起历史模型") : _L("展开历史模型");
     if (toggle->GetName() != action) toggle->SetName(action);
@@ -125,18 +118,18 @@ bool ModelGenerationPanel::update_workbench_history_visibility()
 
 void ModelGenerationPanel::reveal_workbench_history()
 {
-    if (!m_finishing_workbench || m_workbench_history_sidebar_mounted || m_workbench_history_home ||
-        !m_workbench_history_panel || !m_workbench_history_panel->IsShown() || !m_workbench_shell) return;
+    if (!m_finishing_workbench || m_workbench_history_home ||
+        !m_workbench_history.panel || !m_workbench_history.panel->IsShown() || !m_workbench_shell) return;
     auto* shell = static_cast<wxScrolledWindow*>(m_workbench_shell);
     shell->Layout();
     const auto client = shell->GetClientSize();
     if (client.x <= 0 || client.y <= 0) return;
-    const auto left = shell->ScreenToClient(m_workbench_history_panel->ClientToScreen(wxPoint())).x;
+    const auto left = shell->ScreenToClient(m_workbench_history.panel->ClientToScreen(wxPoint())).x;
     int x, y, unit_x, unit_y;
     shell->GetViewStart(&x, &y);
     shell->GetScrollPixelsPerUnit(&unit_x, &unit_y);
     const int target = workbench_history_scroll_target(client.x, left,
-        m_workbench_history_panel->GetSize().x, x, unit_x,
+        m_workbench_history.panel->GetSize().x, x, unit_x,
         shell->FromDIP(workbench_history_handle_size()).x);
     if (target != x) shell->Scroll(target, -1);
     queue_workbench_surface_refresh();
@@ -144,156 +137,111 @@ void ModelGenerationPanel::reveal_workbench_history()
 
 void ModelGenerationPanel::mount_workbench_import_history(wxWindow* parent)
 {
-    if (!parent || !m_workbench_history_panel || m_workbench_history_home) return;
-    m_workbench_import_history_was_shown = m_workbench_history_panel->IsShown();
-    m_workbench_history_home = m_workbench_history_panel->GetParent();
+    if (!parent || !m_workbench_history.panel || m_workbench_history_home) return;
+    m_workbench_import_history_was_shown = m_workbench_history.panel->IsShown();
+    m_workbench_history_home = m_workbench_history.panel->GetParent();
     m_workbench_history_toggle->Hide();
-    if (!m_history_mount_lease.mount(m_workbench_history_panel, parent)) {
+    if (!m_history_mount_lease.mount(m_workbench_history.panel, parent)) {
         m_workbench_history_home = nullptr; return;
     }
-    m_workbench_history_panel->Show(m_workbench_import_history_was_shown);
+    m_workbench_history.panel->Show(m_workbench_import_history_was_shown);
     parent->Layout();
 }
 
 void ModelGenerationPanel::restore_workbench_import_history()
 {
-    if (m_workbench_history_sidebar_mounted) {
-        restore_workbench_history_sidebar();
-        return;
-    }
     if (!m_workbench_history_home) return;
     if (!m_history_mount_lease.restore()) return;
     auto* home = m_workbench_history_home;
     m_workbench_history_home = nullptr;
     if (home == m_workbench_stage)
-        m_workbench_history_panel->SetBackgroundColour(workbench_overview_history_fill);
+        m_workbench_history.panel->SetBackgroundColour(workbench_overview_history_fill);
     update_workbench_history_visibility();
     home->Layout();
     layout_workbench_history_toggle(true);
 }
 
-void ModelGenerationPanel::mount_workbench_history_sidebar(wxWindow* parent)
+void ModelGenerationPanel::set_creation_history_sidebar(wxWindow* parent)
 {
+    if (m_creation_history_host.get() == parent) return;
+    if (m_creation_history.panel) m_creation_history.panel->Destroy();
+    if (m_creation_history_toggle) m_creation_history_toggle->Destroy();
+    m_creation_history = {};
+    m_creation_history_toggle = nullptr;
+    m_creation_history_host = nullptr;
+    if (!parent || !parent->GetSizer()) return;
+
     initialize_for_shell_host();
-    if (!parent || !parent->GetSizer() || !m_workbench_history_panel || !m_workbench_history_toggle)
-        return;
-
-    const auto action = workbench_history_mount_action(m_workbench_history_sidebar_mounted,
-        m_workbench_history_sidebar_host == parent && m_workbench_history_panel->GetParent() == parent,
-        m_workbench_history_home != nullptr);
-    if (action == WorkbenchHistoryMountAction::Skip) return;
-    if (action == WorkbenchHistoryMountAction::Refresh) {
-        // A retained page may return without a size event. Restore visibility
-        // and geometry even when the native parent has not changed.
-        layout_mounted_workbench_history_sidebar();
-        return;
-    }
-
-    m_workbench_history_sidebar_mounted = true;
-    m_workbench_history_sidebar_host = parent;
-    m_workbench_history_home = m_workbench_history_panel->GetParent();
-    m_workbench_import_history_was_shown = m_workbench_history_panel->IsShown();
-    auto* search_home = m_workbench_history_search->GetParent();
-    m_workbench_history_search_home_min_size = search_home->ToDIP(search_home->GetMinSize());
-    m_workbench_history_search_home_max_size = search_home->ToDIP(search_home->GetMaxSize());
-
-    // Keep each page's handle in its permanent native parent. Reparenting a
-    // painted handle through a hidden host can leave its visible surface blank.
-    if (!m_creation_history_toggle) {
-        auto* toggle = new WorkbenchButton(parent, wxEmptyString);
-        toggle->SetCornerRadius(0);
-        toggle->SetPaddingSize(FromDIP(wxSize(0, 0)));
-        toggle->SetBackgroundColour(wxColour(49, 49, 54));
-        toggle->set_drawer_assets();
-        wxWeakRef<ModelGenerationPanel> weak(this);
-        toggle->Bind(wxEVT_BUTTON, [weak](wxCommandEvent&) {
-            if (weak && !weak->m_shutdown) weak->toggle_workbench_history();
-        });
-        parent->GetSizer()->Add(toggle, 0, wxALIGN_CENTER_VERTICAL);
-        m_creation_history_toggle = toggle;
-    }
-    if (!m_history_mount_lease.mount(m_workbench_history_panel, parent)) {
-        m_workbench_history_home = nullptr;
-        m_workbench_history_sidebar_mounted = false;
-        m_workbench_history_sidebar_host = nullptr;
-        return;
-    }
-
-    m_workbench_history_toggle->Hide();
-    layout_mounted_workbench_history_sidebar();
-    load_library_entries(true);
+    m_creation_history_host = parent;
+    auto* toggle = new WorkbenchButton(parent, wxEmptyString);
+    toggle->SetCornerRadius(0);
+    toggle->SetPaddingSize(FromDIP(wxSize()));
+    toggle->SetBackgroundColour(wxColour(49, 49, 54));
+    toggle->set_drawer_assets();
+    toggle->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        if (m_shutdown || m_workbench_import_feedback || m_workbench_import_running) return;
+        m_workbench_history_state.toggle(true, false);
+        layout_creation_history_sidebar();
+    });
+    m_creation_history_toggle = toggle;
+    parent->GetSizer()->Add(toggle, 0, wxALIGN_CENTER_VERTICAL);
+    parent->GetSizer()->Add(build_workbench_history(parent, m_creation_history), 1, wxEXPAND);
+    auto* panel = m_creation_history.panel;
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    panel->Bind(wxEVT_DESTROY, [weak, panel](wxWindowDestroyEvent& event) {
+        if (weak && event.GetEventObject() == panel && weak->m_creation_history.panel == panel) {
+            weak->m_creation_history = {};
+            weak->m_creation_history_toggle = nullptr;
+            weak->m_creation_history_host = nullptr;
+        }
+        event.Skip();
+    });
+    layout_creation_history_sidebar();
     refresh_workbench_history();
+    load_library_entries(true, true);
 }
 
-void ModelGenerationPanel::layout_mounted_workbench_history_sidebar()
+void ModelGenerationPanel::layout_creation_history_sidebar()
 {
-    if (!m_workbench_history_sidebar_mounted || !m_workbench_history_sidebar_host ||
-        !m_workbench_history_panel || !m_creation_history_toggle || !m_workbench_history_search)
-        return;
-
-    update_workbench_history_visibility();
-    const wxSize toggle_size = m_workbench_history_sidebar_host->FromDIP(workbench_history_handle_size());
+    auto* host = m_creation_history_host.get();
     auto* toggle = m_creation_history_toggle.get();
-    if (toggle->GetMinSize() != toggle_size)
-        static_cast<WorkbenchButton*>(toggle)->rescale_workbench();
-    toggle->SetMinSize(toggle_size);
-    toggle->SetMaxSize(toggle_size);
-    toggle->SetSize(toggle_size);
-
-    auto* search = m_workbench_history_search->GetParent();
-    search->SetMinSize(FromDIP(wxSize(212, 32)));
-    search->SetMaxSize(wxSize(-1, FromDIP(32)));
-    search->SetBackgroundColour(wxColour(49, 49, 54));
-    m_workbench_history_search->SetBackgroundColour(wxColour(49, 49, 54));
-    m_workbench_history_search->SetForegroundColour(wxColour(235, 235, 235));
-    search->Refresh(false);
-    m_workbench_history_search->Refresh(false);
-
+    if (!host || !toggle || !m_creation_history.panel) return;
     const bool open = m_workbench_history_state.creation_open;
-    const int panel_width = std::max(0, m_workbench_history_panel->GetMinSize().x);
-    m_workbench_history_sidebar_host->SetMinSize(wxSize(open ? toggle_size.x + panel_width : toggle_size.x, -1));
-    m_workbench_history_sidebar_host->InvalidateBestSize();
-    m_workbench_history_sidebar_host->Layout();
-    if (auto* parent = m_workbench_history_sidebar_host->GetParent()) {
-        parent->Layout();
-        parent->Refresh(false);
+    const auto toggle_size = host->FromDIP(workbench_history_handle_size());
+    if (toggle->GetMinSize() != toggle_size) {
+        static_cast<WorkbenchButton*>(toggle)->rescale_workbench();
+        toggle->SetMinSize(toggle_size);
+        toggle->SetMaxSize(toggle_size);
     }
-    toggle->Raise();
-    toggle->Refresh(false);
-}
-
-void ModelGenerationPanel::restore_workbench_history_sidebar()
-{
-    if (!m_workbench_history_sidebar_mounted)
-        return;
-
-    auto* sidebar_host = m_workbench_history_sidebar_host;
-    if (m_creation_history_toggle) m_creation_history_toggle->Hide();
-    if (m_workbench_history_search) {
-        auto* search = m_workbench_history_search->GetParent();
-        search->SetMinSize(search->FromDIP(m_workbench_history_search_home_min_size));
-        search->SetMaxSize(search->FromDIP(m_workbench_history_search_home_max_size));
+    const auto action = open ? _L("收起历史模型") : _L("展开历史模型");
+    if (toggle->GetName() != action) toggle->SetName(action);
+    if (toggle->GetToolTipText() != action) toggle->SetToolTip(action);
+    static_cast<WorkbenchButton*>(toggle)->set_drawer_open(open);
+    toggle->Enable(!m_workbench_import_feedback && !m_workbench_import_running);
+    m_creation_history.panel->Show(open);
+    const auto panel_size = host->FromDIP(wxSize(workbench_overview_history_width, 200));
+    auto* search = m_creation_history.search->GetParent();
+    search->SetMinSize(host->FromDIP(wxSize(212, 32)));
+    search->SetMaxSize(host->FromDIP(wxSize(-1, 32)));
+    m_creation_history.panel->SetMinSize(panel_size);
+    const auto minimum = wxSize(toggle_size.x + (open ? panel_size.x : 0), -1);
+    if (host->GetMinSize() != minimum) {
+        host->SetMinSize(minimum);
+        host->InvalidateBestSize();
+        host->GetParent()->Layout();
     }
-    m_workbench_history_sidebar_host = nullptr;
-    m_workbench_history_sidebar_mounted = false;
-    restore_workbench_import_history();
-    if (sidebar_host) {
-        sidebar_host->SetMinSize(wxDefaultSize);
-        sidebar_host->InvalidateBestSize();
-        sidebar_host->Layout();
-        if (sidebar_host->GetParent()) sidebar_host->GetParent()->Layout();
-    }
-    layout_workbench_history_toggle(true);
+    host->Layout();
 }
 
 void ModelGenerationPanel::set_workbench_import_feedback(bool active)
 {
     if (active == m_workbench_import_feedback) return;
-    if (active) m_workbench_import_history_was_shown = m_workbench_history_panel->IsShown();
+    if (active) m_workbench_import_history_was_shown = m_workbench_history.panel->IsShown();
     m_workbench_import_feedback = active;
     m_workbench_settings->Enable(!active);
     if (m_model_preview) m_model_preview->set_workbench_input_locked(active);
     m_workbench_history_toggle->Enable(!active);
+    if (m_creation_history_toggle) m_creation_history_toggle->Enable(!active);
     refresh_workbench_history();
 }
 
@@ -549,15 +497,7 @@ void ModelGenerationPanel::set_workbench_presented(bool presented)
     }
     wxWindow* surface = m_beauty_overlay_mount.active() ? m_workbench_stage : m_workbench_shell;
     const bool active = presented && !m_shutdown && m_finishing_workbench && surface && surface->IsShownOnScreen();
-    if (m_workbench_presented == active) {
-        if (active) {
-            queue_workbench_surface_refresh(true);
-            // Resize/restore is a presentation request, not a new model
-            // entry. Schedule missing checks without rehashing the asset.
-            queue_workbench_check();
-        }
-        return;
-    }
+    if (m_workbench_presented == active) return;
 
     m_workbench_presented = active;
     ++m_workbench_presentation_sequence;
@@ -575,11 +515,11 @@ void ModelGenerationPanel::set_workbench_presented(bool presented)
         m_workbench_honor_semantic_context.clear();
         m_workbench_honor_semantic_geometry.clear();
         m_workbench_honor_semantic_message.clear();
-        layout_workbench_overview();
+        if (surface && surface->IsShownOnScreen()) layout_workbench_overview();
         hide_workbench_check_card();
     } else {
-        reveal_workbench_history();
-        queue_workbench_surface_refresh(true);
+        using Presentation::Dirty;
+        queue_workbench_surface_refresh(false, Dirty::Visibility | Dirty::Overlay | Dirty::Viewport);
         ensure_workbench_check();
     }
     refresh_beauty_overlay();
@@ -600,6 +540,13 @@ void ModelGenerationPanel::present_workbench_restore_frame()
     if (m_shutdown || (!m_workbench_presented && !m_workbench_preparing)) return;
     queue_workbench_surface_refresh(true);
     m_workbench_surface_refresh.flush();
+}
+
+void ModelGenerationPanel::request_workbench_viewport_refresh()
+{
+    if (!m_workbench_presented && !m_workbench_preparing) return;
+    using Presentation::Dirty;
+    queue_workbench_surface_refresh(false, Dirty::Viewport | Dirty::Overlay);
 }
 
 void ModelGenerationPanel::cancel_workbench_presentation()

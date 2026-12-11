@@ -25,7 +25,6 @@
 #include "Plater.hpp"
 #include "MainFrame.hpp"
 #include "Redesign/RedesignTheme.hpp"
-#include "Redesign/RedesignPaintPanel.hpp"
 #include "Redesign/HonorBrandMark.hpp"
 #include "WebViewDialog.hpp"
 #include "PartPlate.hpp"
@@ -782,14 +781,25 @@ void BBLTopbar::Rescale() {
 
 void BBLTopbar::OnIconize(wxAuiToolBarEvent& event)
 {
-    if (m_honor_branding) retain_redesign_restore_frames_once(m_frame, "minimize", "caption");
+#ifdef __WXMSW__
+    if (m_honor_branding) {
+        ::PostMessageW(m_frame->GetHandle(), WM_SYSCOMMAND, SC_MINIMIZE, 0);
+        return;
+    }
+#endif
     m_frame->Iconize();
 }
 
 void BBLTopbar::OnFullScreen(wxAuiToolBarEvent& event)
 {
-    if (m_honor_branding) retain_redesign_restore_frames_once(m_frame,
-        m_frame->IsMaximized() ? "restore" : "maximize", "caption");
+#ifdef __WXMSW__
+    if (m_honor_branding) {
+        if (!m_frame->IsMaximized()) m_normalRect = m_frame->GetRect();
+        ::PostMessageW(m_frame->GetHandle(), WM_SYSCOMMAND,
+                       m_frame->IsMaximized() ? SC_RESTORE : SC_MAXIMIZE, 0);
+        return;
+    }
+#endif
 #ifdef __WXGTK__
     GtkWindow* gtk_window = GTK_WINDOW(m_frame->m_widget);
     if (gtk_window_is_maximized(gtk_window)) {

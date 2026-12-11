@@ -1970,12 +1970,16 @@ struct AdvancedCreationWorkspace::Impl {
         input_scroll = new wxScrolledWindow(sidebar, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL | wxBORDER_NONE);
         input_scroll->SetMinSize(wxSize(0, 0));
         input_scroll->SetBackgroundColour(panel_colour()); input_scroll->SetScrollRate(0, page.FromDIP(12));
+        prepare_redesign_restore_background(input_scroll, true);
         input_scroll->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_NEVER); left->Add(input_scroll, 1, wxEXPAND);
         auto* scroll = new wxPanel(input_scroll); input_content = scroll; scroll->SetBackgroundColour(panel_colour());
+        prepare_redesign_restore_background(scroll);
         input_scroll->Bind(wxEVT_SIZE, &Impl::on_input_size, this);
         auto* input_pages = new wxBoxSizer(wxVERTICAL); scroll->SetSizer(input_pages);
         design_inputs = new wxPanel(scroll); design_inputs->SetBackgroundColour(panel_colour());
         model_inputs = new wxPanel(scroll); model_inputs->SetBackgroundColour(panel_colour());
+        prepare_redesign_restore_background(design_inputs);
+        prepare_redesign_restore_background(model_inputs);
         input_pages->Add(design_inputs, 0, wxEXPAND); input_pages->Add(model_inputs, 0, wxEXPAND);
         auto* inputs = new wxBoxSizer(wxVERTICAL); design_inputs->SetSizer(inputs);
         auto* creation_header = new wxBoxSizer(wxHORIZONTAL);
@@ -2403,6 +2407,7 @@ struct AdvancedCreationWorkspace::Impl {
         });
         drawer_sizer->Add(drawer, 0, wxALIGN_CENTER_VERTICAL);
         history_panel = new RoundedPanel(drawer_host, wxDefaultSize, panel_colour(), background_colour(), 12);
+        prepare_redesign_restore_background(history_panel);
         history_panel->SetMinSize(page.FromDIP(wxSize(320, -1)));
         history_panel->SetMaxSize(page.FromDIP(wxSize(320, -1)));
         drawer_sizer->Add(history_panel, 0, wxEXPAND);
@@ -2430,6 +2435,7 @@ struct AdvancedCreationWorkspace::Impl {
         history_search = new wxTextCtrl(search_box, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
         history_search->SetName("advanced-history-search"); history_search->SetHint(t("搜索套图"));
         history_search->SetBackgroundColour(control_colour()); style_text(history_search, primary_text_colour(), 10);
+        prepare_redesign_restore_background(history_search, true);
         search_box_sizer->Add(history_search, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, page.FromDIP(8));
         search_box->SetMinSize(page.FromDIP(wxSize(-1, 40))); search_row->Add(search_box, 1, wxEXPAND);
         history_refresh = new RoundedActionButton(history_panel, wxEmptyString, false, 40);

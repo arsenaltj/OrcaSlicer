@@ -48,7 +48,7 @@ void ModelGenerationPanel::apply_library_commit(const ModelLibraryCommit& event)
     if (event.foreground) {
         m_library_page = m_workbench_history_page = 0;
         m_workbench_history_filter = 0;
-        if (m_workbench_history_search) m_workbench_history_search->ChangeValue(wxEmptyString);
+        if (m_workbench_history.search) m_workbench_history.search->ChangeValue(wxEmptyString);
         m_workbench_history_highlight = event.entry.job_id;
         m_workbench_history_reveal = true;
     }

@@ -1,4 +1,5 @@
 #include "GenerationParticleCanvas.hpp"
+#include "RedesignRestorePresentation.hpp"
 #include "RedesignTheme.hpp"
 #include "../GUI_App.hpp"
 #include "../OpenGLManager.hpp"
@@ -202,6 +203,7 @@ void main() {
         if (released || !owner.IsShownOnScreen()) { last = {}; return; }
         if (!initialize()) { owner.Refresh(false); return; }
         if (!canvas->SetCurrent(*context)) { fail(); return; }
+        const auto restore_generation = RedesignRestoreFrameObserver::begin_frame();
         const auto begin = Clock::now();
         const auto size = canvas->GetClientSize(); const double scale = canvas->GetContentScaleFactor();
         const int width = std::max(1,int(size.x*scale)), height = std::max(1,int(size.y*scale));
@@ -223,7 +225,11 @@ void main() {
             draw_gl(frame.logo,0,float(1-frame.subject_weight)); draw_gl(frame.subject,1,float(frame.subject_weight));
         }
         const double cpu_cost=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
-        if (canvas->SwapBuffers()) { completed = frame; record(cpu_cost); }
+        if (canvas->SwapBuffers()) {
+            RedesignRestoreFrameObserver::submitted(restore_generation, *canvas);
+            completed = frame;
+            record(cpu_cost);
+        }
         else { fail(); last = {}; }
     }
     template<class DC> void draw_cpu(DC& dc, const GenerationParticles::Frame& value, wxSize size, std::size_t limit) {

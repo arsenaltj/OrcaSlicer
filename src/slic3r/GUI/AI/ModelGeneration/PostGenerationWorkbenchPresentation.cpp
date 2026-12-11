@@ -255,6 +255,8 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
 {
     wxWeakRef<ModelGenerationPanel> weak(this);
     const bool barrier = Presentation::has(flags, Presentation::Dirty::Barrier);
+    const bool repaint = Presentation::has(flags, Presentation::Dirty::Paint) ||
+        Presentation::has(flags, Presentation::Dirty::Content);
     const auto started = std::chrono::steady_clock::now();
     // Paint only after all synchronous layout/visibility changes have
     // settled. Hidden editor children must not paint an intermediate frame.
@@ -270,7 +272,7 @@ void ModelGenerationPanel::commit_workbench_surface(Presentation::Dirty flags)
     // Finish the exposed native backgrounds before their overlapping leaf.
     // No other presentation layer may flush this subtree independently.
     if (barrier) present_workbench_controls(surface, viewport);
-    else surface->Refresh(false);
+    else if (repaint) surface->Refresh(false);
     if (barrier) present_workbench_controls(weak->m_workbench_check_card);
     else if (weak->m_workbench_check_card && weak->m_workbench_check_card->IsShownOnScreen())
         weak->m_workbench_check_card->Refresh(false);
@@ -1220,7 +1222,7 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
         m_workbench_logo->SetBitmap(create_scaled_bitmap("workbench_logo", m_workbench_logo, 36));
         m_workbench_logo->SetMinSize(FromDIP(wxSize(36, 36)));
     }
-    auto* search = static_cast<TextInput*>(m_workbench_history_search->GetParent());
+    auto* search = static_cast<TextInput*>(m_workbench_history.search->GetParent());
     auto search_icon = ScalableBitmap(search, "workbench_search", 12).bmp().ConvertToImage();
     search_icon.Replace(0, 0, 0, 235, 235, 235);
     search->SetIcon(wxBitmap(search_icon));
@@ -1235,7 +1237,8 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
     search->SetSize(wxSize(search->GetSize().x, FromDIP(26)));
     m_workbench_settings->SetMinSize(FromDIP(wxSize(workbench_overview_settings_width, -1)));
     m_workbench_shell->GetSizer()->GetItem(m_workbench_settings)->SetBorder(FromDIP(workbench_overview_panel_gap));
-    m_workbench_history_panel->SetMinSize(FromDIP(wxSize(workbench_overview_history_width, 200)));
+    m_workbench_history.panel->SetMinSize(FromDIP(wxSize(workbench_overview_history_width, 200)));
+    layout_creation_history_sidebar();
     static_cast<wxScrolledWindow*>(m_workbench_shell)->SetScrollRate(FromDIP(12), 0);
     if (m_finishing_workbench) {
         m_model_preview->GetParent()->SetMinSize(FromDIP(wxSize(420, 480)));
@@ -1251,10 +1254,6 @@ void ModelGenerationPanel::rescale_post_generation_workbench()
 void ModelGenerationPanel::layout_workbench_history_toggle(bool force)
 {
     if (!m_workbench_history_toggle || !m_model_preview) return;
-    if (m_workbench_history_sidebar_mounted) {
-        layout_mounted_workbench_history_sidebar();
-        return;
-    }
     if (!m_workbench_stage || !m_workbench_shell || m_workbench_history_home || m_shutdown ||
         !m_workbench_shell->IsShownOnScreen()) return;
     bool layout_needed = update_workbench_history_visibility() || force;
@@ -1364,7 +1363,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     const bool show_beauty_actions = m_workbench_editing && !m_beauty_overlay_bar && !m_workbench_check_running &&
         !(m_workbench_auto_repair && (m_finishing_running || !m_finishing_candidate.empty()));
     layout_changed = set_workbench_shown(m_workbench_footer, show_beauty_actions) || layout_changed;
-    const bool history_was_shown = m_workbench_history_panel->IsShown();
+    const bool history_was_shown = m_workbench_history.panel->IsShown();
     layout_changed = update_workbench_history_visibility() || layout_changed;
     set_workbench_enabled(m_workbench_configure_filaments, snapshot.can_edit_project_colors);
     set_workbench_enabled(m_workbench_add_filament, snapshot.can_edit_project_colors &&
@@ -1547,7 +1546,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
         m_workbench_view_host->Layout();
         layout_workbench_history_toggle(true);
     } else layout_workbench_history_toggle();
-    if (!history_was_shown && m_workbench_history_scroller->IsShownOnScreen())
+    if (!history_was_shown && m_workbench_history.scroller->IsShownOnScreen())
         request_library_thumbnails(true);
     layout_workbench_overview();
     // The check dialog uses the final viewport after the history layout.

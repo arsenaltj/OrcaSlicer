@@ -164,6 +164,7 @@ struct RedesignRestoreSurface {
     wxSize frame_size;
     RestoreCapture::FrameIdentity native_identity;
     std::vector<unsigned char> pixels;
+    bool opaque_erase { false };
 
     bool is_viewport() const { return dynamic_cast<wxGLCanvas*>(window) != nullptr; }
 
@@ -281,10 +282,8 @@ inline LRESULT CALLBACK redesign_restore_background_proc(HWND hwnd, UINT message
         return ::DefSubclassProc(hwnd, message, parameter, data);
     }
     auto* surface = state->window;
-    // Hiding a page invalidates its native pixels, including descendants.
-    // Iconizing the main window keeps its last complete frame for restoration.
-    if (message == WM_SHOWWINDOW && !parameter && !::IsIconic(::GetAncestor(hwnd, GA_ROOT)) &&
-        !::GetPropW(::GetAncestor(hwnd, GA_ROOT), L"HonorForge.Iconized"))
+    // Traverse the descendants only after an explicit restore capture.
+    if (message == WM_SHOWWINDOW && !parameter && redesign_restore_snapshot_count() != 0)
         discard_redesign_native_frames(surface);
     if (message == WM_PAINT) {
         const auto result = ::DefSubclassProc(hwnd, message, parameter, data);
@@ -301,7 +300,7 @@ inline LRESULT CALLBACK redesign_restore_background_proc(HWND hwnd, UINT message
         // A self-painted surface owns its background in WM_PAINT. In
         // particular, the startup buffer has no retained transition frame:
         // filling it here removes the logo until the next buffered paint.
-        if (message == WM_ERASEBKGND && surface->GetBackgroundStyle() == wxBG_STYLE_PAINT)
+        if (message == WM_ERASEBKGND && !state->opaque_erase && surface->GetBackgroundStyle() == wxBG_STYLE_PAINT)
             return 1;
         // Some owner-painted controls retain a system colour even though
         // their WM_PAINT draws a dark face. Explicit colour surfaces opt out.
@@ -317,7 +316,7 @@ inline LRESULT CALLBACK redesign_restore_background_proc(HWND hwnd, UINT message
 }
 #endif
 
-inline void prepare_redesign_restore_background(wxWindow* window)
+inline void prepare_redesign_restore_background(wxWindow* window, bool opaque_erase = false)
 {
 #ifdef __WXMSW__
     // Native containers and text controls also erase before their first paint.
@@ -326,8 +325,12 @@ inline void prepare_redesign_restore_background(wxWindow* window)
     const auto id = reinterpret_cast<UINT_PTR>(redesign_restore_background_proc);
     DWORD_PTR context;
     const HWND hwnd = window->GetHandle();
-    if (!::GetWindowSubclass(hwnd, redesign_restore_background_proc, id, &context)) {
+    if (::GetWindowSubclass(hwnd, redesign_restore_background_proc, id, &context)) {
+        auto* state = reinterpret_cast<RedesignRestoreSurface*>(context);
+        state->opaque_erase |= opaque_erase;
+    } else {
         auto* state = new RedesignRestoreSurface {window};
+        state->opaque_erase = opaque_erase;
         if (!::SetWindowSubclass(hwnd, redesign_restore_background_proc, id, reinterpret_cast<DWORD_PTR>(state)))
             delete state;
     }

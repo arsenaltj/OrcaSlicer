@@ -1,12 +1,13 @@
 #pragma once
 
 #include "RedesignTheme.hpp"
+#include "RedesignPaintPanel.hpp"
 #include "../AI/AIWindowAppearance.hpp"
 #include "../I18N.hpp"
 #include "../Widgets/Button.hpp"
 #include "../Widgets/ComboBox.hpp"
 #include "libslic3r/Utils.hpp"
-#include <wx/dcbuffer.h>
+#include "../Widgets/ClientBufferedPaintDC.hpp"
 #include <wx/graphics.h>
 #include <wx/image.h>
 #include <wx/textctrl.h>
@@ -98,7 +99,7 @@ public:
     }
 private:
     void paint() {
-        wxAutoBufferedPaintDC dc(this);
+        ClientBufferedPaintDC dc(this);
         dc.SetBackground(wxBrush(GetBackgroundColour())); dc.Clear();
         const auto size = GetClientSize();
         if (m_selected && m_primary) {
@@ -137,8 +138,10 @@ public:
         SetSelection(0);
         SetName("input_field");
         apply_ai_theme(true);
+        prepare_redesign_restore_background(this);
+        prepare_redesign_restore_background(GetTextCtrl(), true);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(RedesignTheme::panel_colour())); dc.Clear();
             const auto size = GetClientSize();
             dc.SetPen(HasFocus() ? wxPen(RedesignTheme::accent_colour()) : *wxTRANSPARENT_PEN);
@@ -169,6 +172,7 @@ public:
     void apply_ai_theme(bool fonts) override {
         SetMinSize(FromDIP(wxSize(1, 56)));
         SetBackgroundColor(RedesignTheme::control_colour());
+        if (auto* editor = GetTextCtrl()) editor->SetBackgroundColour(RedesignTheme::control_colour());
         SetBorderColor(RedesignTheme::control_colour());
         SetTextColor(RedesignTheme::primary_text_colour());
         SetLabelColor(RedesignTheme::primary_text_colour());

@@ -78,6 +78,17 @@ std::optional<SlicePreviewIdentity> current_preview_result(Plater* plater)
     return SlicePreviewIdentity{plate->id().id, result->id};
 }
 
+bool native_viewport_ready(const GLCanvas3D& canvas, const Camera& camera)
+{
+    const auto size = canvas.get_canvas_size();
+    const auto& viewport = camera.get_viewport();
+    return canvas.is_initialized() && !canvas.is_reload_delayed() &&
+        size.get_width() > 0 && size.get_height() > 0 &&
+        viewport[2] == int(size.get_width()) && viewport[3] == int(size.get_height()) &&
+        !camera.requires_zoom_to_bed && !camera.requires_zoom_to_volumes &&
+        camera.requires_zoom_to_plate <= REQUIRES_ZOOM_TO_PLATE_IDLE;
+}
+
 bool matching_workbench_result(const PartPlate* plate, bool custom, bool external,
                                const SmartSlicingWorkbenchState& state)
 {
@@ -452,10 +463,11 @@ void RedesignShell::build_model_workflow()
                                    wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
     m_workbench_page->SetBackgroundColour(RedesignTheme::background_colour());
     m_workbench_page->SetBackgroundStyle(wxBG_STYLE_ERASE);
+    prepare_redesign_restore_background(m_workbench_page);
     // The nested wxGLCanvas owns its swap-chain buffering. Enabling native
     // parent compositing on Windows can present a black child surface.
     m_workbench_page->SetSizer(new wxBoxSizer(wxVERTICAL));
-    m_content_host->GetSizer()->Add(m_workbench_page, 1, wxEXPAND);
+    add_workspace_page(m_workbench_page, Page::Model);
     m_workbench_page->Hide();
     m_model_generation_host->mount_workbench(m_workbench_page, this);
     m_pages[static_cast<std::size_t>(Page::Model)] = m_workbench_page;
@@ -465,6 +477,7 @@ void RedesignShell::build_model_workflow()
     m_pages[static_cast<std::size_t>(Page::Slice)] = m_slicing_page;
     m_slicing_page->SetBackgroundColour(RedesignTheme::background_colour());
     m_slicing_page->SetBackgroundStyle(wxBG_STYLE_ERASE);
+    prepare_redesign_restore_background(m_slicing_page);
     m_plater->SetBackgroundColour(RedesignTheme::background_colour());
     m_plater->SetBackgroundStyle(wxBG_STYLE_ERASE);
     auto* page = new wxBoxSizer(wxVERTICAL);
@@ -492,6 +505,7 @@ void RedesignShell::build_model_workflow()
     page->Add(row, 1, wxEXPAND | wxTOP, FromDIP(2));
     auto* settings = m_slicing_settings = new WorkbenchPanel(m_slicing_page, true);
     settings->SetBackgroundColour(wxColour(34,34,38));
+    prepare_redesign_restore_background(settings);
     static_cast<WorkbenchPanel*>(settings)->set_corner_radius(12);
     settings->SetMinSize(FromDIP(wxSize(344, -1)));
     auto* root = new wxBoxSizer(wxVERTICAL);
@@ -509,6 +523,7 @@ void RedesignShell::build_model_workflow()
     m_slice_save->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { save_print_project(); });
     auto* scroll = m_slicing_scroll = new WorkbenchScrolledWindow(settings, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     scroll->SetBackgroundColour(RedesignTheme::panel_colour());
+    prepare_redesign_restore_background(scroll, true);
     scroll->SetScrollRate(0, FromDIP(12));
     auto* controls = new wxBoxSizer(wxVERTICAL);
     scroll->SetSizer(controls);
@@ -612,6 +627,7 @@ void RedesignShell::build_model_workflow()
 
     m_smart_slicing_content = new wxPanel(m_ai_slicing_controls);
     m_smart_slicing_content->SetBackgroundColour(slicing_control_colour());
+    prepare_redesign_restore_background(m_smart_slicing_content);
     auto* smart_content = new wxBoxSizer(wxVERTICAL);
     m_smart_slicing_content->SetSizer(smart_content);
     ai->Add(m_smart_slicing_content, 0, wxEXPAND);
@@ -628,6 +644,7 @@ void RedesignShell::build_model_workflow()
     smart_content->Add(goals, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
     m_slice_parameter_panel = new wxPanel(m_smart_slicing_content);
     m_slice_parameter_panel->SetBackgroundColour(m_ai_slicing_controls->GetBackgroundColour());
+    prepare_redesign_restore_background(m_slice_parameter_panel);
     auto* parameters = new wxFlexGridSizer(2, FromDIP(12), FromDIP(12)); parameters->AddGrowableCol(0);
     m_slice_parameter_panel->SetSizer(parameters);
     smart_content->Add(m_slice_parameter_panel,0,wxEXPAND | wxALL,FromDIP(16));
@@ -675,6 +692,7 @@ void RedesignShell::build_model_workflow()
     });
     m_custom_process_content = new wxPanel(m_ai_slicing_controls);
     m_custom_process_content->SetBackgroundColour(RedesignTheme::panel_colour());
+    prepare_redesign_restore_background(m_custom_process_content);
     auto* custom_content = new wxBoxSizer(wxVERTICAL);
     m_custom_process_content->SetSizer(custom_content);
     m_custom_process_content->Bind(wxEVT_TAB_SEL_CHANGED, [weak](wxCommandEvent& event) {
@@ -757,10 +775,13 @@ void RedesignShell::build_model_workflow()
     return_slice->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_model_view(ModelView::Slicing); });
     auto* canvas_host = new wxPanel(m_slicing_page, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                     wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
+    canvas_host->SetBackgroundColour(RedesignTheme::background_colour());
+    prepare_redesign_restore_background(canvas_host, true);
     auto* canvas_sizer = new wxBoxSizer(wxVERTICAL);
     canvas_host->SetSizer(canvas_sizer);
     m_native_plater_host = new wxPanel(canvas_host);
     m_native_plater_host->SetBackgroundColour(RedesignTheme::background_colour());
+    prepare_redesign_restore_background(m_native_plater_host);
     m_native_plater_host->SetBackgroundStyle(wxBG_STYLE_ERASE);
     m_native_plater_host->SetMinSize(wxSize(1, 1));
     m_native_plater_host->SetSizer(new wxBoxSizer(wxVERTICAL));
@@ -781,7 +802,7 @@ void RedesignShell::build_model_workflow()
     canvas_sizer->Add(m_slice_empty, 0, wxEXPAND);
     m_slice_empty->Hide();
     row->Add(canvas_host, 1, wxEXPAND);
-    m_content_host->GetSizer()->Add(m_slicing_page, 1, wxEXPAND);
+    add_workspace_page(m_slicing_page, Page::Slice);
     m_slicing_page->Hide();
     m_slice_model_stats = new wxStaticText(settings, wxID_ANY, wxEmptyString);
     RedesignTheme::style_text(m_slice_model_stats, RedesignTheme::secondary_text_colour(), 9);
@@ -796,6 +817,11 @@ void RedesignShell::build_model_workflow()
         if (m_slicing_host) apply_slicing_state(m_slicing_host->workbench_snapshot());
     });
     auto* canvas = m_plater->get_view3D_canvas3D()->get_wxglcanvas();
+    auto* preview = m_plater->get_preview_canvas3D()->get_wxglcanvas();
+    for (auto* viewport : {canvas, preview}) {
+        viewport->SetBackgroundColour(RedesignTheme::background_colour());
+        prepare_redesign_restore_background(viewport, true);
+    }
     m_slice_stats_overlay = new SlicingCanvasOverlay(canvas);
     m_slice_stats_overlay->SetSize(FromDIP(10),FromDIP(10),FromDIP(210),FromDIP(112));
     m_slice_progress_overlay = new SlicingCanvasOverlay(canvas);
@@ -948,6 +974,12 @@ void RedesignShell::build_model_workflow()
         const auto elapsed = wxString::Format(_L("已用时 %.1f 秒"),
             std::chrono::duration<double>(std::chrono::steady_clock::now() - m_import_started).count());
         if (m_import_elapsed->GetLabel() != elapsed) m_import_elapsed->SetLabel(elapsed);
+        if (m_import_loading_deferred &&
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - m_import_started).count() >= 0.3) {
+            m_import_loading_deferred = false;
+            layout_import_loading();
+            if (m_import_loading->IsShown()) m_import_loading->Update();
+        }
         layout_import_transition_cover();
         layout_import_loading();
         if (m_import_project_committed && !m_import_target_staged)
@@ -964,10 +996,10 @@ void RedesignShell::build_model_workflow()
             layout_slicing_camera_loading();
             return;
         }
-        if (m_plater->is_loading_project()) return;
+        if (m_plater->is_loading_project() || !m_plater->IsShownOnScreen()) return;
         auto* canvas = m_plater->get_current_canvas3D();
         if (++m_slice_camera_retry_attempts > 30) {
-            BOOST_LOG_TRIVIAL(warning) << "[RedesignCamera] initial fit timed out, reveal current view";
+            BOOST_LOG_TRIVIAL(warning) << "[RedesignCamera] valid frame timed out, reveal current view";
             m_slice_camera_fitted = true;
             m_slice_camera_loading_pending = false;
             m_slice_camera_waiting_for_frame = false;
@@ -976,7 +1008,9 @@ void RedesignShell::build_model_workflow()
             return;
         }
         if (m_slice_camera_waiting_for_frame) {
-            if (canvas->rendered_frames() > m_slice_camera_frame_baseline) {
+            if (native_viewport_ready(*canvas, m_plater->get_camera()) &&
+                canvas->rendered_frames() > m_slice_camera_frame_baseline) {
+                BOOST_LOG_TRIVIAL(info) << "[RedesignCamera] presented frame=" << canvas->rendered_frames();
                 m_slice_camera_waiting_for_frame = false;
                 m_slice_camera_loading_pending = false;
                 m_slice_camera_retry_timer.Stop();
@@ -1100,13 +1134,13 @@ bool RedesignShell::open_model_workbench()
     return show_model_view(ModelView::Workbench);
 }
 
-bool RedesignShell::navigate_to_slice()
+bool RedesignShell::navigate_to_slice(bool fade)
 {
     if (!owns_model_workflow()) return false;
     auto retained = m_page_coordinator.slice_view();
     if (native_workspace_visible() && m_plater->is_preview_shown())
         retained = ModelView::Preview;
-    return show_model_view(retained_slice_view(retained, current_preview_result(m_plater).has_value()));
+    return show_model_view(retained_slice_view(retained, current_preview_result(m_plater).has_value()), fade);
 }
 
 bool RedesignShell::block_workbench_navigation(bool leaves_workbench, std::function<void()> resume)
@@ -1125,116 +1159,110 @@ void RedesignShell::return_model_overview()
     navigate_to_workbench();
 }
 
-bool RedesignShell::show_model_view(ModelView view)
+bool RedesignShell::show_model_view(ModelView view, bool fade)
 {
+    const auto requested = std::chrono::steady_clock::now();
     DiagnosticStageTimer timing("ORCASLICER_UI_LATENCY_TRACE", "SlicePreviewRoute");
     if (m_presentation_stopping || !owns_model_workflow()) return false;
     const Page target_page = view == ModelView::Workbench ? Page::Model : Page::Slice;
     wxWeakRef<RedesignShell> weak(this);
-    if (block_workbench_navigation(target_page != Page::Model, [weak, view] {
-            if (weak) weak->show_model_view(view);
+    if (block_workbench_navigation(target_page != Page::Model, [weak, view, fade] {
+            if (weak) weak->show_model_view(view, fade);
         })) return false;
     release_navigation_waits();
     if (m_page_coordinator.transition().active()) {
-        queue_navigation(target_page, view);
+        m_page_coordinator.queue_navigation(target_page, view, fade);
         return true;
     }
-    m_queued_navigation.reset();
-    if (view == ModelView::Workbench) {
-        restore_smart_model_history();
-        m_model_generation_host->present_existing_workbench();
-    }
-    if (view == ModelView::Preview && !current_preview_result(m_plater))
-        return show_model_view(ModelView::Slicing);
+    m_page_coordinator.clear_queued_navigation();
+    const auto preview_result = view == ModelView::Preview ? current_preview_result(m_plater) : std::nullopt;
+    if (view == ModelView::Preview && !preview_result)
+        return show_model_view(ModelView::Slicing, fade);
 
     // Route changes can arrive synchronously from both the button handler and
     // the model-generation state listener. Keep an already selected view
     // idempotent so a nested callback cannot repeatedly mutate the wx layout
     // while the original event is still being dispatched.
-    if (m_page_coordinator.page() == target_page && m_page_coordinator.view() == view && view != ModelView::Preview) {
-        const bool panel_out_of_sync = m_plater &&
-            view == ModelView::Slicing && !m_plater->is_view3D_shown();
-        if (panel_out_of_sync) {
-            m_plater->select_view_3D("3D");
-            m_plater->get_current_canvas3D()->use_workbench_appearance();
-            m_plater->collapse_sidebar(true);
-        }
-        refresh_workflow_layout();
-        present_active_page();
-        if (m_model_generation_host)
-            m_model_generation_host->set_workbench_presented(view == ModelView::Workbench);
+    const auto matching_panel = [this, view, target_page] {
+        return target_page != Page::Slice ||
+            (view == ModelView::Preview ? m_plater->is_preview_shown() : m_plater->is_view3D_shown());
+    };
+    const auto preview_reusable = [this, &preview_result, &matching_panel] {
+        if (!preview_result || !(m_presented_preview_result == preview_result) ||
+            m_print_canvas_mounted || !matching_panel() ||
+            m_slicing_page->GetRect() != m_content_host->GetClientRect())
+            return false;
+        auto* canvas = m_plater->get_preview_canvas3D();
+        auto* window = canvas->get_wxglcanvas();
+        return window && window->GetClientSize() == m_presented_preview_size &&
+            window->GetDPI() == m_presented_preview_dpi && canvas->is_initialized() &&
+            !canvas->is_reload_delayed() && m_plater->is_preview_loaded() &&
+            canvas->get_gcode_viewer().loaded_result_id() == preview_result->result_id;
+    };
+    auto* source = active_page_focus_root();
+    if (m_page_coordinator.page() == target_page && m_page_coordinator.view() == view && matching_panel() &&
+        (view != ModelView::Preview || preview_reusable()) && source && source->IsShown())
         return true;
-    }
+    auto* target = page_route_root(target_page, view);
+    if (!target) return false;
 
     remember_active_page_focus();
     ++m_creation_navigation_epoch;
     const auto transition = m_page_coordinator.transition().begin(
-        {int(m_page_coordinator.page()), int(m_page_coordinator.view())}, {int(target_page), int(view)});
+        {int(m_page_coordinator.page()), int(m_page_coordinator.view())}, {int(target_page), int(view)}, fade);
     if (!transition) return false;
-    if (view == ModelView::Preview) {
+    m_page_transition_requested = requested;
+    if (target_page == Page::Slice && m_print_page) m_print_page->set_active(false);
+    const bool layout_prepared = prepare_workspace_page(target_page, view);
+    trace_page_transition(*transition, layout_prepared ? "layout-prepared" : "layout-reused");
+    const bool wait_for_preview = view == ModelView::Preview && !preview_reusable();
+    if (wait_for_preview) {
         m_preview_transition = *transition;
         if (!prepare_preview_transition()) {
             m_preview_transition.reset();
-            m_page_coordinator.transition().rollback(*transition);
+            end_page_transition(*transition, false);
             return false;
         }
         m_preview_auto_fit.request();
     }
-    if (m_print_page) m_print_page->set_active(false);
-    if (target_page == Page::Slice) {
+    if (!matching_panel()) {
         m_plater->select_view_3D(view == ModelView::Preview ? "Preview" : "3D");
         timing("native-view-loaded");
+    }
+    if (target_page == Page::Slice) {
         m_plater->get_current_canvas3D()->use_workbench_appearance();
-        m_plater->collapse_sidebar(true);
+        if (!m_plater->is_sidebar_collapsed()) m_plater->collapse_sidebar(true);
+    }
+    if (!wait_for_preview) m_page_coordinator.transition().mark_ready(*transition);
 
+    m_image_page_view_only = false;
+    m_page_coordinator.select_route(target_page, view);
+    m_active_tab_id = view == ModelView::Preview ? TAB_ID_PREVIEW :
+        view == ModelView::Slicing ? TAB_ID_PREPARE : TAB_ID_GENERATE_3D;
+    show_workspace_page(source, target);
+    refresh_navigation();
+    if (view == ModelView::Workbench) {
+        m_model_generation_host->present_existing_workbench();
+        m_workflow_layout_pending = true;
+    } else {
+        m_workflow_layout_pending = false;
+        refresh_workflow_layout(layout_prepared);
     }
-    auto* target_root = page_route_root(target_page, view);
-    if (!target_root) {
-        if (view == ModelView::Preview) cancel_preview_presentation();
-        else m_page_coordinator.transition().rollback(*transition);
-        return false;
-    }
-    if (m_content_host) target_root->SetSize(m_content_host->GetClientRect());
-    target_root->Layout();
-    timing("target-layout");
-    if (view != ModelView::Preview && !m_page_coordinator.transition().mark_ready(*transition)) {
-        m_page_coordinator.transition().rollback(*transition);
-        return false;
-    }
-    {
-        wxWindowUpdateLocker lock(this);
-        m_image_page_view_only = false;
-        m_page_coordinator.select_route(target_page, view);
-        m_active_tab_id = view == ModelView::Preview ? TAB_ID_PREVIEW :
-            view == ModelView::Slicing ? TAB_ID_PREPARE : TAB_ID_GENERATE_3D;
-        for (std::size_t i = 0; i < m_pages.size(); ++i) {
-            if (m_pages[i]) m_pages[i]->Show(i == static_cast<std::size_t>(target_page));
-        }
-        if (m_advanced_workspace) m_advanced_workspace->Hide();
-        sync_smart_model_history();
-        refresh_navigation();
-        if (m_image_settings_panel) m_image_settings_panel->Hide();
-        if (m_slicing_host)
-            m_slicing_host->set_workbench_active(view == ModelView::Slicing || view == ModelView::Preview,
-                                                  !m_native_slicing);
-        refresh_workflow_layout();
-    }
-    present_active_page(view == ModelView::Preview);
+    m_surface_refresh.request(Presentation::Dirty::Visibility | Presentation::Dirty::Viewport);
     timing("gui-submitted");
-    if (view == ModelView::Preview) {
+    if (wait_for_preview) {
         // The retained preview is in its final layout behind the cover. Only
         // a newly presented frame may commit this route.
         request_viewport_frame();
         return true;
     }
-    if (!m_page_coordinator.transition().commit(*transition)) {
-        m_page_coordinator.transition().rollback(*transition);
+    if (!end_page_transition(*transition, true)) {
+        end_page_transition(*transition, false);
         return false;
     }
     if (view == ModelView::Slicing) refresh_print_preparation_action();
-    if (m_model_generation_host)
-        m_model_generation_host->set_workbench_presented(view == ModelView::Workbench);
     restore_active_page_focus();
+    trace_page_transition(*transition, "revealed");
     return true;
 }
 
@@ -1284,7 +1312,7 @@ void RedesignShell::cancel_preview_presentation()
 {
     if (!m_preview_transition) return;
     m_preview_transition_timer.Stop();
-    m_page_coordinator.transition().rollback(*m_preview_transition);
+    end_page_transition(*m_preview_transition, false);
     m_preview_transition.reset();
     m_preview_frame_gate.finish();
     if (m_preview_transition_cover) m_preview_transition_cover->Hide();
@@ -1316,7 +1344,7 @@ void RedesignShell::check_preview_first_frame(RedesignPageTransition::Token toke
     const auto result = current_preview_result(m_plater);
     if (!result || !(*result == m_preview_frame_gate.result())) {
         cancel_preview_presentation();
-        show_model_view(ModelView::Slicing);
+        if (!m_page_coordinator.has_queued_navigation()) show_model_view(ModelView::Slicing);
         return;
     }
     layout_preview_transition_cover();
@@ -1327,11 +1355,7 @@ void RedesignShell::check_preview_first_frame(RedesignPageTransition::Token toke
     const auto& camera = m_plater->get_camera();
     const auto& viewport = camera.get_viewport();
     const auto& viewer = canvas->get_gcode_viewer();
-    const bool viewport_ready = canvas->is_initialized() && !canvas->is_reload_delayed() &&
-        size.get_width() > 0 && size.get_height() > 0 &&
-        viewport[2] == int(size.get_width()) && viewport[3] == int(size.get_height()) &&
-        !camera.requires_zoom_to_bed && !camera.requires_zoom_to_volumes &&
-        camera.requires_zoom_to_plate <= REQUIRES_ZOOM_TO_PLATE_IDLE;
+    const bool viewport_ready = native_viewport_ready(*canvas, camera);
     // Readiness is driven by both idle and the existing polling timer. A busy
     // event queue must not leave fitting pending until the frame gate expires.
     if (m_preview_auto_fit.consume(viewer.loaded_result_id(), m_plater->is_preview_loaded(),
@@ -1369,12 +1393,17 @@ void RedesignShell::finish_preview_transition(RedesignPageTransition::Token toke
     m_preview_transition.reset();
     BOOST_LOG_TRIVIAL(info) << "[RedesignPreview] " << (ready ? "presented" : "timeout") << " token=" << token
         << " frame=" << m_plater->get_preview_canvas3D()->rendered_frames();
+    trace_page_transition(token, ready ? "valid-preview-frame" : "preview-timeout");
     if (ready) {
+        auto* window = m_plater->get_preview_canvas3D()->get_wxglcanvas();
+        m_presented_preview_result = expected;
+        m_presented_preview_size = window->GetClientSize();
+        m_presented_preview_dpi = window->GetDPI();
         m_page_coordinator.transition().mark_ready(token);
-        m_page_coordinator.transition().commit(token);
+        end_page_transition(token, true);
         if (m_model_generation_host) m_model_generation_host->set_workbench_presented(false);
     } else {
-        m_page_coordinator.transition().rollback(token);
+        end_page_transition(token, false);
     }
     m_preview_transition_cover->Hide();
     refresh_navigation();
@@ -1383,6 +1412,7 @@ void RedesignShell::finish_preview_transition(RedesignPageTransition::Token toke
         restore_active_page_focus();
         return;
     }
+    if (m_page_coordinator.has_queued_navigation()) return;
     if (static_cast<Page>(source.page) != Page::Slice) {
         navigate_to(static_cast<Page>(source.page));
         return;
@@ -1429,6 +1459,7 @@ void RedesignShell::request_viewport_frame()
         // The workbench owns its overlay coordinates and one coalesced native
         // refresh. Revalidate them even when restore keeps the previous size.
         m_model_generation_host->set_workbench_presented(true);
+        m_model_generation_host->request_workbench_viewport_refresh();
     } else if ((native_workspace_visible() || m_print_canvas_mounted) && m_plater) {
         auto* canvas = m_plater->get_current_canvas3D();
         const auto size = canvas->get_canvas_size();
@@ -1437,11 +1468,10 @@ void RedesignShell::request_viewport_frame()
         canvas->get_wxglcanvas()->Refresh(false);
     } else if (auto* root = active_page_focus_root()) {
         root->Refresh(false);
-        queue_creation_history_refresh();
     }
 }
 
-void RedesignShell::present_restore_frame()
+void RedesignShell::present_restore_frame(bool geometry_changed)
 {
     Presentation::assert_gui_thread();
     if (m_workbench_transition && !m_workbench_presentation_detached) {
@@ -1460,16 +1490,25 @@ void RedesignShell::present_restore_frame()
         }
     }
     using Presentation::Dirty;
-    m_surface_refresh.flush(Dirty::Visibility | Dirty::Layout | Dirty::Overlay | Dirty::Viewport | Dirty::Paint);
-    m_creation_history_refresh.flush(Dirty::Layout | Dirty::Overlay | Dirty::Paint);
+    if (!geometry_changed) {
+        m_surface_refresh.resume();
+        if (m_page_coordinator.page() == Page::Model || native_workspace_visible() || m_print_canvas_mounted)
+            request_viewport_frame();
+        return;
+    }
+    prepare_workspace_page(m_page_coordinator.page(), m_page_coordinator.view());
+    if (m_page_coordinator.page() == Page::Slice && m_page_coordinator.view() == ModelView::Preview &&
+        !m_page_coordinator.transition().active())
+        show_model_view(ModelView::Preview);
+    else if (native_workspace_visible() && m_page_coordinator.view() == ModelView::Slicing)
+        refresh_workflow_layout(false);
+    m_surface_refresh.request(Dirty::Visibility | Dirty::Overlay | Dirty::Viewport);
 }
 
-void RedesignShell::refresh_workflow_layout()
+void RedesignShell::refresh_workflow_layout(bool relayout)
 {
     update_navigation();
-    refresh_inline_generation();
     const bool presenting_workbench = m_workbench_transition && !m_workbench_presentation_detached;
-    sync_page_settings_visibility(presenting_workbench ? Page::Model : m_page_coordinator.page());
     if (!owns_model_workflow()) return;
     const bool model = m_page_coordinator.page() == Page::Model;
     const bool slicing = m_page_coordinator.page() == Page::Slice;
@@ -1481,7 +1520,7 @@ void RedesignShell::refresh_workflow_layout()
     m_slice_empty->Show(empty);
     // Keep the native empty plate drawable during OpenGL startup. The shell
     // can reveal Workbench for a file only after Orca finishes that warmup.
-    m_plater->Show(slicing || render_print);
+    if (m_plater->IsShown() != (slicing || render_print)) m_plater->Show(slicing || render_print);
     m_slicing_settings->Show();
     m_plater->get_current_canvas3D()->enable_render(slicing || render_print);
     if (slicing || render_print) m_plater->get_current_canvas3D()->set_as_dirty();
@@ -1521,19 +1560,23 @@ void RedesignShell::refresh_workflow_layout()
     layout_slicing_overlays();
     // Plater is reparented through two nested panels. Lay out each host when
     // the slicing page changes visibility so its canvas receives the new size.
-    Layout();
-    m_content_host->Layout();
-    if (slicing) {
-        m_slicing_page->Layout();
-        m_native_plater_host->Layout();
-        m_plater->Layout();
+    if (relayout) {
+        m_content_host->Layout();
+        if (slicing) {
+            m_slicing_page->Layout();
+            m_native_plater_host->Layout();
+            m_plater->Layout();
+        }
     }
     const bool slicing_model_visible = slicing && m_page_coordinator.view() == ModelView::Slicing &&
         !m_plater->model().objects.empty();
-    if (slicing_model_visible && (!m_slice_camera_fitted || m_slice_camera_waiting_for_frame)) {
+    auto* slicing_canvas = m_plater->get_view3D_canvas3D();
+    if (slicing_model_visible && (!m_slice_camera_fitted || m_slice_camera_waiting_for_frame ||
+        !native_viewport_ready(*slicing_canvas, m_plater->get_camera()))) {
         if (!m_slice_camera_loading_pending) {
             m_slice_camera_loading_pending = true;
-            m_slice_camera_waiting_for_frame = false;
+            m_slice_camera_waiting_for_frame = m_slice_camera_fitted;
+            m_slice_camera_frame_baseline = slicing_canvas->rendered_frames();
             m_slice_camera_retry_attempts = 0;
         }
         // The import overlay owns the canvas while the model is still being
@@ -1542,7 +1585,6 @@ void RedesignShell::refresh_workflow_layout()
             m_slice_camera_retry_timer.Start(100);
     } else if (!slicing_model_visible) {
         m_slice_camera_loading_pending = false;
-        m_slice_camera_waiting_for_frame = false;
         m_slice_camera_retry_timer.Stop();
     }
     if (m_import_in_progress && m_import_loading) {
@@ -1568,6 +1610,11 @@ void RedesignShell::commit_active_page(Presentation::Dirty flags)
     Presentation::assert_gui_thread();
     auto* root = active_page_focus_root();
     if (!root || !root->IsShownOnScreen()) return;
+    if (std::exchange(m_workflow_layout_pending, false)) refresh_workflow_layout(false);
+    const bool workbench = m_page_coordinator.page() == Page::Model &&
+        m_page_coordinator.view() == ModelView::Workbench;
+    if (m_model_generation_host && !m_workbench_transition)
+        m_model_generation_host->set_workbench_presented(workbench);
     if (Presentation::has(flags, Presentation::Dirty::Layout)) root->Layout();
     if (native_workspace_visible() && (m_slicing_dirty.dirty() ||
         Presentation::has(flags, Presentation::Dirty::Content) || Presentation::has(flags, Presentation::Dirty::Barrier))) {
@@ -1583,17 +1630,15 @@ void RedesignShell::commit_active_page(Presentation::Dirty flags)
             m_slice_progress_overlay->update(m_slice_progress_stage, m_slice_progress_percent);
         if (epoch != m_page_coordinator.epoch()) return;
     }
-    if (m_page_coordinator.page() == Page::Model &&
-        m_page_coordinator.view() == ModelView::Workbench && m_model_generation_host) {
-        // This subtree has one presenter, including restore and first frames.
-        m_model_generation_host->set_workbench_presented(true);
+    if (workbench && m_model_generation_host) {
         if (Presentation::has(flags, Presentation::Dirty::Barrier))
             m_model_generation_host->present_workbench_restore_frame();
+        else if (Presentation::has(flags, Presentation::Dirty::Viewport))
+            m_model_generation_host->request_workbench_viewport_refresh();
     } else {
-        const bool paint_surface = !native_workspace_visible() || slicing_surface_paint_required(flags);
+        const bool paint_surface = Presentation::has(flags, Presentation::Dirty::Paint) &&
+            (!native_workspace_visible() || slicing_surface_paint_required(flags));
         if (paint_surface) root->Refresh(false);
-        if (paint_surface && m_image_settings_panel && m_image_settings_panel->IsShownOnScreen())
-            m_image_settings_panel->Refresh(false);
         // A synchronous native/GL barrier is reserved for an existing import
         // or first-frame transition, never an ordinary status update.
         wxWindow* viewport = nullptr;
@@ -1613,7 +1658,8 @@ void RedesignShell::commit_active_page(Presentation::Dirty flags)
             if (Presentation::has(flags, Presentation::Dirty::Barrier)) viewport->Update();
         }
     }
-    if (!m_import_target_staged) m_page_coordinator.presented_current();
+    if (!m_import_target_staged)
+        m_page_coordinator.presented_current();
 }
 
 void RedesignShell::apply_workbench_state(const PostGenerationWorkbenchState& state)
@@ -1800,12 +1846,12 @@ void RedesignShell::show_import_loading()
     const auto viewport_bounds = viewport && viewport->IsShownOnScreen() ? viewport->GetScreenRect() : wxRect{};
     m_import_loading_anchor = WorkbenchLoadingCardAnchor(viewport_bounds, workbench_transition_bounds(), owner_bounds);
     m_model_generation_host->set_workbench_import_feedback(true);
+    m_import_loading_deferred = true;
+    m_import_loading->Hide();
     if (m_import_elapsed->GetLabel() != _L("已用时 0.0 秒"))
         m_import_elapsed->SetLabel(_L("已用时 0.0 秒"));
     if (m_import_activity && !m_import_activity->IsRunning()) m_import_activity->Start();
     layout_import_loading();
-    m_import_loading->Raise();
-    m_import_loading->Update();
     m_import_timer.Start(100);
 }
 
@@ -1838,6 +1884,7 @@ void RedesignShell::update_import_loading(WorkbenchImportPhase phase, const std:
 void RedesignShell::layout_import_loading()
 {
     if (!m_import_in_progress || !m_import_loading) return;
+    if (m_import_loading_deferred) { m_import_loading->Hide(); return; }
     const auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
     if (m_import_navigation_detached || !owner || owner->IsIconized() || !IsShownOnScreen()) {
         m_import_loading->Hide();
@@ -1968,11 +2015,12 @@ void RedesignShell::commit_import_target_view()
             return;
         }
     }
-    if (!m_page_coordinator.transition().commit(token)) {
+    if (!end_page_transition(token, true)) {
         finish_import_loading();
         return;
     }
     m_import_timer.Stop();
+    m_import_loading_deferred = false;
     m_import_in_progress = false;
     m_import_target_staged = false;
     m_import_transition.reset();
@@ -1984,7 +2032,6 @@ void RedesignShell::commit_import_target_view()
     if (m_import_activity) m_import_activity->Stop();
     m_model_generation_host->set_workbench_presented(false);
     m_model_generation_host->set_workbench_import_feedback(false);
-    sync_smart_model_history();
     refresh_navigation();
     if (auto* frame = dynamic_cast<MainFrame*>(wxGetTopLevelParent(this))) {
         if (auto* topbar = frame->topbar()) topbar->SetSlicingTitlebarMode(true, false);
@@ -2021,6 +2068,7 @@ void RedesignShell::finish_import_loading()
     BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] total_ms=" <<
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_import_started).count();
     m_import_timer.Stop();
+    m_import_loading_deferred = false;
     rollback_import_target_view();
     std::string restore_error;
     if (m_import_session) {
@@ -2038,7 +2086,7 @@ void RedesignShell::finish_import_loading()
     m_import_loading->Hide();
     m_model_generation_host->restore_workbench_import_history();
     m_model_generation_host->set_workbench_import_feedback(false);
-    if (m_import_transition) m_page_coordinator.transition().rollback(*m_import_transition);
+    if (m_import_transition) end_page_transition(*m_import_transition, false);
     m_import_transition.reset();
     m_import_project_committed = false;
     {
@@ -2182,6 +2230,7 @@ bool RedesignShell::update_print_preview(bool active, bool layers, bool support)
         if (!m_print_preview_revision_current || m_print_preview_gcode.empty() ||
             !boost::filesystem::is_regular_file(boost::filesystem::path(wxString::FromUTF8(m_print_preview_gcode).ToStdWstring()))) return false;
         if (!m_print_plater_mount.mount(m_plater, m_print_page->preview_host())) return false;
+        m_presented_preview_size = wxSize();
         m_print_canvas_mounted = true;
     }
     const bool mode_changed = mount || layers != m_print_canvas_layers;
