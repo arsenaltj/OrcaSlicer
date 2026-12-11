@@ -23,7 +23,8 @@ WorkbenchImportSession::ProjectCompletion capture_workbench_project_import(
     std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot);
 bool capture_local_print_placement(ModelImportPlacement::Target& placement, std::string& error);
 bool commit_local_print_model(const ModelObject& object, const PresetBundle* staged,
-    size_t& index, std::string& error, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr);
+    size_t& index, std::string& error, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr,
+    const HonorSuiteMix* honor_mix = nullptr);
 bool import_workbench_model_async(const AI::ModelImportRequest& request,
     std::shared_ptr<WorkbenchImportSession> session, WorkbenchImportProgress progress,
     WorkbenchImportCompletion completion, std::function<bool()> asset_current);

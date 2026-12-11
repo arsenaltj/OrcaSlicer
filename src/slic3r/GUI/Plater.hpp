@@ -1180,6 +1180,9 @@ private:
 
     void on_filament_map_mode_change();
     friend class SuppressBackgroundProcessingUpdate;
+    bool commit_printer_filament_config(const PresetBundle& staged,
+        const std::vector<PrinterFilamentSlotRemap::Change>& changes, std::string& error,
+        bool use_import_snapshot);
     friend class PlaterDropTarget;
 };
 

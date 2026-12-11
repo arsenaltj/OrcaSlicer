@@ -27,27 +27,6 @@ struct Plater::StagedGeometryFile {
     }
 };
 
-namespace {
-
-bool valid_3mf_palette_color(std::string_view color)
-{
-    return color.size() == 7 && color.front() == '#' &&
-        std::all_of(color.begin() + 1, color.end(), [](unsigned char c) { return std::isxdigit(c) != 0; });
-}
-
-std::set<int> external_3mf_color_slots(const ModelObject& object)
-{
-    std::set<int> slots;
-    for (const ModelVolume* volume : object.volumes)
-        if (volume->is_model_part()) {
-            const auto used = volume->get_extruders();
-            slots.insert(used.begin(), used.end());
-        }
-    return slots;
-}
-
-}
-
 void Plater::StagedGeometryFile::read_preserved(const fs::path& path, LoadStrategy policy,
     const std::function<bool(int)>& progress)
 {
@@ -88,44 +67,6 @@ void keep_external_3mf_geometry(Model& model)
             if (type != ModelVolumeType::MODEL_PART && type != ModelVolumeType::NEGATIVE_VOLUME)
                 object->delete_volume(v - 1);
         }
-}
-
-void prepare_external_3mf_colors(Plater::StagedGeometryFile& file, const std::vector<std::string>& local_palette,
-    const std::function<bool()>& canceled)
-{
-    const auto& palette_data = file.config;
-    const auto* source_palette = palette_data.option<ConfigOptionStrings>("filament_colour");
-    for (ModelObject* object : file.model.objects) {
-        if (canceled()) return;
-        const auto slots = external_3mf_color_slots(*object);
-        std::map<int, int> matches;
-        bool pending = false;
-        for (const int slot : slots) {
-            if (slot <= 0 || !source_palette || size_t(slot) > source_palette->size() ||
-                !valid_3mf_palette_color(source_palette->values[slot - 1]))
-                continue;
-            const auto& color = source_palette->values[slot - 1];
-            int match = -1;
-            for (size_t i = 0; i < local_palette.size(); ++i) {
-                if (boost::iequals(local_palette[i], color)) {
-                    if (match != -1 || i >= size_t(EnforcerBlockerType::ExtruderMax)) {
-                        match = -1;
-                        break;
-                    }
-                    match = int(i);
-                }
-            }
-            pending = pending || match < 0;
-            if (match >= 0) matches.emplace(slot - 1, match);
-        }
-        if (pending) {
-            object->external_3mf_palette = source_palette->values;
-        } else {
-            for (int slot : slots)
-                if (slot > 0 && slot <= int(EnforcerBlockerType::ExtruderMax)) matches.try_emplace(slot - 1, 0);
-            remap_object_filament_slots(*object, matches);
-        }
-    }
 }
 
 void prepare_external_3mf_groups(Plater::StagedGeometryFile& file, bool preserve_mesh,
@@ -202,7 +143,7 @@ bool Plater::priv::import_external_3mf(const fs::path& path)
         keep_external_3mf_geometry(file.model);
         const auto* palette = config->option<ConfigOptionStrings>("filament_colour");
         const auto active = [] { return false; };
-        prepare_external_3mf_colors(file, palette ? palette->values : std::vector<std::string>{}, active);
+        prepare_external_3mf_colors(file.model, file.config, palette ? palette->values : std::vector<std::string>{}, active);
         prepare_external_3mf_groups(file, false, active);
     } catch (const std::exception& error) {
         if (!cancelled) GUI::show_error(q, from_u8(error.what()));
@@ -212,7 +153,7 @@ bool Plater::priv::import_external_3mf(const fs::path& path)
 }
 
 bool Plater::priv::commit_external_3mf(StagedGeometryFile& prepared, const std::function<bool(int)>& progress,
-    wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot)
+    wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot, const HonorSuiteMix* honor_mix)
 {
     const auto fail = [&](const wxString& message) {
         if (import_error) *import_error = message;
@@ -251,6 +192,9 @@ bool Plater::priv::commit_external_3mf(StagedGeometryFile& prepared, const std::
             !q->latest_main_snapshot_identity(action, identity))
             return fail(_L("The file could not be imported."));
         if (import_snapshot) *import_snapshot = identity;
+        if (honor_mix && !q->commit_printer_filament_config(
+                *honor_mix->configuration, honor_mix->changes, failure, true))
+            throw std::runtime_error(failure);
         for (size_t plate = 0; plate < additional_plates; ++plate) {
             const int created = partplate_list.create_plate();
             if (created < 0)

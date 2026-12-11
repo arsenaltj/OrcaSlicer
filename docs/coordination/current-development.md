@@ -1,3 +1,17 @@
+# 本地更新｜叠色撤销与 3MF 原色交接
+
+**主线**　`task/upstream-backport-followups-20261205`，在 `eb82fd6f4e` 上纳入配色工作区的后续改动。
+
+**本轮**　荣耀套装「去切片」将预览叠色、耗材设置和模型追加纳入同一原生事务。外部 3MF 交接保留未编辑盘的源颜色，并对未找到唯一匹配的槽位使用原生映射确认。
+
+**未结**　组合版实窗核对取消、撤销重做及双盘保色。实体色差沿原计划待验。
+
+**下一步**　用独立配置打开验证入口，切片后核对原项目预设。 [打开合并版验证](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-refresh-20261211/打开合并版验证.cmd)
+
+**计划变更**　更新配色工作区快照和定向回归。 [验证记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-refresh-20261211/verification.md)
+
+---
+
 # 本地合并｜常驻页面与工作台配色
 
 **主线**　`task/upstream-backport-followups-20261205`，合并前的窗口版本为 `d1f92ade23b`，来源分支为 `task/workbench-ai-color-mixing@d59758c0e3`。

@@ -2,6 +2,8 @@
 #include "AI/ModelGeneration/ModelGenerationPresentation.hpp"
 #include "AI/Model/ModelFilePath.hpp"
 #include "AI/ModelGeneration/ExternalWorkbenchModel.hpp"
+#include "AI/ModelGeneration/HonorSuiteMix.hpp"
+#include "External3mfColors.hpp"
 #include "Plater.hpp"
 #include "DiagnosticStageTimer.hpp"
 #include "AI/SidebarWorkflowView.hpp"

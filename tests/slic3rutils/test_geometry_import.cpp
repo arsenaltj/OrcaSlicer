@@ -14,6 +14,8 @@
 #include "libslic3r/Model.hpp"
 #include <boost/filesystem/fstream.hpp>
 #include "slic3r/GUI/GeometryImportDialog.hpp"
+#include "slic3r/GUI/External3mfColors.hpp"
+#include "slic3r/GUI/PrinterFilamentSlotRemap.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Zipper.hpp"
 #include "test_utils.hpp"
@@ -417,6 +419,104 @@ TEST_CASE("Workbench 3MF geometry keeps plate membership and saved paint with or
     EnforcerBlockerType color = EnforcerBlockerType::NONE;
     REQUIRE(painted.facet_state(0, color));
     CHECK(color == EnforcerBlockerType::Extruder2);
+}
+
+TEST_CASE("Workbench 3MF keeps source colors on the untouched plate of a shared object",
+          "[GeometryImport][ExternalModelImport]")
+{
+    const auto match_count = GENERATE(0, 1, 2);
+    CAPTURE(match_count);
+    ScopedSlic3rTemporaryDir folder;
+    Model source;
+    source.set_backup_path((folder.path() / "source_backup").string());
+    auto* object = source.add_object();
+    object->config.set("extruder", 2);
+    auto* volume = object->add_volume(make_cube(10., 10., 10.));
+    volume->config.set("extruder", 2);
+    TriangleSelector paint(volume->mesh());
+    for (size_t face = 0; face < volume->mesh().its.indices.size(); ++face)
+        paint.set_facet(int(face), EnforcerBlockerType::Extruder2);
+    volume->mmu_segmentation_facets.set(paint);
+    object->add_instance()->set_offset(Vec3d(30., 30., 0.));
+    object->add_instance()->set_offset(Vec3d(140., 30., 0.));
+
+    const std::string source_color = "#225588";
+    const std::string target_color = "#992200";
+    const std::vector<std::string> source_palette{"#EEEEEE", source_color};
+    const std::vector<std::string> current_palette{
+        match_count == 2 ? source_color : "#EEEEEE", target_color,
+        match_count > 0 ? source_color : "#CCCCCC"};
+    DynamicPrintConfig source_config;
+    source_config.set_key_value("filament_colour", new ConfigOptionStrings(source_palette));
+    PlateData first, second;
+    first.plate_index = 0;
+    second.plate_index = 1;
+    first.objects_and_instances.emplace_back(0, 0);
+    second.objects_and_instances.emplace_back(0, 1);
+    const auto path = folder.path() / "shared.3mf";
+    const auto file = path.string();
+    StoreParams store;
+    store.path = file.c_str();
+    store.model = &source;
+    store.config = &source_config;
+    store.plate_data_list = {&first, &second};
+    store.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(store));
+
+    const auto preview = folder.path() / "preview.glb";
+    const auto asset = archive_external_workbench_model(path, preview, folder.path(), {});
+    REQUIRE(asset["plates"].size() == 2);
+    TriangleMesh preview_mesh;
+    ObjInfo appearance;
+    std::string error;
+    REQUIRE(AI::load_model_artifact(preview, preview_mesh, appearance, error));
+    AI::ModelMatchedColors match;
+    match.source_sha256 = asset["plates"][0]["sha256"].get<std::string>();
+    match.geometry_id = AI::SurfaceSelectionPersistence::geometry_fingerprint(preview_mesh.its);
+    match.palette.push_back({1, target_color, "PLA", true});
+    match.face_slots.assign(preview_mesh.its.indices.size(), 1);
+    REQUIRE(match.valid());
+
+    PlateDataPtrs plates;
+    ScopeGuard release([&] { release_PlateData_list(plates); });
+    DynamicPrintConfig archive_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    En3mfType type = En3mfType::From_Other;
+    auto staged = Model::read_from_archive(file, &archive_config, &substitutions, type,
+        LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | LoadStrategy::External3mfGeometry, &plates);
+    REQUIRE(staged.objects.size() == 1);
+    REQUIRE(staged.objects[0]->instances.size() == 2);
+    REQUIRE(plates.size() == 2);
+    const auto source_paint = staged.objects[0]->volumes[0]->mmu_segmentation_facets.get_data();
+    const auto project_objects = apply_external_workbench_edits(
+        staged, asset, folder.path(), current_palette, {}, plates, {}, &match);
+    REQUIRE(staged.objects.size() == 2);
+    REQUIRE(project_objects.size() == 1);
+    auto* matched = staged.objects.at(plates[0]->objects_and_instances.at(0).first);
+    auto* untouched = staged.objects.at(plates[1]->objects_and_instances.at(0).first);
+    REQUIRE(matched != untouched);
+    CHECK(project_objects.count(matched) == 1);
+    CHECK(project_objects.count(untouched) == 0);
+    CHECK(matched->volumes[0]->mmu_segmentation_facets.get_data() == source_paint);
+    CHECK(untouched->volumes[0]->mmu_segmentation_facets.get_data() == source_paint);
+
+    prepare_external_3mf_colors(staged, archive_config, current_palette, [] { return false; }, project_objects);
+    CHECK(matched->external_3mf_palette.empty());
+    CHECK(matched->volumes[0]->config.extruder() == 2);
+    CHECK(matched->volumes[0]->mmu_segmentation_facets.has_facets(
+        *matched->volumes[0], EnforcerBlockerType::Extruder2));
+    if (match_count == 1) {
+        CHECK(untouched->external_3mf_palette.empty());
+        CHECK(untouched->volumes[0]->config.extruder() == 3);
+        CHECK(untouched->volumes[0]->mmu_segmentation_facets.has_facets(
+            *untouched->volumes[0], EnforcerBlockerType::Extruder3));
+    } else {
+        CHECK(untouched->external_3mf_palette == source_palette);
+        PrinterFilamentSlotRemap::prepare(staged, {{0}, -1, -1}, current_palette.size() + 1, {});
+        CHECK(matched->volumes[0]->config.extruder() == 3);
+        CHECK(untouched->volumes[0]->config.extruder() == 2);
+        CHECK(untouched->volumes[0]->mmu_segmentation_facets.get_data() == source_paint);
+    }
 }
 
 TEST_CASE("Workbench preserves different subface paints and the selected base across shared instances",

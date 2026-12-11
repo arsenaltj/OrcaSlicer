@@ -624,7 +624,16 @@ RGBA preview_face_color(const indexed_triangle_set& mesh, const ObjInfo& appeara
 using PaintPartition = std::vector<TriangleSelector::PaintedFacet>;
 using FacePaint = std::map<size_t, PaintPartition>;
 using InstanceAddress = std::pair<size_t, size_t>;
-using VolumePaint = std::map<size_t, TriangleSelector::TriangleSplittingData>;
+struct VolumeEdit {
+    TriangleSelector::TriangleSplittingData annotation;
+    int project_slot = 0;
+
+    bool operator==(const VolumeEdit& other) const
+    {
+        return project_slot == other.project_slot && annotation == other.annotation;
+    }
+};
+using VolumePaint = std::map<size_t, VolumeEdit>;
 using InstancePaint = std::map<InstanceAddress, VolumePaint>;
 
 int nearest_filament(const RGBA& color, const std::vector<RGBA>& palette)
@@ -701,9 +710,10 @@ InstanceAddress base_instance(const Model& model, const Json& document, size_t p
     return {size_t(members.front().first), size_t(members.front().second)};
 }
 
-void apply_instance_edits(Model& model, InstancePaint& paint, std::optional<InstanceAddress> base,
-    const PlateDataPtrs& plates, const std::function<bool()>& canceled)
+std::set<const ModelObject*> apply_instance_edits(Model& model, InstancePaint& paint,
+    std::optional<InstanceAddress> base, const PlateDataPtrs& plates, const std::function<bool()>& canceled)
 {
+    std::set<const ModelObject*> project_objects;
     struct Variant {
         VolumePaint paint;
         bool has_base;
@@ -745,8 +755,14 @@ void apply_instance_edits(Model& model, InstancePaint& paint, std::optional<Inst
                 for (size_t i = 0; i < variant.instances.size(); ++i)
                     updated_instances.emplace(std::make_pair(int(object_index), int(variant.instances[i])),
                         InstanceChange{{int(target_index), int(i)}, changed});
-            for (auto& [volume, annotation] : variant.paint)
-                target.volumes[volume]->mmu_segmentation_facets.set_data(std::move(annotation));
+            for (auto& [volume, edit] : variant.paint) {
+                target.volumes[volume]->mmu_segmentation_facets.set_data(std::move(edit.annotation));
+                if (edit.project_slot > 0) {
+                    if (project_objects.insert(&target).second)
+                        target.config.set("extruder", edit.project_slot);
+                    target.volumes[volume]->config.set("extruder", edit.project_slot);
+                }
+            }
             if (variant.has_base) {
                 try {
                     apply_model_preparation(target, prepare_workbench_round_base(target));
@@ -808,15 +824,18 @@ void apply_instance_edits(Model& model, InstancePaint& paint, std::optional<Inst
             plate->timelapse_warning_code = 0;
         }
     }
+    return project_objects;
 }
 
 } // namespace
 
-void apply_external_workbench_edits(Model& model, const Json& document, const fs::path& root,
+std::set<const ModelObject*> apply_external_workbench_edits(Model& model, const Json& document, const fs::path& root,
     const std::vector<std::string>& filament_colors, const std::function<bool()>& canceled,
     const PlateDataPtrs& plates, std::optional<size_t> base_plate, const AI::ModelMatchedColors* selected_match)
 {
     const bool project = document.value("project", false);
+    const bool external_3mf = external_workbench_is_3mf(document);
+    const bool rebind_to_project = external_3mf && !project;
     const bool expand_native_paint = document.value("native_paint_preview", false);
     std::vector<RGBA> palette;
     const auto limit = std::min(filament_colors.size(), size_t(EnforcerBlockerType::ExtruderMax));
@@ -832,7 +851,7 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
         const auto& plate = recorded_plates[plate_index];
         const auto* current_match = plate_index == selected_plate ? selected_match : nullptr;
         const auto edited = plate.value("edited", std::string());
-        if (!current_match && project && edited.empty()) continue;
+        if (!current_match && edited.empty() && (project || external_3mf)) continue;
         check_canceled(canceled);
         const auto native = preview_plate(model, plate.at("members").get<PlateMembers>(), expand_native_paint,
             expand_native_paint, canceled);
@@ -1028,12 +1047,16 @@ void apply_external_workbench_edits(Model& model, const Json& document, const fs
             const auto& address = native.ranges[i];
             const auto& volume = *model.objects[address.object]->volumes[address.volume];
             auto annotation = encode_native_paint(volume, instance_paint[i], address.placement, canceled);
-            if (annotation != volume.mmu_segmentation_facets.get_data())
-                paint[{address.object, address.instance}].emplace(address.volume, std::move(annotation));
+            // Identical numerical paint can refer to different colors in the
+            // source and project palettes. Keep those instances independent.
+            const int project_slot = rebind_to_project ? int(instance_paint[i].begin()->second.front().state) : 0;
+            if (project_slot > 0 || annotation != volume.mmu_segmentation_facets.get_data())
+                paint[{address.object, address.instance}].emplace(
+                    address.volume, VolumeEdit{std::move(annotation), project_slot});
         }
     }
     const auto base = base_plate ? std::make_optional(base_instance(model, document, *base_plate)) : std::nullopt;
-    apply_instance_edits(model, paint, base, plates, canceled);
+    return apply_instance_edits(model, paint, base, plates, canceled);
 }
 
 void apply_external_workbench_base(Model& model, const Json& document, size_t plate,
