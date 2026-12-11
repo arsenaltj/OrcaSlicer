@@ -639,7 +639,7 @@ def archive_name(name):
         need(not part.endswith((' ','.')),'archive component ends in space/dot')
         stem=part.split('.',1)[0].upper()
         need(stem not in {'CON','PRN','AUX','NUL','CONIN$','CONOUT$','CLOCK$'}
-             and not re.fullmatch('(?:COM|LPT)[1-9鹿虏鲁]',stem),
+             and not re.fullmatch('(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]',stem),
              'reserved Windows device name')
     return name
 

@@ -5,6 +5,8 @@ import tempfile
 import unittest
 import subprocess
 import sys
+import ast
+import re
 
 def module(name):
     p=Path(__file__).resolve().parents[1]/(name+'.py')
@@ -49,5 +51,20 @@ class ExternalInputsTest(unittest.TestCase):
             self.assertNotEqual(p.returncode,0)
             self.assertIn(b'retired',p.stdout+p.stderr)
             self.assertFalse(output.exists())
+    def test_production_portable_name_gate_preserves_unicode_device_names(self):
+        root=Path(__file__).resolve().parents[2]
+        folder=root/'tools/sdk_candidate'
+        spec=importlib.util.spec_from_file_location('boundary_real_adapter',folder/'adapter.py')
+        adapter=importlib.util.module_from_spec(spec);spec.loader.exec_module(adapter)
+        tree=ast.parse((folder/'package_android.py').read_text(encoding='utf8'))
+        function=next(node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name=='archive_name')
+        namespace={'a':adapter,'need':adapter.require,'re':re}
+        exec(compile(ast.Module(body=[function],type_ignores=[]),'production_archive_name','exec'),namespace)
+        check=namespace['archive_name']
+        for name in ['COM\u00b9.txt','LPT\u00b2.log','com\u00b3','lPt\u00b9.extra.ext','COM1','COM9.h','lpt2','NUL.txt','con','AUX','conin$.txt','COM\u00b9.TXT','dir/LPT\u00b2.data']:
+            with self.subTest(reject=name):
+                with self.assertRaises(ValueError):check(name)
+        for name in ['COM\u9e7f.txt','LPT\u865e.log','COM10.txt','LPT0','\u666e\u901a\u6587\u4ef6.txt','dir/COM\u9e7f.txt','company.hpp']:
+            with self.subTest(accept=name):self.assertEqual(check(name),name)
 
 if __name__=='__main__':unittest.main()
