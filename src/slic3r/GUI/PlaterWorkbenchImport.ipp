@@ -73,15 +73,16 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
         file.read_preserved(prepared->path, LoadStrategy::External3mfGeometry, reading);
         if (canceled()) return {};
         keep_external_3mf_geometry(file.model);
+        std::set<const ModelObject*> project_objects;
         if (edited || matched) {
             auto geometry = document;
             geometry["project"] = false;
-            apply_external_workbench_edits(file.model, geometry, root, colors, canceled, file.plates, base_plate, matched);
-        } else {
-            prepare_external_3mf_colors(file, colors, canceled);
-            if (!canceled() && base_plate)
-                apply_external_workbench_base(file.model, document, *base_plate, file.plates, canceled);
+            project_objects = apply_external_workbench_edits(
+                file.model, geometry, root, colors, canceled, file.plates, base_plate, matched);
+        } else if (base_plate) {
+            apply_external_workbench_base(file.model, document, *base_plate, file.plates, canceled);
         }
+        prepare_external_3mf_colors(file.model, file.config, colors, canceled, project_objects);
         prepare_external_3mf_groups(file, true, canceled);
     } else {
         file.read_preserved(prepared->path, LoadStrategy::Silence, reading);
@@ -94,14 +95,15 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
 }
 
 AI::ModelImportResult Plater::priv::commit_external_workbench_source(ExternalWorkbenchSource& prepared,
-    const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot)
+    const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot,
+    const HonorSuiteMix* honor_mix)
 {
     AI::ModelImportResult result;
     try {
         auto& file = *prepared.file;
         if (prepared.is_3mf) {
             wxString error;
-            if (commit_external_3mf(file, progress, &error, import_snapshot))
+            if (commit_external_3mf(file, progress, &error, import_snapshot, honor_mix))
                 result.outcome = AI::ModelImportOutcome::Imported;
             else if (!error.empty())
                 result.error = into_u8(error);
@@ -115,6 +117,9 @@ AI::ModelImportResult Plater::priv::commit_external_workbench_source(ExternalWor
                 if (import_snapshot && (undo_redo_stack_main().active_snapshot_time() == before ||
                     !q->latest_main_snapshot_identity("Import Objects", *import_snapshot)))
                     throw std::runtime_error("Unable to identify the model import history entry.");
+                if (honor_mix && !q->commit_printer_filament_config(
+                        *honor_mix->configuration, honor_mix->changes, result.error, true))
+                    throw std::runtime_error(result.error);
             };
             if (!load_files({prepared.path}, LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | LoadStrategy::Silence,
                 false, {}, nullptr, nullptr, nullptr, nullptr, publish, progress, nullptr, &file).empty())

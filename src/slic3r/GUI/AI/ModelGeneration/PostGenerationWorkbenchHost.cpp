@@ -5,6 +5,7 @@
 #include "BeautyWorkbenchControls.hpp"
 #include "BeautyWorkbenchTransactionController.hpp"
 #include "ModelPreview3D.hpp"
+#include "slic3r/GUI/AI/Orca/OrcaWorkspaceAdapter.hpp"
 #include "slic3r/GUI/AI/Orca/WorkbenchPrinterFilaments.hpp"
 #include "slic3r/GUI/AI/Orca/OrcaPrintPaletteSnapshot.hpp"
 #include "ModelGenerationPresentation.hpp"
@@ -753,10 +754,25 @@ bool ModelGenerationPanel::request_workbench_color_matching()
     const auto state = workbench_snapshot();
     if (!state.can_import_for_slicing || (!m_color_matching && !m_workbench_import) ||
         m_model_preview->honor_mix_busy()) return false;
-    if (m_model_preview->honor_mix_pending()) {
-        const auto mix = m_model_preview->honor_mix_preview();
-        if (mix->configuration_signature == state.printer_filaments.signature &&
-            warn_about_referenced_filaments(mix->affected_slots)) return true;
+    const auto mix = m_model_preview->honor_mix_pending() ? m_model_preview->honor_mix_preview() : nullptr;
+    std::function<bool()> mix_current;
+    if (mix) {
+        if (!m_workbench_import || !mix->configuration) return false;
+        const auto* plater = wxGetApp().plater();
+        mix_current = [weak = wxWeakRef<ModelGenerationPanel>(this), mix,
+                           workspace_current = OrcaWorkspaceAdapter(wxGetApp().plater(), {}).capture_import_guard()] {
+            return weak && !weak->m_shutdown && weak->m_model_preview &&
+                weak->m_model_preview->honor_mix_preview() == mix &&
+                !weak->m_model_preview->honor_mix_busy() &&
+                weak->m_model_preview->leaf_edit_revision() == mix->leaf_revision &&
+                workspace_current();
+        };
+        if (!plater || mix->configuration_signature != state.printer_filaments.signature ||
+            ModelPreview3D::project_filament_references() != mix->project_references) {
+            m_model_preview->synchronize_project_colors();
+            return true;
+        }
+        if (warn_about_referenced_filaments(mix->affected_slots)) return true;
         const int confirm = wxWindow::NewControlId();
         const int cancel = wxWindow::NewControlId();
         RedesignConfirmationOptions options;
@@ -767,17 +783,10 @@ bool ModelGenerationPanel::request_workbench_color_matching()
                            {cancel, _L("返回工作台"), false}};
         const auto text = wxString::Format(_L("应用当前荣耀套装配色后去切片。目标 %d 色，模型实际使用 %u 色。"),
             mix->requested_count, unsigned(mix->used_colors));
-        if (show_redesign_confirmation(this, text, _L("应用叠色配方"), options) == confirm &&
-            m_model_preview->honor_mix_preview() == mix) {
-            wxWeakRef<ModelGenerationPanel> weak(this);
-            apply_model_palette_to_filaments([weak, sequence = m_sequence](bool applied) {
-                if (applied && weak && !weak->m_shutdown && weak->m_workbench_presented &&
-                    weak->m_sequence == sequence) weak->request_workbench_color_matching();
-            });
-        }
-        return true;
+        if (show_redesign_confirmation(this, text, _L("应用叠色配方"), options) != confirm ||
+            !mix_current()) return true;
     }
-    const bool use_workbench_palette = m_model_preview->color_trial_state().enabled ||
+    const bool use_workbench_palette = mix || m_model_preview->color_trial_state().enabled ||
         m_model_preview->applied_honor_mix();
     if (state.external_model && m_workbench_import && !use_workbench_palette) {
         AI::ModelImportRequest request;
@@ -799,18 +808,37 @@ bool ModelGenerationPanel::request_workbench_color_matching()
     // A floating palette should not be part of the retained workbench frame.
     m_model_preview->close_workbench_palette_popups();
     wxWeakRef<ModelGenerationPanel> weak(this);
-    return m_workbench_import([weak](std::shared_ptr<WorkbenchImportSession> session, WorkbenchImportPrepared prepared) {
+    return m_workbench_import([weak, mix, mix_current = std::move(mix_current)](
+            std::shared_ptr<WorkbenchImportSession> session, WorkbenchImportPrepared prepared) {
+        if (!weak) return false;
+        if (mix) {
+            if (!mix_current()) return false;
+            session->set_honor_mix(mix, mix_current, [weak, mix](bool accepted) {
+                if (!weak || weak->m_shutdown) return;
+                weak->set_project_color_sync_suspended(false);
+                if (accepted && weak->m_model_preview->honor_mix_preview() == mix) {
+                    weak->m_model_preview->rebind_unchanged_project_colors();
+                    weak->m_model_preview->accept_honor_mix();
+                    weak->m_beauty_color_gate_cache.reset();
+                }
+                weak->synchronize_workbench_project_palette(false);
+            });
+            // Project-change notifications during publication must not replace
+            // the preview while the native snapshot can still be rolled back.
+            weak->set_project_color_sync_suspended(true);
+        }
         const auto discard = [prepared] { prepared(std::nullopt); };
-        return weak && weak->request_workbench_filament_match(
+        return weak->request_workbench_filament_match(
             [weak, session, prepared](BeautyColorGateResult match) {
-                if (!weak || session->cancelled() || !weak->finish_workbench_color_matching(&match, prepared))
+                if (!weak || session->cancelled() || !weak->finish_workbench_color_matching(
+                        &match, prepared, bool(session->honor_mix())))
                     prepared(std::nullopt);
             }, discard, session);
     });
 }
 
 bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGateResult* prepared_match,
-    WorkbenchImportPrepared prepared)
+    WorkbenchImportPrepared prepared, bool staged_honor_mix)
 {
     const auto state = workbench_snapshot();
     if (!state.can_import_for_slicing) return false;
@@ -859,9 +887,12 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
         }
         const auto& match = *prepared_match;
         if (!match.matched) {
-            if (!match.can_show_import_comparison()) {
-                m_workbench_operation_notice = match.error.empty()
-                    ? "当前没有可用的打印机耗材配置。" : match.error;
+            if (staged_honor_mix || !match.can_show_import_comparison()) {
+                m_workbench_operation_notice = match.error;
+                if (m_workbench_operation_notice.empty())
+                    m_workbench_operation_notice = staged_honor_mix
+                        ? "荣耀叠色预览中有区域无法绑定耗材，请重新核对配色。"
+                        : "当前没有可用的打印机耗材配置。";
                 refresh_post_generation_workbench();
                 return false;
             }

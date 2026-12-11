@@ -3377,7 +3377,7 @@ public:
         return PrinterFilamentPreview::model_color_pack(
             m_printer_filament_restore->color_trial);
     }
-    WorkbenchSurfacePalette workbench_surface_palette(bool include_honor_mix = true) const;
+    WorkbenchSurfacePalette workbench_surface_palette(bool include_honor_mix = true, bool staged_honor_mix = false) const;
     static std::set<size_t> project_filament_references();
     void request_honor_mix_preview(int count);
     void clear_honor_mix();

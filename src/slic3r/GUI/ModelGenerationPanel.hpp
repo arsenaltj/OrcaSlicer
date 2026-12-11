@@ -411,7 +411,7 @@ private:
     bool request_beauty_color_gate(bool enter_after_success);
     bool request_workbench_filament_match(std::function<void(BeautyColorGateResult)> complete,
         std::function<void()> discard = {}, std::shared_ptr<WorkbenchImportSession> import = {});
-    bool finish_workbench_color_matching(const BeautyColorGateResult* match, WorkbenchImportPrepared prepared);
+    bool finish_workbench_color_matching(const BeautyColorGateResult* match, WorkbenchImportPrepared prepared, bool staged_honor_mix = false);
     void finish_beauty_color_gate(std::uint64_t request_id, std::uint64_t model_sequence,
                                   boost::filesystem::path source, BeautyColorGateIdentity identity,
                                   BeautyColorGateResult result);

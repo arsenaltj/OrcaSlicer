@@ -534,7 +534,8 @@ bool ModelPreview3D::apply_project_filament_basis(bool physical_only)
     return true;
 }
 
-ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palette(bool include_honor_mix) const
+ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palette(
+    bool include_honor_mix, bool staged_honor_mix) const
 {
     WorkbenchSurfacePalette result;
     const auto& mesh = m_semantic_source ? m_semantic_source->mesh :
@@ -630,9 +631,21 @@ ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palett
             item.face_id, item.path.depth, item.path.value});
     }
     if (include_honor_mix && m_honor_mix && m_honor_mix->geometry == m_geometry_id &&
-        m_honor_mix->leaf_revision == leaf_edit_revision())
+        m_honor_mix->leaf_revision == leaf_edit_revision()) {
+        if (staged_honor_mix) {
+            const auto move_slot = [&](WorkbenchSurfaceColor& surface) {
+                if (!surface.preferred_slot) return;
+                int native = int(*surface.preferred_slot + 1);
+                for (const auto& change : m_honor_mix->changes)
+                    native = PrinterFilamentSlotRemap::remap(native, change);
+                surface.preferred_slot = size_t(native - 1);
+            };
+            for (auto& face : result.faces) move_slot(face);
+            for (auto& child : result.subfaces) move_slot(child);
+        }
         for (const auto& face : m_honor_mix->faces)
             result.faces[face.index] = {m_honor_mix->palette[face.slot], size_t(face.slot)};
+    }
     return result;
 }
 

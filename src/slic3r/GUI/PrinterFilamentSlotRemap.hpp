@@ -81,6 +81,8 @@ inline void prepare(Model& model, const Change& change, size_t final_count,
     const std::vector<unsigned char>& old_mixed)
 {
     for (auto* object : model.objects) {
+        // Unconfirmed external 3MF colors use the source file's slot numbers.
+        if (!object->external_3mf_palette.empty()) continue;
         config(object->config, change);
         for (auto& range : object->layer_config_ranges) config(range.second, change);
         for (auto* volume : object->volumes) {

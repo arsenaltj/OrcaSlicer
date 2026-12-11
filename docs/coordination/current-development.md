@@ -1,14 +1,14 @@
 # 工作台 AI 配色与荣耀套装叠色
 
-**主线**　`task/workbench-ai-color-mixing` 基于 `f55ea0aa8db`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
+**主线**　`task/workbench-ai-color-mixing`，团队集成 PR #113。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
 
-**本轮**　实窗核对配色导入移除闲置混色、已有盘引用提示，以及原色对照的画布边界和信息卡显隐。无原色 STL 保持单视口，美颜返回恢复对照和按钮高亮。Windows Release 与定向回归通过。
+**本轮**　修复 PR113-001 和 PR113-002。Windows Release、AI 集成检查、290 项工作台回归及 16 项 Honor Forge 回归通过。萌宠实窗取消保留空盘，一次撤销和重做同步恢复模型及 6／9 槽。重做后的 3MF 回读确认三条配方和第六支撑槽。 [验证记录](D:/TEST/artifacts/workbench-ai-color-mixing/evidence/pr113-review-fixes/verification.md)
 
-**未结**　人物语义命中的实窗锁区效果和实体色差待验证。
+**未结**　合入依赖当前候选 CI 和非作者评审。人物语义命中的实窗锁区和实体色差待验证。
 
-**下一步**　提交团队集成 PR，复核人物语义锁区和实体打样。
+**下一步**　在同一 PR 上完成独立复审和团队合入检查。
 
-**计划变更**　原色对照的两个标题分别绘制在对应视口内。
+**计划变更**　确认「去切片」后按候选配方准备模型，耗材和几何共用一次原生撤销。外部 3MF 未编辑实例沿用原生精确匹配与待确认流程。
 
 ---
 

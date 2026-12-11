@@ -4,12 +4,14 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
 
 namespace Slic3r {
 class Model;
+class ModelObject;
 struct PlateData;
 enum class Desktop3mfIdentity;
 namespace AI { struct ModelMatchedColors; }
@@ -38,8 +40,9 @@ void bind_external_workbench_paint(nlohmann::json& plate, const std::string& sou
     size_t source_face_count, const std::map<size_t, size_t>& source_face_extra_triangles);
 
 // Verify and convert saved face and subface assignments to native paint before
-// the working project is replaced or any objects are added.
-void apply_external_workbench_edits(Model& model, const nlohmann::json& document,
+// the working project is replaced or any objects are added. Returns variants
+// already painted in project slots when appending an external 3MF.
+std::set<const ModelObject*> apply_external_workbench_edits(Model& model, const nlohmann::json& document,
     const boost::filesystem::path& root, const std::vector<std::string>& filament_colors,
     const std::function<bool()>& canceled, const std::vector<PlateData*>& plates = {},
     std::optional<size_t> base_plate = {}, const AI::ModelMatchedColors* selected_match = nullptr);

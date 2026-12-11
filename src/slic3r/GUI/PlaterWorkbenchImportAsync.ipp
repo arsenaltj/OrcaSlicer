@@ -5,7 +5,15 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
 {
     if (!session || !asset_current || !asset_current() || !wxGetApp().preset_bundle ||
         !get_ui_job_worker().is_idle() || !p->can_begin_project_config_change() ||
-        is_background_process_slicing()) return false;
+        is_background_process_slicing() || !session->honor_mix_current()) return false;
+    const auto honor_mix = session->honor_mix();
+    if (honor_mix) {
+        if (!request.matched_colors || !honor_mix->configuration) return false;
+        asset_current = [session, current = std::move(asset_current)] {
+            return current() && session->honor_mix_current();
+        };
+    }
+    const auto& import_bundle = honor_mix ? *honor_mix->configuration : *wxGetApp().preset_bundle;
     if (request.external_workbench_source.is_object()) {
         struct Prepared {
             std::unique_ptr<priv::ExternalWorkbenchSource> source;
@@ -13,7 +21,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
         };
         const auto prepared = std::make_shared<Prepared>();
         const auto root = ModelGenerationPresentation::generated_models_root();
-        const auto full = wxGetApp().preset_bundle->full_config();
+        const auto full = import_bundle.full_config();
         const auto* palette = full.option<ConfigOptionStrings>("filament_colour");
         auto colors = palette ? palette->values : std::vector<std::string>{};
         const Vec2d position = p->model_import_target().preferred_position;
@@ -41,7 +49,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()
                     << " cancelled=" << stopped() << " prepared=" << bool(prepared->source);
             },
-            [ui_guard, session, prepared, progress, completion](bool cancelled, std::exception_ptr& error) {
+            [ui_guard, session, prepared, progress, completion, honor_mix](bool cancelled, std::exception_ptr& error) {
                 if (!ui_guard->window() || !session->valid()) { error = nullptr; return; }
                 if (error) {
                     try { std::rethrow_exception(error); } catch (const std::exception& e) { prepared->result.error = e.what(); }
@@ -62,7 +70,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                         session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot));
                         if (progress) progress(WorkbenchImportPhase::Committing, {});
                         return session->valid();
-                    }, import_snapshot.get());
+                    }, import_snapshot.get(), honor_mix.get());
                 } else if (result.error.empty()) {
                     result.outcome = AI::ModelImportOutcome::Cancelled;
                 }
@@ -87,7 +95,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
         completion(prepared->result);
         return true;
     }
-    prepared->bundle = std::make_unique<PresetBundle>(*wxGetApp().preset_bundle);
+    prepared->bundle = std::make_unique<PresetBundle>(import_bundle);
     prepared->filaments = workbench_texture_filaments(*prepared->bundle);
     // The placement snapshot also contains other plates and parked models.
     const auto undo_time = p->undo_redo_stack_main().active_snapshot_time();
@@ -321,7 +329,8 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
             BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] preparation_ms=" <<
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
         },
-        [ui_guard, session, prepared, progress, completion, workspace_current](bool cancelled, std::exception_ptr& error) {
+        [ui_guard, session, prepared, progress, completion, workspace_current, honor_mix](
+                bool cancelled, std::exception_ptr& error) {
             if (!ui_guard->window() || !session->valid()) { error = nullptr; return; }
             if (error) {
                 try { std::rethrow_exception(error); } catch (const std::exception& e) { prepared->result.error = e.what(); }
@@ -339,7 +348,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                         auto import_snapshot = std::make_shared<UndoRedo::ActionSnapshotIdentity>();
                         session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot));
                         if (ui_guard->window()->commit_local_print_model(*prepared->model->objects.front(),
-                                prepared->bundle.get(), index, prepared->result.error, import_snapshot.get()))
+                                prepared->bundle.get(), index, prepared->result.error, import_snapshot.get(), honor_mix.get()))
                             prepared->result.outcome = AI::ModelImportOutcome::Imported;
                     } catch (const std::exception& e) { prepared->result.error = e.what(); }
                     BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] commit_ms=" <<

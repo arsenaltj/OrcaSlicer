@@ -1182,7 +1182,7 @@ std::optional<AI::ModelMatchedColors> saved_beauty_filament_match(
 BeautyColorGateRequest capture_beauty_color_gate_request(
     const PresetBundle& bundle, const ModelPreview3D& preview,
     const std::string& source_sha256,
-    const std::optional<AI::ModelMatchedColors>& preferred = {})
+    const std::optional<AI::ModelMatchedColors>& preferred = {}, bool staged_honor_mix = false)
 {
     BeautyColorGateRequest request;
     request.source_sha256 = source_sha256;
@@ -1203,7 +1203,7 @@ BeautyColorGateRequest capture_beauty_color_gate_request(
     request.palette = native_palette.physical_channels;
     request.mixed_recipes = native_palette.mixed_recipes;
 
-    const auto surface = preview.workbench_surface_palette();
+    const auto surface = preview.workbench_surface_palette(true, staged_honor_mix);
     if (surface.faces.size() != preview.triangle_count()) {
         request.unavailable_reason = "无法读取当前模型的完整表面配色。";
         return request;
@@ -1268,15 +1268,18 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
     std::function<void()> discard, std::shared_ptr<WorkbenchImportSession> import)
 {
     if (m_shutdown || m_beauty_restore_running || !m_model_preview || !wxGetApp().preset_bundle) return false;
-    auto request = capture_beauty_color_gate_request(*wxGetApp().preset_bundle, *m_model_preview,
-        m_model_preview->model_sha256());
+    const auto* live = wxGetApp().preset_bundle;
+    const auto mix = import ? import->honor_mix() : nullptr;
+    if (mix && !import->honor_mix_current()) return false;
+    auto request = capture_beauty_color_gate_request(mix ? *mix->configuration : *live, *m_model_preview,
+        m_model_preview->model_sha256(), {}, bool(mix));
     const auto task = m_beauty_restore_scope.begin(m_displayed_model_path.string(), Presentation::TaskLifetime::Transaction);
     const auto path = m_model_preview->model_path();
     const auto sequence = m_sequence;
     const auto session = m_model_generation_session;
     const auto revision = m_model_preview->leaf_edit_revision();
     const auto geometry = m_model_preview->geometry_id();
-    const auto signature = request.configuration_signature;
+    const auto signature = mix ? mix->configuration_signature : request.configuration_signature;
     wxWeakRef<ModelGenerationPanel> weak(this);
     m_beauty_restore_running = true;
     refresh_controls();
@@ -1319,6 +1322,7 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
             }
             Match match = outcome.value ? std::move(*outcome.value) : Match{};
             if (outcome.canceled || outcome.error || !wxGetApp().preset_bundle ||
+                (import && !import->honor_mix_current()) ||
                 PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature != signature ||
                 !match.files || !match.files->current()) {
                 match.result = {};
