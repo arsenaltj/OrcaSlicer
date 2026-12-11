@@ -172,7 +172,8 @@ inline WorkbenchPaletteCountResult prepare_workbench_palette_count(WorkbenchPale
 
     if (seed.automatic) {
         WorkbenchPaletteCountSeed::Palette locked;
-        for (const size_t row : retained) locked.push_back(seed.colors[row]);
+        for (const size_t row : retained)
+            locked.push_back(row < seed.mapping.size() ? seed.mapping[row] : seed.colors[row]);
         auto native = locked.empty() && native_basis ? native_basis(target) : std::nullopt;
         if (native && native->valid() && native->geometry_id == seed.geometry_id && native->requested_count == target) {
             seed.colors = native->source_palette;
@@ -185,12 +186,19 @@ inline WorkbenchPaletteCountResult prepare_workbench_palette_count(WorkbenchPale
                 result.available_colors = colors.size();
                 return result;
             }
-            PreviewPalette::place_retained_colors(colors, seed.colors, seed.locks);
-            seed.colors = std::move(colors);
-            for (size_t index = seed.colors.size(); index < seed.locks.size(); ++index) seed.locks[index] = false;
-            result.basis = workbench_basis_for_palette(histogram, units, seed.geometry_id, target, seed.colors);
+            const auto& prior_sources = seed.mapping.size() == seed.colors.size() ? seed.mapping : seed.colors;
+            PreviewPalette::place_retained_colors(colors, prior_sources, seed.locks);
+            auto displayed = colors;
+            for (const size_t row : retained) {
+                const auto source = std::find(colors.begin(), colors.end(), prior_sources[row]);
+                if (source != colors.end() && seed.locks[size_t(source - colors.begin())])
+                    displayed[size_t(source - colors.begin())] = seed.colors[row];
+            }
+            seed.colors = std::move(displayed);
+            result.basis = workbench_basis_for_palette(histogram, units, seed.geometry_id, target, colors);
         }
-        seed.mapping = seed.semantic_colors = seed.semantic_mapping = seed.colors;
+        seed.mapping = seed.semantic_mapping = result.basis.source_palette;
+        seed.semantic_colors = seed.colors;
     } else {
         auto positions = PreviewPalette::retained_row_positions(target, retained);
         size_t next = 0;

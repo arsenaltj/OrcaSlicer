@@ -5,6 +5,7 @@ bool apply_printer_filament_config(const PresetBundle& staged, const std::vector
     int removed, int replacement, std::string& error);
 bool apply_printer_filament_config(const PresetBundle& staged,
     const std::vector<PrinterFilamentSlotRemap::Change>& changes, std::string& error);
+bool replay_printer_filament_action(const UndoRedo::ActionSnapshotIdentity& action, bool redo, std::string& error);
 bool apply_local_print_colors(ModelVolume& volume, LocalPrintColorCommit::Prepared& painting,
     const PresetBundle* staged, std::string& error);
 // One new color-assigned model and its optional material table share an Action.
@@ -18,7 +19,7 @@ bool load_project_impl(const wxString& filename, const wxString& originfile,
         UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr);
 void open_files_from_other_instance(const std::vector<boost::filesystem::path>& paths);
 AI::ModelImportResult import_workbench_model(const AI::ModelImportRequest& request);
-WorkbenchImportSession::ProjectCompletion capture_workbench_project_import(bool replaces_project,
+WorkbenchImportSession::ProjectCompletion capture_workbench_project_import(
     std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot);
 bool capture_local_print_placement(ModelImportPlacement::Target& placement, std::string& error);
 bool commit_local_print_model(const ModelObject& object, const PresetBundle* staged,

@@ -542,7 +542,8 @@ inline std::optional<GUI::PreviewPalette::Color> project_target_replacement(cons
     const State& after, const GUI::PreviewPalette::Color& color)
 {
     if (before.source != 1 || after.source != 1 || before.project_slot_identity.empty() ||
-        before.project_slot_identity != after.project_slot_identity ||
+        !detail::project_slot_identity_rebindable(before.project_slot_identity,
+            after.project_slot_identity, before.project_semantic_slots) ||
         before.project_semantic_slots != after.project_semantic_slots ||
         before.semantic_palette.size() != after.semantic_palette.size()) return {};
     std::optional<GUI::PreviewPalette::Color> replacement;

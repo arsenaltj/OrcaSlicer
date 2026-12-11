@@ -4,7 +4,9 @@
 #include <wx/choicdlg.h>
 #include "slic3r/GUI/AI/ModelGeneration/ModelGenerationInputStyle.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
+#include "slic3r/GUI/Redesign/RedesignMessageDialog.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/colordlg.h>
 #include <wx/vlbox.h>
@@ -144,6 +146,61 @@ std::optional<size_t> choose_single_color_filament(wxWindow* parent, Plater& pla
     return selectable[static_cast<size_t>(choice->GetSelection())];
 }
 
+bool show_workbench_filament_reference_warning(wxWindow* parent, Plater& plater, const PresetBundle& bundle,
+    const std::set<size_t>& affected)
+{
+    if (affected.empty()) return false;
+
+    const auto uses_affected_slot = [&](const std::set<size_t>& slots) {
+        return std::any_of(slots.begin(), slots.end(), [&](size_t slot) { return affected.count(slot); });
+    };
+    const auto& model = plater.model();
+    auto& plates = plater.get_partplate_list();
+    std::set<size_t> process_slots;
+    if (!model.objects.empty()) PrinterFilamentConfig::collect_filament_assignments(bundle.full_config(), process_slots);
+    const bool inherited_use = uses_affected_slot(process_slots);
+
+    std::map<const ModelObject*, bool> referenced_objects;
+    for (const auto* object : model.objects)
+        referenced_objects[object] = inherited_use || uses_affected_slot(
+            PrinterFilamentConfig::object_filament_references(*object));
+
+    std::vector<wxString> locations;
+    std::set<const ModelObject*> placed;
+    const auto add_object = [&](const ModelObject& object, const wxString& where) {
+        const auto name = wxString::FromUTF8(object.name);
+        locations.push_back(where + (name.empty() ? _L("未命名模型") : name));
+    };
+    for (int i = 0; i < plates.get_plate_count(); ++i) {
+        auto* plate = plates.get_plate(i);
+        std::set<size_t> plate_slots;
+        PrinterFilamentConfig::collect_filament_assignments(*plate->config(), plate_slots);
+        const auto commands = model.plates_custom_gcodes.find(i);
+        if (commands != model.plates_custom_gcodes.end())
+            PrinterFilamentConfig::collect_tool_change_filaments(commands->second, plate_slots);
+        const bool plate_use = uses_affected_slot(plate_slots);
+        const auto where = wxString::Format(_L("第 %d 盘 · "), i + 1);
+
+        std::set<const ModelObject*> listed;
+        for (const auto* object : plate->get_objects_on_this_plate()) {
+            const auto found = referenced_objects.find(object);
+            if (found != referenced_objects.end() && listed.insert(object).second &&
+                (plate_use || found->second))
+                add_object(*object, where);
+        }
+        if (plate_use && listed.empty()) locations.push_back(where + _L("工艺设置或换色指令"));
+        placed.merge(listed);
+    }
+    for (const auto& [object, in_use] : referenced_objects)
+        if (in_use && !placed.count(object)) add_object(*object, _L("切片工程 · "));
+    if (locations.empty()) return false;
+
+    wxString message = _L("切片工程正在使用此次改色涉及的耗材或混色。请先在切片页处理下列模型或设置，再应用配色。");
+    for (const auto& location : locations) message += "\n" + location;
+    show_redesign_details(parent, message, _L("切片盘正在使用相关耗材"));
+    return true;
+}
+
 bool show_orca_filament_selection(wxWindow* parent, Plater& plater, size_t selected_slot, bool add_slot,
     const std::vector<FilamentColorPack>& import_sources, std::optional<FilamentColorPack> preloaded)
 {
@@ -193,7 +250,7 @@ bool show_orca_filament_selection(wxWindow* parent, Plater& plater, size_t selec
     if (!import_sources.empty()) {
         auto* import_row = new wxBoxSizer(wxHORIZONTAL);
         import_choice = new wxChoice(&dialog, wxID_ANY);
-        import_choice->Append(_L("选择 AI配色、手动试色或已保存色卡"));
+        import_choice->Append(_L("选择 AI配色、荣耀套装或已保存色卡"));
         for (const auto& source : import_sources) import_choice->Append(from_u8(source.name));
         import_choice->SetSelection(0);
         import_button = new Button(&dialog, _L("导入到配置草稿"));
@@ -438,6 +495,9 @@ bool show_orca_filament_selection(wxWindow* parent, Plater& plater, size_t selec
         }
         const auto ready = PrinterFilamentConfig::capture(staged);
         if (!ready.ready) error = ready.reason;
+        if (ready.ready && show_workbench_filament_reference_warning(&dialog, plater, *bundle,
+                WorkbenchFilamentRecipes::changed_project_slots(*bundle, staged, slot_changes))) return;
+        if (ready.ready) WorkbenchFilamentRecipes::refresh_mixed_colors(staged);
         if(!ready.ready ||
            !plater.apply_printer_filament_config(staged,slot_changes,error)){
             status->SetLabel(_L("配置未提交，工程保持原状：")+from_u8(error));dialog.Layout();return;

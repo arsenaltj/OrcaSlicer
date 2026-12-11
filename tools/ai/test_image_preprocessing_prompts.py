@@ -37,14 +37,19 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
             self.assertNotIn("BRANCHING_RULE_EDIT_SENTINEL", api.build_geometry_reference_prompt("gear with tree engraving", "realistic"))
             self.assertNotIn("BRANCHING_RULE_EDIT_SENTINEL", api.build_geometry_reference_prompt("rabbit", "realistic"))
 
-    def test_portrait_source_lighting_reaches_only_eligible_image_edits(self):
-        rule = rules.PORTRAIT_RULES["source_lighting"]
+    def test_face_base_color_reaches_new_realistic_image_requests(self):
+        base_color = rules.PORTRAIT_RULES["face_base_color"]
+        source_lighting = rules.PORTRAIT_RULES["source_lighting"]
         cases = (
             ("adult portrait", "realistic", True),
-            ("adult portrait", "portrait_sketch", True),
+            ("adult portrait with glasses and a beard", "realistic", True),
             ("preserve the subject", "realistic", True),
+            ("adult portrait", "enamel_inlay", True),
+            ("adult portrait", "portrait_sketch", False),
+            ("adult portrait", "cartoon", False),
             ("adult portrait", "sculpture", False),
             ("rabbit", "realistic", False),
+            ("camera", "realistic", False),
         )
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / "reference.png"
@@ -56,8 +61,15 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
                         edit.reset_mock()
                         api.preprocess_image(source, instruction, destination, (), style)
                         edit.assert_called_once()
-                        self.assertEqual(edit.call_args.args[1].count(rule), int(applies))
-        self.assertNotIn(rule, api.build_text_geometry_reference_prompt("adult portrait", "realistic"))
+                        prompt = edit.call_args.args[1]
+                        self.assertEqual(prompt.count(base_color), int(applies))
+                        self.assertNotIn(source_lighting, prompt)
+
+        existing_view = api.build_geometry_reference_prompt(
+            "adult portrait", "realistic", apply_print_color_lighting=False)
+        self.assertIn(source_lighting, existing_view)
+        self.assertNotIn(base_color, existing_view)
+        self.assertNotIn(base_color, api.build_text_geometry_reference_prompt("adult portrait", "realistic"))
 
     def test_layers_identify_the_actual_style_support_material_and_text_entry(self):
         layers = api.build_geometry_reference_prompt_layers("logo badge", "ink_relief")
@@ -69,6 +81,7 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
         matte = api.build_geometry_reference_prompt_layers("glass vase", "realistic", preprocessing_options={"material_proxy": True})
         self.assertEqual(next(layer["rule"] for layer in matte if layer["id"] == "material.reference"), "MATERIAL_RULES.matte_proxy")
         self.assertNotIn(rules.COMMON_RULES["print_color_lighting"], "".join(layer["text"] for layer in matte))
+        self.assertNotIn(rules.PORTRAIT_RULES["face_base_color"], "".join(layer["text"] for layer in matte))
 
     def test_layer_composition_covers_routes_aliases_custom_and_portrait_crop(self):
         lighting_rule = rules.COMMON_RULES["print_color_lighting"]

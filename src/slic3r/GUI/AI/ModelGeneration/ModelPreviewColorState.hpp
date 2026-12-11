@@ -18,7 +18,6 @@ struct ModelPreviewInitialColorState {
     std::string geometry_id;
     ModelPreviewColorState trial;
     PreviewPalette::AutomaticColorBasis basis;
-    std::vector<PreviewPalette::Color> suggestions;
     bool default_ai_palette {false};
 
     bool matches_default_workbench_palette(const std::string& current_geometry,

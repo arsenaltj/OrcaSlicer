@@ -12,6 +12,7 @@ namespace Slic3r {
 class Model;
 struct PlateData;
 enum class Desktop3mfIdentity;
+namespace AI { struct ModelMatchedColors; }
 namespace GUI {
 
 // The original file and self-contained preview plates belong to one history
@@ -41,7 +42,7 @@ void bind_external_workbench_paint(nlohmann::json& plate, const std::string& sou
 void apply_external_workbench_edits(Model& model, const nlohmann::json& document,
     const boost::filesystem::path& root, const std::vector<std::string>& filament_colors,
     const std::function<bool()>& canceled, const std::vector<PlateData*>& plates = {},
-    std::optional<size_t> base_plate = {});
+    std::optional<size_t> base_plate = {}, const AI::ModelMatchedColors* selected_match = nullptr);
 void apply_external_workbench_base(Model& model, const nlohmann::json& document,
     size_t plate, const std::vector<PlateData*>& plates, const std::function<bool()>& canceled = {});
 

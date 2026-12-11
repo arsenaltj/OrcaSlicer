@@ -72,6 +72,31 @@ Windows 主窗在执行最小化前提交深色客户区。深色层由主窗的
 
 定向回归覆盖标记识别、盘组去重、涂色优先级和取消。双盘 Bambu 与无标记文件的追加、有效标记工程恢复、缺预设回退和虚拟打印机发现均有隔离实窗记录。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-3mf-policy-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
 
+<a id="workbench-ai-color-mixing"></a>
+
+## 工作台 AI 配色与荣耀套装叠色
+
+2026-12-11 在 `task/upstream-backport-followups-20261205` 先以 `d1f92ade23b` 固化常驻页面、Windows 还原和边框修复，再本地合入 `task/workbench-ai-color-mixing@d59758c0e3`。来源包含配色快照 `2125932dc3` 及团队同步中的人物参考图肤色还原。工作台使用常驻历史栏和对照标题的视口内布局。 [合并验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-merge-20261211/verification.md)
+
+- 基线为 `f55ea0aa8db`，实现分支为 `task/workbench-ai-color-mixing`。工作台统一呈现自动推荐与手动改色，沿用历史色卡的原色分组和锁定信息。
+- 荣耀人物及萌宠套装在已应用的模型实体槽上生成叠色候选。保留语义与局部涂色。候选使用原生耗材槽号，经显式应用进入工程和切片。
+- Windows Release 和 186 项定向测试通过，覆盖旧色卡、耗材事务、双盘 3MF 和 Honor Forge 虚拟槽的实际刀路。萌宠样本实窗完成 5→8→5，应用后以桌面「打开工程」重开，恢复六实体槽和三条叠色配方。人物样本实窗测试覆盖近色回退，目标 10 色时实际使用 7 色。语义命中后的实窗效果和打印色差待补验。 [打印与颜色边界](../domain/printing-color-boundaries.md#荣耀套装叠色)
+
+- 配色导入、荣耀套装应用及实体耗材改色前核对切片盘引用。受影响的耗材或混色仍有引用时，提示对应盘与模型。解除引用后重试，移除多余的原生混色槽。等效配方继续复用，留存的配方槽号可随原生事务移动。
+- Windows Release 构建成功，342 项定向测试通过、1 项跳过。实窗核对了 AI 导入和实体改色的占用提示、解除引用后的 14→6、撤销重做与 3MF 回读。萌宠套装实窗 5→8→5，应用配方仅使用前五个实体槽，降色后释放引用可从 9 槽回到 6 槽。
+
+- 原色对照在左右视口内显示「当前模型」和「原贴图」，出入对照时使用相同的画布边界。对照期间收起模型信息和检查结果，退出时根据当前模型状态恢复。导入记录标明无原始颜色时停用对照。Windows 实窗覆盖历史栏收展、无原色 STL 和美颜返回。
+
+<a id="external-3mf-workbench-handoff-20261210"></a>
+
+## 2026-12-10 外部 3MF 去切片沿用当前预设
+
+本次修复在 `task/external-3mf-workbench-handoff` 进行，基于 `task/upstream-backport-followups-20261205@1e3a3d071d8`。当前独立工作树负责 Plater 工作台导入、定向回归和维护文档。页面过渡开发在原分支接续。
+
+导入工作台的 3MF 通过「去切片」按原生外部模型规则追加到当前工程，保留几何、盘组、可读颜色及已保存的美颜涂色，使用当前打印机、工艺和耗材预设。带工程标记的样本和旧历史沿用同一交接，去切片时省去工程替换及自定义预设确认。桌面「打开工程」按原生规则恢复受支持的 Honor Forge 工程。
+
+Plater 在后台核验归档并准备模型，主线程完成追加，切片首帧事务使用本次导入的原生快照。Windows Release 构建及运行检查通过。22 项定向回归通过，覆盖双盘带标记和无标记 3MF、同色槽位与子面涂色，以及取消和首帧回滚。隔离主窗已载入带工程标记的双盘样本，实窗交接和另存回读待验证。 [构建回执](../../.tmp/dev/logs/20261210-173659-021/result.json) · [定向回归](../../.tmp/dev/logs/20261210-173446-527/cpp-tests.log)
+
 <a id="workbench-pr106-fixes-20261208"></a>
 
 ## 2026-12-08 PR #106 审查修复

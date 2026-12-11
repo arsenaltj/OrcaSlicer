@@ -28,26 +28,11 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
         if (!session->advance(WorkbenchImportPhase::Reading)) return false;
         if (progress) progress(WorkbenchImportPhase::Reading, {});
         return queue_job(get_ui_job_worker(),
-            [ui_guard, request, root, colors = std::move(colors), position, session, prepared](Job::Ctl& ctl) {
+            [request, root, colors = std::move(colors), position, session, prepared](Job::Ctl& ctl) {
                 const auto started = std::chrono::steady_clock::now();
                 const auto stopped = [&] { return ctl.was_canceled() || session->cancelled(); };
-                const auto choose = [&](Desktop3mfIdentity identity, const StagedGeometryFile* file, const std::string& error) {
-                    auto choice = priv::Workbench3mfChoice::Cancel;
-                    std::exception_ptr choice_error;
-                    ctl.call_on_main_thread([&] {
-                        try {
-                            if (stopped() || !session->can_cancel() || !ui_guard->current()) return;
-                            const auto selected = ui_guard->window()->p->choose_workbench_3mf(identity, file, error);
-                            if (!stopped() && session->can_cancel() && ui_guard->current()) choice = selected;
-                        } catch (...) {
-                            choice_error = std::current_exception();
-                        }
-                    }).get();
-                    if (choice_error) std::rethrow_exception(choice_error);
-                    return choice;
-                };
                 try {
-                    prepared->source = priv::prepare_external_workbench_source(request, root, colors, position, stopped, choose);
+                    prepared->source = priv::prepare_external_workbench_source(request, root, colors, position, stopped);
                 } catch (const ProjectOpenCancelled&) {
                 } catch (const std::exception& error) {
                     if (!stopped()) prepared->result.error = error.what();
@@ -74,8 +59,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                         if (session->cancelled() || !ui_guard->current()) return false;
                         if (percent < 99) return true;
                         if (!session->advance(WorkbenchImportPhase::Committing)) return false;
-                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(
-                            prepared->source->restore_project, import_snapshot));
+                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot));
                         if (progress) progress(WorkbenchImportPhase::Committing, {});
                         return session->valid();
                     }, import_snapshot.get());
@@ -353,7 +337,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                     const auto started = std::chrono::steady_clock::now();
                     try {
                         auto import_snapshot = std::make_shared<UndoRedo::ActionSnapshotIdentity>();
-                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(false, import_snapshot));
+                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot));
                         if (ui_guard->window()->commit_local_print_model(*prepared->model->objects.front(),
                                 prepared->bundle.get(), index, prepared->result.error, import_snapshot.get()))
                             prepared->result.outcome = AI::ModelImportOutcome::Imported;

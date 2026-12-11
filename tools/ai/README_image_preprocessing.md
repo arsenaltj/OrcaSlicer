@@ -18,7 +18,8 @@ python tools/ai/image_preprocessing_debug.py --input "D:/samples/excavator.png" 
 | --- | --- | --- |
 | 人像身份与五官/手臂/衣物 | `PORTRAIT_RULES.identity_lock`、`identity_geometry` | 身份锁仅 realistic / portrait_sketch；几何规则沿既有兼容路径 |
 | 人像肤色、光照、表面细节 | `PORTRAIT_RULES.surface` | realistic / portrait_sketch；保留年龄和身份细节 |
-| 人像参考照去光影 | `PORTRAIT_RULES.source_lighting` | realistic / portrait_sketch 的图像参考。提示词仅要求轻减真人照片中明显的投影、强反光和偏色，并保留柔光、固有色、五官及纹样。用户指定的光照优先 |
+| 人像参考照去光影 | `PORTRAIT_RULES.source_lighting` | realistic / portrait_sketch 中沿用旧提示词的已有视图编辑。轻减明显照明伪影，保留肤色、五官及纹样 |
+| 写实人像脸部材质本色 | `PORTRAIT_RULES.face_base_color` | 写实的新图生图，已有题材为人像或未知时，把原图交给生图模型判断。仅对脸部清楚的单人肖像或半身像，用同一人未受明显光照影响的皮肤颜色还原照明色斑。保护肤色深浅、雀斑、妆容、眼镜和胡须等细节 |
 | 彩色参考图去光影 | `COMMON_RULES.print_color_lighting` | 智能生成的图片预处理与文字生图，以及高级生成的新视图。要求尽量减少可辨认的高光、反射、阴影和光照色偏，令同材质在明暗处保持一致底色 |
 | 人像裁剪、底座、禁止贴脸 | `PORTRAIT_RULES.source_crop`、`display_base`、`no_photo_overlay` | 人像/未知兼容路径；不在 2D 补全被裁掉的人体 |
 | 动物/宠物 | `SUBJECT_RULES.animal` | 品种、耳/肢/尾数量、花纹、姿态 |
@@ -38,7 +39,7 @@ python tools/ai/image_preprocessing_debug.py --input "D:/samples/excavator.png" 
 
 `STYLE_PROFILES` 与部分共用助手也服务文字生图。人像/未知仍使用 `LEGACY_RULES` 中既有跨题材兼容段，未知并不代表识别为人像；手动 `--category` 可指定有把握的题材。现有风格别名由入口映射到标准风格；`custom` 使用经验证的用户自定义风格，不在规则文件中伪装成固定风格。
 
-彩色参考图规则适用于多色写实、卡通、低多边形、人像速写、普通浮雕、版画浮雕、微缩场景和自定义风格，并保留各风格有意的色阶、涂装、图案和材质渐变，以及用户指定的光照。单色雕塑、显式哑光几何代理和高级模式对已生成视图的局部编辑沿用原提示词。直接文生 3D、跳过 2D 处理的原图、已有设计图复用和历史恢复沿用各自流程。最终配色、耗材和切片仍用现有算法，生成图的颜色变化可能影响后续耗材分配。
+彩色参考图规则适用于多色写实、卡通、低多边形、人像速写、普通浮雕、版画浮雕、微缩场景和自定义风格，并保留各风格有意的色阶、涂装、图案和材质渐变，以及用户指定的光照。写实肖像的材质本色只用于脸部肤色，衣服、头发、其他材质，以及纯文字生图仍用通用强去光影。生图服务在现有一次请求里判断是否符合脸部条件。单色雕塑、显式哑光几何代理和高级模式已有视图的编辑沿用原提示词。直接文生 3D、跳过 2D 处理的原图、已有设计图复用和历史恢复沿用各自流程。最终配色、耗材和切片仍用现有算法，生成图的颜色变化可能影响后续耗材分配。
 
 保存规则后，先不带 `--generate` 重跑上面的命令，在 `prompt-layers.json` 查 `rule` 与 `active`，核对实际入选的段和打印尺寸；再按需用 `--generate` 单独生成一次。常驻 Sidecar 需要重启才加载修改，安装版需包含新的规则模块；已完成图片/历史不会自动重做。人像可以将参数换为 `--instruction '成人肖像，保留身份和原图裁剪' --category portrait`，照样导出身份、裁剪和表面段，但现阶段不会把非人像的 `PRINT_SCALE_TEMPLATE` 自动附到人像上。
 

@@ -1,6 +1,20 @@
+# 本地合并｜常驻页面与工作台配色
+
+**主线**　`task/upstream-backport-followups-20261205`，合并前的窗口版本为 `d1f92ade23b`，来源分支为 `task/workbench-ai-color-mixing@d59758c0e3`。
+
+**本轮**　合入外部 3MF 按盘追加、工作台配色、荣耀套装叠色和原色对照。在原色对照中沿用视口内标题和常驻历史栏。 [合并验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-merge-20261211/verification.md)
+
+**未结**　沿用两侧验收记录中的待测项，重点是组合版本的实窗行为、人物语义锁区和实体色差。
+
+**下一步**　在组合版本核对有色模型的原色对照、配色应用和切片回读。
+
+**计划变更**　配色提交 `2125932dc3` 的文件树与用户确认纳入的工作区快照一致。来源分支随后同步了团队的人物参考图肤色还原。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
+
+---
+
 # UX/REDESIGN-PAGE-TRANSITION-20261210｜页面切换与加载连续性
 
-**主线**　`task/upstream-backport-followups-20261205@1e3a3d071d`，当前工作树保留本轮未提交改动。
+**主线**　`task/upstream-backport-followups-20261205@d1f92ade23b`，合并前的窗口版本。
 
 **本轮**　补修主窗四周白边与 Windows 任务栏图标。125% 和 200% 的四边、DPI 往返和系统图标查询通过，200% 核对了 Windows 快照和原生缩放命中。Windows Release 与 187 项定向回归通过。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-border-verification/verification.md)
 
@@ -9,6 +23,34 @@
 **下一步**　从已更新的原入口打开 DLL 前缀 `e6a7014a68f0` 的隔离版，可复核最大化与任务栏动画。 [打开页面切换验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/打开页面切换验证.cmd)
 
 **计划变更**　追加四边单独取样与系统任务栏图标验证。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#retained-workspace-pages-20261210)
+
+---
+
+# 工作台 AI 配色与荣耀套装叠色
+
+**主线**　`task/workbench-ai-color-mixing` 基于 `f55ea0aa8db`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
+
+**本轮**　实窗核对配色导入移除闲置混色、已有盘引用提示，以及原色对照的画布边界和信息卡显隐。无原色 STL 保持单视口，美颜返回恢复对照和按钮高亮。Windows Release 与定向回归通过。
+
+**未结**　人物语义命中的实窗锁区效果和实体色差待验证。
+
+**下一步**　复核人物语义锁区和实体打样。
+
+**计划变更**　原色对照的两个标题分别绘制在对应视口内。
+
+---
+
+# 外部 3MF｜工作台去切片
+
+**主线**　`task/external-3mf-workbench-handoff` 基于 `1e3a3d071d8`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-3mf-workbench-handoff-20261210)
+
+**本轮**　工作台交接按盘追加 3MF 的几何、颜色和美颜涂色，沿用当前预设。Windows Release 构建及运行检查通过，22 项定向回归通过。
+
+**未结**　隔离主窗已载入带工程标记的双盘样本，实窗交接和另存回读待验证。
+
+**下一步**　在隔离主窗点击「去切片」，核对两盘、颜色和当前预设。
+
+**计划变更**　工作台统一按外部模型交接。完整工程恢复由桌面「打开工程」承接。
 
 ---
 

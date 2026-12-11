@@ -2616,7 +2616,7 @@
           "tests/libslic3r/test_config*"
         ],
         "state_owner": "原生工程文件与 preset/config",
-        "contract": "原生工程保存自定义工艺及人工覆盖，3MF 工作台扩展恢复智能工艺和擦料塔来源。桌面和工作台依据相同的 Honor Forge 标记恢复工程或按盘追加几何并沿用当前预设",
+        "contract": "原生工程保存自定义工艺及人工覆盖，3MF 工作台扩展恢复智能工艺和擦料塔来源。桌面打开工程按 Honor Forge 标记恢复完整工程。工作台去切片按盘追加几何和颜色，使用当前预设",
         "note": "账号会话和 AI 任务诊断不混入 3MF。",
         "build_boundary": "OrcaSlicer::Core（orca_slicer_core STATIC）；3MF、配置和预设不是独立进程。"
       },

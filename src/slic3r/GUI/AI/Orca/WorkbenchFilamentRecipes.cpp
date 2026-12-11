@@ -1,4 +1,4 @@
-#include "WorkbenchFilamentRecipes.hpp"
+#include "WorkbenchPrinterFilaments.hpp"
 
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
@@ -150,10 +150,164 @@ bool valid_recipe(const PresetBundle& bundle, size_t slot)
         bundle.project_config.option<ConfigOptionStrings>("filament_mixed_gradient_curve")->values).empty();
 }
 
+std::set<size_t> slots_affected_by_spool(const PresetBundle& live, size_t slot)
+{
+    if (slot >= live.filament_presets.size()) return {};
+    std::set<size_t> affected {slot};
+    if (live.is_mixed_filament(slot)) return affected;
+    for (size_t mixed = 0; mixed < live.filament_presets.size(); ++mixed) {
+        if (!live.is_mixed_filament(mixed)) continue;
+        const auto ids = parse_mixed_components(
+            live.project_config.opt_string("filament_mixed_components", unsigned(mixed)));
+        if (std::find(ids.begin(), ids.end(), slot + 1) != ids.end()) affected.insert(mixed);
+    }
+    return affected;
+}
+
+std::set<size_t> changed_project_slots(const PresetBundle& live, const PresetBundle& draft,
+    const std::vector<PrinterFilamentSlotRemap::Change>& changes)
+{
+    // A deleted slot has no surviving identity. Its remap replacement may
+    // have the same color and preset, but serves a different logical slot.
+    const auto surviving = [&](size_t slot) -> std::optional<size_t> {
+        for (const auto& change : changes) {
+            for (const size_t inserted : change.inserted) if (slot >= inserted) ++slot;
+            if (change.removed < 0) continue;
+            const auto removed = size_t(change.removed);
+            if (slot == removed) return {};
+            if (slot > removed) --slot;
+        }
+        return slot;
+    };
+    const auto value = [](const PresetBundle& bundle, const char* key, size_t slot) {
+        const auto* option = bundle.project_config.option<ConfigOptionStrings>(key);
+        return option && slot < option->values.size() ? option->values[slot] : std::string{};
+    };
+    const auto appearance = [&](const PresetBundle& bundle, size_t slot) {
+        auto head = value(bundle, "filament_colour", slot);
+        auto colors = value(bundle, "filament_multi_colour", slot);
+        if (colors.empty()) colors = head;
+        for (auto* text : {&head, &colors}) {
+            std::transform(text->begin(), text->end(), text->begin(),
+                [](unsigned char character) { return char(std::toupper(character)); });
+        }
+        const bool gradient = colors.find(' ') != std::string::npos &&
+            value(bundle, "filament_colour_type", slot) == "0";
+        return std::make_tuple(std::move(head), std::move(colors), gradient);
+    };
+
+    std::set<size_t> affected;
+    for (size_t slot = 0; slot < live.filament_presets.size(); ++slot) {
+        const auto next = surviving(slot);
+        const bool mixed = live.is_mixed_filament(slot);
+        const bool appearance_changed = !next || *next >= draft.filament_presets.size() ||
+            mixed != draft.is_mixed_filament(*next) ||
+            live.filament_presets[slot] != draft.filament_presets[*next] ||
+            (!mixed && appearance(live, slot) != appearance(draft, *next));
+        if (appearance_changed) {
+            const auto dependencies = slots_affected_by_spool(live, slot);
+            affected.insert(dependencies.begin(), dependencies.end());
+            continue;
+        }
+        if (!mixed) continue;
+        auto components = parse_mixed_components(value(live, "filament_mixed_components", slot));
+        for (auto& component : components) {
+            const auto mapped = component > 0 ? surviving(component - 1) : std::nullopt;
+            component = mapped ? unsigned(*mapped + 1) : 0;
+        }
+        const auto next_components = parse_mixed_components(value(draft, "filament_mixed_components", *next));
+        if (components != next_components ||
+            parse_mixed_ratios(value(live, "filament_mixed_sublayer_ratios", slot), components.size()) !=
+                parse_mixed_ratios(value(draft, "filament_mixed_sublayer_ratios", *next), next_components.size()) ||
+            live.project_config.opt_bool("filament_mixed_gradient", slot) !=
+                draft.project_config.opt_bool("filament_mixed_gradient", *next) ||
+            live.project_config.opt_bool("filament_mixed_gradient_per_part", slot) !=
+                draft.project_config.opt_bool("filament_mixed_gradient_per_part", *next) ||
+            value(live, "filament_mixed_gradient_range", slot) != value(draft, "filament_mixed_gradient_range", *next) ||
+            value(live, "filament_mixed_gradient_curve", slot) != value(draft, "filament_mixed_gradient_curve", *next))
+            affected.insert(slot);
+    }
+    return affected;
+}
+
+// Use the same estimate as the native sidebar after base colours change.
+void refresh_mixed_colors(PresetBundle& staged)
+{
+    auto& single = staged.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+    auto& multi = staged.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
+    for (size_t slot = 0; slot < staged.filament_presets.size() && slot < single.size(); ++slot) {
+        if (!staged.is_mixed_filament(slot)) continue;
+        const auto ids = parse_mixed_components(
+            staged.project_config.opt_string("filament_mixed_components", unsigned(slot)));
+        if (!compatible_components(staged, ids)) continue;
+        const auto ratios = parse_mixed_ratios(
+            staged.project_config.opt_string("filament_mixed_sublayer_ratios", unsigned(slot)), ids.size());
+        std::vector<std::string> colors;
+        std::vector<int> weights;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            colors.push_back(staged.project_config.opt_string("filament_colour", ids[i] - 1));
+            weights.push_back(int(std::lround(ratios[i] * 100)));
+        }
+        const auto estimated = blend_color_multi(colors, weights);
+        if (single[slot] != estimated) {
+            single[slot] = estimated;
+            if (slot < multi.size()) multi[slot] = estimated;
+        }
+    }
+}
+
+static std::optional<size_t> append_recipe(PresetBundle& candidate, const std::vector<unsigned>& ids,
+    const std::vector<double>& ratios, std::string appearance, std::string& error,
+    std::optional<size_t> recycled_slot = {})
+{
+    const size_t slot = recycled_slot.value_or(candidate.filament_presets.size());
+    if (slot >= size_t(EnforcerBlockerType::ExtruderMax)) {
+        error = "叠色配方超过原生32槽上限";
+        return {};
+    }
+    if (ids.size() != ratios.size() || !compatible_components(candidate, ids) ||
+        std::any_of(ratios.begin(), ratios.end(), [](double ratio) { return ratio <= 0.; })) {
+        error = "没有材料及温度兼容的叠色配方";
+        return {};
+    }
+    if (!recycled_slot) {
+        const auto multi = candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
+        candidate.set_num_filaments(unsigned(slot + 1), appearance);
+        std::copy(multi.begin(), multi.end(),
+            candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values.begin());
+    } else {
+        candidate.project_config.option<ConfigOptionBools>("filament_mixed_gradient")->values[slot] = false;
+        candidate.project_config.option<ConfigOptionBools>("filament_mixed_gradient_per_part")->values[slot] = false;
+        candidate.project_config.option<ConfigOptionStrings>("filament_mixed_gradient_range")->values[slot].clear();
+        candidate.project_config.option<ConfigOptionStrings>("filament_mixed_gradient_curve")->values[slot].clear();
+        if (slot < candidate.ams_multi_color_filment.size())
+            candidate.ams_multi_color_filment[slot].clear();
+    }
+    candidate.filament_presets[slot] = candidate.filament_presets[ids.front() - 1];
+    candidate.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[slot] = true;
+    std::string components, percentages;
+    for (size_t i = 0; i < ids.size(); ++i) {
+        if (i) { components += ','; percentages += ','; }
+        components += std::to_string(ids[i]);
+        percentages += std::to_string(ratios[i]);
+    }
+    candidate.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[slot] = components;
+    candidate.project_config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values[slot] = percentages;
+    candidate.project_config.option<ConfigOptionStrings>("filament_colour_type")->values[slot] = "1";
+    candidate.project_config.option<ConfigOptionStrings>("filament_colour")->values[slot] = appearance;
+    candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values[slot] = appearance;
+    if (!valid_recipe(candidate, slot)) {
+        error = "新叠色配方验证失败";
+        return {};
+    }
+    return slot;
+}
+
 // Append only virtual slots. All generated recipes are validated against real
 // identities and material/temperature compatibility before publishing the copy.
 bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets,
-    std::vector<size_t>& bindings, std::string& error, const std::vector<size_t>& preferred)
+    std::vector<size_t>& bindings, std::string& error, const std::vector<size_t>& preferred,
+    const std::set<size_t>* retained_mixed)
 {
     PresetBundle candidate(staged);
     std::vector<size_t> result;
@@ -172,59 +326,20 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
         }
         physical.push_back({candidate.project_config.opt_string("filament_colour", unsigned(i)), preset->name, type->get_at(0), false, unsigned(i + 1)});
     }
-    // A cloned appearance may reference filament_colour in candidate. Growing
-    // its slot arrays invalidates that reference, so retain an owned value.
-    auto append_identity_recipe = [&](const std::vector<unsigned>& ids, const std::vector<double>& ratios,
-                                      std::string appearance) -> std::optional<size_t> {
-        const size_t slot = candidate.filament_presets.size();
-        if (slot >= 32) {
-            error = "叠色配方超过原生32槽上限";
-            return {};
+    auto allocate_recipe = [&](const std::vector<unsigned>& ids, const std::vector<double>& ratios,
+                               const std::string& appearance) -> std::optional<size_t> {
+        std::optional<size_t> recycle;
+        if (retained_mixed && candidate.filament_presets.size() >= size_t(EnforcerBlockerType::ExtruderMax)) {
+            for (size_t slot = candidate.filament_presets.size(); slot-- > 0;) {
+                if (candidate.is_mixed_filament(slot) && !retained_mixed->count(slot) && !used_slots.count(slot)) {
+                    recycle = slot;
+                    break;
+                }
+            }
         }
-        if (ids.size() != ratios.size() || ids.size() < 2 ||
-            std::any_of(ratios.begin(), ratios.end(), [](double ratio) { return ratio <= 0.; }) ||
-            !compatible_components(candidate, ids)) {
-            error = "重复颜色没有可用的材料/温度兼容叠色配方";
-            return {};
-        }
-        const auto multi = candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
-        candidate.set_num_filaments(unsigned(slot + 1), appearance);
-        std::copy(multi.begin(), multi.end(),
-            candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values.begin());
-        candidate.filament_presets[slot] = candidate.filament_presets[ids.front() - 1];
-        candidate.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[slot] = true;
-        std::string component_text, ratio_text;
-        for (size_t i = 0; i < ids.size(); ++i) {
-            if (i) { component_text += ','; ratio_text += ','; }
-            component_text += std::to_string(ids[i]);
-            ratio_text += std::to_string(ratios[i]);
-        }
-        candidate.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[slot] = component_text;
-        candidate.project_config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values[slot] = ratio_text;
-        candidate.project_config.option<ConfigOptionStrings>("filament_colour")->values[slot] = appearance;
-        candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values[slot] = appearance;
-        if (!valid_recipe(candidate, slot)) {
-            error = "新叠色配方验证失败";
-            return {};
-        }
-        return slot;
+        return append_recipe(candidate, ids, ratios, appearance, error, recycle);
     };
-    // Use the same computation as the native sidebar after base colours change.
-    for (size_t i = 0; i < candidate.filament_presets.size(); ++i) if (valid_recipe(candidate, i)) {
-        const auto ids = parse_mixed_components(candidate.project_config.opt_string("filament_mixed_components", unsigned(i)));
-        const auto ratios = parse_mixed_ratios(candidate.project_config.opt_string("filament_mixed_sublayer_ratios", unsigned(i)), ids.size());
-        std::vector<std::string> hexes;
-        std::vector<int> percentages;
-        for (size_t j = 0; j < ids.size(); ++j) {
-            hexes.push_back(candidate.project_config.opt_string("filament_colour", ids[j] - 1));
-            percentages.push_back(int(std::lround(ratios[j] * 100)));
-        }
-        const auto estimated = blend_color_multi(hexes, percentages);
-        if (candidate.project_config.opt_string("filament_colour", unsigned(i)) != estimated) {
-            candidate.project_config.option<ConfigOptionStrings>("filament_colour")->values[i] = estimated;
-            candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values[i] = estimated;
-        }
-    }
+    refresh_mixed_colors(candidate);
     for (size_t target_index = 0; target_index < targets.size(); ++target_index) {
         const auto& target = targets[target_index];
         ColorDecomposeRgb rgb;
@@ -274,7 +389,7 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
                     candidate.project_config.opt_string("filament_mixed_components", unsigned(*duplicate_slot)));
                 const auto ratios = parse_mixed_ratios(
                     candidate.project_config.opt_string("filament_mixed_sublayer_ratios", unsigned(*duplicate_slot)), ids.size());
-                appended = append_identity_recipe(ids, ratios,
+                appended = allocate_recipe(ids, ratios,
                     candidate.project_config.opt_string("filament_colour", unsigned(*duplicate_slot)));
             } else if (!candidate.is_mixed_filament(*duplicate_slot)) {
                 const auto primary = std::find_if(physical.begin(), physical.end(), [&](const auto& spool) {
@@ -300,7 +415,7 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
                 if (primary != physical.end() && partner) {
                     const bool same = distance(primary->color_hex,
                         candidate.project_config.opt_string("filament_colour", *partner - 1)) == 0.;
-                    appended = append_identity_recipe({primary->filament_index, *partner},
+                    appended = allocate_recipe({primary->filament_index, *partner},
                         same ? std::vector<double>{0.5, 0.5} : std::vector<double>{0.99, 0.01}, estimated);
                 }
             }
@@ -358,25 +473,17 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
             if (stored == normalized) { reused = i; break; }
         }
         if (reused) { used_slots.insert(*reused); result.push_back(*reused); continue; }
-        const size_t slot = candidate.filament_presets.size();
-        if (slot >= 32) { error = "叠色配方超过原生32槽上限"; return false; }
-        const auto multi = candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
-        candidate.set_num_filaments(unsigned(slot + 1), best.matched_color_hex);
-        std::copy(multi.begin(), multi.end(), candidate.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values.begin());
-        candidate.filament_presets[slot] = candidate.filament_presets[normalized.front().first - 1];
-        candidate.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[slot] = true;
-        std::string ids, ratios;
-        // Keep the recommender's component order: the native estimated blend
-        // rounds between layers. Sorting is only for recipe identity above.
+        std::vector<unsigned> ids;
+        std::vector<double> ratios;
+        // Keep the recommender's component order, which controls the sublayers.
         for (const auto& component : best.components) {
-            if (!ids.empty()) { ids += ','; ratios += ','; }
-            ids += std::to_string(component.filament_index); ratios += std::to_string(component.ratio / 100.0);
+            ids.push_back(component.filament_index);
+            ratios.push_back(component.ratio / 100.0);
         }
-        candidate.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[slot] = ids;
-        candidate.project_config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values[slot] = ratios;
-        if (!valid_recipe(candidate, slot)) { error = "新叠色配方验证失败"; return false; }
-        used_slots.insert(slot);
-        result.push_back(slot);
+        const auto slot = allocate_recipe(ids, ratios, best.matched_color_hex);
+        if (!slot) return false;
+        used_slots.insert(*slot);
+        result.push_back(*slot);
     }
     if (!ProjectConfigRestore::validate(candidate.project_config, candidate.filament_presets, candidate, error)) return false;
     staged.project_config = std::move(candidate.project_config);
@@ -384,4 +491,186 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
     bindings = std::move(result);
     return true;
 }
+std::optional<HonorMixTargets> stage_honor_mix_targets(const PresetBundle& live,
+    const std::vector<size_t>& model_slots, const std::vector<PreviewPalette::Color>& colors,
+    const std::vector<double>& eligible_area, size_t mix_limit, std::string& error,
+    const std::set<size_t>& retained_slots)
+{
+    HonorMixTargets result;
+    result.bindings.resize(colors.size());
+    if (colors.size() != eligible_area.size() || model_slots.size() != 5 ||
+        std::set<size_t>(model_slots.begin(), model_slots.end()).size() != model_slots.size()) {
+        error = "荣耀套装叠色槽位或目标色无效";
+        return {};
+    }
+    std::vector<ColorDecomposePhysicalFilament> physical;
+    std::set<unsigned> allowed;
+    for (const size_t slot : model_slots) {
+        if (slot >= live.filament_presets.size() || live.is_mixed_filament(slot)) return {};
+        const auto* preset = live.filaments.find_preset(live.filament_presets[slot], false);
+        const auto* type = preset ? preset->config.option<ConfigOptionStrings>("filament_type") : nullptr;
+        const auto hex = live.project_config.opt_string("filament_colour", unsigned(slot));
+        ColorDecomposeRgb rgb;
+        if (!preset || !preset->is_compatible || !type || type->values.empty() ||
+            !color_decompose_hex_to_rgb(hex, rgb)) return {};
+        allowed.insert(unsigned(slot + 1));
+        physical.push_back({hex, preset->name, type->get_at(0), false, unsigned(slot + 1)});
+    }
+
+    std::vector<std::vector<ColorDecomposePhysicalFilament>> compatible;
+    std::vector<unsigned> ids(allowed.begin(), allowed.end());
+    if (compatible_components(live, ids)) {
+        compatible.push_back(physical);
+    } else {
+        // A set can fail the thermal check while one of its subsets can print.
+        for (unsigned mask = 1; mask < (1u << physical.size()); ++mask) {
+            std::vector<ColorDecomposePhysicalFilament> group;
+            ids.clear();
+            for (size_t i = 0; i < physical.size(); ++i) if (mask & (1u << i)) {
+                group.push_back(physical[i]);
+                ids.push_back(physical[i].filament_index);
+            }
+            if (group.size() >= 2 && group.size() <= 3 && compatible_components(live, ids))
+                compatible.push_back(std::move(group));
+        }
+    }
+
+    auto draft = std::make_shared<PresetBundle>(live);
+    refresh_mixed_colors(*draft);
+    const auto reserved = std::count_if(retained_slots.begin(), retained_slots.end(),
+        [&](size_t slot) { return live.is_mixed_filament(slot); });
+    const size_t occupied = PrinterFilamentConfig::capture(live).physical_count + reserved;
+    const size_t capacity = size_t(EnforcerBlockerType::ExtruderMax);
+    if (occupied > capacity || (!retained_slots.empty() && *retained_slots.rbegin() >= live.filament_presets.size())) {
+        error = "荣耀套装包含无效耗材槽位引用";
+        return {};
+    }
+
+    struct Mix {
+        std::string hex;
+        std::optional<size_t> slot;
+        ColorDecomposeRecipeResult recipe;
+    };
+    std::vector<Mix> existing;
+    if (mix_limit > 0) for (size_t slot = 0; slot < draft->filament_presets.size(); ++slot) {
+        if (!valid_recipe(*draft, slot)) continue;
+        const auto ids = parse_mixed_components(draft->project_config.opt_string("filament_mixed_components", unsigned(slot)));
+        if (std::any_of(ids.begin(), ids.end(), [&](unsigned id) { return !allowed.count(id); })) continue;
+        existing.push_back({draft->project_config.opt_string("filament_colour", unsigned(slot)), slot, {}});
+    }
+
+    constexpr double tolerance = 1e-7;
+    struct Candidate {
+        double benefit;
+        size_t target;
+        Mix best;
+    };
+    std::vector<std::string> targets;
+    std::vector<double> pure_errors;
+    std::vector<Candidate> candidates;
+    for (size_t i = 0; i < colors.size(); ++i) {
+        const auto& rgb = colors[i];
+        const ColorDecomposeRgb target {static_cast<unsigned char>(std::lround(rgb[0] * 255)),
+            static_cast<unsigned char>(std::lround(rgb[1] * 255)),
+            static_cast<unsigned char>(std::lround(rgb[2] * 255))};
+        const auto hex = color_decompose_rgb_to_hex(target);
+        targets.push_back(hex);
+        double pure_error = std::numeric_limits<double>::max();
+        for (const auto& spool : physical) pure_error = std::min(pure_error, distance(hex, spool.color_hex));
+        pure_errors.push_back(pure_error);
+        if (!mix_limit || eligible_area[i] <= 0 || pure_error <= tolerance) continue;
+
+        std::optional<Mix> preferred;
+        double best = pure_error;
+        for (const auto& mix : existing) {
+            const double delta = distance(hex, mix.hex);
+            if (delta + tolerance < best) {
+                preferred = mix;
+                best = delta;
+            }
+        }
+        Mix chosen = preferred.value_or(Mix{});
+        for (const auto& group : compatible) {
+            auto recipe = recommend_from_physical_filaments(target, group, group.front().type);
+            if (!recipe.valid || recipe.components.size() < 2) continue;
+            const double delta = distance(hex, recipe.matched_color_hex);
+            if (delta + tolerance < best) {
+                best = delta;
+                chosen = {recipe.matched_color_hex, {}, std::move(recipe)};
+            }
+        }
+        if (best + tolerance >= pure_error) continue;
+        candidates.push_back({eligible_area[i] * (pure_error - best), i, std::move(chosen)});
+    }
+    std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
+        return a.benefit > b.benefit;
+    });
+
+    std::vector<Mix> selected;
+    std::set<size_t> keep = retained_slots;
+    size_t available = capacity - occupied;
+    for (const auto& candidate : candidates) {
+        if (selected.size() == mix_limit) break;
+        const auto consumes_slot = [&](const Mix& mix) { return !mix.slot || !keep.count(*mix.slot); };
+        const Mix* chosen = &candidate.best;
+        if (!available && consumes_slot(*chosen)) {
+            // All remaining native slots belong to existing plates. A legal
+            // retained mix may still improve this target.
+            double best = pure_errors[candidate.target];
+            chosen = nullptr;
+            for (const auto& retained : existing) {
+                if (consumes_slot(retained)) continue;
+                const double delta = distance(targets[candidate.target], retained.hex);
+                if (delta + tolerance < best) {
+                    best = delta;
+                    chosen = &retained;
+                }
+            }
+            if (!chosen) continue;
+        }
+        if (std::any_of(selected.begin(), selected.end(), [&](const Mix& mix) { return mix.hex == chosen->hex; }))
+            continue;
+        if (consumes_slot(*chosen)) --available;
+        if (chosen->slot) keep.insert(*chosen->slot);
+        selected.push_back(*chosen);
+    }
+
+    std::vector<size_t> retained(keep.begin(), keep.end());
+    if (!PrinterFilamentConfig::trim_unused_mixed_slots(*draft, retained, retained.size(), result.changes, error))
+        return {};
+    for (auto& mix : selected) {
+        if (mix.slot) {
+            int slot = int(*mix.slot + 1);
+            for (const auto& change : result.changes) slot = PrinterFilamentSlotRemap::remap(slot, change);
+            mix.slot = size_t(slot - 1);
+        } else {
+            std::vector<unsigned> ids;
+            std::vector<double> ratios;
+            for (const auto& component : mix.recipe.components) {
+                ids.push_back(component.filament_index);
+                ratios.push_back(component.ratio / 100.0);
+            }
+            mix.slot = append_recipe(*draft, ids, ratios, mix.hex, error);
+            if (!mix.slot) return {};
+            result.changes.push_back({{*mix.slot}, -1, -1});
+        }
+    }
+
+    // Share a native slot between target groups only if it improves each group.
+    for (size_t i = 0; i < targets.size(); ++i) {
+        if (eligible_area[i] <= 0) continue;
+        double best = pure_errors[i];
+        for (const auto& mix : selected) {
+            const double delta = distance(targets[i], mix.hex);
+            if (delta + tolerance < best) {
+                result.bindings[i] = mix.slot;
+                best = delta;
+            }
+        }
+    }
+    if (!ProjectConfigRestore::validate(draft->project_config, draft->filament_presets, *draft, error)) return {};
+    result.configuration = std::move(draft);
+    return result;
+}
+
 } // namespace Slic3r::GUI::WorkbenchFilamentRecipes

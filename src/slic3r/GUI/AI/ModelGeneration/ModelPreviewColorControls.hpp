@@ -57,7 +57,7 @@ public:
     const std::vector<Color>& workbench_palette_colors() const {
         if (current_source() != 1) return displayed_colors();
         const auto* snapshot = workbench_printer_source ? workbench_printer_source() : nullptr;
-        if (snapshot && snapshot->source == 2 && !snapshot->color_card_target_palette.empty())
+        if (snapshot && !snapshot->color_card_target_palette.empty())
             return snapshot->color_card_target_palette;
         return snapshot ? snapshot->colors : m_colors;
     }
@@ -65,7 +65,7 @@ public:
         if (current_source() != 1) return current_source();
         const auto* snapshot = workbench_printer_source ? workbench_printer_source() : nullptr;
         if (snapshot && !snapshot->suite_id.empty()) return honor_suite_source;
-        return snapshot && snapshot->source == 0 ? 0 : 2;
+        return 0;
     }
     bool workbench_palette_details_available() const {
         return workbench_palette_source() != honor_suite_source &&
@@ -83,10 +83,11 @@ public:
         }
         m_external_workbench = external;
         m_texture_sources_limited = limited;
-        if (limited && (current_source() == 0 || honor_suite_active())) {
-            set_source_internal(2);
-            m_last_source = 2;
-            recompute(false);
+        if (limited && honor_suite_active()) {
+            set_source_internal(0);
+            m_last_source = 0;
+            if (m_ai_trial) restore_trial(m_ai_trial->trial, &*m_ai_trial);
+            else recompute(false);
         }
         update();
     }
@@ -185,9 +186,8 @@ public:
         m_source = new wxChoice(this, wxID_ANY);
         // Keep the native source ids stable in persisted state while hiding
         // printer-filament input from the multicolor card selector.
-        m_source_visible_to_internal = {0, 2, honor_suite_source};
+        m_source_visible_to_internal = {0, honor_suite_source};
         m_source->Append(_L("AI配色"));
-        m_source->Append(_L("手动试色"));
         m_source->Append(_L("荣耀耗材套装"));
         m_packs = load_filament_color_packs();
         for (size_t i = 0; i < m_packs.size(); ++i) {
@@ -274,7 +274,7 @@ public:
         m_source->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
             const int previous = m_last_source;
             const int requested = internal_source(m_source->GetSelection());
-            if (m_texture_sources_limited && (requested == 0 || requested == honor_suite_source)) {
+            if (m_texture_sources_limited && requested == honor_suite_source) {
                 set_source_internal(previous);
                 return;
             }
@@ -299,8 +299,13 @@ public:
                 if (on_source_changed) on_source_changed(previous, next);
                 changed(); return;
             }
+            if (next == 0 && m_ai_trial) {
+                const auto ai = *m_ai_trial;
+                restore_trial(ai.trial, &ai);
+                if (on_source_changed) on_source_changed(previous, next);
+                return;
+            }
             if (next == 0) m_count->SetValue(m_automatic_count);
-            else if (next == 2) m_count->SetValue(m_manual_count);
             else if (next >= 3 && size_t(next - 3) < m_packs.size())
                 m_count->SetValue(std::clamp(int(m_packs[next - 3].colors.size()), 1, int(PreviewPalette::max_preview_colors)));
             m_last_source = next;
@@ -364,7 +369,7 @@ public:
         m_geometry_id = std::move(geometry_id);
         m_automatic_units = std::move(automatic_units);
         m_histogram = std::move(histogram); m_colors = std::move(colors); m_mapping_colors = m_colors;
-        m_suggestion_colors = m_colors; m_manual_colors.clear();
+        m_ai_trial.reset();
         read_project();
         int initial_count = int(PreviewPalette::initial_trial_color_count());
         wxString initial_notice;
@@ -388,7 +393,6 @@ public:
             }
         }
         if (!m_colors.empty()) initial_count = int(m_colors.size());
-        m_suggestion_colors = m_colors;
         if (!use_default) set_current_automatic_basis(size_t(initial_count), m_mapping_colors);
         m_color_card_remap = {};
         m_color_card_palette.clear();
@@ -398,9 +402,8 @@ public:
         m_semantic->SetValue(false);
         sync_active_palette_state();
         set_semantic_status(wxEmptyString, false);
-        const int source = history_colors && !m_colors.empty() ? 2 : 0;
-        m_enabled = use_default; set_source_internal(source); m_count->SetValue(initial_count); m_fidelity->SetValue(true);
-        m_automatic_count = initial_count; m_manual_count = initial_count; m_project_count = 0; m_last_source = source;
+        m_enabled = use_default; set_source_internal(0); m_count->SetValue(initial_count); m_fidelity->SetValue(true);
+        m_automatic_count = initial_count; m_project_count = 0; m_last_source = 0;
         m_lighting->SetValue(false);
         m_notice = initial_notice;
         for (auto* lock : m_locks) lock->SetValue(false);
@@ -413,7 +416,7 @@ public:
         m_honor_semantic_applied = false;
         m_suite_region_binding.reset();
         m_histogram.reset(); m_colors.clear(); m_mapping_colors.clear();
-        m_suggestion_colors.clear(); m_manual_colors.clear();
+        m_ai_trial.reset();
         m_semantic_colors.clear(); m_semantic_mapping.clear(); m_semantic_card.clear(); m_semantic_roles.clear();
         m_semantic_region_slots = SemanticColoring::default_semantic_region_slot_bindings;
         m_region_available = {};
@@ -442,7 +445,10 @@ public:
     }
     void set_source_internal(int internal) {
         if (!m_source) return;
-        if (internal != current_source()) close_workbench_palette_menus();
+        if (internal != current_source()) {
+            remember_ai_trial();
+            close_workbench_palette_menus();
+        }
         if (internal == honor_suite_source) {
             if (!active_honor_suite()) {
                 const auto& suite = honor_filament_suites().front();
@@ -466,11 +472,8 @@ public:
         if (honor_suite_active()) {
             return active_honor_suite()->color_pack();
         } else if (active == 0) {
-            colors = m_suggestion_colors.empty() ? m_colors : m_suggestion_colors;
+            colors = m_colors;
             name = u8"AI配色";
-        } else if (active == 2) {
-            colors = manual_import_palette(state());
-            name = u8"手动试色";
         } else if (active >= 3 && size_t(active - 3) < m_packs.size()) {
             return m_packs[size_t(active - 3)];
         } else {
@@ -528,9 +531,11 @@ public:
             return pack;
         };
         std::vector<FilamentColorPack> result;
-        if (!m_suggestion_colors.empty()) result.push_back(make(u8"AI配色", m_suggestion_colors));
-        const auto manual = manual_import_palette(state());
-        if (!manual.empty()) result.push_back(make(u8"手动试色", manual));
+        const auto* printer_source = current_source() == 1 && workbench_printer_source
+            ? workbench_printer_source() : nullptr;
+        const auto* ai = printer_source && printer_source->suite_id.empty() && printer_source->source <= 2
+            ? &printer_source->colors : current_source() == 0 ? &m_colors : m_ai_trial ? &m_ai_trial->trial.colors : nullptr;
+        if (ai && !ai->empty()) result.push_back(make(u8"AI配色", *ai));
         for (const auto& item : honor_filament_suites()) {
             auto suite = item.color_pack();
             suite.name = u8"荣耀耗材套装 · " + item.category + u8" · " + item.name;
@@ -546,6 +551,19 @@ public:
     std::shared_ptr<const PreviewPalette::AutomaticColorUnits> automatic_color_units() const { return m_automatic_units; }
     const PreviewPalette::ColorCardRemap& color_card_remap() const { return m_color_card_remap; }
     const std::string& automatic_basis_signature() const { return m_automatic_basis.basis_signature; }
+    using HonorMixReference = std::function<PreviewPalette::AutomaticColorBasis(size_t)>;
+    HonorMixReference capture_honor_mix_reference() const {
+        return [histogram = m_histogram, units = m_automatic_units, geometry = m_geometry_id,
+                fidelity = m_fidelity->GetValue()](size_t count) {
+            return histogram ? PreviewPalette::make_automatic_color_basis(*histogram, count,
+                geometry, fidelity, units.get()) : PreviewPalette::AutomaticColorBasis{};
+        };
+    }
+    int honor_mix_count() const { return m_honor_mix_count; }
+    void set_honor_mix_count(int count) {
+        m_honor_mix_count = count;
+        sync_workbench_count_controls();
+    }
     bool honor_suite_request_pending() const {
         const auto* suite = active_honor_suite();
         return suite && m_honor_suite_request &&
@@ -766,6 +784,23 @@ public:
         m_project_configuration_override = std::move(bundle);
         read_project();
     }
+    bool rebind_unchanged_project_colors() {
+        read_project();
+        auto unchanged = [this](const auto& colors, const auto& slots) {
+            if (colors.size() != slots.size()) return false;
+            for (size_t i = 0; i < slots.size(); ++i) {
+                const auto found = std::find(m_project_slots.begin(), m_project_slots.end(), slots[i]);
+                if (found == m_project_slots.end() || colors[i] != m_project_colors[size_t(found - m_project_slots.begin())])
+                    return false;
+            }
+            return true;
+        };
+        if (current_source() != 1 || !m_project_error.empty() ||
+            !unchanged(m_colors, m_project_color_slots) ||
+            !unchanged(m_semantic_colors, m_project_semantic_slots)) return false;
+        m_bound_project_identity = m_project_slot_identity;
+        return true;
+    }
     bool apply_project_filament_bindings(const std::vector<size_t>& bindings) {
         read_project();
         auto saved = state();
@@ -861,12 +896,6 @@ public:
             if (auto* grandparent = parent->GetParent()) grandparent->Layout();
         }
     }
-    // Same-workpiece reloads retain the import source even after switching
-    // away from manual trial. The on-disk trial schema stays compatible.
-    static std::vector<Color> manual_import_palette(const State& saved) {
-        if (saved.source != 2) return saved.manual_colors;
-        return saved.colors;
-    }
     State state() const {
         State saved;
         saved.colors = m_colors; saved.mapping_colors = m_mapping_colors;
@@ -874,7 +903,7 @@ public:
         saved.source = current_source() == honor_suite_source ? 2 : current_source();
         saved.count = m_count->GetValue();
         saved.automatic_count = m_automatic_count;
-        saved.manual_count = m_manual_count;
+        saved.manual_count = m_automatic_count;
         saved.project_count = m_project_count;
         saved.automatic_basis_signature = m_automatic_basis.basis_signature;
         saved.suite_region_binding = m_suite_region_binding;
@@ -887,7 +916,6 @@ public:
         saved.enabled = m_enabled; saved.fidelity = m_fidelity->GetValue(); saved.lighting = lighting();
         saved.project_signature = m_project_signature; saved.notice = m_notice;
         saved.honor_suite_fallback_reason = m_honor_suite_fallback_reason;
-        saved.manual_colors = m_manual_colors;
         if (honor_suite_active()) {
             saved.suite_id = m_active_suite_id;
             saved.suite_revision = m_active_suite_revision;
@@ -921,7 +949,7 @@ public:
     }
     void remember_initial_trial(bool default_ai_palette = false) {
         m_initial_trial = std::make_shared<const ModelPreviewInitialColorState>(
-            ModelPreviewInitialColorState{m_geometry_id, state(), m_automatic_basis, m_suggestion_colors, default_ai_palette});
+            ModelPreviewInitialColorState{m_geometry_id, state(), m_automatic_basis, default_ai_palette});
     }
     const std::shared_ptr<const ModelPreviewInitialColorState>& initial_trial_snapshot() const {
         return m_initial_trial;
@@ -956,7 +984,8 @@ private:
         cancel_workbench_count();
         const auto* restored_suite = (saved.source == 2 || saved.source == 1)
             ? find_honor_filament_suite(saved.suite_id, saved.suite_revision) : nullptr;
-        set_source_internal(restored_suite && saved.source == 2 ? honor_suite_source : saved.source);
+        const int source = saved.source == 2 ? (restored_suite ? honor_suite_source : 0) : saved.source;
+        set_source_internal(source);
         if (restored_suite) {
             m_active_suite_id = restored_suite->id;
             m_active_suite_revision = restored_suite->revision;
@@ -964,15 +993,14 @@ private:
         m_last_source = current_source();
         m_honor_semantic_applied = restored_suite && saved.semantic_optimization;
         m_automatic_count = std::clamp(saved.automatic_count, 1, int(PreviewPalette::max_preview_colors));
-        m_manual_count = std::clamp(saved.manual_count, 1, int(PreviewPalette::max_preview_colors));
+        if (saved.source == 2 && !restored_suite) m_automatic_count = saved.count;
         m_project_count = std::clamp(saved.project_count, 0, int(PreviewPalette::max_preview_colors));
         m_count->SetValue(initial || saved.suite_region_binding ? saved.count : restored_suite ? int(restored_suite->model_slot_count) :
-            saved.source == 0 ? m_automatic_count : saved.source == 2 ? m_manual_count : saved.count);
+            source == 0 ? m_automatic_count : saved.count);
         m_fidelity->SetValue(saved.fidelity); m_lighting->SetValue(saved.lighting);
         m_colors = saved.colors; m_mapping_colors = saved.mapping_colors;
         if (initial) {
             m_automatic_basis = initial->basis;
-            m_suggestion_colors = initial->suggestions;
         } else if (restored_suite && restored_suite->id == "honor.people.six" && m_histogram)
             m_automatic_basis = PreviewPalette::make_automatic_color_basis(*m_histogram,
                 restored_suite->model_slot_count, m_geometry_id, saved.fidelity, m_automatic_units.get());
@@ -984,7 +1012,8 @@ private:
             m_suite_region_binding.reset();
         m_color_card_remap = {};
         m_color_card_palette.clear();
-        if (initial && !saved.color_card_target_palette.empty()) {
+        if (!saved.color_card_target_palette.empty() &&
+            (initial || (source == 0 && !saved.source_to_target_slot.empty()))) {
             m_color_card_remap = {saved.automatic_basis_signature, saved.color_card_target_palette,
                 saved.color_card_target_slot_ids, saved.source_to_target_slot, saved.color_card_weighted_error};
             m_color_card_palette = saved.color_card_target_palette;
@@ -997,7 +1026,6 @@ private:
                 m_colors = m_color_card_remap.source_order_targets();
             } else m_color_card_remap = {};
         }
-        m_manual_colors = initial ? saved.manual_colors : manual_import_palette(saved);
         m_semantic_colors = saved.semantic_palette; m_semantic_mapping = saved.semantic_mapping_palette;
         m_semantic_card = saved.semantic_portrait_card;
         m_semantic_roles=saved.semantic_role_uids.empty() ? portrait_roles_for_card(
@@ -1015,13 +1043,13 @@ private:
         if (m_suite_region_binding && m_suite_region_binding->near_color_fallback)
             m_honor_suite_fallback_reason = _L("近色回退：未通过人像语义识别");
         if (!restored_suite && !saved.suite_id.empty())
-            m_notice = _L("保存的荣耀耗材套装版本不可用，已保留实际六色外观并恢复为手动试色。");
+            m_notice = _L("保存的荣耀耗材套装版本不可用，已在 AI配色中保留原外观。");
         m_bound_project_identity = saved.project_slot_identity;
         m_project_color_slots = saved.project_color_slots;
         m_project_semantic_slots = saved.project_semantic_slots;
         for (size_t i = 0; i < PreviewPalette::max_preview_colors; ++i) m_locks[i]->SetValue(saved.locks[i]);
         if (saved.source == 1) {
-            if (saved.project_slot_identity.empty()) set_source_internal(2);
+            if (saved.project_slot_identity.empty()) set_source_internal(0);
             else if (synchronize_project_colors(true)) return;
         }
         changed();
@@ -1037,6 +1065,7 @@ public:
     std::function<void(int, int)> on_source_changed;
     std::function<bool(const HonorFilamentSuite&)> on_honor_suite_selection;
     std::function<void()> on_honor_suite_begin;
+    std::function<void(int)> on_honor_mix_count;
     std::function<WorkbenchNativePaletteBasis()> capture_native_palette_basis;
 private:
     struct PaletteDetails;
@@ -1225,7 +1254,6 @@ private:
         }
         sync_active_palette_state();
         if (source == 0) m_automatic_count = m_count->GetValue();
-        else if (source == 2) m_manual_count = m_count->GetValue();
         m_enabled = enable && !m_colors.empty(); changed();
         BOOST_LOG_TRIVIAL(info) << "AI protected color palette: source=" << source << ", colors=" << m_colors.size()
             << ", locks=" << locked.size() << ", elapsed_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1253,16 +1281,15 @@ private:
     }
     void changed(bool from_workbench_count = false) {
         if (!from_workbench_count) cancel_workbench_count();
-        // Every manual path (ordinary edit, region edit, recompute and restore)
-        // captures the displayed targets before the host can reload the model.
-        m_manual_colors = manual_import_palette(state());
         update(); if (on_changed) on_changed();
+    }
+    void remember_ai_trial() {
+        if (current_source() == 0 && !m_colors.empty())
+            m_ai_trial = ModelPreviewInitialColorState{m_geometry_id, state(), m_automatic_basis, false};
     }
     void remember_source_count(int source) {
         if (source == 0)
             m_automatic_count = std::clamp(m_count->GetValue(), 1, int(PreviewPalette::max_preview_colors));
-        else if (source == 2)
-            m_manual_count = std::clamp(m_count->GetValue(), 1, int(PreviewPalette::max_preview_colors));
         else if (source == 1)
             m_project_count = std::max(0, m_count->GetValue());
     }
@@ -1336,12 +1363,17 @@ private:
         m_status->SetMinSize(wxSize(1, dc.GetMultiLineTextExtent(wrapped).y + FromDIP(2)));
     }
     bool workbench_count_editable() const {
+        if (honor_suite_active()) return current_source() == 1 && project_matching_valid();
         const int source = current_source();
         if (source == 1) {
             const auto* original = workbench_printer_source ? workbench_printer_source() : nullptr;
             return original && original->suite_id.empty() && (original->source == 0 || original->source == 2);
         }
-        return source == 0 || source == 2;
+        return source == 0;
+    }
+    int workbench_count_min() const {
+        const auto* suite = active_honor_suite();
+        return suite && honor_suite_active() ? int(suite->model_slot_count) : 1;
     }
     bool showing_card_slots() const {
         return current_source() != 1 && m_color_card_remap.valid(m_mapping_colors.size()) &&
@@ -1377,10 +1409,9 @@ private:
             sync_workbench_source_label();
             m_workbench_source->Enable(m_workbench_editable && bool(m_histogram));
             sync_workbench_count_controls();
-            const bool count_enabled = m_workbench_editable && bool(m_histogram) && !suite_selector &&
-                workbench_count_editable();
+            const bool count_enabled = m_workbench_editable && bool(m_histogram) && workbench_count_editable();
             if (m_workbench_count->IsEnabled() != count_enabled) m_workbench_count->Enable(count_enabled);
-            count_layout_changed = m_workbench_count->Show(!suite_selector);
+            count_layout_changed = m_workbench_count->Show();
         }
         const bool detail_layout_changed = m_workbench_palette_details_button &&
             m_workbench_palette_details_button->IsShown() == suite_selector;
@@ -1469,7 +1500,7 @@ private:
                 ? _L("荣耀耗材套装；正在识别人像区域。")
                 : wxString::Format(_L("荣耀耗材套装；模型当前使用 %llu/5 色，第 6 槽专供支撑。"),
                     static_cast<unsigned long long>(m_honor_suite_used_colors))) :
-            source == 1 ? _L("使用打印机耗材色卡。") : source == 2 ? _L("手动试色。") :
+            source == 1 ? _L("使用打印机耗材色卡。") :
             source >= 3 ? _L("已保存色卡试色。") : _L("可点击改色并勾选保留。");
         text += _L("仅供配色对照，不代表实际打印效果；");
         text += m_enabled ? _L("导入时可沿用当前试色，或从模型原色重新配色。") : _L("原色导入时可重新选择目标颜色数量，再匹配实际耗材。");
@@ -1542,8 +1573,8 @@ private:
     PreviewPalette::ColorCardRemap m_color_card_remap;
     std::vector<Color> m_color_card_palette;
     std::string m_geometry_id;
-    std::vector<Color> m_suggestion_colors, m_manual_colors;
-    int m_automatic_count {6}, m_manual_count {6}, m_project_count {0};
+    std::optional<ModelPreviewInitialColorState> m_ai_trial;
+    int m_automatic_count {6}, m_project_count {0};
     int m_last_source {0};
     // Printer-filament source id 1 is hidden from the card selector but is
     // still needed while the workbench is in native-material trial mode.
@@ -1552,6 +1583,7 @@ private:
     std::string m_active_suite_revision;
     std::optional<HonorSuiteRequest> m_honor_suite_request;
     size_t m_honor_suite_used_colors {0};
+    int m_honor_mix_count {0};
     wxString m_honor_suite_fallback_reason;
     std::vector<std::string> m_semantic_roles;
     std::vector<wxString> m_project_names;

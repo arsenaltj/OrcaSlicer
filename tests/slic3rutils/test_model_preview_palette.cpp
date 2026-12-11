@@ -128,6 +128,25 @@ TEST_CASE("Live manual color trial recovers colors and assignments when the drag
     CHECK(restored.palette.locks == seed.locks);
 }
 
+TEST_CASE("AI palette count changes retain an edited target and its original color evidence", "[ModelPreviewPalette][Regression]")
+{
+    const Color red {1, 0, 0}, blue {0, 0, 1}, green {0, 1, 0};
+    Histogram histogram;
+    histogram.add(0xff0000, 1.);
+    histogram.add(0x0000ff, 1.);
+    WorkbenchPaletteCountSeed seed;
+    seed.automatic = true;
+    seed.geometry_id = "geometry";
+    seed.colors = {green, blue};
+    seed.mapping = {red, blue};
+    seed.locks[0] = true;
+    const auto result = prepare_workbench_palette_count(seed, 1, histogram, nullptr);
+    REQUIRE(result.basis.valid());
+    CHECK(result.palette.colors == std::vector<Color>{green});
+    CHECK(result.palette.mapping == std::vector<Color>{red});
+    CHECK(result.palette.locks[0]);
+}
+
 TEST_CASE("Manual trial moves the retained last row with its color and mapping",
           "[ModelPreviewPalette]")
 {
