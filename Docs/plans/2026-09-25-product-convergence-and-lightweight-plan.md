@@ -1,3 +1,13 @@
+<a id="sdk-source-dependency-boundary-20261211"></a>
+
+# SDK 源码供给边界（2026-12-11）
+
+用户明确桌面仅 SDK 源码及正常构建入口，移动仅运行制品，不随交付构建依赖和过程文件。关联独立任务 task-20261211-sdk-source-dependency-boundary，精确基准 d0318a613eda2e800767af6ade54465e4ad12e2c。外部官方固定 Git/逐文件 SHA 与本地六文件补丁保持原输入身份，Windows 预置库及构建工具按需外置；源码只保配方、固定声明、补丁及必要许可证。[正常构建说明](../sdk-source-delivery.md)。
+
+实际范围和状态以任务控制面为准。源码冻结后独立 review → QA，完整 Slicing 和受影响桌面平台编译分别列证据；不得以旧版源码实际编译或少量目标冒全平台通过。原制造/C ABI、原 SDK 工作区和所有已交付移动字节保持。
+
+---
+
 <a id="source-plan-config-replay-20261210"></a>
 
 # 源计划完整有效配置恢复（2026-12-10）

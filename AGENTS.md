@@ -1,5 +1,9 @@
 # 工程工作规则
 
+## SDK 源码交付持续边界
+
+遵守工作区 2026-12-11 SDK 交付规则。桌面／SDK 源码只保正常源码、构建入口、固定依赖声明、小补丁、必要生成器输入与许可证；构建依赖由仓外 resolver 获取，不提交 deps_src 完整第三方树、预置构建库、缓存／过程日志／生成树或改名依赖 ZIP。运行时依赖不同于构建输入，移动运行包必须保精确闭包和法律文本。每次 SDK 变更运行 `python scripts/check_sdk_source_delivery.py`，按 [源码供给说明](Docs/sdk-source-delivery.md) 配置外部输入；对应源码必须实际编译验证，不以旧版本构建或静态路径检查冒通过。
+
 ## 入口与计划连续性
 
 - 开始开发、恢复上下文或切换任务，读[短状态](docs/coordination/current-development.md)及[当前主计划](Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md)的当前焦点/索引，再按任务跳转原记录。模块/命令查[工程导航](Docs/AI_ENGINEERING.md)与[快速开发](Docs/coordination/quick-development.md)，遵守目录内AGENTS；不用通读历史文档。记录迁入历史页不改变原任务状态或授权。

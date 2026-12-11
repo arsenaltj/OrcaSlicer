@@ -1,0 +1,70 @@
+{
+  "sourceCommit": "d0318a613eda2e800767af6ade54465e4ad12e2c",
+  "files": [
+    {
+      "source": "deps/GMP/gmp/gmp.COPYING",
+      "retained": "LICENSES/sdk-external-inputs/deps/GMP/gmp/gmp.COPYING",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    {
+      "source": "deps_src/agg/copying",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/agg/copying",
+      "sha256": "53ea80c47ed925c68febdca83076b33ecf067b19459662859737b9f896449704"
+    },
+    {
+      "source": "deps_src/earcut/LICENSE",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/earcut/LICENSE",
+      "sha256": "828f2aed51b6526881a236758ec9b08cd69928fbfc70346d9d44a0b3a3444fe1"
+    },
+    {
+      "source": "deps_src/imgui/LICENSE.txt",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/imgui/LICENSE.txt",
+      "sha256": "fbb51424cf27ca216445d4b472c6aac187ebd8200f7ef41bd845a7d36d54e2c4"
+    },
+    {
+      "source": "deps_src/imguizmo/LICENSE",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/imguizmo/LICENSE",
+      "sha256": "b957968be18bbc4fde7705cfcbda10bea1a71614e62361ace0473bb97dd0b700"
+    },
+    {
+      "source": "deps_src/libnest2d/LICENSE.txt",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/libnest2d/LICENSE.txt",
+      "sha256": "f361bfaa2b63576ba829b3fb608f3f8baf5c25df51ebaba8c3554a7f3108e87d"
+    },
+    {
+      "source": "deps_src/mcut/LICENSE.txt",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/mcut/LICENSE.txt",
+      "sha256": "ef055bec79fd5d5c089f880f81c8957e8f4f36510b1444f93b6c184be14f83bc"
+    },
+    {
+      "source": "deps_src/mcut/include/mcut/internal/cdt/LICENSE.txt",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/mcut/include/mcut/internal/cdt/LICENSE.txt",
+      "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+    },
+    {
+      "source": "deps_src/md4c/LICENSE.md",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/md4c/LICENSE.md",
+      "sha256": "d30937367d5413e7eaa218b1640b8946ff76fd34d97152f6979fd96169d5d0fc"
+    },
+    {
+      "source": "deps_src/minilzo/COPYING",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/minilzo/COPYING",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+    },
+    {
+      "source": "deps_src/miniz/LICENSE",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/miniz/LICENSE",
+      "sha256": "6f20fa7672b00e2e975c291df737cf227addf3ad32e36fef3fe0f416e4664d3d"
+    },
+    {
+      "source": "deps_src/pybind11/LICENSE",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/pybind11/LICENSE",
+      "sha256": "83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb"
+    },
+    {
+      "source": "deps_src/qhull/COPYING.txt",
+      "retained": "LICENSES/sdk-external-inputs/deps_src/qhull/COPYING.txt",
+      "sha256": "51a5a08d537b34febb851c761496ead461f90b6c3c46a5248780d63870124e9c"
+    }
+  ]
+}

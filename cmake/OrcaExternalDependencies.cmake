@@ -1,0 +1,20 @@
+include_guard(GLOBAL)
+get_filename_component(_orca_sdk_source_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(ORCA_EXTERNAL_DEPS_ROOT "$ENV{ORCA_EXTERNAL_DEPS_ROOT}" CACHE PATH "Verified external SDK build input root")
+if(NOT ORCA_EXTERNAL_DEPS_ROOT)
+  message(FATAL_ERROR "Resolve SDK build inputs outside source first: python scripts/resolve_sdk_dependencies.py --cache <external-cache>; pass its result as -DORCA_EXTERNAL_DEPS_ROOT=<root>")
+endif()
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${_orca_sdk_source_root}/scripts/resolve_sdk_dependencies.py"
+  --verify "${ORCA_EXTERNAL_DEPS_ROOT}" RESULT_VARIABLE _orca_inputs_status
+  OUTPUT_VARIABLE _orca_verified_root OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT _orca_inputs_status EQUAL 0)
+  message(FATAL_ERROR "External SDK build inputs failed exact source/patch validation")
+endif()
+set(ORCA_EXTERNAL_DEPS_ROOT "${_orca_verified_root}" CACHE PATH "Verified external SDK build input root" FORCE)
+set(ORCA_DEPS_SOURCE "${ORCA_EXTERNAL_DEPS_ROOT}/deps_src")
+if(NOT EXISTS "${ORCA_DEPS_SOURCE}/nlohmann/json.hpp")
+  message(FATAL_ERROR "The external input root needs the core component")
+endif()
+
+set(PYBIND11_SOURCE_DIR "${ORCA_DEPS_SOURCE}/pybind11")

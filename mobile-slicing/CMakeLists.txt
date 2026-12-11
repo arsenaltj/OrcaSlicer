@@ -26,7 +26,7 @@ if(ORCA_MOBILE_TEXTURE_IMPORT AND NOT ORCA_MOBILE_REAL_TRIANGULATION)
  message(FATAL_ERROR "Texture manufacturing import requires the existing real multi-material triangulation")
 endif()
 set(ORCA_MOBILE_CGAL_INCLUDE "" CACHE PATH "Verified CGAL 6.2.1 include root")
-set(ORCA_DEPS_SOURCE "${ORCA_SOURCE_ROOT}/deps_src")
+include("${ORCA_SOURCE_ROOT}/cmake/OrcaExternalDependencies.cmake")
 include(FetchContent)
 # Boost must have an explicit linkage before its targets are created. Other
 # dependencies may change BUILD_SHARED_LIBS later during configuration.

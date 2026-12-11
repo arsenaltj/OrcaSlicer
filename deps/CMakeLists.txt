@@ -25,6 +25,7 @@ endif()
 #
 
 cmake_minimum_required(VERSION 3.10)
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/OrcaExternalDependencies.cmake")
 if (APPLE)
     # if CMAKE_OSX_DEPLOYMENT_TARGET is not set, set it to 12.0 (the lowest Xcode 27 accepts)
     if (NOT CMAKE_OSX_DEPLOYMENT_TARGET)

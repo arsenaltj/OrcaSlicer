@@ -1,3 +1,17 @@
+# SDK-SOURCE-DELIVERY｜构建依赖外置（2026-12-11）
+
+**主线** 关联任务 task-20261211-sdk-source-dependency-boundary，正常源码供给与固定外部依赖分开。
+
+**本轮** 外部固定官方 Git/逐文件 SHA、最小补丁、按 core/windows/tools 组件供给；规则与实际编译边界见 [源码交付](../../Docs/sdk-source-delivery.md)。
+
+**未结** 最终冻结后的完整 Slicing SDK 构建及 Windows GUI/全架构验证待独立门禁；主机实际目标与失败范围见任务 artifacts。
+
+**下一步** 独立源码检视及验收，之后协调者安排对应源码完整制品构建。
+
+**计划变更** 用户明确源码不随带构建依赖或过程证据，保必要源码、配方、补丁及许可证。既有 SDK 行为任务和失败历史继续保留。
+
+---
+
 # SOURCE-PLAN-CONFIG-REPLAY｜完整有效配置恢复（2026-12-10）
 
 **主线**　关联任务 task-20261210-source-plan-config-replay，基准SDK2280241a；原Mobile/SDK现场保留。

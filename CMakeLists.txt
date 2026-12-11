@@ -3,6 +3,7 @@ if(${CMAKE_VERSION} VERSION_GREATER_EQUAL "4.0")
 endif()
 
 cmake_minimum_required(VERSION 3.19)
+include(cmake/OrcaExternalDependencies.cmake)
 
 if(POLICY CMP0177)
     cmake_policy(SET CMP0177 NEW)
@@ -181,7 +182,7 @@ if (ORCA_MOBILE_DEVICE_SDK_ONLY)
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     option(BUILD_TESTS "Build unit tests" OFF)
     enable_testing()
-    add_subdirectory(deps_src/nlohmann)
+    add_subdirectory("${ORCA_DEPS_SOURCE}/nlohmann" "${CMAKE_BINARY_DIR}/deps_src/nlohmann")
     add_subdirectory(src/orca_mobile_device_sdk)
     add_subdirectory(src/orca_connectivity_moonraker)
     if (BUILD_TESTS)
@@ -1121,7 +1122,6 @@ find_package(Python3 ${_bundled_python_version} EXACT REQUIRED
 include("${CMAKE_SOURCE_DIR}/cmake/OrcaWindowsAIRuntime.cmake")
 
 # Provide a minimal pybind11::embed target sourced from deps_src/pybind11 headers.
-set(PYBIND11_SOURCE_DIR "${CMAKE_SOURCE_DIR}/deps_src/pybind11")
 if(NOT EXISTS "${PYBIND11_SOURCE_DIR}/include/pybind11/pybind11.h")
     message(FATAL_ERROR "pybind11 headers not found in ${PYBIND11_SOURCE_DIR}. Did you initialize submodules?")
 endif()
@@ -1191,9 +1191,7 @@ function(orcaslicer_copy_dlls target config postfix output_dlls)
         message ("set out_dir to CMAKE_CURRENT_BINARY_DIR: ${_out_dir}")
     endif ()
 
-    file(COPY ${TOP_LEVEL_PROJECT_DIR}/deps/GMP/gmp/lib/win-${_arch}/libgmp-10.dll
-            ${TOP_LEVEL_PROJECT_DIR}/deps/MPFR/mpfr/lib/win-${_arch}/libmpfr-4.dll
-            ${TOP_LEVEL_PROJECT_DIR}/deps/WebView2/lib/win-${_arch}/WebView2Loader.dll
+    file(COPY ${ORCA_EXTERNAL_DEPS_ROOT}/deps/GMP/gmp/lib/win-${_arch}/libgmp-10.dll ${ORCA_EXTERNAL_DEPS_ROOT}/deps/MPFR/mpfr/lib/win-${_arch}/libmpfr-4.dll ${ORCA_EXTERNAL_DEPS_ROOT}/deps/WebView2/lib/win-${_arch}/WebView2Loader.dll
         DESTINATION ${_out_dir})
 
     # Stage the OCCT toolkits libslic3r links (published as OCCT_LIBS), not whatever the
@@ -1332,10 +1330,10 @@ endfunction()
 
 
 # libslic3r, OrcaSlicer GUI and the OrcaSlicer executable.
-add_subdirectory(deps_src)
+add_subdirectory(cmake/sdk-dependency-targets)
 
 if (NOT SLIC3R_BUNDLED_WARNINGS)
-    orcaslicer_silence_third_party_warnings("${CMAKE_CURRENT_SOURCE_DIR}/deps_src")
+    orcaslicer_silence_third_party_warnings("${ORCA_DEPS_SOURCE}")
 endif ()
 
 # Warning level for the targets added below: our sources, plus glad and libvgcode,

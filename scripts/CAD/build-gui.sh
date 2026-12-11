@@ -69,7 +69,7 @@ docker run --rm \
     -v "$REPO/resources":/OrcaSlicer/resources \
     -v "$REPO/cmake":/OrcaSlicer/cmake \
     -v "$REPO/config":/OrcaSlicer/config \
-    -v "$REPO/deps_src":/OrcaSlicer/deps_src \
+    -v "${ORCA_EXTERNAL_DEPS_ROOT:?Resolve SDK external inputs first}":/orca-sdk-inputs:ro -e ORCA_EXTERNAL_DEPS_ROOT=/orca-sdk-inputs \
     -v "$REPO/localization":/OrcaSlicer/localization \
     -v "$REPO/CMakeLists.txt":/OrcaSlicer/CMakeLists.txt \
     -v "$REPO/version.inc":/OrcaSlicer/version.inc \

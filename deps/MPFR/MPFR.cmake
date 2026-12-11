@@ -1,4 +1,4 @@
-set(_srcdir ${CMAKE_CURRENT_LIST_DIR}/mpfr)
+set(_srcdir ${ORCA_EXTERNAL_DEPS_ROOT}/deps/MPFR/mpfr)
 
 if (MSVC)
     set(_output  ${DESTDIR}/include/mpfr.h

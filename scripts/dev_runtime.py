@@ -167,7 +167,10 @@ def modules(root: Path, build: Path | None = None) -> list[str]:
 
 def refresh_catalogs(root: Path) -> dict:
     """Compile only stale PO catalogs; never regenerate or modify translations."""
-    compiler = root / "tools/msgfmt.exe"
+    external_root = Path(os.environ.get("ORCA_EXTERNAL_DEPS_ROOT", ""))
+    if not external_root.is_absolute():
+        raise ValueError("Resolve the external tools component and set ORCA_EXTERNAL_DEPS_ROOT")
+    compiler = external_root / "tools/msgfmt.exe"
     updated = []
     for source in sorted((root / "localization/i18n").rglob("OrcaSlicer_*.po")):
         locale = source.stem.removeprefix("OrcaSlicer_")

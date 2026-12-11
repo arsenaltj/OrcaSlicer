@@ -1,5 +1,5 @@
 
-set(_srcdir ${CMAKE_CURRENT_LIST_DIR}/gmp)
+set(_srcdir ${ORCA_EXTERNAL_DEPS_ROOT}/deps/GMP/gmp)
 
 if (IN_GIT_REPO)
     set(GMP_DIRECTORY_FLAG --directory ${BINARY_DIR_REL}/dep_GMP-prefix/src/dep_GMP)
