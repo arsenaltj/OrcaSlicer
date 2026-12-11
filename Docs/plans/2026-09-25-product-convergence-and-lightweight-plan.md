@@ -1,3 +1,13 @@
+<a id="windows-648202-restore-paint"></a>
+
+# 648202｜Windows 恢复绘制
+
+在 `task/workbench-ai-color-mixing@8e009e977d` 实施。Windows 子类注册持有恢复绘制状态，窗口销毁时释放该状态。`WM_PAINT` 转发返回后，先确认仍是原控件和原注册，再清理像素缓存并更新 OpenGL 上下文。
+
+原生窗口回归在转发期间销毁控件。修复前回调仍清空退役缓存，修复后恢复绘制 10 项定向回归和 Windows Release 构建通过。完整生命周期套件受基线页面协调器接口不匹配阻塞。 [修复前](D:/TEST/artifacts/windows-648202-restore-paint/evidence/baseline-restore-capture.log) · [修复后](D:/TEST/artifacts/windows-648202-restore-paint/evidence/fixed-restore-capture.log) · [构建结果](../../.tmp/dev/logs/20261211-180107-430/result.json)
+
+问题单待用同构建符号定位 V1.0.5 崩溃，并在原测试机的切片准备和刀路预览页分别复测合盖唤醒。
+
 <a id="workspace-tabs-20261208"></a>
 
 # WORKSPACE-TABS｜工作台、切片与打印

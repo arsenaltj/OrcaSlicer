@@ -1,3 +1,17 @@
+# 648202｜Windows 恢复绘制
+
+**主线**　`task/workbench-ai-color-mixing@8e009e977d` 本地补丁。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-648202-restore-paint)
+
+**本轮**　补上原生绘制转发后的控件与注册校验。Windows Release 构建与 10 项恢复绘制定向回归通过。 [测试结果](D:/TEST/artifacts/windows-648202-restore-paint/evidence/fixed-restore-capture.log)
+
+**未结**　V1.0.5 崩溃函数待符号定位，合盖唤醒待原机实测。
+
+**下一步**　在原测试机分别复测切片准备和刀路预览页的合盖唤醒。
+
+**计划变更**　登记绘制期间销毁窗口的回归和问题单验收范围。
+
+---
+
 # 工作台 AI 配色与荣耀套装叠色
 
 **主线**　`task/workbench-ai-color-mixing`，团队集成 PR #113。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
