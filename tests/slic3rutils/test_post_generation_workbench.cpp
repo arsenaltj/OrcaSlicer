@@ -2988,7 +2988,7 @@ TEST_CASE("Honor people and pet cards keep model white separate from support thr
     const std::set<size_t> references;
     REQUIRE(PrinterFilamentConfig::stage_honor_physical_suite_import(live, suite, staged, error, &references));
     REQUIRE(staged.bindings.size() == 6);
-    CHECK(staged.mixed_count == (index == 0 ? 0 : 2));
+    CHECK(staged.mixed_count == 0);
     const auto& config = staged.configuration->project_config;
     CHECK(config.opt_int("support_filament") == int(staged.bindings[5] + 1));
     CHECK(config.opt_int("support_interface_filament") == int(staged.bindings[5] + 1));
@@ -3561,6 +3561,217 @@ TEST_CASE("restoring material selections preserves valid retained mixed recipes"
     CHECK(valid);
 }
 
+TEST_CASE("Honor suite increments use only model spools and reuse native recipes",
+    "[HonorFilamentSuite][PrinterFilamentRecipes][Regression]")
+{
+    using namespace Slic3r;
+    const auto& suite = honor_filament_suites()[GENERATE(0u, 1u)];
+    auto live = printer_filament_fixture(6, 6);
+    auto& colors = live.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+    colors = suite.color_pack().colors;
+    live.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values = colors;
+    const auto snapshot = live.project_config;
+    const std::vector<size_t> bases {0, 1, 2, 3, 4};
+    const auto blend = blend_color_multi({colors[0], colors[1]}, {50, 50});
+    const std::vector<PreviewPalette::Color> targets {WorkbenchFilamentRecipes::color(blend),
+        WorkbenchFilamentRecipes::color(colors[0])};
+    std::string error;
+    const auto stage = WorkbenchFilamentRecipes::stage_honor_mix_targets(live, bases, targets, {1., 1.}, 1, error);
+    INFO(error);
+    REQUIRE(stage);
+    CHECK(live.project_config == snapshot);
+    CHECK(live.filament_presets.size() == 6);
+    REQUIRE(stage->bindings[0]);
+    CHECK_FALSE(stage->bindings[1]);
+    const auto slot = *stage->bindings[0];
+    CHECK(slot == 6);
+    const auto& staged = *stage->configuration;
+    CHECK(staged.filament_presets.size() == 7);
+    REQUIRE(WorkbenchFilamentRecipes::valid_recipe(staged, slot));
+    for (const auto id : parse_mixed_components(staged.project_config.opt_string("filament_mixed_components", unsigned(slot)))) {
+        CHECK(id >= 1);
+        CHECK(id <= 5);
+    }
+    const auto replay = WorkbenchFilamentRecipes::stage_honor_mix_targets(staged, bases, targets, {1., 1.}, 1, error);
+    REQUIRE(replay);
+    CHECK(replay->bindings == stage->bindings);
+    CHECK(replay->configuration->project_config == staged.project_config);
+    CHECK(WorkbenchFilamentRecipes::changed_project_slots(live, staged, stage->changes).empty());
+    CHECK(WorkbenchFilamentRecipes::changed_project_slots(staged, *replay->configuration,
+        replay->changes).empty());
+
+    const auto protected_only = WorkbenchFilamentRecipes::stage_honor_mix_targets(live, bases, targets, {0., 1.}, 1, error);
+    REQUIRE(protected_only);
+    CHECK_FALSE(protected_only->bindings[0]);
+    CHECK(protected_only->configuration->project_config == snapshot);
+}
+
+TEST_CASE("Honor suite leaves a target on its base color when all native slots are used",
+    "[HonorFilamentSuite][PrinterFilamentRecipes][Regression]")
+{
+    using namespace Slic3r;
+    auto live = printer_filament_fixture(6, 32);
+    auto& colors = live.project_config.option<ConfigOptionStrings>("filament_colour")->values;
+    colors[0] = "#FFFFFF";
+    colors[1] = "#000000";
+    std::set<size_t> referenced;
+    for (size_t slot = 6; slot < colors.size(); ++slot) {
+        live.project_config.option<ConfigOptionBools>("filament_is_mixed")->values[slot] = true;
+        live.project_config.option<ConfigOptionStrings>("filament_mixed_components")->values[slot] = "2,6";
+        live.project_config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values[slot] = "0.5,0.5";
+        referenced.insert(slot);
+    }
+    WorkbenchFilamentRecipes::refresh_mixed_colors(live);
+    const bool all_referenced = GENERATE(true, false);
+    if (!all_referenced) referenced.erase(6);
+    std::string error;
+    const auto blend = blend_color_multi({colors[0], colors[1]}, {50, 50});
+    const auto stage = WorkbenchFilamentRecipes::stage_honor_mix_targets(live,
+        {0, 1, 2, 3, 4}, {WorkbenchFilamentRecipes::color(blend)}, {1.}, 1, error, referenced);
+    INFO(error);
+    REQUIRE(stage);
+    REQUIRE(stage->configuration->filament_presets.size() == 32);
+    if (all_referenced) {
+        CHECK_FALSE(stage->bindings.front());
+        CHECK(stage->configuration->project_config == live.project_config);
+        CHECK(stage->changes.empty());
+    } else {
+        REQUIRE(stage->bindings.front() == 31);
+        CHECK(PrinterFilamentSlotRemap::validate(stage->changes, 32, 32));
+        CHECK(stage->configuration->project_config.opt_string("filament_mixed_components", 6u) == "2,6");
+        CHECK(stage->configuration->project_config.opt_string("filament_colour", 31u) == blend);
+    }
+}
+
+TEST_CASE("Honor refresh estimates a retained recipe from the current spool colors and clears unused mixes at five",
+    "[HonorFilamentSuite][PrinterFilamentRecipes][Regression]")
+{
+    using namespace Slic3r;
+    auto live = honor_suite_with_old_recipes(6);
+    const auto before = live.project_config;
+    const std::set<size_t> referenced {7};
+    const std::vector<size_t> bases {0, 1, 2, 3, 4};
+    std::string error;
+    auto stage = WorkbenchFilamentRecipes::stage_honor_mix_targets(live, bases, {}, {}, 0, error, referenced);
+    INFO(error);
+    REQUIRE(stage);
+    CHECK(live.project_config == before);
+    REQUIRE(stage->configuration->filament_presets.size() == 7);
+    const auto& config = stage->configuration->project_config;
+    CHECK(config.opt_string("filament_mixed_components", 6u) == "1,3");
+    CHECK(config.opt_string("filament_mixed_sublayer_ratios", 6u) == "0.8,0.2");
+    const auto expected = blend_color_multi(
+        {config.opt_string("filament_colour", 0u), config.opt_string("filament_colour", 2u)}, {80, 20});
+    CHECK(config.opt_string("filament_colour", 6u) == expected);
+
+    auto edited = *stage->configuration;
+    edited.project_config.option<ConfigOptionStrings>("filament_colour")->values[0] = "#FF0000";
+    const auto updated = WorkbenchFilamentRecipes::stage_honor_mix_targets(edited, bases, {}, {}, 0, error, {6});
+    REQUIRE(updated);
+    CHECK(updated->changes.empty());
+    CHECK(updated->configuration->project_config.opt_string("filament_colour", 6u) ==
+        blend_color_multi({"#FF0000", config.opt_string("filament_colour", 2u)}, {80, 20}));
+}
+
+TEST_CASE("Workbench AI import removes only unused mixes and retains their referenced physical spools",
+    "[PrinterFilamentImport][PrinterFilamentRecipes][PostGenerationWorkbench]")
+{
+    using namespace Slic3r;
+    auto live = honor_suite_with_old_recipes(6);
+    auto card = filament_import_card(2);
+    card.colors = {"#1000FF", "#000000"};
+    live.prints.get_edited_preset().config.set_key_value("sparse_infill_filament_id", new ConfigOptionInt(8));
+    DynamicPrintConfig plate;
+    plate.set_key_value("top_surface_filament_id", new ConfigOptionInt(8));
+    const auto original_config = live.full_config();
+    const auto referenced = PrinterFilamentConfig::honor_suite_referenced_slots(Model{}, {&plate}, &original_config);
+    REQUIRE(referenced == std::set<size_t>{7});
+    PrinterFilamentConfig::StagedColorPackImport staged;
+    std::string error;
+    INFO(error);
+    REQUIRE(PrinterFilamentConfig::stage_workbench_color_pack_import(live, card, staged, error, &referenced));
+    REQUIRE(staged.configuration);
+    CHECK(staged.bindings == std::vector<size_t>{0, 1});
+    CHECK(staged.physical_count == 3);
+    CHECK(staged.mixed_count == 1);
+    const auto& config = staged.configuration->project_config;
+    CHECK(config.opt_string("filament_mixed_components", 3u) == "1,3");
+    CHECK(config.opt_string("filament_mixed_sublayer_ratios", 3u) == "0.8,0.2");
+    CHECK(config.opt_string("filament_colour", 3u) ==
+        blend_color_multi({card.colors[0], config.opt_string("filament_colour", 2u)}, {80, 20}));
+    for (const auto& change : staged.changes)
+        PrinterFilamentSlotRemap::plate_config(plate, change);
+    CHECK(plate.opt_int("top_surface_filament_id") == 4);
+    CHECK(staged.configuration->full_config().opt_int("sparse_infill_filament_id") == 4);
+    CHECK(live.full_config().opt_int("sparse_infill_filament_id") == 8);
+}
+
+TEST_CASE("Moving a retained mixed slot preserves its identity unless a component or recipe changes",
+    "[HonorFilamentSuite][PrinterFilamentRecipes][Regression]")
+{
+    using namespace Slic3r;
+    const auto live = honor_suite_with_old_recipes(6);
+    std::string error;
+    const auto stage = WorkbenchFilamentRecipes::stage_honor_mix_targets(
+        live, {0, 1, 2, 3, 4}, {}, {}, 0, error, {7});
+    INFO(error);
+    REQUIRE(stage);
+    REQUIRE(stage->configuration->filament_presets.size() == 7);
+    CHECK(WorkbenchFilamentRecipes::changed_project_slots(live, *stage->configuration,
+        stage->changes) == std::set<size_t>{6});
+
+    auto draft = *stage->configuration;
+    draft.project_config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios")->values[6] = "0.5,0.5";
+    CHECK(WorkbenchFilamentRecipes::changed_project_slots(live, draft, stage->changes) ==
+        std::set<size_t>{6, 7});
+
+    draft = *stage->configuration;
+    draft.project_config.option<ConfigOptionStrings>("filament_colour")->values[2] = "#ABCDEF";
+    CHECK(WorkbenchFilamentRecipes::slots_affected_by_spool(live, 2) == std::set<size_t>{2, 7});
+    CHECK(WorkbenchFilamentRecipes::changed_project_slots(live, draft, stage->changes) ==
+        std::set<size_t>{2, 6, 7});
+}
+
+TEST_CASE("Workbench cleanup drafts remove old mixes and identify blocking paint and tool changes",
+    "[HonorFilamentSuite][PrinterFilamentImport][PrinterFilamentRecipes][Regression]")
+{
+    using namespace Slic3r;
+    const auto live = honor_suite_with_old_recipes(6);
+    const auto config = live.project_config;
+    auto card = filament_import_card(6);
+    card.colors.assign(6, "#123456");
+    const std::set<size_t> no_reserved_slots;
+    std::string error;
+    const bool honor = GENERATE(false, true);
+    PrinterFilamentConfig::StagedColorPackImport staged;
+    const bool ready = honor
+        ? PrinterFilamentConfig::stage_honor_physical_suite_import(
+            live, honor_people_suite(), staged, error, &no_reserved_slots)
+        : PrinterFilamentConfig::stage_workbench_color_pack_import(
+            live, card, staged, error, &no_reserved_slots);
+    INFO(error);
+    REQUIRE(ready);
+    CHECK(staged.configuration->filament_presets.size() == 6);
+    CHECK(staged.mixed_count == 0);
+    const auto affected = WorkbenchFilamentRecipes::changed_project_slots(live, *staged.configuration, staged.changes);
+    CHECK(affected.count(6) == 1);
+    CHECK(affected.count(7) == 1);
+
+    Model model;
+    auto* object = model.add_object();
+    auto* volume = object->add_volume(TriangleMesh(its_make_cube(2., 2., 2.)));
+    TriangleSelector selector(volume->mesh());
+    selector.set_facet(0, EnforcerBlockerType::Extruder8);
+    volume->mmu_segmentation_facets.set(selector);
+    CHECK(PrinterFilamentConfig::object_filament_references(*object).count(7) == 1);
+    model.plates_custom_gcodes[1].gcodes.push_back({1., CustomGCode::Type::ToolChange, 7, {}, {}});
+    const auto references = PrinterFilamentConfig::honor_suite_referenced_slots(model);
+    CHECK(references.count(6) == 1);
+    CHECK(references.count(7) == 1);
+    CHECK(live.project_config == config);
+    CHECK(live.filament_presets.size() == 8);
+}
+
 TEST_CASE("over capacity color packs choose native reconstruction bases and create only virtual extras", "[PrinterFilamentRecipes][PrinterFilamentImport]")
 {
     const size_t nozzles = GENERATE(4u, 6u);
@@ -4078,7 +4289,7 @@ TEST_CASE("switching an over-capacity color card keeps total slots equal to card
     CHECK(PrinterFilamentSlotRemap::validate(changes, 6, 4));
 }
 
-TEST_CASE("color card cleanup compacts retained mixed recipes before tail deletion", "[PrinterFilamentImport][PrinterFilamentRecipes][PostGenerationWorkbench]")
+TEST_CASE("color card cleanup compacts retained mixed recipes in their native order", "[PrinterFilamentImport][PrinterFilamentRecipes][PostGenerationWorkbench]")
 {
     using namespace Slic3r;
     auto draft = printer_filament_fixture(4, 7);
@@ -4098,9 +4309,8 @@ TEST_CASE("color card cleanup compacts retained mixed recipes before tail deleti
     CHECK(draft.is_mixed_filament(4));
     CHECK(std::find(bindings.begin(), bindings.end(), 4) != bindings.end());
     REQUIRE(changes.size() == 2);
-    CHECK(changes.front().removed == 6);
-    CHECK(changes.front().replacement == 4);
-    CHECK(changes.back().removed == 5);
+    CHECK(changes.front().removed == 5);
+    CHECK(changes.back().removed == 4);
     CHECK(PrinterFilamentSlotRemap::validate(changes, 7, 5));
 }
 
@@ -4127,8 +4337,7 @@ TEST_CASE("printer palette cleanup retains a mixed binding in addition to all ph
     CHECK(draft.filament_presets.size() == 5);
     CHECK(bindings == std::vector<size_t>{0, 1, 2, 4});
     REQUIRE(changes.size() == 1);
-    CHECK(changes.front().removed == 5);
-    CHECK(changes.front().replacement == 4);
+    CHECK(changes.front().removed == 4);
     CHECK(PrinterFilamentSlotRemap::validate(changes, 6, 5));
 }
 

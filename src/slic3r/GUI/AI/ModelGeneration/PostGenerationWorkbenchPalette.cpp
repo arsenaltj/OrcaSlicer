@@ -10,7 +10,8 @@
 #include "slic3r/GUI/Redesign/RedesignMessageDialog.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Plater.hpp"
-#include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/Utils/UndoRedo.hpp"
+#include "slic3r/GUI/AI/Orca/OrcaFilamentSelection.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
@@ -368,7 +369,7 @@ void ModelPreviewColorControls::show_workbench_source_menu()
         const bool honor = source == honor_suite_source;
         auto label = honor && active ? m_workbench_source->GetLabel() : m_source->GetString(i);
         WorkbenchPaletteMenuRow row{std::move(label), current == source, int(i), {}, {}};
-        if (m_texture_sources_limited && (source == 0 || honor)) {
+        if (m_texture_sources_limited && honor) {
             row.unavailable = _L("模型没有可用的颜色贴图");
             row.title += _L(" · 缺少颜色贴图");
         }
@@ -441,7 +442,7 @@ void ModelPreviewColorControls::bind_workbench_count_inputs()
     m_workbench_count->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
         m_workbench_wheel_remainder = 0;
         const int selection = m_workbench_count->GetSelection();
-        if (selection != wxNOT_FOUND) request_workbench_count(selection + 1, true);
+        if (selection != wxNOT_FOUND) request_workbench_count(selection + workbench_count_min(), true);
     });
     m_workbench_count->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event) {
         m_workbench_wheel_remainder = 0;
@@ -456,7 +457,8 @@ void ModelPreviewColorControls::bind_workbench_count_inputs()
         if (m_workbench_count->is_drop_down()) return;
         const auto& latest = m_workbench_count_requests.latest();
         const auto& colors = workbench_palette_colors();
-        const int current = m_workbench_count_requests.pending() ? latest->count :
+        const int current = honor_suite_active() ? std::max(workbench_count_min(), m_honor_mix_count) :
+            m_workbench_count_requests.pending() ? latest->count :
             colors.empty() ? m_count->GetValue() : int(colors.size());
         const int next = workbench_wheel_color_count(current, event.GetWheelRotation(), event.GetWheelDelta(),
             m_workbench_wheel_remainder);
@@ -738,7 +740,7 @@ void ModelPreviewColorControls::show_workbench_palette_details(wxWindow* owner)
         keep->Bind(wxEVT_TOGGLEBUTTON, [weak, details, index, keep](wxCommandEvent& event) {
             const int source = weak ? weak->workbench_palette_source() : -1;
             if (!weak || weak->m_palette_details != details || !weak->m_workbench_editable ||
-                (source != 0 && source != 2) || !weak->workbench_count_editable() ||
+                source != 0 || !weak->workbench_count_editable() ||
                 index >= weak->workbench_palette_colors().size()) {
                 keep->SetValue(!event.IsChecked());
                 return;
@@ -850,8 +852,8 @@ void ModelPreviewColorControls::sync_workbench_palette_details()
     for (size_t index = 0; index < locks.size(); ++index)
         locks[index] = original ? original->locks[index] : m_locks[index]->GetValue();
     const int source = workbench_palette_source();
-    const bool allow_edit = m_workbench_editable && source == 2 && (current_source() == 2 || original);
-    const bool show_keep = (source == 0 || source == 2) && workbench_count_editable();
+    const bool allow_edit = m_workbench_editable && source == 0 && (current_source() == 0 || original);
+    const bool show_keep = source == 0 && workbench_count_editable();
     const bool pending = m_workbench_count_requests.pending();
     const bool resetting = pending &&
         m_workbench_count_requests.latest()->kind == WorkbenchPaletteCountRequests::Kind::Reset;
@@ -888,7 +890,7 @@ void ModelPreviewColorControls::edit_workbench_palette_color(size_t index, wxWin
     details->picker_open = false;
     if (answer != wxID_OK || !picker.selection() || !weak || weak->m_palette_details != details ||
         !weak->m_workbench_editable || weak->m_geometry_id != geometry || weak->m_histogram != histogram ||
-        weak->current_source() != source || weak->workbench_palette_source() != 2 ||
+        weak->current_source() != source || weak->workbench_palette_source() != 0 ||
         weak->workbench_palette_colors() != colors) return;
 
     const auto* current = source == 1 && weak->workbench_printer_source ? weak->workbench_printer_source() : nullptr;
@@ -928,9 +930,9 @@ void ModelPreviewColorControls::apply_trial_color(size_t index, const Color& rep
         m_notice = _L("已更新试色颜色，保留区域对应关系。");
     }
     sync_active_palette_state();
-    set_source_internal(2);
-    m_last_source = 2;
-    m_manual_count = m_count->GetValue();
+    set_source_internal(0);
+    m_last_source = 0;
+    m_automatic_count = m_count->GetValue();
     m_enabled = true;
     changed();
 }
@@ -975,7 +977,7 @@ WorkbenchPaletteCountSeed ModelPreviewColorControls::capture_workbench_count_see
     seed.semantic_colors = m_semantic_colors;
     seed.semantic_mapping = m_semantic_mapping;
     for (size_t index = 0; index < seed.locks.size(); ++index) seed.locks[index] = m_locks[index]->GetValue();
-    if (current_source() == 2 && !m_color_card_palette.empty())
+    if (current_source() == 0 && !m_color_card_palette.empty())
         use_workbench_card_rows(seed, m_color_card_remap);
     return seed;
 }
@@ -1000,7 +1002,6 @@ bool ModelPreviewColorControls::apply_workbench_count(WorkbenchPaletteCountResul
         m_locks[index]->SetValue(result.palette.locks[index]);
     if (result.limited_by_locks) m_notice = lock_notice;
     if (result.palette.automatic) {
-        m_suggestion_colors = result.palette.colors;
         m_semantic_roles.clear();
         m_semantic_card.clear();
         if (result.used_native_basis && !result.limited_by_locks) {
@@ -1023,10 +1024,18 @@ void ModelPreviewColorControls::sync_workbench_count_controls()
 {
     if (!m_workbench_count) return;
     const auto& colors = workbench_palette_colors();
-    const int actual = colors.empty() ? m_count->GetValue() : int(colors.size());
+    const int minimum = workbench_count_min();
+    const int maximum = int(PreviewPalette::max_preview_colors) - (minimum > 1 ? 1 : 0);
+    if (m_workbench_count->GetCount() != unsigned(maximum - minimum + 1)) {
+        m_workbench_count->Clear();
+        for (int i = minimum; i <= maximum; ++i)
+            m_workbench_count->Append(wxString::Format("%d", i));
+    }
+    const int actual = minimum > 1 ? std::max(minimum, m_honor_mix_count) :
+        colors.empty() ? m_count->GetValue() : int(colors.size());
     const auto& latest = m_workbench_count_requests.latest();
     const int count = m_workbench_count_requests.pending() ? latest->count : actual;
-    const int selection = count > 0 && unsigned(count) <= m_workbench_count->GetCount() ? count - 1 : wxNOT_FOUND;
+    const int selection = count >= minimum && count <= maximum ? count - minimum : wxNOT_FOUND;
     if (m_workbench_count->GetSelection() != selection)
         m_workbench_count->SetSelection(selection);
     if (selection == wxNOT_FOUND)
@@ -1046,6 +1055,11 @@ void ModelPreviewColorControls::cancel_workbench_count()
 void ModelPreviewColorControls::request_workbench_count(int value, bool final)
 {
     if (!m_workbench_editable || !m_histogram || !workbench_count_editable()) return;
+    if (honor_suite_active()) {
+        if (on_honor_mix_count) on_honor_mix_count(std::clamp(value, workbench_count_min(),
+            int(PreviewPalette::max_preview_colors) - 1));
+        return;
+    }
     if (!restore_workbench_count_source()) return;
     value = std::clamp(value, 1, int(PreviewPalette::max_preview_colors));
     if (!m_workbench_count_requests.tracking() && !m_workbench_count_requests.pending() &&
@@ -1102,10 +1116,8 @@ void ModelPreviewColorControls::schedule_workbench_count()
             if (result.value && weak->apply_workbench_count(std::move(*result.value))) {
                 weak->sync_active_palette_state();
                 if (reset || source == 0) weak->m_automatic_count = weak->m_count->GetValue();
-                else if (source == 2) weak->m_manual_count = weak->m_count->GetValue();
                 weak->m_enabled = !weak->m_colors.empty();
                 if (reset) {
-                    weak->m_manual_count = weak->m_count->GetValue();
                     if (weak->m_automatic_count < request.count)
                         weak->m_notice = wxString::Format(
                             _L("原始配色证据只能形成 %d 个可区分颜色，已应用实际色数。"), weak->m_automatic_count);
@@ -1170,7 +1182,7 @@ std::optional<AI::ModelMatchedColors> saved_beauty_filament_match(
 BeautyColorGateRequest capture_beauty_color_gate_request(
     const PresetBundle& bundle, const ModelPreview3D& preview,
     const std::string& source_sha256,
-    const std::optional<AI::ModelMatchedColors>& preferred = {})
+    const std::optional<AI::ModelMatchedColors>& preferred = {}, bool staged_honor_mix = false)
 {
     BeautyColorGateRequest request;
     request.source_sha256 = source_sha256;
@@ -1191,7 +1203,7 @@ BeautyColorGateRequest capture_beauty_color_gate_request(
     request.palette = native_palette.physical_channels;
     request.mixed_recipes = native_palette.mixed_recipes;
 
-    const auto surface = preview.workbench_surface_palette();
+    const auto surface = preview.workbench_surface_palette(true, staged_honor_mix);
     if (surface.faces.size() != preview.triangle_count()) {
         request.unavailable_reason = "无法读取当前模型的完整表面配色。";
         return request;
@@ -1256,15 +1268,18 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
     std::function<void()> discard, std::shared_ptr<WorkbenchImportSession> import)
 {
     if (m_shutdown || m_beauty_restore_running || !m_model_preview || !wxGetApp().preset_bundle) return false;
-    auto request = capture_beauty_color_gate_request(*wxGetApp().preset_bundle, *m_model_preview,
-        m_model_preview->model_sha256());
+    const auto* live = wxGetApp().preset_bundle;
+    const auto mix = import ? import->honor_mix() : nullptr;
+    if (mix && !import->honor_mix_current()) return false;
+    auto request = capture_beauty_color_gate_request(mix ? *mix->configuration : *live, *m_model_preview,
+        m_model_preview->model_sha256(), {}, bool(mix));
     const auto task = m_beauty_restore_scope.begin(m_displayed_model_path.string(), Presentation::TaskLifetime::Transaction);
     const auto path = m_model_preview->model_path();
     const auto sequence = m_sequence;
     const auto session = m_model_generation_session;
     const auto revision = m_model_preview->leaf_edit_revision();
     const auto geometry = m_model_preview->geometry_id();
-    const auto signature = request.configuration_signature;
+    const auto signature = mix ? mix->configuration_signature : request.configuration_signature;
     wxWeakRef<ModelGenerationPanel> weak(this);
     m_beauty_restore_running = true;
     refresh_controls();
@@ -1307,6 +1322,7 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
             }
             Match match = outcome.value ? std::move(*outcome.value) : Match{};
             if (outcome.canceled || outcome.error || !wxGetApp().preset_bundle ||
+                (import && !import->honor_mix_current()) ||
                 PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature != signature ||
                 !match.files || !match.files->current()) {
                 match.result = {};
@@ -1565,17 +1581,35 @@ void ModelGenerationPanel::cancel_beauty_color_gate()
         m_beauty_color_gate_state = BeautyColorGateState::Unchecked;
 }
 
+bool ModelGenerationPanel::warn_about_referenced_filaments(const std::set<size_t>& affected)
+{
+    auto* plater = wxGetApp().plater();
+    const auto* bundle = wxGetApp().preset_bundle;
+    return plater && bundle && show_workbench_filament_reference_warning(
+        m_workbench_shell ? m_workbench_shell : this, *plater, *bundle, affected);
+}
+
+bool ModelGenerationPanel::warn_about_filament_edit(size_t slot)
+{
+    const auto* bundle = wxGetApp().preset_bundle;
+    return bundle && warn_about_referenced_filaments(WorkbenchFilamentRecipes::slots_affected_by_spool(*bundle, slot));
+}
+
 void ModelGenerationPanel::toggle_printer_filament_trial()
 {
-    if (m_printer_filament_trial_active) exit_printer_filament_trial();
+    if (m_model_preview && m_model_preview->honor_mix_busy()) return;
+    if (m_printer_filament_trial_active && (!m_model_preview || !m_model_preview->honor_mix_pending()))
+        exit_printer_filament_trial();
     else apply_model_palette_to_filaments();
 }
 
-void ModelGenerationPanel::apply_model_palette_to_filaments(std::function<void(bool)> complete)
+void ModelGenerationPanel::apply_model_palette_to_filaments(std::function<void(bool)> complete,
+    std::shared_ptr<BeautyCandidateSnapshot> before_suite)
 {
     if (m_shutdown || m_beauty_restore_running || m_apply_filaments_saving || !m_model_preview ||
         !wxGetApp().plater() || !wxGetApp().preset_bundle) { if (complete) complete(false); return; }
-    if (!workbench_snapshot().can_edit_project_colors || !m_finishing_candidate.empty()) {
+    if (!workbench_snapshot().can_edit_project_colors || !m_finishing_candidate.empty() ||
+        m_model_preview->honor_mix_busy()) {
         m_workbench_operation_notice = m_workbench_printer_filament_error =
             "模型处理中或存在未接受候选，请先完成当前操作。";
         refresh_controls(); publish_workbench_state();
@@ -1589,11 +1623,14 @@ void ModelGenerationPanel::apply_model_palette_to_filaments(std::function<void(b
     const auto entry = std::make_shared<BeautyCandidateSnapshot>(capture_beauty_candidate());
     const auto signature = PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature;
     const auto revision = m_model_preview->leaf_edit_revision();
+    const auto mix = m_model_preview->honor_mix_preview();
     wxWeakRef<ModelGenerationPanel> weak(this);
-    prepare_beauty_restoration(*entry, [weak, entry, signature, revision, complete = std::move(complete)](auto prepared) {
+    prepare_beauty_restoration(*entry, [weak, entry, signature, revision, mix,
+        before_suite = std::move(before_suite), complete = std::move(complete)](auto prepared) {
         if (!weak || weak->m_shutdown) return;
         const bool current = wxGetApp().preset_bundle && weak->m_model_preview &&
             weak->m_model_preview->leaf_edit_revision() == revision &&
+            !weak->m_model_preview->honor_mix_busy() && weak->m_model_preview->honor_mix_preview() == mix &&
             PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature == signature;
         const bool ready = current && prepared && prepared->error.empty() &&
             prepared->model.installation_files && prepared->model.installation_files->current();
@@ -1603,13 +1640,13 @@ void ModelGenerationPanel::apply_model_palette_to_filaments(std::function<void(b
                     "模型或工程状态已变化，或正在执行其他处理任务。请完成当前操作后重新导入。";
             weak->refresh_controls(); weak->publish_workbench_state();
         }
-        const bool success = ready && weak->apply_model_palette_to_filaments_prepared(*entry, prepared);
+        const bool success = ready && weak->apply_model_palette_to_filaments_prepared(*entry, prepared, before_suite);
         if (complete) complete(success);
     });
 }
 
 bool ModelGenerationPanel::apply_model_palette_to_filaments_prepared(const BeautyCandidateSnapshot& entry,
-    const std::shared_ptr<BeautyRestorePreparation>& prepared)
+    const std::shared_ptr<BeautyRestorePreparation>& prepared, std::shared_ptr<BeautyCandidateSnapshot> before_suite)
 {
     if (m_shutdown || m_apply_filaments_saving || !m_model_preview || !wxGetApp().plater()) return false;
     auto report = [this](std::string message, bool error) {
@@ -1625,7 +1662,7 @@ bool ModelGenerationPanel::apply_model_palette_to_filaments_prepared(const Beaut
     }
     const auto card = m_model_preview->model_color_pack_for_filament_import();
     if (!card) {
-        report("当前没有可导入的模型配色，请先生成 AI配色或完成试色。", true);
+        report("当前没有可导入的模型配色，请先在 AI配色中生成或编辑色卡。", true);
         return false;
     }
     auto* bundle = wxGetApp().preset_bundle;
@@ -1634,25 +1671,78 @@ bool ModelGenerationPanel::apply_model_palette_to_filaments_prepared(const Beaut
         report("当前没有可用的打印机耗材配置。", true);
         return false;
     }
+    auto before = before_suite ? std::move(before_suite) : std::make_shared<BeautyCandidateSnapshot>(entry);
+    if (!before->project_config) {
+        before->project_config = std::make_shared<DynamicPrintConfig>(bundle->project_config);
+        before->project_presets = bundle->filament_presets;
+    }
+    const size_t before_time = plater->undo_redo_stack_main().active_snapshot_time();
+    const auto record = [&] {
+        if (plater->undo_redo_stack_main().active_snapshot_time() != before_time) {
+            auto action = std::make_shared<UndoRedo::ActionSnapshotIdentity>();
+            if (plater->latest_main_snapshot_identity("Configure printer filaments", *action))
+                before->project_filament_action = std::move(action);
+        } else {
+            before->project_config.reset();
+            before->project_presets.clear();
+        }
+        record_beauty_candidate(BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor, before);
+    };
     const auto* honor_suite = m_model_preview->active_honor_filament_suite();
+    if (m_model_preview->honor_mix_pending()) {
+        const auto mix = m_model_preview->honor_mix_preview();
+        const auto& candidate = mix->configuration;
+        if (!candidate || !honor_suite || honor_suite->id != mix->suite_id ||
+            honor_suite->revision != mix->suite_revision || mix->geometry != m_model_preview->geometry_id() ||
+            mix->leaf_revision != m_model_preview->leaf_edit_revision() ||
+            mix->configuration_signature != PrinterFilamentConfig::capture(*bundle).signature) {
+            m_model_preview->synchronize_project_colors();
+            report("模型或耗材已变化，请在预览更新后重新应用配色。", true);
+            return false;
+        }
+
+        if (warn_about_referenced_filaments(mix->affected_slots)) return false;
+        std::string error;
+        set_project_color_sync_suspended(true);
+        m_model_preview->set_project_configuration_override(candidate);
+        const bool rebound = m_model_preview->rebind_unchanged_project_colors();
+        const bool config_changed = candidate->project_config != bundle->project_config ||
+            candidate->filament_presets != bundle->filament_presets;
+        const bool applied = rebound && ((!config_changed && mix->changes.empty()) ||
+            plater->apply_printer_filament_config(*candidate, mix->changes, error));
+        m_model_preview->set_project_configuration_override({});
+        if (!applied) m_model_preview->rebind_unchanged_project_colors();
+        if (applied) m_model_preview->accept_honor_mix();
+        set_project_color_sync_suspended(false);
+        if (!applied) {
+            report(error.empty() ? "荣耀叠色应用失败，当前耗材配置已保留。" : error, true);
+            return false;
+        }
+
+        m_printer_filament_trial_geometry = m_model_preview->geometry_id();
+        m_printer_filament_trial_signature = PrinterFilamentConfig::capture(*bundle).signature;
+        m_beauty_color_gate_cache.reset();
+        synchronize_workbench_project_palette(false);
+        record();
+        report("已应用荣耀套装配色 · 模型实际使用 " + std::to_string(mix->used_colors) + " 色", false);
+        return true;
+    }
+
     PrinterFilamentConfig::StagedColorPackImport staged;
     std::string error;
-    std::set<size_t> referenced_slots;
-    if (honor_suite && honor_suite->id == "honor.people.six") {
-        std::vector<const DynamicPrintConfig*> plate_configs;
-        for (int i = 0; i < plater->get_partplate_list().get_plate_count(); ++i)
-            plate_configs.push_back(plater->get_partplate_list().get_plate(i)->config());
-        referenced_slots = PrinterFilamentConfig::honor_suite_referenced_slots(plater->model(), plate_configs);
-    }
+    const std::set<size_t> no_reserved_slots;
     const bool staged_ok = honor_suite
-        ? PrinterFilamentConfig::stage_honor_physical_suite_import(*bundle, *honor_suite, staged, error, &referenced_slots)
-        : PrinterFilamentConfig::stage_workbench_color_pack_import(*bundle, *card, staged, error);
+        ? PrinterFilamentConfig::stage_honor_physical_suite_import(*bundle, *honor_suite, staged, error, &no_reserved_slots)
+        : PrinterFilamentConfig::stage_workbench_color_pack_import(*bundle, *card, staged, error, &no_reserved_slots);
     if (!staged_ok) {
         report(error.empty() ? honor_suite
             ? "荣耀耗材套装无法生成六个实体耗材槽，工程保持原状。"
             : "色卡无法生成可用的实体耗材与叠色配方，工程保持原状。" : error, true);
         return false;
     }
+
+    if (warn_about_referenced_filaments(WorkbenchFilamentRecipes::changed_project_slots(
+            *bundle, *staged.configuration, staged.changes))) return false;
 
     std::vector<size_t> preview_bindings = staged.bindings;
     if (honor_suite) {
@@ -1760,6 +1850,7 @@ bool ModelGenerationPanel::apply_model_palette_to_filaments_prepared(const Beaut
     m_workbench_printer_filament_error.clear();
     m_workbench_operation_notice = success;
     synchronize_workbench_project_palette(true);
+    record();
     refresh_controls();
     publish_workbench_state();
     return true;
@@ -2104,8 +2195,39 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
     m_workbench_project_palette = snapshot.project_palette;
     m_workbench_project_channels = snapshot.project_channels;
     const bool revalidate_beauty = m_workbench_editing;
-    const auto* bundle = wxGetApp().preset_bundle;
-    const std::string layout = workbench_filament_layout(state, bundle);
+    if (revalidate_beauty && !beauty_color_match_current()) {
+        m_beauty_color_gate_state = printer_switched ? BeautyColorGateState::Blocked : BeautyColorGateState::Checking;
+        m_beauty_color_gate_message = printer_switched ? "打印机已更换，请重新匹配当前耗材。" :
+            "耗材配置已变化，正在重新核对；新增编辑和保存已暂停。";
+        refresh_model_finishing();
+    }
+    refresh_post_generation_workbench();
+    publish_workbench_state();
+    if (revalidate_beauty && !printer_switched) {
+        wxWeakRef<ModelGenerationPanel> weak(this);
+        wxGetApp().CallAfter([weak] {
+            if (weak && !weak->m_shutdown && weak->m_workbench_editing)
+                weak->request_beauty_color_gate(false);
+        });
+    }
+}
+
+void ModelGenerationPanel::refresh_workbench_filament_rows(const PostGenerationWorkbenchState& snapshot)
+{
+    if (m_shutdown || !m_workbench_project_colors) return;
+    const auto mix = m_model_preview && m_model_preview->honor_mix_pending()
+        ? m_model_preview->honor_mix_preview() : nullptr;
+    const bool preview = mix && mix->configuration && !mix->blocked_by_project() &&
+        mix->configuration_signature == snapshot.printer_filaments.signature &&
+        mix->geometry == m_model_preview->geometry_id() &&
+        mix->leaf_revision == m_model_preview->leaf_edit_revision();
+    const auto* bundle = preview ? mix->configuration.get() : wxGetApp().preset_bundle;
+    const auto state = preview ? PrinterFilamentConfig::capture(*bundle) : snapshot.printer_filaments;
+    const auto signature = state.signature + (preview ? " preview" : " project") +
+        (snapshot.can_edit_project_colors ? " editable" : " locked");
+    if (signature == m_workbench_filament_display_signature) return;
+    m_workbench_filament_display_signature = signature;
+    const std::string layout = workbench_filament_layout(state, bundle) + (preview ? " preview" : "");
     const bool rebuild = layout != m_workbench_filament_layout ||
         m_workbench_filament_rows.size() != state.slots.size() + state.mixed.size();
     wxWindowUpdateLocker updates(m_workbench_project_colors);
@@ -2211,7 +2333,8 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
             };
             view.swatch->Bind(wxEVT_BUTTON,
                 [weak, edit, native_filament_control, id=slot.slot, swatch=view.swatch](wxCommandEvent&) {
-                    if (!weak || weak->m_shutdown || !weak->workbench_snapshot().can_edit_project_colors) return;
+                    if (!weak || weak->m_shutdown || !weak->workbench_snapshot().can_edit_project_colors ||
+                        weak->warn_about_filament_edit(id)) return;
                     if (native_filament_control(id, NativeFilamentControl::Color, swatch)) {
                         wxWeakRef<ModelGenerationPanel> refresh(weak);
                         wxGetApp().CallAfter([refresh] {
@@ -2223,7 +2346,8 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
                 });
             view.preset->Bind(wxEVT_BUTTON,
                 [weak, native_filament_control, id=slot.slot, preset=view.preset](wxCommandEvent&) {
-                    if (!weak || weak->m_shutdown || !weak->workbench_snapshot().can_edit_project_colors) return;
+                    if (!weak || weak->m_shutdown || !weak->workbench_snapshot().can_edit_project_colors ||
+                        weak->warn_about_filament_edit(id)) return;
                     native_filament_control(id, NativeFilamentControl::Preset, preset->GetParent());
                     wxWeakRef<ModelGenerationPanel> refresh(weak);
                     wxGetApp().CallAfter([refresh] {
@@ -2245,14 +2369,15 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
         }
         if (!state.mixed.empty()) {
             add_workbench_overview_heading(m_workbench_project_colors, contents, _L("耗材混色"),
-                _L("查看当前混色及其实体耗材比例"));
+                preview ? _L("预览配方和实体耗材比例") : _L("查看当前混色及其实体耗材比例"));
             for (const auto& mix : state.mixed) {
                 auto view = make_row(mix.slot, true);
                 const wxWeakRef<ModelGenerationPanel> weak(this);
-                const auto edit_mix = [weak, id=mix.slot](wxCommandEvent&) {
+                const auto edit_mix = [weak, preview, id=mix.slot](wxCommandEvent&) {
                     auto* plater = wxGetApp().plater();
                     if (!weak || weak->m_shutdown || !plater ||
-                        !weak->workbench_snapshot().can_edit_project_colors) return;
+                        !weak->workbench_snapshot().can_edit_project_colors || preview ||
+                        weak->warn_about_filament_edit(id)) return;
                     const auto panel = PrinterFilamentConfig::mixed_panel_index(
                         plater->mixed_filament_config_indices(), id);
                     if (!panel) return;
@@ -2342,9 +2467,9 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
         }
     };
     auto update_enabled = [&](WorkbenchFilamentRowView& row) {
-        if (row.panel->IsEnabled() != snapshot.can_edit_project_colors)
-            row.panel->Enable(snapshot.can_edit_project_colors);
-        row.enabled = snapshot.can_edit_project_colors;
+        const bool enabled = snapshot.can_edit_project_colors && !(row.mixed && preview);
+        if (row.panel->IsEnabled() != enabled) row.panel->Enable(enabled);
+        row.enabled = enabled;
     };
     for (const auto& slot : state.slots) {
         auto* row = find_row(slot.slot, false);
@@ -2403,21 +2528,6 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
         m_workbench_project_colors->Layout();
         m_workbench_settings_scroll->Layout();
         m_workbench_settings_scroll->FitInside();
-    }
-    if (revalidate_beauty && !beauty_color_match_current()) {
-        m_beauty_color_gate_state = printer_switched ? BeautyColorGateState::Blocked : BeautyColorGateState::Checking;
-        m_beauty_color_gate_message = printer_switched ? "打印机已更换，请重新匹配当前耗材。" :
-            "耗材配置已变化，正在重新核对；新增编辑和保存已暂停。";
-        refresh_model_finishing();
-    }
-    refresh_post_generation_workbench();
-    publish_workbench_state();
-    if (revalidate_beauty && !printer_switched) {
-        wxWeakRef<ModelGenerationPanel> weak(this);
-        wxGetApp().CallAfter([weak] {
-            if (weak && !weak->m_shutdown && weak->m_workbench_editing)
-                weak->request_beauty_color_gate(false);
-        });
     }
 }
 

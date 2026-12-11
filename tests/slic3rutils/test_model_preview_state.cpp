@@ -1066,53 +1066,32 @@ TEST_CASE("Original appearance rejects a symlink in any path component",
     CHECK(error.find("路径") != std::string::npos);
 }
 
-TEST_CASE("Legacy semantic colors do not replace the displayed manual import palette", "[ModelPreviewState][ManualTrialImport][Regression]")
+TEST_CASE("A restored manual trial uses the same current import palette as AI edits", "[ModelPreviewState][ColorTrialState][Regression]")
 {
-    using Controls = Slic3r::GUI::ModelPreviewColorControls;
-    Controls::State saved;
-    saved.source = 2;
-    saved.colors = {{.1f, .2f, .3f}, {.4f, .5f, .6f}};
-    saved.semantic_palette = {{.8f, .2f, .3f}, {.8f, .2f, .3f}};
-    saved.semantic_optimization = true;
-    CHECK(Controls::manual_import_palette(saved) == saved.colors);
-    saved.semantic_optimization = false;
-    CHECK(Controls::manual_import_palette(saved) == saved.colors);
-    saved.semantic_optimization = true;
-    saved.colors.resize(8, saved.colors.front());
-    CHECK(Controls::manual_import_palette(saved) == saved.colors);
-}
-
-TEST_CASE("Restored manual history ignores legacy semantic recoloring", "[ModelPreviewState][ManualTrialImport][Regression]")
-{
-    using Controls = Slic3r::GUI::ModelPreviewColorControls;
+    namespace preview = Slic3r::GUI::PrinterFilamentPreview;
     const std::string fingerprint(64, 'a');
     trial::State original;
-    original.source = 2; original.count = 2; original.enabled = false;
+    original.source = 2;
+    original.count = 2;
     original.colors = {{.7f, .2f, .3f}, {.4f, .5f, .6f}};
     original.mapping_colors = {{.1f, .2f, .3f}, {.4f, .5f, .6f}};
     original.semantic_palette = {{.9f, .2f, .3f}, {.4f, .5f, .6f}};
     original.semantic_mapping_palette = original.mapping_colors;
-    Controls::State restored;
+    original.locks[0] = true;
+    trial::State restored;
     std::string error;
     REQUIRE(trial::decode(trial::encode(original, 20, fingerprint), 20, fingerprint, restored, error));
-    REQUIRE(restored.manual_colors.empty());
-    CHECK(Controls::manual_import_palette(restored) == original.colors);
     CHECK(restored.mapping_colors == original.mapping_colors);
-}
+    CHECK(restored.locks == original.locks);
+    const auto old_card = preview::model_color_pack(restored);
+    REQUIRE(old_card);
+    const auto expected = preview::rgb8_hex(preview::rgb8(original.colors.front()));
+    CHECK(old_card->colors.front() == expected);
 
-TEST_CASE("Manual trial import colors survive alternate sources and same-workpiece snapshots", "[ModelPreviewState][ManualTrialImport][Regression]")
-{
-    using Controls = Slic3r::GUI::ModelPreviewColorControls;
-    Controls::State saved;
-    saved.source = 2; saved.semantic_optimization = false;
-    saved.colors = {{.9f, .2f, .3f}, {.9f, .2f, .3f}, {.1f, .5f, .6f}};
-    const auto manual = Controls::manual_import_palette(saved);
-    saved.manual_colors = manual;
-    saved.source = GENERATE(0, 1, 3);
-    saved.colors = {{.1f, .2f, .3f}};
-    const Controls::State reloaded = saved;
-    CHECK(Controls::manual_import_palette(reloaded) == manual);
-    CHECK(Controls::manual_import_palette(reloaded).size() == 3);
+    restored.source = 0;
+    const auto unified_card = preview::model_color_pack(restored);
+    REQUIRE(unified_card);
+    CHECK(unified_card->colors == old_card->colors);
 }
 
 TEST_CASE("Texture upload rejects an uninitialized OpenGL loader without calling it", "[ModelPreviewState]")

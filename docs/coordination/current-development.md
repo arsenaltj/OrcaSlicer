@@ -1,3 +1,45 @@
+# 648202｜Windows 恢复绘制
+
+**主线**　`task/workbench-ai-color-mixing@8e009e977d` 本地补丁。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-648202-restore-paint)
+
+**本轮**　补上原生绘制转发后的控件与注册校验。Windows Release 构建与 10 项恢复绘制定向回归通过。 [测试结果](D:/TEST/artifacts/windows-648202-restore-paint/evidence/fixed-restore-capture.log)
+
+**未结**　V1.0.5 崩溃函数待符号定位，合盖唤醒待原机实测。
+
+**下一步**　在原测试机分别复测切片准备和刀路预览页的合盖唤醒。
+
+**计划变更**　登记绘制期间销毁窗口的回归和问题单验收范围。
+
+---
+
+# 工作台 AI 配色与荣耀套装叠色
+
+**主线**　`task/workbench-ai-color-mixing`，团队集成 PR #113。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
+
+**本轮**　修复 PR113-001 和 PR113-002。Windows Release、AI 集成检查、290 项工作台回归及 16 项 Honor Forge 回归通过。萌宠实窗取消保留空盘，一次撤销和重做同步恢复模型及 6／9 槽。重做后的 3MF 回读确认三条配方和第六支撑槽。 [验证记录](D:/TEST/artifacts/workbench-ai-color-mixing/evidence/pr113-review-fixes/verification.md)
+
+**未结**　合入依赖当前候选 CI 和非作者评审。人物语义命中的实窗锁区和实体色差待验证。
+
+**下一步**　在同一 PR 上完成独立复审和团队合入检查。
+
+**计划变更**　确认「去切片」后按候选配方准备模型，耗材和几何共用一次原生撤销。外部 3MF 未编辑实例沿用原生精确匹配与待确认流程。
+
+---
+
+# 外部 3MF｜工作台去切片
+
+**主线**　`task/external-3mf-workbench-handoff` 基于 `1e3a3d071d8`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-3mf-workbench-handoff-20261210)
+
+**本轮**　工作台交接按盘追加 3MF 的几何、颜色和美颜涂色，沿用当前预设。Windows Release 构建及运行检查通过，22 项定向回归通过。
+
+**未结**　隔离主窗已载入带工程标记的双盘样本，实窗交接和另存回读待验证。
+
+**下一步**　在隔离主窗点击「去切片」，核对两盘、颜色和当前预设。
+
+**计划变更**　工作台统一按外部模型交接。完整工程恢复由桌面「打开工程」承接。
+
+---
+
 # SDK-SOURCE-DELIVERY｜构建依赖外置（2026-12-11）
 
 **主线** 关联任务 task-20261211-sdk-source-dependency-boundary，正常源码供给与固定外部依赖分开。

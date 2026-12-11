@@ -10,6 +10,8 @@
 
 namespace Slic3r::GUI {
 
+struct HonorSuiteMix;
+
 enum class WorkbenchImportPhase { CheckingFilaments, Reading, Colors, Placement, Committing, UpdatingView, Completed, Cancelled, Failed };
 enum class WorkbenchProjectImportResolution { Accept, Rollback };
 
@@ -41,6 +43,17 @@ public:
     }
     void invalidate() { m_valid = false; cancel(); }
 
+    // Main-thread only. The confirmed preview remains detached until native commit.
+    void set_honor_mix(std::shared_ptr<const HonorSuiteMix> mix,
+        std::function<bool()> current, std::function<void(bool)> resolved)
+    {
+        m_honor_mix = std::move(mix);
+        m_honor_mix_current = std::move(current);
+        m_honor_mix_resolved = std::move(resolved);
+    }
+    const std::shared_ptr<const HonorSuiteMix>& honor_mix() const { return m_honor_mix; }
+    bool honor_mix_current() const { return !m_honor_mix_current || m_honor_mix_current(); }
+
     // Main-thread only. The native import owns the project snapshot until the view is ready.
     using ProjectCompletion = std::function<bool(WorkbenchProjectImportResolution, std::string&)>;
     void set_project_completion(ProjectCompletion completion) { m_project_completion = std::move(completion); }
@@ -48,9 +61,12 @@ public:
     {
         if (resolution == WorkbenchProjectImportResolution::Rollback) {
             auto completion = std::exchange(m_project_completion, {});
-            return !completion || completion(resolution, error);
+            const bool restored = !completion || completion(resolution, error);
+            if (auto resolved = std::exchange(m_honor_mix_resolved, {})) resolved(false);
+            return restored;
         }
         if (m_project_completion && !m_project_completion(resolution, error)) return false;
+        if (auto resolved = std::exchange(m_honor_mix_resolved, {})) resolved(true);
         m_project_completion = {};
         return true;
     }
@@ -59,6 +75,9 @@ private:
     std::atomic<WorkbenchImportPhase> m_phase;
     std::atomic<bool> m_valid {true};
     ProjectCompletion m_project_completion;
+    std::shared_ptr<const HonorSuiteMix> m_honor_mix;
+    std::function<bool()> m_honor_mix_current;
+    std::function<void(bool)> m_honor_mix_resolved;
 };
 
 using WorkbenchImportProgress = std::function<void(WorkbenchImportPhase, const std::string&)>;
