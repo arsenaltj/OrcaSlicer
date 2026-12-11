@@ -964,3 +964,72 @@ TEST_CASE("A shared native window returns only through its current mount lease",
     CHECK_FALSE(lease.active());
     CHECK(window->GetParent() == target.get());
 }
+
+TEST_CASE("A refused process panel mount preserves its original layout and can be retried", "[UiLifecycle][NativeSlicingControls]")
+{
+    class ProcessPanel final : public wxPanel {
+    public:
+        using wxPanel::wxPanel;
+        bool Reparent(wxWindowBase* parent) override
+        {
+            if (!refuse_reparent) return wxPanel::Reparent(parent);
+            was_detached_during_failure = GetContainingSizer() == nullptr;
+            return false;
+        }
+        bool refuse_reparent {true};
+        bool was_detached_during_failure {false};
+    };
+
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    auto home = std::make_unique<wxFrame>(nullptr, wxID_ANY, "process-home");
+    auto target = std::make_unique<wxFrame>(nullptr, wxID_ANY, "process-host");
+    auto* original_layout = new wxBoxSizer(wxVERTICAL);
+    home->SetSizer(original_layout);
+    target->SetSizer(new wxBoxSizer(wxVERTICAL));
+    auto* before = new wxPanel(home.get());
+    auto* process = new ProcessPanel(home.get());
+    auto* after = new wxPanel(home.get());
+    original_layout->Add(before);
+    original_layout->Add(process, 2, wxEXPAND | wxALL, 3);
+    original_layout->Add(after);
+    process->Hide();
+    process->SetName("native-process-controls");
+    const auto original_background = process->GetBackgroundColour();
+
+    WindowMountLease lease;
+    auto check_original_layout = [&] {
+        CHECK(process->GetParent() == home.get());
+        CHECK(process->GetContainingSizer() == original_layout);
+        CHECK_FALSE(process->IsShown());
+        CHECK(process->GetName() == "native-process-controls");
+        CHECK(process->GetBackgroundColour() == original_background);
+        REQUIRE(original_layout->GetItemCount() == 3);
+        CHECK(original_layout->GetItem(size_t(0))->GetWindow() == before);
+        auto* process_item = original_layout->GetItem(size_t(1));
+        CHECK(process_item->GetWindow() == process);
+        CHECK(process_item->GetProportion() == 2);
+        CHECK(process_item->GetFlag() == (wxEXPAND | wxALL));
+        CHECK(process_item->GetBorder() == 3);
+        CHECK(original_layout->GetItem(size_t(2))->GetWindow() == after);
+        CHECK(target->GetSizer()->GetItemCount() == 0);
+    };
+
+    CHECK_FALSE(lease.mount(process, target.get(), 0).has_value());
+    CHECK(process->was_detached_during_failure);
+    CHECK_FALSE(lease.active());
+    check_original_layout();
+
+    process->refuse_reparent = false;
+    const auto first = lease.mount(process, target.get(), 0);
+    REQUIRE(first.has_value());
+    REQUIRE(lease.restore(*first));
+    const auto current = lease.mount(process, target.get(), 0);
+    REQUIRE(current.has_value());
+    CHECK(lease.mount(process, target.get(), 0) == current);
+    CHECK_FALSE(lease.restore(*first));
+    CHECK(process->GetParent() == target.get());
+    CHECK(target->GetSizer()->GetItemCount() == 1);
+    REQUIRE(lease.restore(*current));
+    check_original_layout();
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "WORKSPACE-SLICE-GCODE-PLATES",
+  "title": "直出随盘位和切片结果有效性更新",
+  "source": {
+    "path": "Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210",
+    "label": "WORKSPACE-TABS 切片入口验收"
+  },
+  "fixture": "workspace-tabs-two-plate-v1",
+  "steps": [
+    {
+      "action": "workspace_slice.export_two_plates",
+      "expect": [
+        "workspace_slice.exported_current_plate"
+      ]
+    },
+    {
+      "action": "workspace_slice.invalidate_and_recover",
+      "expect": [
+        "workspace_slice.export_recovers"
+      ]
+    }
+  ],
+  "execution": "supervised",
+  "profile": "offline"
+}

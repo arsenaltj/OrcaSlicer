@@ -1,3 +1,13 @@
+# WORKSPACE-TABS｜切片侧栏同宽
+
+**焦点**　智能切片与 Orca 原生切片侧栏均为 372 DIP。Windows Release、8 项定向测试及 3120 × 2080／200% 最大化单行、窄窗回退、热切 150% → 200% 和单双盘导出已实测。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-sidebar-width-20261211) · [实窗报告](../../.tmp/dev/evidence/workspace-sidebar-width-20261211/index.html)
+
+**返回点**　切片导出入口的 100%／125% 与 U 盘回归、初始取景两机对照和 PR #106 剩余项保留在各自记录。 [导出](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210) · [取景](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-camera-audit-20261211)
+
+**下一步**　用目标笔记本的日常缩放复核单行条件、长名称和热切 DPI 后的搜索及滚动。改动已合入 `codex/team/integration` 最后一笔本地提交。 [Windows 验收程序](<../../.tmp/dev/run/Honor Forge Studio.exe>)
+
+---
+
 # PR #106｜外部 3MF 美颜保存
 
 **主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地修复。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-external-3mf-paint-20261209)
@@ -98,12 +108,23 @@
 
 ---
 
+# 工作台原生切片三处控件接入（2026-12-09）
+
+**主线**　[原生控件可行性与拟验收范围](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-native-controls-20261209)。
+**本轮**　24 项 Windows 用例通过，16 双槽回读、19 热切 DPI、21 同一工程往返和正常关闭均已补验。最终 Release 同步到 `.tmp/dev/run`，系统缩放已恢复 200%。[逐项证据](../../.tmp/dev/evidence/workbench-native-controls-20261209/index.html)。
+**未结**　本轮计划用例已结清。高级创作审查沿原记录跟踪。
+**下一步**　以完成验收的 Windows Release 运行树为交接版本。
+**计划变更**　主计划记录最终构建、实窗及集成检查。
+
+---
+
 # UX/ADVANCED-MULTIVIEW-20261107｜智能与高级创作 PR #104（2026-12-08）
 
 **主线**　[同步、验证和审查状态](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-pr-104-20261208)。
 **本轮**　`PR105-001` 已修复并通过 Windows 实窗验收。旧主图在重开历史、新尝试及停止后均可见，3D 计划引用原版本。C++ 125 项、Sidecar 118 项通过。[验收证据](../../.tmp/dev/evidence/pr105-pure-text-fix-20261209/index.html)。
-**未结**　当前修复候选待提交，其他原审查条目继续按主计划跟踪。
-**下一步**　需要提交时复核当前工作区差异及验收版本。
+**未结**　`PR105-002` 和 `PR105-003` 沿原处置跟踪。
+**下一步**　使用本地 `.tmp/dev/run` 运行已合入版本。
+**计划变更**　PR #107 已合入。Windows Release 运行树已更新到远端集成 `7cca436b80`，启动和 Python 环境检查通过。[构建记录](../../.tmp/dev/logs/20261209-113507-303/result.json)。
 
 ---
 

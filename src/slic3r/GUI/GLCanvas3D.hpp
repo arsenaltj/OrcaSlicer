@@ -398,6 +398,7 @@ class GLCanvas3D
         static float get_cursor_z_relative(const GLCanvas3D& canvas);
         static bool bar_rect_contains(const GLCanvas3D& canvas, float x, float y);
         static Rect get_bar_rect_screen(const GLCanvas3D& canvas);
+        static float bars_screen_width(const GLCanvas3D& canvas);
         static float get_overlay_window_width() { return LayersEditing::s_overlay_window_width; }
         // Orca: the width taken by the bars beyond the first one, which notifications have to clear too.
         float extra_bars_width() const { return m_enabled && m_bar_object_ids.size() > 1 ? float(m_bar_object_ids.size() - 1) * THICKNESS_BAR_WIDTH : 0.0f; }
@@ -771,6 +772,8 @@ private:
     //BBS: GUI refactor: GLToolbar
     mutable GLToolbar m_main_toolbar;
     bool m_compact_slicing_tools {false};
+    bool m_native_slicing_tools {false};
+    bool m_native_slicing_toolbar_wrapped {false};
     bool m_workbench_plate_focus {false};
     std::function<bool()> m_workbench_can_select_plate;
     std::function<void(ObjectID)> m_workbench_select_plate;
@@ -1274,12 +1277,13 @@ public:
     }
     // Temporary presentation only; native toolbar availability is restored
     // exactly when leaving the AI page or switching to the native tab.
+    void show_native_slicing_tools(bool show);
     void use_compact_slicing_tools(bool compact) {
         if (compact == m_compact_slicing_tools) return;
         m_compact_slicing_tools = compact;
         if (compact) m_saved_slicing_tools = {m_main_toolbar.is_enabled(), m_sel_plate_toolbar.is_enabled(),
             m_assemble_view_toolbar.is_enabled(), m_return_toolbar.is_enabled(), m_separator_toolbar.is_enabled()};
-        m_main_toolbar.set_enabled(compact ? false : m_saved_slicing_tools[0]);
+        m_main_toolbar.set_enabled((!compact || m_native_slicing_tools) && m_saved_slicing_tools[0]);
         m_sel_plate_toolbar.set_enabled(compact ? false : m_saved_slicing_tools[1]);
         m_assemble_view_toolbar.set_enabled(compact ? false : m_saved_slicing_tools[2]);
         m_return_toolbar.set_enabled(compact ? false : m_saved_slicing_tools[3]);
@@ -1327,6 +1331,9 @@ public:
     void select_plate();
     //BBS: GUI refactor: GLToolbar&&gizmo
     int get_main_toolbar_offset() const;
+    bool native_slicing_toolbar_wrapped() const { return m_native_slicing_toolbar_wrapped; }
+    Vec2f wrapped_gizmo_toolbar_origin() const;
+    float native_slicing_toolbar_available_width() const;
     // ORCA the top toolbar row: main toolbar, separator, gizmo bar and assemble view toolbar (not the collapse toolbar)
     float get_top_toolbar_width() const;
     float get_top_toolbar_height() const;

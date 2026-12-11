@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "WORKSPACE-SLICE-PRINT-EXPORT",
+  "title": "打印确认仍可导出并返回同一预览",
+  "source": {
+    "path": "Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210",
+    "label": "WORKSPACE-TABS 切片入口验收"
+  },
+  "fixture": "multicolor-3mf-native-v1",
+  "steps": [
+    {
+      "action": "workspace_slice.check_print_export",
+      "expect": [
+        "workspace_slice.print_export_return"
+      ]
+    }
+  ],
+  "execution": "supervised",
+  "profile": "offline"
+}

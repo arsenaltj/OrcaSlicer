@@ -10,5 +10,9 @@
   "multicolor-3mf-native-v1": {
     "kind": "local-project",
     "description": "能在目标 Windows 运行版打开的多色 3MF 副本。记录来源、SHA-256、对象数、活动盘、槽位和预期 G-code 换色特征。"
+  },
+  "workspace-tabs-two-plate-v1": {
+    "kind": "local-project",
+    "description": "两盘刀路或高度可明显区分的 3MF 和一份保留空盘的项目副本。记录样本哈希、盘位、摆放、耗材颜色及预期层数。"
   }
 }

@@ -12,6 +12,7 @@
 #include "Tab.hpp"
 #include "GUI_ObjectTable.hpp"
 #include "GUI_ObjectList.hpp"
+#include "Redesign/NativeWorkspaceTheme.hpp"
 #include <wx/gdicmn.h>
 #include <wx/dc.h>
 #include <boost/log/trivial.hpp>
@@ -58,6 +59,12 @@
 
 namespace Slic3r {
 namespace GUI {
+
+static bool workbench_object_table()
+{
+    const auto* params = wxGetApp().params_panel();
+    return params && params->workbench_scroll_mounted();
+}
 static const int grid_cell_border_width = 2;
 static const int grid_cell_border_height = 2;
 static const int grid_cell_checkbox_size = 16;
@@ -2661,6 +2668,7 @@ void ObjectGridTable::OnSelectCell(int row, int col)
 
         wxGetApp().obj_list()->select_items(object_volume_ids);
     }
+    m_panel->refresh_workbench_theme();
     m_panel->m_side_window->Layout();
     //m_panel->m_side_window->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_ALWAYS);
     m_panel->m_side_window->Thaw();
@@ -2773,7 +2781,9 @@ ObjectTablePanel::ObjectTablePanel( wxWindow* parent, wxWindowID id, const wxPoi
 {
     //m_bg_colour = wxColour(0xfa, 0xfa, 0xfa);
     m_float_validator.SetRange(0, 100);
-    m_bg_colour = wxColour("#FFFFFF");
+    const bool workbench = workbench_object_table();
+    m_bg_colour = workbench ? RedesignTheme::panel_colour() : *wxWHITE;
+    if (workbench) m_workbench_theme = std::make_unique<NativeWorkspaceTheme>();
     //m_hover_colour = wxColour(61, 70, 72);
     SetBackgroundColour(m_bg_colour);
 
@@ -2802,7 +2812,7 @@ ObjectTablePanel::ObjectTablePanel( wxWindow* parent, wxWindowID id, const wxPoi
     m_side_window->SetScrollRate(0, FromDIP(20));
     m_page_sizer = new wxBoxSizer(wxVERTICAL);
     //m_page_top_sizer = new wxBoxSizer(wxHORIZONTAL);
-    m_side_window->SetBackgroundColour(wxColour(0xff, 0xff, 0xff));
+    m_side_window->SetBackgroundColour(m_bg_colour);
     m_side_window->SetSizer(m_page_sizer);
     m_side_window->SetScrollbars(1, FromDIP(20), 1, 2);
     //m_side_window->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_NEVER);
@@ -2848,7 +2858,7 @@ ObjectTablePanel::ObjectTablePanel( wxWindow* parent, wxWindowID id, const wxPoi
         });
 
     auto m_line_left = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(2, -1), wxTAB_TRAVERSAL);
-    m_line_left->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
+    m_line_left->SetBackgroundColour(workbench ? wxColour(64, 64, 69) : wxColour(0xA6, 0xa9, 0xAA));
 
 
     m_top_sizer->Add(m_object_grid, 1, wxEXPAND,0);
@@ -2860,6 +2870,11 @@ ObjectTablePanel::ObjectTablePanel( wxWindow* parent, wxWindowID id, const wxPoi
     SetFont(::Label::Body_13);
     SetSizer(m_top_sizer);
     Layout();
+}
+
+void ObjectTablePanel::refresh_workbench_theme()
+{
+    if (m_workbench_theme) m_workbench_theme->apply(m_side_window, {});
 }
 
 int ObjectTablePanel::init_bitmap()
@@ -2924,6 +2939,9 @@ int ObjectTablePanel::init_filaments_and_colors()
 void ObjectTablePanel::load_data()
 {
     int rows, cols;
+    const bool workbench = bool(m_workbench_theme);
+    const wxColour surface = workbench ? m_bg_colour : StateColor::darkModeColorFor(*wxWHITE);
+    const wxColour text = workbench ? RedesignTheme::primary_text_colour() : StateColor::darkModeColorFor(*wxBLACK);
 
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(", enter");
     m_object_grid_table->construct_object_configs(m_object_grid);
@@ -2957,8 +2975,8 @@ void ObjectTablePanel::load_data()
     m_object_grid->SetColLabelValue(ObjectGridTable::col_speed_perimeter, _L("Outer wall speed"));
     m_object_grid->SetColLabelValue(ObjectGridTable::col_speed_perimeter_reset, "");
     m_object_grid->SetLabelFont(Label::Head_13);
-    m_object_grid->SetLabelTextColour(StateColor::darkModeColorFor(wxColour("#363636")));
-    m_object_grid->SetLabelBackgroundColour( StateColor::darkModeColorFor(wxColour("#D9D9D9")));
+    m_object_grid->SetLabelTextColour(workbench ? text : StateColor::darkModeColorFor(wxColour("#363636")));
+    m_object_grid->SetLabelBackgroundColour(workbench ? wxColour(57, 57, 62) : StateColor::darkModeColorFor(wxColour("#D9D9D9")));
 #else
     m_object_grid->HideColLabels();
 #endif
@@ -2974,8 +2992,8 @@ void ObjectTablePanel::load_data()
     wxGridCellAttr *attr;
     attr = new wxGridCellAttr;
     //attr->SetBackgroundColour(wxColour(191, 191, 255));
-    attr->SetBackgroundColour(*wxWHITE);
-    attr->SetTextColour(*wxBLACK);
+    attr->SetBackgroundColour(workbench ? surface : *wxWHITE);
+    attr->SetTextColour(workbench ? text : *wxBLACK);
     attr->SetAlignment(wxALIGN_LEFT, wxALIGN_CENTRE);
     attr->SetReadOnly(true);
     m_object_grid->SetRowAttr (0, attr);
@@ -2996,10 +3014,14 @@ void ObjectTablePanel::load_data()
 
     //m_object_grid->SetSelectionForeground(wxColour(0xDB,0xFD,0xE7));
     //m_object_grid->SetSelectionBackground(*wxWHITE);
-    m_object_grid->SetDefaultCellBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
-    m_object_grid->SetSelectionBackground(StateColor::darkModeColorFor(wxColour("#BFE1DE"))); // its not fully working since background of control's covers cell 
-
-    m_object_grid->SetCellHighlightColour(StateColor::darkModeColorFor(wxColour("#009688")));
+    m_object_grid->SetDefaultCellBackgroundColour(surface);
+    m_object_grid->SetSelectionBackground(workbench ? wxColour(79, 71, 51) : StateColor::darkModeColorFor(wxColour("#BFE1DE")));
+    if (workbench) {
+        m_object_grid->SetDefaultCellTextColour(text);
+        m_object_grid->SetSelectionForeground(text);
+        m_object_grid->GetGridWindow()->SetBackgroundColour(surface);
+    }
+    m_object_grid->SetCellHighlightColour(workbench ? RedesignTheme::accent_colour() : StateColor::darkModeColorFor(wxColour("#009688")));
     m_object_grid->SetCellHighlightPenWidth(FromDIP(1));
     m_object_grid->SetCellHighlightROPenWidth(FromDIP(1)); // Highlight for read-only cells
 
@@ -3015,8 +3037,8 @@ void ObjectTablePanel::load_data()
             m_object_grid->SetCellAlignment(row, col, grid_col->horizontal_align, wxALIGN_CENTRE );
             m_object_grid->SetCellOverflow(row, col, false);
             //m_object_grid->SetCellBackgroundColour (row, col, *wxLIGHT_GREY);
-            m_object_grid->SetCellBackgroundColour (row, col, StateColor::darkModeColorFor(*wxWHITE));
-            m_object_grid->SetCellTextColour(row, col,StateColor::darkModeColorFor(wxColour(*wxBLACK)));
+            m_object_grid->SetCellBackgroundColour(row, col, surface);
+            m_object_grid->SetCellTextColour(row, col, text);
             //set the render and editor
             if (grid_col->b_icon) {
                 m_object_grid->SetCellRenderer(row, col, new GridCellIconRenderer());
@@ -3197,7 +3219,7 @@ void ObjectTablePanel::load_data()
     }
 
 
-    m_object_grid->SetGridLineColour(*wxWHITE);
+    m_object_grid->SetGridLineColour(workbench ? wxColour(65, 65, 70) : *wxWHITE);
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(", finished, got %1% rows, %2% cols") %m_object_grid_table->GetNumberRows() %m_object_grid_table->GetNumberCols() ;
 }
 
@@ -3368,7 +3390,8 @@ ObjectTableDialog::ObjectTableDialog(wxWindow* parent, Plater* platerObj, Model 
     //m_top_sizer = new wxBoxSizer( wxVERTICAL );
 
     //m_panel = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize);
-    SetBackgroundColour(*wxWHITE);
+    const bool workbench = workbench_object_table();
+    SetBackgroundColour(workbench ? RedesignTheme::panel_colour() : *wxWHITE);
     SetMinSize(wxSize(-1, FromDIP(480)));
 
     //m_static_title = new wxStaticText( m_panel, wxID_ANY, wxT("Totally Objects, Parts"), wxDefaultPosition, wxDefaultSize, 0 );
@@ -3388,11 +3411,11 @@ ObjectTableDialog::ObjectTableDialog(wxWindow* parent, Plater* platerObj, Model 
 
     //top line
     auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 2), wxTAB_TRAVERSAL);
-    m_line_top->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
+    m_line_top->SetBackgroundColour(workbench ? wxColour(64, 64, 69) : wxColour(0xA6, 0xa9, 0xAA));
     m_main_sizer->Add(m_line_top, 0, wxEXPAND, 0);
 
     m_obj_panel = new ObjectTablePanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE, wxEmptyString, m_plater, m_model);
-    m_obj_panel->SetBackgroundColour(*wxWHITE);
+    m_obj_panel->SetBackgroundColour(GetBackgroundColour());
     //m_top_sizer->Add(m_obj_panel, 1, wxALL | wxEXPAND, 5);
 
     wxSize panel_size = m_obj_panel->get_init_size();
@@ -3533,7 +3556,16 @@ GridCellTextEditor::~GridCellTextEditor() {}
 void GridCellTextEditor::Create(wxWindow *parent, wxWindowID id, wxEvtHandler *evtHandler)
 {
     ::TextInput *text_input = new ::TextInput(parent, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition, wxSize(-1, -1), wxTE_PROCESS_ENTER);
-    m_control               = text_input;
+    if (workbench_object_table()) {
+        const wxColour surface(70, 70, 73);
+        const auto text = RedesignTheme::primary_text_colour();
+        text_input->SetBackgroundColour(surface);
+        text_input->SetBackgroundColor(surface);
+        text_input->SetTextColor(text);
+        text_input->GetTextCtrl()->SetBackgroundColour(surface);
+        text_input->GetTextCtrl()->SetForegroundColour(text);
+    }
+    m_control = text_input;
     wxGridCellEditor::Create(parent, id, evtHandler);
 }
 
@@ -3562,19 +3594,28 @@ void GridCellTextEditor::BeginEdit(int row, int col, wxGrid *grid)
     Text()->GetTextCtrl()->SetInsertionPointEnd();
     
 
-    m_control->Bind(wxEVT_TEXT_ENTER, [grid](wxCommandEvent &e) {
-        grid->HideCellEditControl();
-        grid->SaveEditControlValue();
-        e.Skip();
-    });
-
-    m_control->Bind(wxEVT_CHAR_HOOK, [grid](wxKeyEvent &e) {
-		if (e.GetKeyCode() == WXK_ESCAPE) {
+    m_cancel_edit = false;
+    if (!m_grid_events_bound) {
+        m_grid_events_bound = true;
+        m_control->Bind(wxEVT_TEXT_ENTER, [grid](wxCommandEvent &e) {
             grid->HideCellEditControl();
             grid->SaveEditControlValue();
-		}
-        e.Skip();
-    });
+            e.Skip();
+        });
+        m_control->Bind(wxEVT_CHAR_HOOK, [this, grid](wxKeyEvent &e) {
+            if (e.GetKeyCode() == WXK_ESCAPE) {
+                if (workbench_object_table()) {
+                    // Disabling the grid editor calls EndEdit. Suppress the commit for Esc.
+                    m_cancel_edit = true;
+                    grid->DisableCellEditControl();
+                    return;
+                }
+                grid->HideCellEditControl();
+                grid->SaveEditControlValue();
+            }
+            e.Skip();
+        });
+    }
 }
 
 bool GridCellTextEditor::EndEdit(int row, int col, const wxGrid *grid, const wxString &WXUNUSED(oldval), wxString *newval)
@@ -3585,6 +3626,7 @@ bool GridCellTextEditor::EndEdit(int row, int col, const wxGrid *grid, const wxS
 
     wxCHECK_MSG(m_control, false, "wxGridCellTextEditor must be created first!");
 
+    if (m_cancel_edit) return false;
     const wxString value = Text()->GetTextCtrl()->GetValue();
     if (value == m_value) return false;
 

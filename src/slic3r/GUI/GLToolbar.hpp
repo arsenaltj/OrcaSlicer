@@ -380,6 +380,7 @@ public:
 
     bool is_enabled() const { return m_enabled; }
     void set_enabled(bool enable) { m_enabled = enable; }
+    void clear_mouse_interaction() { m_mouse_capture.reset(); }
     void set_dark_mode(bool dark) {
         if (m_dark_mode == dark) return;
         m_dark_mode = dark;

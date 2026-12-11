@@ -830,14 +830,15 @@ void Field::sys_color_changed()
 #endif
 }
 
-std::vector<std::deque<wxWindow *>**> spools;
-std::vector<std::deque<wxWindow *>*> spools2;
+using FieldWindowPool = std::deque<std::pair<wxWindow*, int>>;
+std::vector<FieldWindowPool**> spools;
+std::vector<FieldWindowPool*> spools2;
 
 void switch_window_pools()
 {
     for (auto p : spools) {
         spools2.push_back(*p);
-        *p = new std::deque<wxWindow*>;
+        *p = new FieldWindowPool;
     }
 }
 
@@ -854,26 +855,33 @@ struct Builder
 {
     Builder()
     {
-        pool_ = new std::deque<wxWindow*>;
+        pool_ = new FieldWindowPool;
         spools.push_back(&pool_);
     }
 
     template<typename... Args>
     T *build(wxWindow * p, Args ...args)
     {
-        if (pool_->empty()) {
-            auto t = new T(p, args...);
-            t->SetClientData(pool_);
-            return t;
+        const int target_scale = p->FromDIP(100);
+        while (!pool_->empty()) {
+            const auto [window, cached_scale] = pool_->front();
+            pool_->pop_front();
+            if (cached_scale != target_scale) {
+                // Detached fields keep their measured input heights from the previous DPI.
+                window->Destroy();
+                continue;
+            }
+            auto* field = static_cast<T*>(window);
+            field->Reparent(p);
+            field->Enable();
+            field->Show();
+            return field;
         }
-        auto t = dynamic_cast<T*>(pool_->front());
-        pool_->pop_front();
-        t->Reparent(p);
-        t->Enable();
-        t->Show();
-        return t;
+        auto* field = new T(p, args...);
+        field->SetClientData(pool_);
+        return field;
     }
-    std::deque<wxWindow*>* pool_;
+    FieldWindowPool* pool_;
 };
 
 struct wxEventFunctorRef
@@ -921,9 +929,10 @@ void free_window(wxWindow *win)
     win->Hide();
     if (auto sizer = win->GetContainingSizer())
         sizer->Clear();
+    const int field_scale = win->FromDIP(100);
     win->Reparent(wxGetApp().mainframe);
-    if (win->GetClientData())
-        reinterpret_cast<std::deque<wxWindow *>*>(win->GetClientData())->push_back(win);
+    if (auto* pool = static_cast<FieldWindowPool*>(win->GetClientData()))
+        pool->emplace_back(win, field_scale);
 #else
     delete win;
 #endif

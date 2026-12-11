@@ -13,6 +13,7 @@
 #include "AssetsWorkspace.hpp"
 #include "AssetsWorkspacePolicy.hpp"
 #include "RedesignSlicingControls.hpp"
+#include "NativeSlicingControls.hpp"
 #include "RedesignSlicingDetails.hpp"
 #include "RedesignSlicingTools.hpp"
 #include "PrinterWorkspace.hpp"
@@ -24,6 +25,9 @@
 #include "../AI/ModelGeneration/WorkbenchImportPresentation.hpp"
 #include "../AI/SmartSlicing/SmartSlicingFeatureHost.hpp"
 #include "../AI/Orca/OrcaTrialSliceExecutor.hpp"
+#include "../AI/Orca/OrcaPrintConfirmation.hpp"
+#include "../AI/Orca/OrcaSmartSlicingAdapter.hpp"
+#include "libslic3r/Utils.hpp"
 #include "../GUI_App.hpp"
 #include "../I18N.hpp"
 #include "../ImGuiWrapper.hpp"
@@ -51,6 +55,7 @@
 #include <wx/button.h>
 #include <wx/glcanvas.h>
 #include <wx/msgdlg.h>
+#include <wx/menu.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -65,9 +70,12 @@
 #include <cmath>
 #include <cstdlib>
 #include <sstream>
+#include <utility>
 
 namespace Slic3r::GUI {
 namespace {
+
+constexpr int slicing_sidebar_width_dip = 372;
 using namespace AI::SmartSlicing;
 
 std::optional<SlicePreviewIdentity> current_preview_result(Plater* plater)
@@ -422,22 +430,27 @@ void RedesignShell::mount_custom_process(bool visible)
 {
     auto* parameters = wxGetApp().params_panel();
     if (!m_custom_process_content || !parameters) return;
+    auto& sidebar = m_plater->sidebar();
     if (visible && !m_custom_process_mount.active()) {
-        if (!m_custom_process_mount.mount(parameters, m_custom_process_content, 0)) return;
+        if (!m_custom_process_mount.mount(sidebar.process_controls(), m_custom_process_content, 0)) return;
+        sidebar.use_workbench_process_layout(true);
         parameters->set_workbench_scroll_host(m_slicing_scroll);
-        static constexpr ConfigOptionMode modes[] = {comSimple, comAdvanced, comExpert};
-        parameters->set_workbench_process_mode(modes[m_custom_process_level]);
-        parameters->Show();
         parameters->OnActivate();
         refresh_native_theme();
     } else if (!visible && m_custom_process_mount.active()) {
+        sidebar.dismiss_object_search();
+        sidebar.use_workbench_process_layout(false);
         parameters->set_workbench_scroll_host(nullptr);
         m_native_theme.restore();
-        parameters->set_workbench_process_mode(-1);
         m_custom_process_mount.restore();
     }
-    if (m_custom_process_content->Show(visible && m_custom_process_mount.active()))
+    const bool mounted = visible && m_custom_process_mount.active();
+    if (m_custom_process_content->Show(mounted))
         m_custom_process_content->InvalidateBestSize();
+    if (m_slicing_settings) {
+        const wxSize minimum = m_slicing_settings->FromDIP(wxSize(slicing_sidebar_width_dip, -1));
+        if (m_slicing_settings->GetMinSize() != minimum) m_slicing_settings->SetMinSize(minimum);
+    }
     if (m_smart_slicing_content) m_smart_slicing_content->Show(!visible);
     if (m_slicing_scroll) m_slicing_scroll->Layout();
 }
@@ -480,9 +493,6 @@ void RedesignShell::build_model_workflow()
                 navigation->Add(field, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
             };
             add_navigation(m_native_return_ai, _L("← 智能切片"), [](auto& shell) { shell.select_slicing_tab(false); });
-            add_navigation(m_native_return_overview, _L("返回工作台"), [](auto& shell) {
-                shell.return_model_overview();
-            });
             add_navigation(m_native_prepare, _L("Prepare"), [](auto& shell) { shell.show_model_view(ModelView::Slicing); });
             add_navigation(m_native_preview, _L("Preview"), [](auto& shell) { shell.show_model_view(ModelView::Preview); });
             frame->mount_native_workspace_tools(host);
@@ -493,20 +503,10 @@ void RedesignShell::build_model_workflow()
     auto* settings = m_slicing_settings = new WorkbenchPanel(m_slicing_page, true);
     settings->SetBackgroundColour(wxColour(34,34,38));
     static_cast<WorkbenchPanel*>(settings)->set_corner_radius(12);
-    settings->SetMinSize(FromDIP(wxSize(344, -1)));
+    settings->SetMinSize(settings->FromDIP(wxSize(slicing_sidebar_width_dip, -1)));
     auto* root = new wxBoxSizer(wxVERTICAL);
     settings->SetSizer(root);
     row->Add(settings, 0, wxEXPAND | wxRIGHT, FromDIP(12));
-    m_slice_return_overview = command(settings, _L("← 返回工作台"));
-    m_slice_return_overview->SetName("slicing-return-model-overview");
-    m_slice_return_overview->SetMinSize(FromDIP(wxSize(-1,40)));
-    m_slice_return_overview->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { return_model_overview(); });
-    root->Add(m_slice_return_overview, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(16));
-    m_slice_save = command(settings, _L("保存工程（3MF）"));
-    m_slice_save->SetToolTip(_L("保存模型、耗材颜色、摆放和打印参数；G-code 需切片后单独导出。"));
-    root->AddSpacer(FromDIP(8));
-    root->Add(m_slice_save, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(16));
-    m_slice_save->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { save_print_project(); });
     auto* scroll = m_slicing_scroll = new WorkbenchScrolledWindow(settings, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     scroll->SetBackgroundColour(RedesignTheme::panel_colour());
     scroll->SetScrollRate(0, FromDIP(12));
@@ -596,19 +596,19 @@ void RedesignShell::build_model_workflow()
     m_ai_slicing_controls->SetBackgroundColour(slicing_control_colour());
     auto* ai = new wxBoxSizer(wxVERTICAL);
     m_ai_slicing_controls->SetSizer(ai);
-    m_slicing_mode = new WorkbenchPaletteChoice(m_ai_slicing_controls);
-    m_slicing_mode->SetName(_L("切片模式"));
-    m_slicing_mode->set_minimum_height(48);
-    m_slicing_mode->set_corner_radius(8);
-    m_slicing_mode->SetBackgroundColour(slicing_control_colour());
-    m_slicing_mode->Append(_L("智能切片"));
-    m_slicing_mode->Append(_L("Orca原生切片"));
-    m_slicing_mode->SetSelection(0);
-    ai->Add(m_slicing_mode, 0, wxEXPAND | wxALL, FromDIP(8));
-    m_slicing_mode->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
-        select_slicing_tab(m_slicing_mode->GetSelection() == 1);
-        m_slicing_mode->SetSelection(m_native_slicing ? 1 : 0);
-    });
+    auto* tabs = new wxBoxSizer(wxHORIZONTAL);
+    m_ai_slicing_tab = new SlicingModeButton(m_ai_slicing_controls, _L("智能切片"));
+    m_native_slicing_tab = new SlicingModeButton(m_ai_slicing_controls, _L("Orca原生切片"));
+    auto* divider = new wxPanel(m_ai_slicing_controls);
+    divider->SetBackgroundColour(wxColour(8, 8, 10));
+    divider->SetMinSize(FromDIP(wxSize(2, 24)));
+    tabs->Add(m_ai_slicing_tab, 1, wxEXPAND);
+    tabs->Add(divider, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(4));
+    tabs->Add(m_native_slicing_tab, 1, wxEXPAND);
+    ai->Add(tabs, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
+    ai->AddSpacer(FromDIP(8));
+    m_ai_slicing_tab->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { select_slicing_tab(false); });
+    m_native_slicing_tab->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { select_slicing_tab(true); });
 
     m_smart_slicing_content = new wxPanel(m_ai_slicing_controls);
     m_smart_slicing_content->SetBackgroundColour(slicing_control_colour());
@@ -684,20 +684,9 @@ void RedesignShell::build_model_workflow()
             weak->refresh_native_theme();
         }
     });
-    auto* setting_level = new ComboBox(m_custom_process_content, wxID_ANY, wxEmptyString,
-        wxDefaultPosition, FromDIP(wxSize(-1, 28)), 0, nullptr, wxCB_READONLY);
-    setting_level->Append(_L("Simple settings"));
-    setting_level->Append(_L("Advanced settings"));
-    setting_level->Append(_L("Expert settings"));
-    setting_level->SetSelection(0);
-    setting_level->SetName("custom-slicing-settings-level");
-    setting_level->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& event) {
-        m_custom_process_level = std::clamp(event.GetSelection(), 0, 2);
-        static constexpr ConfigOptionMode modes[] = {comSimple, comAdvanced, comExpert};
-        if (auto* params = wxGetApp().params_panel()) params->set_workbench_process_mode(modes[m_custom_process_level]);
-        refresh_native_theme();
+    m_custom_process_content->Bind(EVT_OBJECT_LAYER_CONTROLS_REBUILT, [weak](wxCommandEvent&) {
+        if (weak) weak->refresh_native_theme();
     });
-    custom_content->Add(setting_level, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
     ai->Add(m_custom_process_content, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
     m_custom_process_content->Hide();
     m_slice_cancel = slicing_link(settings, _L("取消分析"));
@@ -742,7 +731,22 @@ void RedesignShell::build_model_workflow()
     root->Add(m_slice_start, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(16));
     controls->Add(m_ai_slicing_controls,0,wxEXPAND);
     m_slice_start->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { start_workbench_slice(); });
-    m_slice_print = command(settings, _L("去打印"), true);
+    m_slice_actions = new wxPanel(settings);
+    m_slice_actions->SetBackgroundColour(settings->GetBackgroundColour());
+    m_slice_actions->SetSizer(new wxBoxSizer(wxHORIZONTAL));
+    m_slice_export = command(m_slice_actions, _L("导出文件 ▾"));
+    m_slice_export->SetName("slicing-export-menu");
+    static_cast<WorkbenchButton*>(m_slice_export)->SetCornerRadius(FromDIP(12));
+    m_slice_export->Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+        static_cast<WorkbenchButton*>(m_slice_export)->SetCornerRadius(FromDIP(12));
+        m_slice_export->SetMinSize(FromDIP(wxSize(-1,48)));
+        event.Skip();
+    });
+    m_slice_export->SetMinSize(FromDIP(wxSize(-1, 48)));
+    m_slice_export->Hide();
+    m_slice_export->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { open_slice_export_menu(); });
+    m_slice_actions->GetSizer()->Add(m_slice_export, 0, wxEXPAND | wxRIGHT, FromDIP(8));
+    m_slice_print = command(m_slice_actions, _L("去打印"), true);
     static_cast<WorkbenchButton*>(m_slice_print)->SetCornerRadius(FromDIP(12));
     static_cast<WorkbenchButton*>(m_slice_print)->SetBackgroundColor(StateColor(
         std::pair<wxColour,int>(wxColour(100,82,38),StateColor::Disabled),
@@ -750,7 +754,12 @@ void RedesignShell::build_model_workflow()
         std::pair<wxColour,int>(RedesignTheme::accent_colour(),StateColor::Normal)));
     m_slice_print->SetMinSize(FromDIP(wxSize(-1,48)));
     m_slice_print->Disable();
-    root->Add(m_slice_print, 0, wxEXPAND | wxALL, FromDIP(16));
+    m_slice_actions->GetSizer()->Add(m_slice_print, 1, wxEXPAND);
+    root->Add(m_slice_actions, 0, wxEXPAND | wxALL, FromDIP(16));
+    settings->Bind(wxEVT_SIZE, [weak](wxSizeEvent& event) {
+        event.Skip();
+        if (weak) weak->layout_slice_actions();
+    });
     m_slice_print->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { open_print_preparation(); });
     auto* return_slice = m_return_slice = command(settings, _L("返回切片参数"));
     return_slice->Hide();
@@ -758,6 +767,7 @@ void RedesignShell::build_model_workflow()
     auto* canvas_host = new wxPanel(m_slicing_page, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                     wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
     auto* canvas_sizer = new wxBoxSizer(wxVERTICAL);
+    canvas_host->SetBackgroundColour(RedesignTheme::background_colour());
     canvas_host->SetSizer(canvas_sizer);
     m_native_plater_host = new wxPanel(canvas_host);
     m_native_plater_host->SetBackgroundColour(RedesignTheme::background_colour());
@@ -765,21 +775,6 @@ void RedesignShell::build_model_workflow()
     m_native_plater_host->SetMinSize(wxSize(1, 1));
     m_native_plater_host->SetSizer(new wxBoxSizer(wxVERTICAL));
     canvas_sizer->Add(m_native_plater_host, 1, wxEXPAND);
-    m_slice_empty = new wxPanel(canvas_host);
-    m_slice_empty->SetBackgroundColour(wxColour(31, 31, 35));
-    m_slice_empty->SetMinSize(FromDIP(wxSize(-1, 85)));
-    auto* empty_sizer = new wxBoxSizer(wxVERTICAL);
-    m_slice_empty->SetSizer(empty_sizer);
-    auto* empty_title = new wxStaticText(m_slice_empty, wxID_ANY, _L("暂无切片工程"));
-    RedesignTheme::style_text(empty_title, RedesignTheme::primary_text_colour(), 14);
-    auto* empty_action = command(m_slice_empty, _L("打开工作台"));
-    empty_action->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { navigate_to_workbench(); });
-    empty_sizer->AddStretchSpacer();
-    empty_sizer->Add(empty_title, 0, wxALIGN_CENTER | wxBOTTOM, FromDIP(12));
-    empty_sizer->Add(empty_action, 0, wxALIGN_CENTER);
-    empty_sizer->AddStretchSpacer();
-    canvas_sizer->Add(m_slice_empty, 0, wxEXPAND);
-    m_slice_empty->Hide();
     row->Add(canvas_host, 1, wxEXPAND);
     m_content_host->GetSizer()->Add(m_slicing_page, 1, wxEXPAND);
     m_slicing_page->Hide();
@@ -1120,9 +1115,20 @@ bool RedesignShell::block_workbench_navigation(bool leaves_workbench, std::funct
     return true;
 }
 
-void RedesignShell::return_model_overview()
+bool RedesignShell::navigate_to_workbench()
 {
-    navigate_to_workbench();
+    const bool from_slice = owns_model_workflow() && m_page_coordinator.page() == Page::Slice;
+    if (from_slice) {
+        m_workbench_slicing_return_guard = native_workspace_visible() && m_workbench_slicing_handoff &&
+            m_workbench_slicing_handoff->project_id == m_plater->model().id().id
+            ? OrcaWorkspaceAdapter(m_plater, {}).capture_import_guard() : std::function<bool()>{};
+    }
+    if (!show_model_view(ModelView::Workbench)) {
+        if (from_slice) m_workbench_slicing_return_guard = {};
+        return false;
+    }
+    if (from_slice) m_model_generation_host->request_return_overview();
+    return true;
 }
 
 bool RedesignShell::show_model_view(ModelView view)
@@ -1474,11 +1480,8 @@ void RedesignShell::refresh_workflow_layout()
     const bool model = m_page_coordinator.page() == Page::Model;
     const bool slicing = m_page_coordinator.page() == Page::Slice;
     const bool render_print = m_page_coordinator.page() == Page::Print && m_print_canvas_mounted;
-    const bool empty = slicing && !m_import_target_staged && m_plater->model().objects.empty() &&
-        !current_preview_result(m_plater);
     m_workbench_page->Show(presenting_workbench || (model && m_page_coordinator.view() == ModelView::Workbench));
     m_slicing_page->Show(slicing);
-    m_slice_empty->Show(empty);
     // Keep the native empty plate drawable during OpenGL startup. The shell
     // can reveal Workbench for a file only after Orca finishes that warmup.
     m_plater->Show(slicing || render_print);
@@ -1486,18 +1489,24 @@ void RedesignShell::refresh_workflow_layout()
     m_plater->get_current_canvas3D()->enable_render(slicing || render_print);
     if (slicing || render_print) m_plater->get_current_canvas3D()->set_as_dirty();
     m_slice_print->Show();
+    refresh_project_save_actions();
+    refresh_print_preparation_action();
     m_slice_start->Show();
     m_return_slice->Hide();
     if (m_slicing_host) m_slicing_host->set_workbench_active(slicing && !m_import_target_staged, !m_native_slicing);
-    const bool compact = render_print || slicing;
+    const auto controls = workbench_slicing_controls(slicing, render_print, m_native_slicing,
+        m_page_coordinator.view() == ModelView::Slicing);
+    const bool compact = controls.compact;
     if (compact && !m_plater->is_sidebar_collapsed()) m_plater->collapse_sidebar(true);
     m_plater->get_view3D_canvas3D()->use_compact_slicing_tools(compact);
     m_plater->get_preview_canvas3D()->use_compact_slicing_tools(compact);
-    m_plater->get_view3D_canvas3D()->set_workbench_plate_focus(slicing && m_page_coordinator.view() == ModelView::Slicing);
-    // Keep the native main toolbar and sidebar hidden, while exposing the
-    // model-editing Gizmo row and its numeric transform panel in AI slicing.
-    m_plater->get_view3D_canvas3D()->set_slicing_gizmos_visible(compact && !render_print);
-    m_plater->get_preview_canvas3D()->set_slicing_gizmos_visible(compact && !render_print);
+    const bool native = controls.native;
+    m_plater->get_view3D_canvas3D()->show_native_slicing_tools(native);
+    m_plater->get_preview_canvas3D()->show_native_slicing_tools(native);
+    m_plater->get_view3D_canvas3D()->set_workbench_plate_focus(controls.focus_plate);
+    // The compact workspace still presents the existing Gizmo controls.
+    m_plater->get_view3D_canvas3D()->set_slicing_gizmos_visible(controls.gizmos);
+    m_plater->get_preview_canvas3D()->set_slicing_gizmos_visible(controls.gizmos);
     m_plater->get_view3D_canvas3D()->suppress_gcode_window(compact);
     m_plater->get_preview_canvas3D()->suppress_gcode_window(compact);
     if (compact && !m_saved_collapse_toolbar) {
@@ -1506,7 +1515,7 @@ void RedesignShell::refresh_workflow_layout()
     } else if (!compact && m_saved_collapse_toolbar) {
         m_plater->get_collapse_toolbar().set_enabled(*m_saved_collapse_toolbar); m_saved_collapse_toolbar.reset();
     }
-    mount_custom_process(slicing && m_native_slicing);
+    mount_custom_process(native);
     if (!m_import_target_staged)
         if (auto* frame = dynamic_cast<MainFrame*>(wxGetTopLevelParent(this)))
             if (frame->topbar()) frame->topbar()->SetSlicingTitlebarMode(compact, false);
@@ -1746,12 +1755,32 @@ void RedesignShell::confirm_workbench_import(const AI::ModelImportRequest& reque
         return;
     }
     m_workbench_state = *current;
+    const auto return_guard = std::exchange(m_workbench_slicing_return_guard, {});
+    const auto& handoff = m_workbench_slicing_handoff;
+    const auto& project = m_plater->model();
+    if (handoff && return_guard && handoff->project_id == project.id().id &&
+        handoff->asset_path == request.artifact.local_path && handoff->asset_id == request.artifact.job_id &&
+        !handoff->checked_sha256.empty() && handoff->checked_sha256 == request.topology_check_sha256 &&
+        handoff->appearance_id == current->appearance_id && handoff->round_base == request.apply_round_base_preparation &&
+        std::any_of(project.objects.begin(), project.objects.end(), [&handoff](const auto* object) {
+            return object && object->id().id == handoff->object_id;
+        }) && return_guard() && m_import_session->advance(WorkbenchImportPhase::UpdatingView)) {
+        m_import_project_committed = true;
+        m_import_committed_object_id = handoff->object_id;
+        m_import_committed_model_path = handoff->asset_path;
+        m_import_committed_model_sha256 = handoff->checked_sha256;
+        BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] resumed current project object=" << handoff->object_id;
+        update_import_loading(WorkbenchImportPhase::UpdatingView);
+        request_initial_slicing_camera();
+        stage_import_target_view();
+        return;
+    }
     m_import_session->advance(WorkbenchImportPhase::Reading);
     update_import_loading(WorkbenchImportPhase::Reading);
     wxWeakRef<RedesignShell> weak(this);
     const auto session = m_import_session;
     const auto token = *m_import_transition;
-    CallAfter([weak, session, request, token] {
+    CallAfter([weak, session, request, token, appearance_id = current->appearance_id] {
         if (!weak || !session->valid() || weak->m_import_session != session || weak->m_import_transition != token) return;
         if (session->cancelled() || !weak->m_page_coordinator.transition().current(token)) {
             weak->finish_import_loading();
@@ -1764,7 +1793,7 @@ void RedesignShell::confirm_workbench_import(const AI::ModelImportRequest& reque
                         return;
                     weak->update_import_loading(phase, message);
                 },
-                [weak, session, token](const auto& result) {
+                [weak, session, request, token, appearance_id](const auto& result) {
                     if (!weak || !session->valid() || weak->m_import_session != session || weak->m_import_transition != token) return;
                     if (!result.imported()) {
                         weak->finish_import_loading();
@@ -1774,7 +1803,14 @@ void RedesignShell::confirm_workbench_import(const AI::ModelImportRequest& reque
                         return;
                     }
                     weak->m_import_project_committed = true;
-                    BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] project staged token=" << token;
+                    weak->m_import_committed_object_id = weak->m_plater->model().objects.back()->id().id;
+                    weak->m_import_committed_model_path = request.artifact.local_path;
+                    weak->m_import_committed_model_sha256 = request.topology_check_sha256;
+                    weak->m_workbench_slicing_handoff = WorkbenchSlicingHandoff{
+                        weak->m_plater->model().id().id, weak->m_import_committed_object_id,
+                        request.artifact.local_path, request.artifact.job_id, request.topology_check_sha256,
+                        appearance_id, request.apply_round_base_preparation};
+                    BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] project committed token=" << token;
                     weak->update_import_loading(WorkbenchImportPhase::UpdatingView);
                     weak->request_initial_slicing_camera();
                     weak->stage_import_target_view();
@@ -2121,14 +2157,152 @@ void RedesignShell::refresh_print_preparation_action()
 {
     if (!m_slice_print || m_presentation_stopping) return;
     const bool gcode_ready = OrcaPrinterAdapter(m_plater).snapshot().gcode_ready;
+    refresh_slice_export_action(slice_export_result_ready(gcode_ready));
     const bool available = can_open_print_preparation(gcode_ready);
     const bool changed = m_slice_print->Enable(available);
     const bool preview_pending = m_preview_transition.has_value();
     const bool label_changed = set_control_label(m_slice_print,
         preview_pending ? _L("正在准备切片预览…") : _L("去打印"));
+    if (label_changed) layout_slice_actions();
     if (changed || label_changed)
         BOOST_LOG_TRIVIAL(info) << "[PrintPreparation] available=" << available
             << " gcode_ready=" << gcode_ready << " preview_pending=" << preview_pending;
+}
+
+bool RedesignShell::slice_export_result_ready(bool gcode_ready) const
+{
+    if (!m_plater || m_page_coordinator.page() != Page::Slice || m_page_coordinator.view() != ModelView::Preview ||
+        m_plater->printer_technology() != ptFFF || m_plater->only_gcode_mode() ||
+        !can_open_print_preparation(gcode_ready))
+        return false;
+    const auto identity = current_preview_result(m_plater);
+    return identity && m_plater->is_preview_shown() && m_plater->is_preview_loaded() &&
+        m_plater->get_preview_canvas3D()->get_gcode_viewer().loaded_result_id() == identity->result_id;
+}
+
+bool RedesignShell::has_slice_export_project() const
+{
+    return m_page_coordinator.page() == Page::Slice && m_plater && !m_import_target_staged &&
+        !m_plater->model().objects.empty();
+}
+
+void RedesignShell::refresh_slice_export_action(bool result_ready)
+{
+    // Native menus and file pickers pump refresh events. Keep their owner stable until they close.
+    if (!m_slice_export || m_slice_export_active) return;
+    const bool has_project = has_slice_export_project();
+    const auto* plate = has_project ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
+    if (!plate || (m_slice_export_preview && m_slice_export_preview->plate_id != plate->id().id))
+        m_slice_export_preview.reset();
+    if (result_ready) m_slice_export_preview = current_preview_result(m_plater);
+    const auto state = slice_export_menu_state(has_project, can_save_print_project(), result_ready, false);
+    const bool visibility_changed = m_slice_export->Show(state.visible);
+    m_slice_export->Enable(state.enabled());
+    if (visibility_changed) {
+        layout_slice_actions();
+        m_slicing_settings->Layout();
+    }
+}
+
+void RedesignShell::layout_slice_actions()
+{
+    if (!m_slice_actions || !m_slice_export || !m_slice_print) return;
+    auto* actions = static_cast<wxBoxSizer*>(m_slice_actions->GetSizer());
+    constexpr int export_percent = 45;
+    constexpr int print_percent = 100 - export_percent;
+    const int gap = FromDIP(8);
+    const int width = m_slicing_settings->GetClientSize().x - FromDIP(32) - gap;
+    const bool stack = m_slice_export->IsShown() &&
+        (width * export_percent / 100 < m_slice_export->GetBestSize().x ||
+         width * print_percent / 100 < m_slice_print->GetBestSize().x);
+    auto* export_item = actions->GetItem(m_slice_export);
+    export_item->SetFlag(wxEXPAND | (stack ? wxBOTTOM : wxRIGHT));
+    export_item->SetBorder(gap);
+    export_item->SetProportion(stack ? 0 : export_percent);
+    actions->GetItem(m_slice_print)->SetProportion(stack ? 0 : print_percent);
+    const int orientation = stack ? wxVERTICAL : wxHORIZONTAL;
+    if (actions->GetOrientation() != orientation) {
+        actions->SetOrientation(orientation);
+        m_slice_actions->InvalidateBestSize();
+        m_slicing_settings->Layout();
+    }
+    m_slice_actions->Layout();
+}
+
+void RedesignShell::open_slice_export_menu()
+{
+    const auto ready = [this] {
+        return slice_export_result_ready(OrcaPrinterAdapter(m_plater).snapshot().gcode_ready);
+    };
+    const auto state = slice_export_menu_state(has_slice_export_project(), can_save_print_project(), ready(),
+                                               m_slice_export_active);
+    if (!state.enabled()) return;
+    const auto context = [this](bool gcode_ready) -> SliceExportMenuContext {
+        return {m_plater->model().id().id, m_page_coordinator.epoch(),
+                gcode_ready ? current_preview_result(m_plater) : std::nullopt};
+    };
+    const auto opened = context(state.gcode_available);
+    wxMenu menu;
+    menu.Append(wxID_SAVEAS, _L("另存工程（3MF）…"));
+    wxString gcode_label = _L("导出当前盘 G-code…");
+    if (!state.gcode_available) {
+        auto* plate = m_plater->get_partplate_list().get_curr_plate();
+        if (!plate || plate->empty())
+            gcode_label = _L("导出当前盘 G-code（空盘）");
+        else if (m_plater->is_export_gcode_scheduled())
+            gcode_label = _L("导出当前盘 G-code（正在导出）");
+        else if (m_slice_export_preview && m_slice_export_preview->plate_id == plate->id().id && !current_preview_result(m_plater))
+            gcode_label = _L("导出当前盘 G-code（请重新切片）");
+        else
+            gcode_label = _L("导出当前盘 G-code（请先完成切片）");
+    }
+    menu.Append(wxID_SAVE, gcode_label);
+    menu.Enable(wxID_SAVEAS, state.project_available);
+    menu.Enable(wxID_SAVE, state.gcode_available);
+
+    wxWeakRef<RedesignShell> weak(this);
+    m_slice_export_active = true;
+    const Slic3r::ScopeGuard finish([weak] {
+        if (weak) {
+            weak->m_slice_export_active = false;
+            weak->refresh_print_preparation_action();
+        }
+    });
+    // The two native menu rows open above the footer. The OS constrains the popup to the screen.
+    const int row_height = m_slice_export->GetCharHeight() + FromDIP(8);
+    const int choice = m_slice_export->GetPopupMenuSelectionFromUser(menu, 0, -2 * row_height - FromDIP(8));
+    if (!weak || m_presentation_stopping || (choice != wxID_SAVEAS && choice != wxID_SAVE)) return;
+    if (has_slice_export_project()) {
+        const auto current = context(choice == wxID_SAVE && ready());
+        if (choice == wxID_SAVEAS && state.project_available && opened.same_project(current) && can_save_print_project()) {
+            save_print_project();
+            return;
+        }
+        if (choice == wxID_SAVE && state.gcode_available && opened.same_preview(current)) {
+            export_slice_gcode();
+            return;
+        }
+    }
+    wxMessageBox(_L("工程或切片状态已变化，请重新打开导出菜单。"), _L("导出文件"), wxOK | wxICON_INFORMATION, this);
+}
+
+void RedesignShell::export_slice_gcode()
+{
+    if (!m_plater || !slice_export_result_ready(OrcaPrinterAdapter(m_plater).snapshot().gcode_ready))
+        return;
+    const auto expected = current_preview_result(m_plater);
+    const auto revision = capture_orca_print_confirmation_revision(OrcaSmartSlicingAdapter(m_plater));
+    if (!expected || !revision) return;
+    auto& plates = m_plater->get_partplate_list();
+    const auto title = plates.get_plate_count() > 1
+        ? wxString::Format(_L("导出第 %d 盘 G-code"), plates.get_curr_plate_index() + 1) : _L("导出 G-code");
+    wxWeakRef<RedesignShell> weak(this);
+    m_plater->export_gcode(false, title, [weak, expected, revision] {
+        return weak && !weak->m_presentation_stopping && weak->m_plater &&
+            weak->slice_export_result_ready(OrcaPrinterAdapter(weak->m_plater).snapshot().gcode_ready) &&
+            current_preview_result(weak->m_plater) == expected &&
+            orca_print_confirmation_revision_current(revision, OrcaSmartSlicingAdapter(weak->m_plater));
+    });
 }
 
 void RedesignShell::open_print_preparation()
@@ -3025,7 +3199,15 @@ void RedesignShell::apply_slicing_snapshot()
             status_label += summary;
         }
     }
-    m_slice_status->Show(placement_blocked || show_analysis_status || (m_native_slicing && !status_label.empty()));
+    const bool has_project_model = !m_plater->model().objects.empty();
+    auto* status_item = m_slice_status->GetContainingSizer()->GetItem(m_slice_status);
+    const int status_flags = wxEXPAND | wxLEFT | wxRIGHT | (has_project_model ? wxRESERVE_SPACE_EVEN_IF_HIDDEN : 0);
+    if (status_item->GetFlag() != status_flags) {
+        status_item->SetFlag(status_flags);
+        layout_changed = true;
+    }
+    layout_changed = m_slice_status->Show(has_project_model &&
+        (placement_blocked || show_analysis_status || (m_native_slicing && !status_label.empty()))) || layout_changed;
     const int previous_status_height = m_slice_status->GetMinSize().GetHeight();
     set_wrapped_label(m_slice_status, status_label, FromDIP(316));
     layout_changed = previous_status_height != m_slice_status->GetMinSize().GetHeight() || layout_changed;
@@ -3052,8 +3234,10 @@ void RedesignShell::apply_slicing_snapshot()
     m_slice_cancel->Show(preparing || (!m_native_slicing && workbench_analysis_busy(state)) || running);
     m_slice_cancel->SetLabel(running || preparing ? _L("取消切片") : _L("取消分析"));
     const bool can_switch = slicing_mode_switch_allowed();
-    m_slicing_mode->Enable(can_switch);
-    m_slicing_mode->SetSelection(m_native_slicing ? 1 : 0);
+    m_ai_slicing_tab->Enable(can_switch);
+    m_native_slicing_tab->Enable(can_switch);
+    static_cast<SlicingModeButton*>(m_ai_slicing_tab)->SetValue(!m_native_slicing);
+    static_cast<SlicingModeButton*>(m_native_slicing_tab)->SetValue(m_native_slicing);
     refresh_project_save_actions();
     if (m_native_return_ai) {
         m_native_return_ai->Enable(can_switch);
@@ -3104,7 +3288,6 @@ void RedesignShell::refresh_project_save_actions()
 {
     const bool available = can_save_print_project();
     if (m_assets_workspace) m_assets_workspace->set_project_available(available);
-    if (m_slice_save) m_slice_save->Enable(available);
 }
 
 void RedesignShell::save_print_project()
