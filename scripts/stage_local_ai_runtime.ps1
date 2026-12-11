@@ -223,7 +223,7 @@ if (-not $VerifyOnly) {
     Assert-Fingerprints $repoRoot ($sourcesBeforeBuild | ConvertTo-Json | ConvertFrom-Json) 'startup source'
     foreach ($locale in @('zh_CN', 'zh_TW')) {
         New-Item -ItemType Directory -Path (Join-Path $repoRoot "resources/i18n/$locale") -Force | Out-Null
-        Invoke-Logged (Join-Path $repoRoot 'tools/msgfmt.exe') @('--check-format', '-o',
+        Invoke-Logged (Join-Path $env:ORCA_EXTERNAL_DEPS_ROOT 'tools/msgfmt.exe') @('--check-format', '-o',
             (Join-Path $repoRoot "resources/i18n/$locale/OrcaSlicer.mo"),
             (Join-Path $repoRoot "localization/i18n/$locale/OrcaSlicer_$locale.po")) 'localization.log'
     }

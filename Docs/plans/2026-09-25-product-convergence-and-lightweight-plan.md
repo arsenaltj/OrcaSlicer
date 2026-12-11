@@ -1,3 +1,48 @@
+<a id="sdk-source-dependency-boundary-20261211"></a>
+
+# SDK 源码供给边界（2026-12-11）
+
+用户明确桌面仅 SDK 源码及正常构建入口，移动仅运行制品，不随交付构建依赖和过程文件。关联独立任务 task-20261211-sdk-source-dependency-boundary，精确基准 d0318a613eda2e800767af6ade54465e4ad12e2c。外部官方固定 Git/逐文件 SHA 与本地六文件补丁保持原输入身份，Windows 预置库及构建工具按需外置；源码只保配方、固定声明、补丁及必要许可证。[正常构建说明](../sdk-source-delivery.md)。
+
+PR112 本轮按用户要求正常合入最新目标 `ac75460b00859eff325f40700619a220db06890a`，合并 `9ced6ddfc57f` 保留双方计划及业务改动。审查条目 `PR112-001/002/003` 分别接通自动 CI/Flatpak 外部输入、两 CAD 容器当前 scripts 及源码 ZIP 的 Git 可执行位；Windows ARM64 只消费原固定架构输入，不再覆盖成未固定的 MSYS2 DLL。主机定向行为回归、真实锁准备和归档隔离校验证据留在任务制品；真实平台 CI、Unix 解压直接执行和合并后对应 SDK 编译须另记。旧 `c4a7` 完整构建不代表新组合。SDK 算法与移动运行制品不因这些接线修复而主动改动，远端业务差异按原提交保留。
+
+实际范围和状态以任务控制面为准。源码冻结后独立 review → QA，完整 Slicing 和受影响桌面平台编译分别列证据；不得以旧版源码实际编译或少量目标冒全平台通过。原制造/C ABI、原 SDK 工作区和所有已交付移动字节保持。
+
+---
+
+<a id="source-plan-config-replay-20261210"></a>
+
+# 源计划完整有效配置恢复（2026-12-10）
+
+用户2778诊断显示真实Native工程config与plan失配；原3MF source-only字段前8键与诊断精确吻合。关联任务task-20261210-source-plan-config-replay在独立2280241a基准修复producer完整快照与consumer原profile merge不闭合：执行域用实际具体ConfigOption恢复完整序列化，再由原source/recipe/geometry/显式override独立重算校验plan与完整config，不能删字段或重写读回。普通导入/局部更新语义保持；[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md#complete-effective-configuration-replay)同步。
+
+主机实际类型/TU验证、完整Native运行、正式ARM64制品与原件G-code分层记录；源码冻结后独立review与QA再正式组包摄入。没有模拟器或自动设备操作。原失败/仲裁历史保留，任务控制面为唯一进度源。
+
+---
+
+<a id="source-model-slicing-sdk-20261208"></a>
+
+# 源3MF混色与GLB普通切片（2026-12-08）
+
+用户要求参考桌面机制使两个原3MF/GLB正常切片。新关联任务task-20261208-source-model-slicing-sdk基于移动批准b1 SDK独立现场，保原3MF五逻辑/三实体+两mixed的配方/paint；新增Native source plan、global physical参数投影、实际G-code物理用量证据。GLB通过桌面Assimp世界变换和UV颜色采样，明确单位/配色误差与最终尺寸确认，不默认丢纹理或暗缩。契约见[Source material plan v1](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。
+
+工作顺序为唯一dev→独立review→第三QA；源码边界与TU检查、完整构建/正式derived composition制品批准、移动消费和两原件实机G-code分别验证。无未获授权的真实发送、打印、付费或部署。历史同家族修复/仲裁计数保留，当前完整目标未完成，以任务控制面为唯一进度源。
+
+---
+
+<a id="sdk-desktop-parity-20261203"></a>
+
+# SDK-DESKTOP-PARITY-001｜桌面切片 SDK 基础（2026-12-03）
+
+原生任务 `task-20261203-sdk-desktop-slicing-parity` 与移动任务 `task-20261203-mobile-full-slicing-sdk-integration` 为用户明确新增目标，基准 Native317ef838；各独立 worktree 单 writer。完整范围包括桌面实际能力→Core→C ABI→移动消费→对应平台/制造验证，不以 cap/schema、旧候选、编译或有限子集通过代替完成。
+
+工程维护入口：[能力族矩阵和增量契约](../../docs/mobile-slicing/DESKTOP-PARITY-v1.md)、[几何候选契约 v1](../mobile-slicing/GEOMETRY-CANDIDATES-v1.md)。配置状态继续复用原生 config/projectCommands，采用/撤销权威在移动日志；模型准备实现属于 Core；参数命令显式版本与预检/资源输入契约见同一矩阵，受控新 source producer 入口为 tools/sdk_parity/README.md。具体候选版本、稳定 finding、修复计数和进度只由[任务控制面](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)维护，本段不另建状态台账。
+
+验证口径：独立 review→不同第三 QA；词法 EXE、源码等价、单 TU 编译、完整链接、Core API、平台与制造分别记证据。旧 Windows SDK DLL/设备安装及旧保存/GLB、旧依赖受拒链约束保留。完整 NDK/Native/Gradle/大包须协调租约及双 8.5GiB/运行>3GiB、磁盘启动>=15GiB/运行严格>8GiB守卫；不复制旧 GO 或冒旧 producer ready。
+
+根授权窗口 2026-12-03 00:33:36—08:33:36 Asia/Shanghai，跨对话/Agent 全局<=10，每流至多一个活跃 review 或 QA；窗口不是完成证明。原 MAINLINE-BUGFIX 等历史目标/授权/阻塞保留，不作为本任务自动执行队列。
+---
+
 <a id="workspace-tabs-20261208"></a>
 
 # WORKSPACE-TABS｜工作台、切片与打印

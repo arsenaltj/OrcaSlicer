@@ -11,6 +11,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/HonorForgeToolRouting.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/GCode/ExclusionVolumePathCheck.hpp"
@@ -1356,6 +1357,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         ExtruderTemps m_extruder_temps;
         bool  m_is_XL_printer = false;
         bool m_honor_forge_physical_tools = false;
+        HonorForgeToolRouting::Routing m_honor_tool_routing;
         int m_highest_bed_temp;
         float m_extruded_last_z;
         float m_first_layer_height; // mm

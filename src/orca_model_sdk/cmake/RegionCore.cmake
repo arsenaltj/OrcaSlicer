@@ -13,7 +13,7 @@ target_compile_definitions(orca_model_region_core PRIVATE ORCA_MODEL_REGION_COMP
 target_compile_definitions(orca_model_region_core PRIVATE BOOST_ALL_NO_LIB __TBB_NO_IMPLICIT_LINKAGE=1 __TBBMALLOC_NO_IMPLICIT_LINKAGE=1)
 target_include_directories(orca_model_region_core PRIVATE
  ${boost_component_headers}
- ${CMAKE_CURRENT_BINARY_DIR}/generated ../ ../libslic3r ../../deps_src ../../deps_src/admesh
+ ${CMAKE_CURRENT_BINARY_DIR}/generated ../ ../libslic3r ${ORCA_DEPS_SOURCE} ${ORCA_DEPS_SOURCE}/admesh
  ${ORCA_MODEL_DEPENDENCY_ROOT}/boost-src
  ${ORCA_MODEL_DEPENDENCY_ROOT}/eigen-src
  ${ORCA_MODEL_DEPENDENCY_ROOT}/cereal-src/include

@@ -44,6 +44,9 @@ jobs:
         with:
           lfs: 'false'
 
+      - uses: ./.github/actions/prepare-sdk-inputs
+        if: ${{ !inputs.macos-combine-only }}
+
       - name: load cached deps
         if: ${{ !(runner.os == 'macOS' && inputs.macos-combine-only) }}
         uses: actions/cache@v6

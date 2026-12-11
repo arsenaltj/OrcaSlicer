@@ -60,7 +60,8 @@ fi
 # Every one of these mounts covers a trap, none is decorative:
 #   CMakeLists.txt + cmake/ carry the SLIC3R_CAD gate — inherit the baked copies and the cache
 #     says SLIC3R_CAD=ON while -DSLIC3R_CAD is never defined, so every #ifdef block compiles out.
-#   deps_src/ carries pybind11, which the image predates.
+#   scripts/ carries the current external-input verifier, which the image predates.
+#   /orca-sdk-inputs carries the verified external core (including pybind11).
 #   src/, resources/, localization/, version.inc are the code under test.
 rc=0
 docker run --rm \
@@ -68,8 +69,9 @@ docker run --rm \
     -v "$REPO/src":/OrcaSlicer/src \
     -v "$REPO/resources":/OrcaSlicer/resources \
     -v "$REPO/cmake":/OrcaSlicer/cmake \
+    -v "$REPO/scripts":/OrcaSlicer/scripts:ro \
     -v "$REPO/config":/OrcaSlicer/config \
-    -v "$REPO/deps_src":/OrcaSlicer/deps_src \
+    -v "${ORCA_EXTERNAL_DEPS_ROOT:?Resolve SDK external inputs first}":/orca-sdk-inputs:ro -e ORCA_EXTERNAL_DEPS_ROOT=/orca-sdk-inputs \
     -v "$REPO/localization":/OrcaSlicer/localization \
     -v "$REPO/CMakeLists.txt":/OrcaSlicer/CMakeLists.txt \
     -v "$REPO/version.inc":/OrcaSlicer/version.inc \

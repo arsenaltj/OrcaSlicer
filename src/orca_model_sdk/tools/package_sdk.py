@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import ctypes
 import zipfile
+import os
 
 p = argparse.ArgumentParser()
 p.add_argument('--windows-build', type=pathlib.Path, required=True)
@@ -21,6 +22,7 @@ p.add_argument('--android-strip-tool',type=pathlib.Path)
 p.add_argument('--android-debug-output',type=pathlib.Path)
 p.add_argument('--dependency-input-manifest',type=pathlib.Path)
 args = p.parse_args()
+raise SystemExit('Legacy full-evidence SDK distribution is retired. Export SDK source with scripts/package_sdk_source.py; publish only an independently approved runtime-only artifact distribution. No output was created.')
 if bool(args.android_strip_tool) != bool(args.android_debug_output):
     raise SystemExit('Release Model stripping requires explicit tool and separate debug output together')
 if args.android_debug_output and args.android_debug_output.resolve().is_relative_to(args.output.resolve()):
@@ -29,6 +31,10 @@ if bool(args.windows_slicing_build) != bool(args.android_slicing_build):
     raise SystemExit('Both Slicing build roots must be supplied together')
 source = pathlib.Path(__file__).resolve().parents[1]
 repo = source.parents[1]
+external = pathlib.Path(os.environ.get("ORCA_EXTERNAL_DEPS_ROOT", ""))
+if not external.is_absolute():
+    raise SystemExit("Set ORCA_EXTERNAL_DEPS_ROOT to verified external build inputs")
+subprocess.check_call(["python", str(repo/"scripts/resolve_sdk_dependencies.py"), "--verify", str(external)])
 if args.output.exists():
     raise SystemExit('Candidate directory already exists; use a new bundle identity')
 files = {
@@ -230,7 +236,7 @@ if dependency_root:
         shutil.copyfile(original,destination)
         data=destination.read_bytes()
         manifest['files'].append({'path':'licenses/'+name,'sha256':hashlib.sha256(data).hexdigest(),'sizeBytes':len(data)})
-license_text = (repo/'deps_src/nlohmann/json.hpp').read_text(encoding='utf-8').split('*/',1)[0] + '*/\n'
+license_text = (external/'deps_src/nlohmann/json.hpp').read_text(encoding='utf-8').split('*/',1)[0] + '*/\n'
 license_file = args.output/'licenses/nlohmann-json-LICENSE.MIT'
 license_file.parent.mkdir(parents=True,exist_ok=True)
 license_file.write_text(license_text,encoding='utf-8')
@@ -290,7 +296,7 @@ if complete:
     record('source-snapshot.zip')
     # Include upstream dependency notices verbatim. The manifest makes no
     # redistribution/licensing approval claim beyond retaining these notices.
-    license_roots=[repo/'deps_src']
+    license_roots=[external/'deps_src']
     for line in (args.windows_slicing_build/'CMakeCache.txt').read_text(encoding='utf-8').splitlines():
         if line.startswith('FETCHCONTENT_SOURCE_DIR_') and ':PATH=' in line:
             license_roots.append(pathlib.Path(line.split('=',1)[1]))

@@ -1539,7 +1539,7 @@ void GCodeProcessor::run_post_process()
             if (tool_number != -1) {
                 if(m_honor_forge_physical_tools){
                     if(tool_number<0||tool_number>=32)throw std::runtime_error("HONOR_PHYSICAL_TOOL_INVALID");
-                    tool_number=int(HonorForgeToolRouting::logical_from_zero_based(m_filament_maps,unsigned(tool_number)));
+                    tool_number=int(m_honor_tool_routing.logical(unsigned(tool_number)));
                 }
                 if (tool_number < 0 || (int)m_filament_nozzle_temp.size() <= tool_number) {
                     // found an invalid value, clamp it to a valid one
@@ -1588,7 +1588,7 @@ void GCodeProcessor::run_post_process()
                             return out;
                         } else {
                             const int real_tool = m_honor_forge_physical_tools ?
-                                int(HonorForgeToolRouting::physical_from_zero_based(m_filament_maps,unsigned(tool_number))) :
+                                int(m_honor_tool_routing.physical(unsigned(tool_number))) :
                                 (tool_number < m_physical_extruder_map.size() ? m_physical_extruder_map[tool_number] : tool_number);
                             std::string comment = "preheat T" + std::to_string(real_tool) +
                                                 " time: " + std::to_string((int) std::round(time_diffs[0])) + "s";
@@ -1605,7 +1605,7 @@ void GCodeProcessor::run_post_process()
                             float val;
                             if (gline.has_value('T', val) && gline.raw().find("cooldown") != std::string::npos) {
                                 const int real_tool=m_honor_forge_physical_tools ?
-                                    int(HonorForgeToolRouting::physical_from_zero_based(m_filament_maps,unsigned(tool_number))) :
+                                    int(m_honor_tool_routing.physical(unsigned(tool_number))) :
                                     (tool_number < m_physical_extruder_map.size() ? m_physical_extruder_map[tool_number] : tool_number);
                                 if (static_cast<int>(val) == real_tool)
                                     return std::string("; removed M104\n");
@@ -1727,7 +1727,7 @@ void GCodeProcessor::run_post_process()
             str >> fid;
             if (!str.fail() && 0 <= fid && fid < 255) {
                 if(m_honor_forge_physical_tools)
-                    fid=int(HonorForgeToolRouting::logical_from_zero_based(m_filament_maps,unsigned(fid)));
+                    fid=int(m_honor_tool_routing.logical(unsigned(fid)));
                 int nozzle_id = -1; char param;
                 while (str >> param) { if (param == 'H') { if (!(str >> nozzle_id)) BOOST_LOG_TRIVIAL(warning) << "Invalid nozzle id format in T command: " << gcode_line; break; } }
                 handle_filament_change(fid, line_id, nozzle_id);
@@ -3153,6 +3153,7 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
 void GCodeProcessor::apply_config(const PrintConfig& config)
 {
     m_honor_forge_physical_tools=HonorForgeToolRouting::enabled(config);
+    m_honor_tool_routing=m_honor_forge_physical_tools?HonorForgeToolRouting::from_config(config):HonorForgeToolRouting::Routing();
     m_parser.apply_config(config);
 
     m_flavor = config.gcode_flavor;
@@ -3322,6 +3323,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
 void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 {
     m_honor_forge_physical_tools=HonorForgeToolRouting::enabled(config);
+    m_honor_tool_routing=m_honor_forge_physical_tools?HonorForgeToolRouting::from_config(config):HonorForgeToolRouting::Routing();
     m_parser.apply_config(config);
 
     // Belt printer: remember the file's belt keys for export_config_for_render(). The
@@ -3752,6 +3754,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 void GCodeProcessor::reset()
 {
     m_honor_forge_physical_tools=false;
+    m_honor_tool_routing=HonorForgeToolRouting::Routing();
     m_units = EUnits::Millimeters;
     m_global_positioning_type = EPositioningType::Absolute;
     m_e_local_positioning_type = EPositioningType::Absolute;
@@ -6645,7 +6648,7 @@ void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
     if(m_honor_forge_physical_tools && line.has_value('T',physical_tool)){
         if(!std::isfinite(physical_tool)||physical_tool<0||physical_tool>=32||physical_tool!=std::floor(physical_tool))
             throw std::runtime_error("HONOR_PHYSICAL_TOOL_INVALID");
-        filament_id=int(HonorForgeToolRouting::logical_from_zero_based(m_filament_maps,unsigned(physical_tool)));
+        filament_id=int(m_honor_tool_routing.logical(unsigned(physical_tool)));
     }
     float new_temp;
     if (line.has_value('S', new_temp))
@@ -6731,7 +6734,7 @@ void GCodeProcessor::process_M109(const GCodeReader::GCodeLine& line)
     if(m_honor_forge_physical_tools && line.has_value('T',physical_tool)){
         if(!std::isfinite(physical_tool)||physical_tool<0||physical_tool>=32||physical_tool!=std::floor(physical_tool))
             throw std::runtime_error("HONOR_PHYSICAL_TOOL_INVALID");
-        filament_id=int(HonorForgeToolRouting::logical_from_zero_based(m_filament_maps,unsigned(physical_tool)));
+        filament_id=int(m_honor_tool_routing.logical(unsigned(physical_tool)));
         if(line.has_value('R',new_temp)||line.has_value('S',new_temp))m_extruder_temps[filament_id]=new_temp;
         return;
     }
@@ -7183,7 +7186,7 @@ void GCodeProcessor::process_T(const std::string_view command, int nozzle_id)
     if(m_honor_forge_physical_tools){
         if(ret.ec!=std::errc()||ret.ptr!=command.data()+command.size()||eid>254)
             throw std::runtime_error("HONOR_PHYSICAL_TOOL_INVALID");
-        eid=HonorForgeToolRouting::logical_from_zero_based(m_filament_maps,eid);
+        eid=m_honor_tool_routing.logical(eid);
     }
 
     int curr_filament_id = get_filament_id(false);

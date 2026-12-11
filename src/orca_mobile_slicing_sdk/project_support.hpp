@@ -2,6 +2,7 @@
 #define ORCA_SLICING_PROJECT_SUPPORT_HPP
 
 #include <string>
+#include <functional>
 #include <nlohmann/json.hpp>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -37,11 +38,21 @@ LoadedProject load_project(const std::string& inputPath,
                            const Json& transforms = Json::array(),
                            const std::string& workspaceRoot = {},
                            const Json& projectCommands = Json::array(),
-                           const std::string& selectedPlateId = {});
+                           const std::string& selectedPlateId = {},
+                           const std::function<void()>& check = {},
+                           const Json& texturedSource = Json::object());
 
 // Replay against the unchanged original, preserving deterministic object/instance IDs.
-void apply_project_commands(LoadedProject& project, const Json& commands);
+void apply_project_commands(LoadedProject& project, const Json& commands,
+                            const std::function<void()>& check = {});
 void apply_config_overrides(Slic3r::DynamicPrintConfig& config, const Json& overrides);
+// Complete Native serialization, not a user patch or imported legacy profile.
+// Reconstruct concrete option types without inheriting absent source keys and
+// require exact serialization after parsing every value.
+Slic3r::DynamicPrintConfig restore_effective_config(const Json& serialized);
+// Strict user-edit boundary. Atomic per patch; import/replay of original native
+// profiles deliberately continues through apply_config_overrides.
+void apply_parameter_patch(Slic3r::DynamicPrintConfig& config, const Json& values, const std::string& scope);
 std::string file_sha256(const std::string& path);
 std::string json_sha256(const Json& value);
 // A source-preserving copy for Print; explicit material assignments override paint

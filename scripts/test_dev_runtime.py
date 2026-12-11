@@ -286,7 +286,7 @@ class RuntimeTests(unittest.TestCase):
         target = self.root / "resources/i18n/zh_CN/OrcaSlicer.mo"
         def compile_catalog(command, **kwargs):
             Path(command[3]).write_bytes(b"compiled fixture")
-        with mock.patch.object(dev.subprocess, "run", side_effect=compile_catalog) as compiler:
+        with mock.patch.dict(os.environ, {"ORCA_EXTERNAL_DEPS_ROOT": str(self.root)}), mock.patch.object(dev.subprocess, "run", side_effect=compile_catalog) as compiler:
             self.assertEqual(dev.refresh_catalogs(self.root)["updated_catalogs"], ["zh_CN"])
             self.assertEqual(dev.refresh_catalogs(self.root)["updated_catalogs"], [])
             source = self.root / "localization/i18n/zh_CN/OrcaSlicer_zh_CN.po"

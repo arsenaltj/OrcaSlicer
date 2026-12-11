@@ -805,8 +805,8 @@ static bool repair_cluster_smooth(
         TriFaces valid_indices;
         // A zero-area source has no defined nearest-surface interpolation.
         const auto usable = [&](const auto& f) {
-            const double area = (old_vertices[f[1]] - old_vertices[f[0]]).cast<double>().cross(
-                (old_vertices[f[2]] - old_vertices[f[0]]).cast<double>()).squaredNorm();
+            const double area = (old_vertices[f[1]] - old_vertices[f[0]]).template cast<double>().cross(
+                (old_vertices[f[2]] - old_vertices[f[0]]).template cast<double>()).squaredNorm();
             return std::isfinite(area) && area > 0.;
         };
         const bool filtered = std::find_if(old_indices.begin(), old_indices.end(),

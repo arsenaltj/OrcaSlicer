@@ -107,6 +107,7 @@ void GCodeWriter::apply_print_config(const PrintConfig &print_config)
 {
     this->config.apply(print_config, true);
     honor_forge_physical_tools=HonorForgeToolRouting::enabled(print_config);
+    honor_tool_routing=honor_forge_physical_tools?HonorForgeToolRouting::from_config(print_config):HonorForgeToolRouting::Routing();
 
     // Some machine limits are stride-2 (normal, silent) pairs, here we extract the value that will be used,
     // which is always normal mode at the moment
@@ -370,7 +371,7 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, in
         // GCode/GCodeProcessor.cpp:1410) and must not be remapped, which is why the
         // translation lives here and not there.
         tool = honor_forge_physical_tools && tool>=0 ?
-            int(HonorForgeToolRouting::physical(config.filament_map.values,unsigned(tool))) :
+            int(honor_tool_routing.physical(unsigned(tool))) :
             imex_physical_heater_for(this->config.is_imex.value, this->config.physical_extruder_map, tool);
     }
     return set_temperature(temperature, this->config.gcode_flavor, wait, tool);
@@ -826,7 +827,7 @@ std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
             gcode << "M1020 S" << filament_id << " H" << nozzle_id;
         else
             gcode << this->toolchange_prefix() << (honor_forge_physical_tools ?
-                HonorForgeToolRouting::physical(config.filament_map.values,filament_id) : filament_id);
+                honor_tool_routing.physical(filament_id) : filament_id);
         if (GCodeWriter::full_gcode_comment)
             gcode << " ; change extruder";
         gcode << "\n";

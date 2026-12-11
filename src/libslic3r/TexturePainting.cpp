@@ -796,7 +796,7 @@ static std::array<std::size_t,3> sample_face_from_texture(
 
 bool sample_original_face_colors(
     const TexturedMesh& textured,
-    std::vector<std::array<std::size_t,3>>& out_face_colors)
+    std::vector<std::array<std::size_t,3>>& out_face_colors,PaintCancelCallback cancel)
 {
     if (textured.indices.empty())
         return false;
@@ -805,6 +805,7 @@ bool sample_original_face_colors(
     std::vector<cv::Mat> decoded_textures;
     decoded_textures.reserve(textured.textures.size());
     for (const auto& ti : textured.textures) {
+        if(cancel && cancel())return false;
         decoded_textures.push_back(decode_texture_image(ti));
     }
 
@@ -813,6 +814,7 @@ bool sample_original_face_colors(
     out_face_colors.resize(nf);
 
     for (size_t fi = 0; fi < nf; ++fi) {
+        if(fi%1024==0 && cancel && cancel())return false;
         int mat_idx = (fi < textured.material_ids.size()) ? textured.material_ids[fi] : -1;
 
         int tex_idx = -1;

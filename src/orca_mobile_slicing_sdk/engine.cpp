@@ -1,9 +1,13 @@
 #include "engine.hpp"
 #include "project_support.hpp"
+#include "geometry_tools_support.hpp"
 #include "recommendation_support.hpp"
 #include "smart_slice_bridge.hpp"
 #include "resident_memory.hpp"
+#include "resource_limits.hpp"
+#include "parameter_contract.hpp"
 #include "material_variant_layout.hpp"
+#include "source_material_plan_contract.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -26,6 +30,7 @@
 #include <iomanip>
 #include <array>
 #include <cmath>
+#include <map>
 #if defined(__linux__) || defined(__ANDROID__)
 #include <unistd.h>
 #endif
@@ -139,16 +144,26 @@ Json request_snapshot(const Json& request)
     effective.update(request);
     return effective;
 }
-LoadedProject load(const Json& request,const std::string& workspace)
+void restore_source_execution_config(LoadedProject& project,const Json& request);
+LoadedProject load(const Json& request,const std::string& workspace,const std::function<void()>& check={})
 {
-    LoadedProject project=load_project(text(request,"inputPath"),request.value("config",Json::object()),
-        request.value("transforms",Json::array()),workspace,request.value("projectCommands",Json::array()),text(request,"selectedPlateId"));
+    const auto operation=text(request,"operation");
+    const bool sourceExecution=request.value("sourceMaterialPlanVersion",0)==1 &&
+        operation!="prepareSourceMaterialPlan" && operation!="inspectSourceMaterials";
+    // Source model/paint/commands are reconstructed independently. A complete
+    // source-plan execution image must not merge missing original machine keys.
+    LoadedProject project=load_project(text(request,"inputPath"),sourceExecution?Json::object():request.value("config",Json::object()),
+        request.value("transforms",Json::array()),workspace,request.value("projectCommands",Json::array()),text(request,"selectedPlateId"),check,
+        request.value("texturedSource",Json::object()));
     if (request.contains("inputSha256") && request["inputSha256"]!=project.inputSha256) throw std::runtime_error("INPUT_IDENTITY_MISMATCH");
     project.metadata["projectId"]=request.value("projectId",Json());
     project.metadata["revision"]=request.value("projectRevision",request.value("revision",Json(1)));
     project.metadata["quality"]=text(request,"quality","standard");
     for(const char* key:{"devicePresetId","materialPresetId","devicePresetSourceRefs","materialPresetSourceRefs","devicePresetUnsupportedSourceOptions","materialPresetUnsupportedSourceOptions","presetCatalogVersion","costCurrency","smartSliceContext","multiMaterialConfirmed"})
         if(request.contains(key)) project.metadata[key]=request[key];
+    // Plan recomputation reads project identity, including revision, through
+    // prepare_color_config. Initialize metadata before restoring the plan.
+    if(sourceExecution)restore_source_execution_config(project,request);
     return project;
 }
 stdfs::path root(const Json& request,const std::string& workspace)
@@ -227,6 +242,25 @@ Json export_native_project(LoadedProject& project,const Json& request,const std:
 }
 
 #include "color_manufacturing_config.inc"
+#include "source_material_plan.inc"
+void restore_source_execution_config(LoadedProject& project,const Json& request)
+{
+    if(!request.value("executeEffectiveConfig",false) || !request.contains("config") ||
+       !request.contains("expectedPlanSha256") || !request.at("expectedPlanSha256").is_string())
+        throw std::runtime_error("SOURCE_MATERIAL_EXECUTION_IDENTITY_REQUIRED");
+    auto restored=restore_effective_config(request.at("config"));
+    // Recompute from the unchanged original source and explicit current routing,
+    // recipes, process and machine overrides. Never accept the supplied config
+    // merely because it can deserialize or a caller supplied its matching hash.
+    const auto native=prepare_source_material_plan(project,request);
+    if(request.at("expectedPlanSha256")!=native.at("planSha256"))throw std::runtime_error("SOURCE_MATERIAL_PLAN_CHANGED");
+    if(config_json(restored)!=native.at("manufacturingConfig"))throw std::runtime_error("SOURCE_MATERIAL_EXECUTION_CONFIG_CHANGED");
+    project.config=std::move(restored);
+    const auto* colors=project.config.option<Slic3r::ConfigOptionStrings>("filament_colour");
+    const auto* mapping=project.config.option<Slic3r::ConfigOptionInts>("filament_map");
+    if(colors)project.metadata["colors"]=colors->values;
+    if(mapping)project.metadata["filamentMap"]=mapping->values;
+}
 #include "color_document_export.inc"
 
 void validate_material_compatibility(const LoadedProject& project)
@@ -257,19 +291,35 @@ void validate_material_compatibility(const LoadedProject& project)
     }
 }
 
-Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,Budget& budget,
-               const std::string& workspace)
+struct PrintPreparation {
+    Json requestedConfig;
+    Json actualMaterialEvidence;
+    std::vector<Slic3r::StringObjectException> warnings;
+};
+
+PrintPreparation prepare_print(LoadedProject& project,const Json& request,const EventSink& sink,
+                               Budget& budget,Slic3r::Print& print)
 {
     budget.check();
-    const auto started=Clock::now();
+    if(project.metadata.contains("texturedSourceCandidate") && !project.metadata.at("texturedSourceCandidate").value("accepted",false))
+        throw std::runtime_error("TEXTURED_SOURCE_COLOR_SIZE_CONFIRMATION_REQUIRED");
+    Json actualMaterialEvidence;
+    const bool sourcePlan=request.value("sourceMaterialPlanVersion",0)==1;
+    if(sourcePlan){
+        actualMaterialEvidence=prepare_source_material_plan(project,request);
+        if(request.value("expectedPlanSha256",std::string())!=actualMaterialEvidence.at("planSha256"))
+            throw std::runtime_error("SOURCE_MATERIAL_PLAN_CHANGED");
+        if(config_json(project.config)!=actualMaterialEvidence.at("manufacturingConfig"))
+            throw std::runtime_error("SOURCE_MATERIAL_EXECUTION_CONFIG_CHANGED");
+        if(!request.value("confirmMaterialMapping",false))throw std::runtime_error("ACTUAL_FILAMENT_LOADING_REQUIRED");
+    }
     validate_output_capabilities(project);
     validate_material_assignments(project);
     validate_material_compatibility(project);
     validate_project_bounds(project);
     project.metadata["quality"]=text(request,"quality","standard");
     const Json requestedConfig=config_json(project.config);
-    Json actualMaterialEvidence;
-    if(requestedConfig.value("printer_settings_id",std::string())=="Honor Forge 0.4 nozzle" || request.value("devicePresetId",std::string())=="honor/forge-6-head-0.4") {
+    if(!sourcePlan && (requestedConfig.value("printer_settings_id",std::string())=="Honor Forge 0.4 nozzle" || request.value("devicePresetId",std::string())=="honor/forge-6-head-0.4")) {
         if(!request.value("confirmMaterialMapping",false)||!request.contains("bindings"))
             throw std::runtime_error("ACTUAL_FILAMENT_LOADING_REQUIRED");
         actualMaterialEvidence=prepare_color_config(project,request);
@@ -281,10 +331,8 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     const auto expectedMaterials=detail::checked_execution_materials(project.config);
     project.config=expectedMaterials;
     emit(sink,request,"validating",20,"校验实际生效配置与模型");
-    Slic3r::Print print;
-    PrintScope registration(budget,print);
     print.set_status_silent();
-    print.set_status_callback([&](const Slic3r::PrintBase::SlicingStatus& status) {
+    print.set_status_callback([&budget,&sink,&request](const Slic3r::PrintBase::SlicingStatus& status) {
         budget.check(); emit(sink,request,"slicing",std::clamp(status.percent,0,100),status.text);
     });
     auto model=slicing_model(project);
@@ -298,19 +346,49 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     validate_material_plan(project,print.extruders(true));
     project.config=print.full_print_config();
     validate_output_capabilities(project);
-    const auto prefix=root(request,workspace)/artifact_key(request,project);
-    emit(sink,request,"validating",23,"写入场景及有效配置快照",Json{{"nativeStage","scene_snapshot.started"}});
-    Json description=scene_and_snapshot(project,prefix);
-    emit(sink,request,"validating",24,"场景及有效配置快照已提交",Json{{"nativeStage","scene_snapshot.completed"}});
-    const auto gcodePartial=stdfs::u8path(prefix.u8string()+".gcode.partial");
-    const auto gcodeFinal=stdfs::u8path(prefix.u8string()+".gcode");
-    const auto previewPartial=stdfs::u8path(prefix.u8string()+".orcapv.partial");
-    const auto previewFinal=stdfs::u8path(prefix.u8string()+".orcapv");
     std::vector<Slic3r::StringObjectException> warnings;
     emit(sink,request,"validating",25,"执行原生打印校验",Json{{"nativeStage","print_validate.started"}});
     const auto validation=print.validate(&warnings);
     if (!validation.string.empty()) throw std::runtime_error("VALIDATION_FAILED:"+validation.string);
     emit(sink,request,"validating",26,"原生打印校验通过",Json{{"nativeStage","print_validate.completed"}});
+    budget.check();
+    return {requestedConfig,actualMaterialEvidence,std::move(warnings)};
+}
+
+Json validate_print(LoadedProject& project,const Json& request,const EventSink& sink,Budget& budget)
+{
+    Slic3r::Print print;
+    PrintScope registration(budget,print);
+    const auto prepared=prepare_print(project,request,sink,budget,print);
+    const auto effective=config_json(project.config);
+    Json warnings=Json::array();
+    for(const auto& warning:prepared.warnings) warnings.push_back(describe_warning(project,warning));
+    budget.check();
+    return Json{{"schemaVersion",2},{"state","succeeded"},{"validationPassed",true},
+        {"nativePrintValidationVersion",1},{"validationScope","selected-plate-print-apply-and-validate"},
+        {"manufacturingExecuted",false},{"projectId",request.value("projectId",Json())},
+        {"sourceRevision",project.metadata.at("revision")},{"inputSha256",project.inputSha256},
+        {"requestedConfig",prepared.requestedConfig},{"requestedConfigSha256",json_sha256(prepared.requestedConfig)},
+        {"effectiveConfig",effective},{"configSha256",json_sha256(effective)},{"warnings",warnings}};
+}
+
+Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,Budget& budget,
+               const std::string& workspace)
+{
+    const auto started=Clock::now();
+    Slic3r::Print print;
+    PrintScope registration(budget,print);
+    const auto prepared=prepare_print(project,request,sink,budget,print);
+    const auto& requestedConfig=prepared.requestedConfig;
+    const auto& actualMaterialEvidence=prepared.actualMaterialEvidence;
+    const auto prefix=root(request,workspace)/artifact_key(request,project);
+    emit(sink,request,"validating",27,"写入场景及有效配置快照",Json{{"nativeStage","scene_snapshot.started"}});
+    Json description=scene_and_snapshot(project,prefix);
+    emit(sink,request,"validating",28,"场景及有效配置快照已提交",Json{{"nativeStage","scene_snapshot.completed"}});
+    const auto gcodePartial=stdfs::u8path(prefix.u8string()+".gcode.partial");
+    const auto gcodeFinal=stdfs::u8path(prefix.u8string()+".gcode");
+    const auto previewPartial=stdfs::u8path(prefix.u8string()+".orcapv.partial");
+    const auto previewFinal=stdfs::u8path(prefix.u8string()+".orcapv");
     budget.check();
     emit(sink,request,"slicing",30,"执行原生切片",Json{{"nativeStage","print_process.started"}});
     try { print.process(); }
@@ -332,7 +410,20 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
         gcode=readback.extract_result();
     }
     std::vector<unsigned int> activeMaterialIds;
-    for(const auto& usage:gcode.print_statistics.total_volumes_per_extruder)
+    const bool sourcePlan=request.value("sourceMaterialPlanVersion",0)==1;
+    std::map<unsigned int,double> physicalUsage;
+    for(const auto& usage:gcode.print_statistics.total_volumes_per_extruder){
+        if(sourcePlan && (!std::isfinite(usage.second) || usage.second<0))throw std::runtime_error("SOURCE_PLAN_ACTUAL_USAGE_INVALID");
+        unsigned int id=usage.first;
+        if(sourcePlan && physicalToolReadback){
+            const auto& bindings=actualMaterialEvidence.at("physicalBindings");
+            const auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& row){return row.at("tool")==id;});
+            if(binding==bindings.end())throw std::runtime_error("SOURCE_PLAN_ACTUAL_TOOL_UNBOUND");
+            id=binding->at("materialId").get<unsigned int>();
+        }
+        physicalUsage[id]+=usage.second;
+    }
+    for(const auto& usage:physicalUsage)
         if(std::isfinite(usage.second) && usage.second>1e-9) activeMaterialIds.push_back(usage.first);
     validate_material_plan(project,activeMaterialIds);
     Json activeMaterialRoutes=Json::array();
@@ -351,10 +442,25 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
                 {"family",material->at("family")},{"color",binding->at("color")},{"purpose",binding->at("purpose")}});
         }
     }
-    const auto plannedMaterials=print.extruders(true);
+    const auto logicalMaterials=print.extruders(true);
+    auto plannedMaterials=logicalMaterials;
+    if(sourcePlan){
+        const auto closure=detail::source_physical_closure(actualMaterialEvidence.at("logicalMaterials"),logicalMaterials);
+        plannedMaterials.assign(closure.begin(),closure.end());
+    }
     for(const auto actual:activeMaterialIds)
         if(std::find(plannedMaterials.begin(),plannedMaterials.end(),actual)==plannedMaterials.end())
             throw std::runtime_error("UNPLANNED_EXTRUSION_MATERIAL:Actual output uses a logical material absent from the validated Print plan");
+    if(sourcePlan && physicalToolReadback){
+        // ORCAPV colors are source logical palette indices. The final G-code
+        // remains physical Tn, and all usage evidence above remains readback.
+        for(auto& move:gcode.moves)if(move.type==Slic3r::EMoveType::Extrude){
+            const auto& bindings=actualMaterialEvidence.at("physicalBindings");
+            const auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& row){return row.at("tool")==move.extruder_id;});
+            if(binding==bindings.end())throw std::runtime_error("SOURCE_PLAN_PREVIEW_TOOL_UNBOUND");
+            move.extruder_id=binding->at("materialId").get<unsigned char>();
+        }
+    }
     Json preview=write_preview(gcode,previewPartial.u8string());
     budget.check();
     commit_file(stdfs::u8path(generated),gcodeFinal);
@@ -362,11 +468,24 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     preview["previewPath"]=previewFinal.u8string();
     double volume=0,grams=0;
     const auto* densities=project.config.option<Slic3r::ConfigOptionFloats>("filament_density");
-    for (const auto& usage:gcode.print_statistics.total_volumes_per_extruder) {
+    for (const auto& usage:physicalUsage) {
         volume+=usage.second;
         if (!densities || usage.first>=densities->values.size() || densities->values[usage.first]<=0)
             throw std::runtime_error("FILAMENT_DENSITY_REQUIRED_FOR_METRICS");
         grams+=usage.second*densities->values[usage.first]/1000.0;
+    }
+    Json sourceEvidence;
+    if(sourcePlan){
+        Json usage=Json::array();
+        for(const auto& route:activeMaterialRoutes){
+            auto row=route;row["volumeMm3"]=physicalUsage.at(route.at("materialId").get<unsigned int>());usage.push_back(row);
+        }
+        sourceEvidence=Json{{"schemaVersion",1},{"planSha256",actualMaterialEvidence.at("planSha256")},
+            {"sourceIdentity",actualMaterialEvidence.at("sourceIdentity")},{"recipeSha256",actualMaterialEvidence.at("recipeSha256")},
+            {"configSha256",json_sha256(config_json(project.config))},{"requestedConfigSha256",actualMaterialEvidence.at("configSha256")},
+            {"globalSnapshotSha256",actualMaterialEvidence.at("globalSnapshotSha256")},{"logicalUsedIds",logicalMaterials},
+            {"logicalUsageEvidenceSource","validated-print-plan"},{"actualPhysicalMaterialRoutes",activeMaterialRoutes},
+            {"actualPhysicalUsage",usage},{"evidenceSource",physicalToolReadback?"gcode-processor-physical-tool-readback":"gcode-processor-logical-filament"}};
     }
     description["applyQualityPreset"]=false;
     Json out=preview;
@@ -376,6 +495,8 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
         {"requestedConfig",requestedConfig},{"requestedConfigSha256",json_sha256(requestedConfig)},
         {"materialPlanValidationVersion",activeMaterialIds.size()>1?2:1},{"activeMaterialIds",activeMaterialIds},
         {"activeMaterialRoutes",activeMaterialRoutes},{"actualFilamentLoadingVerified",false},
+        {"actualSourceMaterialEvidence",sourceEvidence},
+        {"previewMaterialIdDomain",sourcePlan?"source-direct-logical":"native-processor"},
         {"nativeMaterialConfigurationVerified",!actualMaterialEvidence.is_null()},
         {"filamentConfirmationSource",actualMaterialEvidence.is_null()?Json():Json("operator")},
         {"physicalToolGcodeReparsed",physicalToolReadback},
@@ -410,10 +531,10 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     if(const auto* colors=project.config.option<Slic3r::ConfigOptionStrings>("filament_colour"))
         out["palette"]=colors->values;
     Json usages=Json::object();
-    for(const auto& usage:gcode.print_statistics.total_volumes_per_extruder) usages[std::to_string(usage.first)]=usage.second;
+    for(const auto& usage:physicalUsage) usages[std::to_string(usage.first)]=usage.second;
     out["filamentVolumePerSlotMm3"]=usages;
     out.update(filament_cost(project.config,usages,project.metadata.value("costCurrency",std::string())));
-    for (const auto& warning:warnings) out["warnings"].push_back(describe_warning(project,warning));
+    for (const auto& warning:prepared.warnings) out["warnings"].push_back(describe_warning(project,warning));
     budget.check();
     auto manifest=prefix; manifest+=".result.json";
     out["manifestPath"]=manifest.u8string();
@@ -422,6 +543,27 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     return out;
 }
 } // namespace
+Json source_material_plan_capabilities()
+{
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+    return source_plan_capabilities();
+#else
+    return Json();
+#endif
+}
+Json textured_source_model_capabilities()
+{
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+    return Json{{"version",1},{"prepareOperation","prepareTexturedSourceModel"},
+        {"sourceFormats",Json::array({"glb"})},{"modes",Json::array({"base-color-face-palette-v1"})},
+        {"unitPolicies",Json::array({"source-units-as-mm","gltf-meters-to-mm"})},{"requiresCandidateConfirmation",true},
+        {"embeddedImageCodecs",Json::array({"png","jpeg"})},{"externalResources",false},
+        {"requiresUvColorTexture",true},
+        {"maxFileBytes",268435456},{"maxImageDimension",8192},{"maxImagePixels",33554432}};
+#else
+    return Json();
+#endif
+}
 
 
 Json describe_warning(const LoadedProject& project,const Slic3r::StringObjectException& warning)
@@ -457,7 +599,8 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
     canceled_.store(false);
     const Json request=request_snapshot(raw);
     const std::string operation=text(request,"operation","slice");
-    if (operation=="capabilities") return Json{{"schemaVersion",2},{"available",true},{"nativeSlicing",true},
+    if (operation=="capabilities") {
+        Json metadata{{"schemaVersion",2},{"available",true},{"nativeSlicing",true},
 #ifdef ORCA_MOBILE_REAL_TRIANGULATION
         {"executableTriangulation",true},{"multiMaterialRequiresConfirmation",true},{"selectedPlateId",true},
         {"nativeColorDocumentRebind",true},{"materialPlanValidationVersions",Json::array({1,2})},
@@ -467,18 +610,41 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         {"nativeRecommendation",true},{"nativeProjectExport",true},{"nativeColorDocumentExport",true},
         {"nativeColorManufacturingConfig",true},{"printColorBridgeVersion",1},{"fullParameterSchema",true},
         {"remoteAI",false},{"nativeCheckpointResume",false},
-        {"maxWorkers",1},{"maxThreads",4},{"qualities",Json::array({"standard","fine","fast","smart"})}};
-    const int maxThreads=std::clamp(request.value("maxThreads",4),1,4);
-    tbb::global_control threads(tbb::global_control::max_allowed_parallelism,size_t(maxThreads));
-    const int64_t recommendationMs=std::clamp<int64_t>(request.value("maxRecommendationMs",int64_t(600000)),1,600000);
-    const uint64_t memory=std::clamp<uint64_t>(request.value("maxMemoryBytes",uint64_t(2147483648)),1,2147483648ULL);
-    Budget budget(canceled_,operation=="recommend"?recommendationMs:0,memory);
+        {"nativePrintValidationVersion",1},{"qualities",Json::array({"standard","fine","fast","smart"})}};
+        metadata.update(geometry_tools_capabilities());
+        metadata.update(detail::resource_limit_capabilities());
+        metadata.update(parameter_command_capabilities());
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+        metadata["sourceMaterialPlan"]=source_material_plan_capabilities();
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+        metadata["texturedSourceModel"]=textured_source_model_capabilities();
+#endif
+#endif
+        return metadata;
+    }
+    const auto limits=detail::resource_limits(request);
+    tbb::global_control threads(tbb::global_control::max_allowed_parallelism,size_t(limits.maxThreads));
+    Budget budget(canceled_,operation=="recommend"?limits.maxRecommendationMs:0,limits.maxMemoryBytes);
     emit(sink,request,"importing",2,"读取工程快照");
-    LoadedProject project=load(request,workspace_);
+    LoadedProject project=load(request,workspace_,[&]{budget.check();});
     budget.check();
+    if(operation=="geometryCandidate") return geometry_candidate(project,request,workspace_,[&]{budget.check();});
     if(operation=="exportProject") return export_native_project(project,request,workspace_);
     if(operation=="exportColorDocument") return export_color_document(project,request,workspace_,budget);
     if(operation=="prepareColorManufacturingConfig") return prepare_color_config(project,request);
+    if(operation=="prepareSourceMaterialPlan") return prepare_source_material_plan(project,request);
+    if(operation=="inspectSourceMaterials"){
+        Json descriptorRequest=request;descriptorRequest["descriptorOnly"]=true;descriptorRequest["sourceMaterialPlanVersion"]=1;
+        return prepare_source_material_plan(project,descriptorRequest);
+    }
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+    if(operation=="prepareTexturedSourceModel"){
+        if(!project.metadata.contains("texturedSourceCandidate"))throw std::runtime_error("TEXTURED_SOURCE_GLB_REQUIRED");
+        const auto description=scene_and_snapshot(project,root(request,workspace_)/artifact_key(request,project));
+        return Json{{"schemaVersion",1},{"kind","textured-source-candidate-v1"},{"state","succeeded"},
+            {"candidate",project.metadata.at("texturedSourceCandidate")},{"project",description}};
+    }
+#endif
     if(operation=="applyColorDocument") {
         apply_color_document(project,request,workspace_,budget);
         budget.check();
@@ -510,7 +676,7 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         if (request.contains("command")) {
             Json commands=request.value("projectCommands",Json::array()); commands.push_back(request["command"]);
             Json replay=request; replay["projectCommands"]=commands; replay.erase("command");
-            project=load(replay,workspace_);
+            project=load(replay,workspace_,[&]{budget.check();});
         }
         // Import may expose an off-bed source for preparation, but an update
         // cannot commit invalid placement and slicing always enforces the gate.
@@ -523,12 +689,13 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         return Json{{"schemaVersion",2},{"state","succeeded"},{"project",description},
             {"scenePath",description.at("scenePath")},{"inputSha256",project.inputSha256}};
     }
-    if (operation=="slice" || operation=="validate") {
+    if (operation=="slice" || operation=="validate" || operation=="validateProject") {
         const std::string quality=text(request,"quality","standard");
         if (quality!="standard" && quality!="fine" && quality!="fast" && quality!="smart") throw std::invalid_argument("QUALITY_UNSUPPORTED");
         if (quality=="smart" && !request.value("executeEffectiveConfig",false))
             throw std::invalid_argument("SMART_REQUIRES_CONFIRMED_EFFECTIVE_CONFIG");
         if (!request.value("executeEffectiveConfig",false)) project.config=smart_slice_config(project,request,quality);
+        if(operation=="validateProject") return validate_print(project,request,sink,budget);
         return slice_one(project,request,sink,budget,workspace_);
     }
     if (operation=="recommend") {

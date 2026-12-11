@@ -38,6 +38,7 @@ jobs:
       run:
         rm -rf /usr/local/lib/android/* /usr/share/dotnet/* /opt/ghc1/* "/usr/local/share/boost1/*" /opt/hostedtoolcache1/*
     - uses: actions/checkout@v7
+    - uses: ./.github/actions/prepare-sdk-inputs
     - name: Get the version and date
       run: |
         if [[ "${{ github.event_name }}" == "pull_request" ]]; then
@@ -53,7 +54,7 @@ jobs:
       shell: bash
     - name: Compute the flatpak-builder cache key
       id: fp_cache_key
-      run: echo "key=flatpak-builder-${{ matrix.variant.arch }}-${{ hashFiles('deps/**', 'scripts/flatpak/com.orcaslicer.OrcaSlicer.yml', 'scripts/flatpak/make_deps_tar.sh') }}" >> "$GITHUB_OUTPUT"
+      run: echo "key=flatpak-builder-${{ matrix.variant.arch }}-${{ hashFiles('deps/**', 'cmake/**', 'scripts/resolve_sdk_dependencies.py', 'scripts/prepare_flatpak_sdk_inputs.py', 'scripts/flatpak/com.orcaslicer.OrcaSlicer.yml') }}" >> "$GITHUB_OUTPUT"
       shell: bash
     # Manage flatpak-builder cache externally so PRs restore but never upload.
     # The compiler cache under it is keyed per run below, so it is left out.
@@ -139,13 +140,13 @@ jobs:
     - name: Check the manifest keeps orca_deps cacheable
       run: ./scripts/flatpak/check_manifest_cacheable.sh
       shell: bash
-    - name: Pack deps/ for the Flatpak manifest
-      run: ./scripts/flatpak/make_deps_tar.sh
+    - name: Prepare offline Flatpak sources outside the checkout
+      run: python scripts/prepare_flatpak_sdk_inputs.py --output "$RUNNER_TEMP/sdk-flatpak/manifest.yml"
       shell: bash
     - uses: flatpak/flatpak-github-actions/flatpak-builder@master
       with:
         bundle: OrcaSlicer-Linux-flatpak_${{ env.ver }}_${{ matrix.variant.arch }}.flatpak
-        manifest-path: scripts/flatpak/com.orcaslicer.OrcaSlicer.yml
+        manifest-path: ${{ runner.temp }}/sdk-flatpak/manifest.yml
         # cache only turns on flatpak-builder --ccache; the caching itself is above.
         cache: true
         restore-cache: false
