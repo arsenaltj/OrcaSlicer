@@ -35,8 +35,10 @@ _SUBJECT_SIDE_RULE = (
 )
 
 
-def _target_view_base_prompt(request: DesignImageRequest, instruction: str, *, projected: bool) -> str:
-    layers = gpt.build_geometry_reference_prompt_layers(instruction, request.style, request.custom_style)
+def _target_view_base_prompt(request: DesignImageRequest, instruction: str, *,
+                             projected: bool, source_is_upload: bool) -> str:
+    layers = gpt.build_geometry_reference_prompt_layers(
+        instruction, request.style, request.custom_style, source_is_upload=source_is_upload)
     parts = []
     for layer in layers:
         text = layer["text"]
@@ -101,6 +103,7 @@ def design_prompt(request: DesignImageRequest) -> str:
     signed_angle = int(contract["signed_yaw_degrees"])
     orbit = contract["top_view_orbit"]
     reference_roles = {role for role, _ in request.references}
+    source_is_upload = any(role.endswith("_upload") for role in reference_roles)
     target_upload = f"{request.view}_upload"
     schema = request.view_contract_schema or (LEGACY_VIEW_CONTRACT_SCHEMA if request.view_contract else VIEW_CONTRACT_SCHEMA)
     infer_view = (
@@ -116,10 +119,12 @@ def design_prompt(request: DesignImageRequest) -> str:
             + user_instruction
         )
     if (projected and infer_view) or previous_side:
-        base_prompt = _target_view_base_prompt(request, user_instruction, projected=projected)
+        base_prompt = _target_view_base_prompt(
+            request, user_instruction, projected=projected, source_is_upload=source_is_upload)
     elif request.references:
         base_prompt = gpt.build_geometry_reference_prompt(
-            user_instruction, request.style, request.custom_style, apply_print_color_lighting=request.initial)
+            user_instruction, request.style, request.custom_style,
+            apply_print_color_lighting=request.initial, source_is_upload=source_is_upload)
     else:
         base_prompt = gpt.build_text_geometry_reference_prompt(user_instruction, request.style, request.custom_style)
     if request.local_prompt is not None and request.local_prompt.strip():
