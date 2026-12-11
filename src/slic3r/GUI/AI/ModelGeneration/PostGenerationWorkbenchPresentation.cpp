@@ -1299,6 +1299,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     bool layout_changed = false;
     const auto state = post_generation_ui_state();
     const auto snapshot = workbench_snapshot();
+    refresh_workbench_filament_rows(snapshot);
     update_workbench_round_base_color(snapshot.printer_filaments);
     const auto appearance_state = workbench_original_appearance_state(state.status, m_preview_loading,
         m_model_preview_ready && m_model_preview->has_model() && !m_displayed_model_path.empty(),
@@ -1310,6 +1311,18 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     const wxString model_hint = from_u8(workbench_original_appearance_hint(appearance_state));
     const wxString original_appearance_reason = appearance_state == WorkbenchOriginalAppearanceState::Invalid
         ? model_hint + _L("：") + from_u8(m_model_preview->original_appearance_error()) : model_hint;
+    bool compare_available = original_appearance_available;
+    wxString compare_reason = original_appearance_reason;
+    if (compare_available && has_external_workbench_model() &&
+        m_external_workbench_plate < m_external_workbench_model["plates"].size()) {
+        const auto& plate = m_external_workbench_model["plates"][m_external_workbench_plate];
+        const auto source_colors = plate.find("has_colors");
+        // An uncolored import may have a tint baked into its preview GLB.
+        if (source_colors != plate.end() && *source_colors == false && !external_workbench_color_texture()) {
+            compare_available = false;
+            compare_reason = from_u8(workbench_original_appearance_hint(WorkbenchOriginalAppearanceState::Uncolored));
+        }
+    }
     m_model_preview->set_workbench_palette_hint(original_appearance_reason);
     update_workbench_history_actions();
     if (!model_unavailable && m_model_preview->has_model()) {
@@ -1452,28 +1465,32 @@ void ModelGenerationPanel::apply_workbench_snapshot()
             ? m_model_preview->model_color_pack_for_filament_import() : std::nullopt;
         const bool has_card = card && card->valid_for_workbench_import();
         const bool suite_allowed = !honor_suite || suite_compatibility.compatible;
-        const bool can_trial = workbench_printer_trial_action_allowed(
-            m_printer_filament_trial_active, m_apply_filaments_saving,
+        const bool apply_mix = m_model_preview && m_model_preview->honor_mix_pending();
+        const bool mix_busy = m_model_preview && m_model_preview->honor_mix_busy();
+        const bool exiting_trial = m_printer_filament_trial_active && !apply_mix;
+        const bool can_trial = !mix_busy && workbench_printer_trial_action_allowed(
+            exiting_trial, m_apply_filaments_saving,
             snapshot.can_edit_project_colors, has_card) &&
-            (m_printer_filament_trial_active || (suite_allowed && !capacity_blocked));
+            (exiting_trial || (suite_allowed && !capacity_blocked));
         set_workbench_enabled(m_workbench_printer_filament_trial, can_trial);
         layout_changed = set_workbench_label(m_workbench_printer_filament_trial,
-            m_printer_filament_trial_active ? _L("退出打印机耗材试色") : _L("将模型配色导入到耗材")) || layout_changed;
+            exiting_trial ? _L("退出打印机耗材试色") : _L("将模型配色导入到耗材")) || layout_changed;
         wxString disabled_reason = model_unavailable ? model_hint : capacity_blocked || (honor_suite && !suite_allowed)
             ? wxString::FromUTF8(suite_compatibility.reason.empty()
                 ? "当前打印机不支持六实体色荣耀耗材套装" : suite_compatibility.reason)
             : !has_card
-            ? _L("当前没有 1 至 32 色的有效色卡，请先生成 AI配色或完成试色。")
+            ? _L("当前没有 1 至 32 色的有效色卡，请先在 AI配色中生成或编辑色卡。")
             : !snapshot.can_edit_project_colors
                 ? _L("模型处理中或存在未接受候选，请先完成当前操作。") : wxString{};
         if (capacity_blocked) {
             disabled_reason += "\n" + _L("请在「设置 → 打印机」选择兼容机型。");
             suite_capacity_hint = disabled_reason;
         }
-        set_workbench_tooltip(m_workbench_printer_filament_trial, m_printer_filament_trial_active
+        set_workbench_tooltip(m_workbench_printer_filament_trial, exiting_trial
             ? _L("退出试色并恢复进入前的模型外观；已提交的耗材配置保留。")
-            : can_trial ? honor_suite
-                ? _L("按套装顺序绑定六个真实实体耗材；不生成叠色配方。")
+            : can_trial ? apply_mix
+                ? _L("应用当前预览的叠色配方和模型颜色绑定。")
+                : honor_suite ? _L("按套装顺序绑定六个实体耗材槽。")
                 : _L("将模型配色直接生成实体耗材与叠色配方；成功后一次提交并进入试色。")
                         : disabled_reason);
     }
@@ -1497,7 +1514,6 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     set_workbench_tooltip(m_workbench_palette_details, original_appearance_available
         ? _L("查看和调整当前模型配色") : original_appearance_reason);
     m_model_preview->set_workbench_palette_editable(state.can_edit && m_finishing_candidate.empty());
-    refresh_workbench_view_tools(state.can_edit, original_appearance_available, original_appearance_reason);
     const bool can_import = snapshot.can_import_for_slicing && is_nonempty_model(m_displayed_model_path);
     if (auto* portrait = FindWindowByName("portrait_r6_entry", m_workbench_shell)) {
         set_workbench_enabled(portrait, snapshot.actions.can_edit && snapshot.portrait_available);
@@ -1520,7 +1536,8 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     const auto trial = m_model_preview->color_trial_state();
     const bool honor_suite_active = m_model_preview->active_honor_filament_suite() != nullptr;
     const size_t palette_count = m_model_preview->workbench_palette_color_count();
-    const wxString palette_status = m_model_preview->keeps_original_history_colors() && palette_count == 0 &&
+    const wxString palette_status = !m_model_preview->honor_mix_notice().empty()
+        ? m_model_preview->honor_mix_notice() : m_model_preview->keeps_original_history_colors() && palette_count == 0 &&
         original_appearance_available ? _L("模型原色") : from_u8(workbench_palette_status_line(
         appearance_state, honor_suite_active,
         m_model_preview->honor_suite_used_color_count(), palette_count,
@@ -1549,10 +1566,12 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     } else layout_workbench_history_toggle();
     if (!history_was_shown && m_workbench_history_scroller->IsShownOnScreen())
         request_library_thumbnails(true);
-    layout_workbench_overview();
     // The check dialog uses the final viewport after the history layout.
     update_workbench_check_card();
+    // Beauty restores the comparison and grid before we present the overview.
     refresh_beauty_overlay();
+    refresh_workbench_view_tools(state.can_edit, compare_available, compare_reason);
+    layout_workbench_overview();
     publish_workbench_state();
     m_refreshing_workbench_layout = false;
     queue_workbench_check();

@@ -5,6 +5,7 @@ bool apply_printer_filament_config(const PresetBundle& staged, const std::vector
     int removed, int replacement, std::string& error);
 bool apply_printer_filament_config(const PresetBundle& staged,
     const std::vector<PrinterFilamentSlotRemap::Change>& changes, std::string& error);
+bool replay_printer_filament_action(const UndoRedo::ActionSnapshotIdentity& action, bool redo, std::string& error);
 bool apply_local_print_colors(ModelVolume& volume, LocalPrintColorCommit::Prepared& painting,
     const PresetBundle* staged, std::string& error);
 // One new color-assigned model and its optional material table share an Action.

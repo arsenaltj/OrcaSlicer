@@ -63,6 +63,7 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
         return !plate.value("edited", std::string{}).empty();
     });
 
+    const auto* matched = request.matched_colors ? &*request.matched_colors : nullptr;
     prepared->file = std::make_unique<StagedGeometryFile>();
     auto& file = *prepared->file;
     if (prepared->is_3mf) {
@@ -72,10 +73,10 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
         file.read_preserved(prepared->path, LoadStrategy::External3mfGeometry, reading);
         if (canceled()) return {};
         keep_external_3mf_geometry(file.model);
-        if (edited) {
+        if (edited || matched) {
             auto geometry = document;
             geometry["project"] = false;
-            apply_external_workbench_edits(file.model, geometry, root, colors, canceled, file.plates, base_plate);
+            apply_external_workbench_edits(file.model, geometry, root, colors, canceled, file.plates, base_plate, matched);
         } else {
             prepare_external_3mf_colors(file, colors, canceled);
             if (!canceled() && base_plate)
@@ -85,7 +86,7 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
     } else {
         file.read_preserved(prepared->path, LoadStrategy::Silence, reading);
         if (canceled()) return {};
-        apply_external_workbench_edits(file.model, document, root, colors, canceled, file.plates, base_plate);
+        apply_external_workbench_edits(file.model, document, root, colors, canceled, file.plates, base_plate, matched);
         file.model.center_instances_around_point(position);
     }
     verify_source();

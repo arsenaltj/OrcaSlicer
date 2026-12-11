@@ -751,8 +751,35 @@ void ModelGenerationPanel::complete_return_overview()
 bool ModelGenerationPanel::request_workbench_color_matching()
 {
     const auto state = workbench_snapshot();
-    if (!state.can_import_for_slicing || (!m_color_matching && !m_workbench_import)) return false;
-    if (state.external_model && m_workbench_import) {
+    if (!state.can_import_for_slicing || (!m_color_matching && !m_workbench_import) ||
+        m_model_preview->honor_mix_busy()) return false;
+    if (m_model_preview->honor_mix_pending()) {
+        const auto mix = m_model_preview->honor_mix_preview();
+        if (mix->configuration_signature == state.printer_filaments.signature &&
+            warn_about_referenced_filaments(mix->affected_slots)) return true;
+        const int confirm = wxWindow::NewControlId();
+        const int cancel = wxWindow::NewControlId();
+        RedesignConfirmationOptions options;
+        options.style = 0;
+        options.dismiss_result = cancel;
+        style_workbench_color_confirmation(options);
+        options.actions = {{confirm, _L("保留模型配色并去切片"), true},
+                           {cancel, _L("返回工作台"), false}};
+        const auto text = wxString::Format(_L("应用当前荣耀套装配色后去切片。目标 %d 色，模型实际使用 %u 色。"),
+            mix->requested_count, unsigned(mix->used_colors));
+        if (show_redesign_confirmation(this, text, _L("应用叠色配方"), options) == confirm &&
+            m_model_preview->honor_mix_preview() == mix) {
+            wxWeakRef<ModelGenerationPanel> weak(this);
+            apply_model_palette_to_filaments([weak, sequence = m_sequence](bool applied) {
+                if (applied && weak && !weak->m_shutdown && weak->m_workbench_presented &&
+                    weak->m_sequence == sequence) weak->request_workbench_color_matching();
+            });
+        }
+        return true;
+    }
+    const bool use_workbench_palette = m_model_preview->color_trial_state().enabled ||
+        m_model_preview->applied_honor_mix();
+    if (state.external_model && m_workbench_import && !use_workbench_palette) {
         AI::ModelImportRequest request;
         request.artifact.local_path = m_displayed_model_path.string();
         request.artifact.job_id = m_displayed_model_job_id;
@@ -879,6 +906,15 @@ bool ModelGenerationPanel::finish_workbench_color_matching(const BeautyColorGate
             m_workbench_operation_notice = "模型存在未保存的局部改色，请先保存后再导入。";
             refresh_post_generation_workbench();
             return false;
+        }
+        if (state.external_model) {
+            request.external_workbench_source = m_external_workbench_model;
+            request.external_workbench_source["selected_plate"] = m_external_workbench_plate;
+            request.topology_check_sha256 = m_model_preview->model_sha256();
+            request.apply_round_base_preparation = m_model_preview->round_base_preview_enabled() &&
+                external_workbench_supports_base(m_external_workbench_model, m_external_workbench_plate);
+            prepared(std::move(request));
+            return true;
         }
         request.face_color_geometry_id = m_model_preview->geometry_id();
         request.topology_risk_confirmed = false;

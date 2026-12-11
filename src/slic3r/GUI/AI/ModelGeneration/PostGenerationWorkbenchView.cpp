@@ -448,10 +448,8 @@ void ModelGenerationPanel::layout_workbench_overview()
     if (!m_workbench_overview_actions || !m_model_preview) return;
     const bool overview = m_finishing_workbench && !m_workbench_editing &&
         (m_workbench_presented || m_workbench_preparing);
+    const bool comparing = m_model_preview->original_comparison_enabled();
     auto* overlay = m_workbench_overview_actions->GetParent();
-    // Reserve the toolbar's vertical space for the original comparison labels.
-    m_model_preview->set_overlay_insets(
-        overview && m_model_preview->original_comparison_enabled() ? overlay->FromDIP(46) : 0, 0);
     m_model_preview->set_workbench_backdrop(overview, m_workbench_history_panel->IsShown() &&
         m_workbench_history_panel->GetParent() == m_workbench_stage);
     auto* canvas = m_model_preview->workbench_viewport_window();
@@ -465,11 +463,13 @@ void ModelGenerationPanel::layout_workbench_overview()
         auto* tool = item->GetWindow();
         if (tool && tool->Show(show) && show) tool->Raise();
     }
-    for (auto* control : {m_workbench_model_info, m_workbench_check_host, m_workbench_overview_actions}) {
-        const bool visible_panel = show && (control != m_workbench_model_info ||
-            (m_model_preview_ready && !m_preview_loading && !m_workbench_load_error));
-        if (control->Show(visible_panel) && visible_panel) control->Raise();
-    }
+    const auto show_card = [](wxWindow* card, bool visible) {
+        if (card->Show(visible) && visible) card->Raise();
+    };
+    show_card(m_workbench_model_info, show && !comparing &&
+        m_model_preview_ready && !m_preview_loading && !m_workbench_load_error);
+    show_card(m_workbench_check_host, show && !comparing);
+    show_card(m_workbench_overview_actions, show);
     auto* status = m_workbench_state_status->GetParent();
     const int margin = overlay->FromDIP(16), gap = overlay->FromDIP(8);
     const int available_width = visible.width - 2 * margin;
@@ -489,7 +489,8 @@ void ModelGenerationPanel::layout_workbench_overview()
     };
     const wxSize tools = m_workbench_view_tools->CalcMin();
     const int left = visible.x + margin;
-    m_workbench_view_tools->SetDimension(wxPoint(left - overlay->FromDIP(2), overlay->FromDIP(18)), tools);
+    const int tools_y = overlay->FromDIP(18);
+    m_workbench_view_tools->SetDimension(wxPoint(left - overlay->FromDIP(2), tools_y), tools);
     int y = std::max(overlay->FromDIP(58), viewport.y + overlay->FromDIP(6));
     if (show_status) {
         const int width = m_workbench_state_status->GetTextExtent(status_message).x + 2 * gap;
@@ -498,16 +499,22 @@ void ModelGenerationPanel::layout_workbench_overview()
         if (status->Show()) status->Raise();
         y += size.y + gap;
     }
-    auto repair = m_workbench_check_host->GetSizer()->CalcMin();
-    auto info = m_workbench_model_info->GetSizer()->CalcMin();
-    const int card_width = std::max({overlay->FromDIP(178), info.x, repair.x});
-    if (m_workbench_model_info->IsShown()) {
-        info.x = card_width;
-        place(m_workbench_model_info, left, y, info);
-        y += info.y + gap;
+    if (comparing) {
+        int label_y = std::max(visible.y + gap, tools_y + tools.y + gap);
+        if (show_status) label_y = std::max(label_y, y);
+        m_model_preview->set_comparison_label_top(label_y - viewport.y);
+    } else {
+        auto repair = m_workbench_check_host->GetSizer()->CalcMin();
+        auto info = m_workbench_model_info->GetSizer()->CalcMin();
+        const int card_width = std::max({overlay->FromDIP(178), info.x, repair.x});
+        if (m_workbench_model_info->IsShown()) {
+            info.x = card_width;
+            place(m_workbench_model_info, left, y, info);
+            y += info.y + gap;
+        }
+        repair.x = card_width;
+        place(m_workbench_check_host, left, y, repair);
     }
-    repair.x = card_width;
-    place(m_workbench_check_host, left, y, repair);
 
     const wxSize actions = m_workbench_overview_actions->GetSizer()->CalcMin();
     wxRect bar(wxPoint(visible.x + std::max(0, (visible.width - actions.x) / 2),
@@ -744,14 +751,26 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
             if (!weak || weak->m_shutdown || !weak->m_model_preview ||
                 !wxGetApp().preset_bundle || weak->m_beauty_restore_running ||
                 weak->m_workbench_honor_semantic_active) return false;
-            const auto compatibility = PrinterFilamentConfig::honor_suite_compatibility(
-                *wxGetApp().preset_bundle, suite);
+            const auto& bundle = *wxGetApp().preset_bundle;
+            const auto compatibility = PrinterFilamentConfig::honor_suite_compatibility(bundle, suite);
             if (!compatibility.compatible) {
                 weak->m_workbench_operation_notice = compatibility.reason;
                 weak->refresh_post_generation_workbench();
                 return false;
             }
             if (weak->has_external_workbench_model()) return weak->external_workbench_color_texture();
+            PrinterFilamentConfig::StagedColorPackImport staged;
+            const std::set<size_t> no_reserved_slots;
+            std::string error;
+            if (!PrinterFilamentConfig::stage_honor_physical_suite_import(
+                    bundle, suite, staged, error, &no_reserved_slots)) {
+                weak->m_workbench_operation_notice = std::move(error);
+                weak->refresh_post_generation_workbench();
+                return false;
+            }
+            if (weak->warn_about_referenced_filaments(WorkbenchFilamentRecipes::changed_project_slots(
+                    bundle, *staged.configuration, staged.changes))) return false;
+
             const auto native_partition = weak->m_model_preview->native_portrait_partition();
             if (workbench_honor_suite_requires_native_partition(suite.id,
                     native_partition && native_partition->valid())) {
@@ -787,10 +806,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
             const auto edit_revision = weak->m_honor_suite_edit_revision;
             auto finish = [weak, before, colored, same_config, edit_revision](bool applied) {
                 if (!weak || weak->m_shutdown || !weak->m_model_preview) return;
-                if (applied) {
-                    weak->record_beauty_candidate(BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor, before);
-                    return;
-                }
+                if (applied) return;
                 const std::string notice = !colored
                     ? (weak->m_model_preview->semantic_error().empty()
                         ? std::string("套装配色未完成或已取消，模型与耗材保持原状。")
@@ -809,7 +825,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
                     weak->restore_beauty_candidate_async(*before, std::move(report));
                 } else report(true);
             };
-            if (colored && same_config) weak->apply_model_palette_to_filaments(std::move(finish));
+            if (colored && same_config) weak->apply_model_palette_to_filaments(std::move(finish), before);
             else finish(false);
         });
         m_model_preview->set_honor_suite_semantic_progress_callback(

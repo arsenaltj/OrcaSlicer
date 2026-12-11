@@ -1,3 +1,17 @@
+# 工作台 AI 配色与荣耀套装叠色
+
+**主线**　`task/workbench-ai-color-mixing` 基于 `f55ea0aa8db`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
+
+**本轮**　实窗核对配色导入移除闲置混色、已有盘引用提示，以及原色对照的画布边界和信息卡显隐。无原色 STL 保持单视口，美颜返回恢复对照和按钮高亮。Windows Release 与定向回归通过。
+
+**未结**　人物语义命中的实窗锁区效果和实体色差待验证。
+
+**下一步**　提交团队集成 PR，复核人物语义锁区和实体打样。
+
+**计划变更**　原色对照的两个标题分别绘制在对应视口内。
+
+---
+
 # 外部 3MF｜工作台去切片
 
 **主线**　`task/external-3mf-workbench-handoff` 基于 `1e3a3d071d8`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-3mf-workbench-handoff-20261210)

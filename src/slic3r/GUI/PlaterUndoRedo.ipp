@@ -116,6 +116,28 @@ bool Plater::apply_printer_filament_config(const PresetBundle& staged,
     return true;
 }
 
+bool Plater::replay_printer_filament_action(const UndoRedo::ActionSnapshotIdentity& action, bool redo, std::string& error)
+{
+    const auto& stack = undo_redo_stack_main();
+    const auto& snapshots = stack.snapshots();
+    const auto before = std::lower_bound(snapshots.begin(), snapshots.end(), UndoRedo::Snapshot(action.action_snapshot_time));
+    const size_t source = redo ? action.action_snapshot_time : action.active_snapshot_time;
+    const size_t target = redo ? action.active_snapshot_time : action.action_snapshot_time;
+    if (!action.valid() || !p->can_begin_project_config_change() || p->undo_redo_blocked_by_job() ||
+        get_view3D_canvas3D()->get_gizmos_manager().is_running() ||
+        stack.active_snapshot_time() != source || before == snapshots.end() ||
+        before->timestamp != action.action_snapshot_time || before->name != action.action_name ||
+        std::next(before) == snapshots.end() || std::next(before)->timestamp != action.active_snapshot_time) {
+        error = "准备页历史已变化，请先处理后续操作，再恢复此配色。";
+        return false;
+    }
+    if (!p->undo_redo_to(target) || stack.active_snapshot_time() != target) {
+        error = "无法恢复此次配色的工程耗材及槽位引用。";
+        return false;
+    }
+    return true;
+}
+
 bool Plater::apply_local_print_colors(ModelVolume& volume, LocalPrintColorCommit::Prepared& painting,
     const PresetBundle* staged, std::string& error)
 {
