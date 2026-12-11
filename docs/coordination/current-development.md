@@ -2,11 +2,11 @@
 
 **主线** 关联任务 task-20261211-sdk-source-dependency-boundary，正常源码供给与固定外部依赖分开。
 
-**本轮** 外部固定官方 Git/逐文件 SHA、最小补丁、按 core/windows/tools 组件供给；规则与实际编译边界见 [源码交付](../../Docs/sdk-source-delivery.md)。
+**本轮** 正常合入最新团队目标 `ac75460b0085` 为 `9ced6ddfc57f`；修复 PR112 三项 CI 外部输入准备、两 CAD 容器 verifier 挂载及源码 ZIP Git 执行权限。Flatpak 的离线沙箱通过仓外构建归档供给，最终运行包清除输入目录。[源码交付](../../Docs/sdk-source-delivery.md)。
 
-**未结** 最终冻结后的完整 Slicing SDK 构建及 Windows GUI/全架构验证待独立门禁；主机实际目标与失败范围见任务 artifacts。
+**未结** 本组合独立 review、QA 与受合并影响的 SDK 编译待执行。旧 `c4a7` 完整 Slicing 编译属于旧源码；真实 Windows/macOS/Linux/Flatpak CI 及 Unix 解压后直接执行未验，不能由 Windows 元数据测试替代。
 
-**下一步** 独立源码检视及验收，之后协调者安排对应源码完整制品构建。
+**下一步** 冻结三项修复交独立检视，通过后由协调者安排针对新源码的验收及必要 SDK 编译；沿原 PR112 更新，不改移动端运行字节。
 
 **计划变更** 用户明确源码不随带构建依赖或过程证据，保必要源码、配方、补丁及许可证。既有 SDK 行为任务和失败历史继续保留。
 

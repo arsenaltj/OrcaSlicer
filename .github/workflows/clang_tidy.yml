@@ -59,10 +59,10 @@ jobs:
           else
             echo "No C++ changes under src/ or tests/."
           fi
-          if ! git diff --quiet HEAD^1 -- deps; then
+          if ! git diff --quiet HEAD^1 -- deps cmake/sdk-external-inputs.lock.json cmake/OrcaExternalDependencies.cmake cmake/patches/sdk-local-dependency-changes.patch scripts/resolve_sdk_dependencies.py; then
             echo "deps=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "deps-key=linux-clang-cache-orcaslicer_deps-build-${{ hashFiles('deps/**') }}" >> "$GITHUB_OUTPUT"
+          echo "deps-key=linux-clang-cache-orcaslicer_deps-build-${{ hashFiles('deps/**', 'cmake/sdk-external-inputs.lock.json', 'cmake/OrcaExternalDependencies.cmake', 'cmake/patches/sdk-local-dependency-changes.patch', 'scripts/resolve_sdk_dependencies.py') }}" >> "$GITHUB_OUTPUT"
 
       # Parsing needs the dependency headers, not a build of this PR's deps/.
       # Without an exact match the job waits for the build that saves it: this
@@ -140,6 +140,9 @@ jobs:
 
       # DEP_BUILD_DIR is named outright: CMake would otherwise derive it from the build
       # directory's name and look for the dependencies in deps/build-tidy.
+      - uses: ./.github/actions/prepare-sdk-inputs
+        if: steps.changes.outputs.cpp == 'true'
+
       - name: Configure without the precompiled header
         if: steps.changes.outputs.cpp == 'true'
         run: >
@@ -148,6 +151,7 @@ jobs:
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           -DSLIC3R_PCH=OFF -DORCA_TOOLS=ON -DBUILD_TESTS=ON
+          -DORCA_EXTERNAL_DEPS_ROOT="$ORCA_EXTERNAL_DEPS_ROOT"
           -DDEP_BUILD_DIR=${{ github.workspace }}/deps/build
 
       # The one header the build generates rather than the configure.
