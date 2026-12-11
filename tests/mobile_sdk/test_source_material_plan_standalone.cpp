@@ -26,6 +26,32 @@ int main(int argc,char** argv)
         check(rejected);
     }
     bool rejected=false;try{source_physical_closure(plan,{5});}catch(const std::runtime_error&){rejected=true;}check(rejected);
+    SourcePlanJson bindings=SourcePlanJson::array();
+    for(size_t id=0;id<3;++id)bindings.push_back({{"materialId",id},{"slot",id},{"tool",id},{"color",colors[id]},{"purpose","model"}});
+    check(source_execution_materials(plan,bindings,1)==plan);
+    auto expanded=bindings;
+    for(size_t i=0;i<3;++i)expanded.push_back({{"materialId",5+i},{"slot",3+i},{"tool",3+i},{"color","#FFFFFF"},{"purpose",i==2?"support":"model"}});
+    const auto execution=source_execution_materials(plan,expanded,2);
+    check(execution.size()==8);check(SourcePlanJson(execution.begin(),execution.begin()+5)==plan);
+    check(source_physical_closure(execution,{3,4,7})==std::set<unsigned int>({0,1,2,7}));
+    validate_source_support_routes({{"bodyMaterialId",0},{"interfaceMaterialId",7}},execution);check(true);
+    auto reverse=expanded;std::reverse(reverse.begin(),reverse.end());check(source_execution_materials(plan,reverse,2)==execution);
+    for(int variant=0;variant<8;++variant){
+        auto invalid=expanded;int version=2;
+        if(variant==0)version=1;
+        if(variant==1)invalid[3]["materialId"]=8;
+        if(variant==2)invalid[3]["tool"]=6;
+        if(variant==3)invalid[3]["slot"]=0;
+        if(variant==4)invalid[3]["tool"]=0;
+        if(variant==5)invalid.erase(invalid.begin());
+        if(variant==6)invalid[3]["purpose"]="unknown";
+        if(variant==7)invalid[0]["materialId"]=3;
+        bool denied=false;try{source_execution_materials(plan,invalid,version);}catch(const std::exception&){denied=true;}check(denied);
+    }
+    for(const auto& routes:SourcePlanJson::array({{{"bodyMaterialId",3},{"interfaceMaterialId",7}},
+        {{"bodyMaterialId",7},{"interfaceMaterialId",8}},{{"bodyMaterialId",7}},{{"bodyMaterialId",-1},{"interfaceMaterialId",7}}})){
+        bool denied=false;try{validate_source_support_routes(routes,execution);}catch(const std::exception&){denied=true;}check(denied);
+    }
     check(source_recipe_key("filament_mixed_gradient_range"));check(!source_recipe_key("filament_density"));
     const SourcePlanJson cap{{"processOverrideKeys",{"layer_height","enable_support"}},{"machineOverrideKeys",{"nozzle_diameter"}}};
     validate_source_plan_overrides({{"processOverrides",{{"layer_height",.2}}},{"machineOverrides",{{"nozzle_diameter",{.4}}}}},cap);check(true);

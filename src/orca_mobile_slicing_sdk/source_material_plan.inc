@@ -16,8 +16,8 @@ Json source_plan_capabilities()
 #ifdef ORCA_MOBILE_TEXTURE_IMPORT
     formats.push_back("glb");
 #endif
-    return Json{{"version",1},{"prepareOperation","prepareSourceMaterialPlan"},{"inspectOperation","inspectSourceMaterials"},{"supportedSourceFormats",formats},
-        {"evidenceVersion",1},{"processOverrideKeys",process},
+    return Json{{"version",2},{"supportedPlanVersions",Json::array({1,2})},{"executionMaterialDomain","source-plus-support-v2"},{"prepareOperation","prepareSourceMaterialPlan"},{"inspectOperation","inspectSourceMaterials"},{"supportedSourceFormats",formats},
+        {"evidenceVersion",2},{"processOverrideKeys",process},
         {"physicalOverrideKeys",physical},
         {"machineOverrideKeys",Json::array({"printable_area","printable_height","nozzle_diameter","extruder_type","nozzle_volume_type"})}};
 }
@@ -28,8 +28,9 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
 #ifndef ORCA_MOBILE_REAL_TRIANGULATION
     throw std::runtime_error("SOURCE_MATERIAL_PLAN_REAL_TRIANGULATION_REQUIRED");
 #endif
-    if(!request.contains("sourceMaterialPlanVersion") || request.at("sourceMaterialPlanVersion")!=1)
+    if(!detail::source_plan_execution(request))
         throw std::runtime_error("SOURCE_MATERIAL_PLAN_VERSION_REQUIRED");
+    const int version=request.at("sourceMaterialPlanVersion").get<int>();
     const auto format=source.metadata.value("sourceFormat",std::string());
     if(format!=".3mf"
 #ifdef ORCA_MOBILE_TEXTURE_IMPORT
@@ -51,6 +52,21 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
         if(ratios.size()==1)ratios.resize(count,ratios.front());
     }
     const Json logical=detail::source_logical_materials(colors->values,mixed,components,ratios);
+    // Local model assignments retain the source domain. Extending the palette
+    // must not accidentally turn an invalid old local selector into a new spool.
+    const auto checkLocal=[&](const auto& config){
+        for(const auto* key:{"extruder","support_filament","support_interface_filament"})if(config.has(key)){
+            const int selector=config.opt_int(key);
+            if(selector<0 || size_t(selector)>count)throw std::runtime_error("SOURCE_PLAN_LOCAL_MATERIAL_REBUILD_REQUIRED");
+            if(std::string(key)!="extruder" && selector>0 && mixed[size_t(selector)-1])
+                throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
+        }
+    };
+    for(const auto* object:source.model.objects){
+        checkLocal(object->config);
+        for(const auto* volume:object->volumes)checkLocal(volume->config);
+        for(const auto& range:object->layer_config_ranges)checkLocal(range.second);
+    }
     if(request.value("descriptorOnly",false)){
         Json required=Json::array();for(const auto& material:logical)if(!material.at("isMixed").get<bool>())required.push_back(material.at("logicalId"));
         return Json{{"schemaVersion",1},{"kind","source-material-descriptor-v1"},
@@ -71,12 +87,14 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
     }
     const auto& bindings=request.at("physicalBindings");
     if(!bindings.is_array() || bindings.empty())throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDINGS_REQUIRED");
+    const Json execution=detail::source_execution_materials(logical,bindings,version);
+    const size_t executionCount=execution.size();
     Json dense=Json::array();std::map<size_t,size_t> physicalRows;
     for(const auto& binding:bindings){
         const auto id=detail::source_plan_index(binding.at("materialId"),"SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
         (void)detail::source_plan_index(binding.at("slot"),"SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
         (void)detail::source_plan_index(binding.at("tool"),"SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
-        if(id>=count || mixed[id] || !physicalRows.emplace(id,dense.size()).second)
+        if(!physicalRows.emplace(id,dense.size()).second)
             throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
         auto row=binding;row["materialId"]=dense.size();dense.push_back(row);
     }
@@ -107,41 +125,8 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
             target->set_at(value,physicalRows.at(id),0);
         }
     }
-    DynamicPrintConfig output=physicalConfig;
-    std::vector<int> maps(count);std::vector<std::string> presets(count);
-    const auto* physicalMap=physicalConfig.option<ConfigOptionInts>("filament_map");
-    const auto* physicalPresets=physicalConfig.option<ConfigOptionStrings>("filament_settings_id");
-    for(const auto& key:Preset::filament_options()){
-        if(detail::source_recipe_key(key))continue;
-        const auto* option=physicalConfig.option(key);const auto* vector=dynamic_cast<const ConfigOptionVectorBase*>(option);
-        if(!vector || vector->empty())continue;
-        if(vector->size()!=1 && vector->size()!=dense.size())throw std::runtime_error("SOURCE_PLAN_PHYSICAL_LAYOUT_INVALID:"+key);
-        auto* target=dynamic_cast<ConfigOptionVectorBase*>(output.option(key));target->resize(count,option);
-        for(size_t logicalId=0;logicalId<count;++logicalId){
-            const size_t physicalId=mixed[logicalId]?logical.at(logicalId).at("components").at(0).get<size_t>():logicalId;
-            target->set_at(option,logicalId,vector->size()==1?0:physicalRows.at(physicalId));
-        }
-    }
-    for(size_t id=0;id<count;++id){
-        const size_t physicalId=mixed[id]?logical.at(id).at("components").at(0).get<size_t>():id;
-        const size_t row=physicalRows.at(physicalId);maps[id]=physicalMap->values.at(row);presets[id]=physicalPresets->values.at(row);
-    }
-    // Restore original logical paint identities and every native recipe string.
-    output.set_key_value("filament_colour",colors->clone());
-    output.set_key_value("filament_map",new ConfigOptionInts(maps));
-    output.set_key_value("filament_volume_map",new ConfigOptionInts(std::vector<int>(count,0)));
-    output.set_key_value("filament_settings_id",new ConfigOptionStrings(presets));
-    std::vector<int> ids(count);for(size_t i=0;i<count;++i)ids[i]=int(i+1);
-    output.set_key_value("filament_self_index",new ConfigOptionInts(ids));
-    for(const auto& key:original.keys())if(detail::source_recipe_key(key))output.set_key_value(key,original.option(key)->clone());
-    normalize_filament_flush_layout(output.option<ConfigOptionFloats>("flush_volumes_matrix")->values,
-        output.option<ConfigOptionFloats>("flush_multiplier")->values,output.option<ConfigOptionFloats>("flush_volumes_vector")->values,
-        count,output.option<ConfigOptionFloats>("nozzle_diameter")->size(),count);
-    for(const auto& binding:bindings)if(binding.at("purpose")=="support"){
-        output.set_key_value("support_filament",new ConfigOptionInt(binding.at("materialId").get<int>()+1));
-        output.set_key_value("support_interface_filament",new ConfigOptionInt(binding.at("materialId").get<int>()+1));
-    }
-    output.handle_legacy_composite();
+    const auto output=detail::source_execution_config(original,physicalConfig,logical,execution,physicalRows,
+        Preset::filament_options(),request.value("supportRoutes",Json()),version);
     auto resolved=physical.at("resolvedMaterialPresets");
     for(auto& row:resolved)row["materialId"]=bindings.at(row.at("materialId").get<size_t>()).at("materialId");
     const Json global=request.value("globalSnapshot",Json::object());
@@ -156,15 +141,23 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
     identity["geometryCommandCanonicalJson"]=Json{{"transforms",request.value("transforms",Json::array())},
         {"projectCommands",request.value("projectCommands",Json::array())}}.dump();
     if(source.metadata.contains("texturedSourceCandidate"))identity["texturedSourceCandidateSha256"]=source.metadata.at("texturedSourceCandidate").at("candidateSha256");
-    Json plan{{"schemaVersion",1},{"kind","source-material-plan-v1"},{"sourceIdentity",identity},
+    Json plan{{"schemaVersion",version},{"kind",version==2?"source-material-plan-v2":"source-material-plan-v1"},{"sourceIdentity",identity},
         {"logicalMaterials",logical},{"physicalBindings",bindings},{"resolvedMaterialPresets",resolved},
         {"manufacturingConfig",config},{"configSha256",json_sha256(config)},{"recipeSha256",json_sha256(Json{{"logicalMaterials",logical},{"nativeRecipeOptions",recipes}})},
         {"globalSnapshotSha256",json_sha256(global)},{"routingVerified",false},{"actualFilamentLoadingVerified",false},
         {"nativeMaterialConfigurationVerified",true},{"toolRoutingAdapter",physical.at("toolRoutingAdapter")}};
+    if(version==2){
+        plan["executionMaterials"]=execution;plan["sourceLogicalMaterialCount"]=count;
+        Json mapping=Json::array();for(size_t id=0;id<count;++id)mapping.push_back(id);
+        plan["sourceToExecutionIds"]=mapping;
+        plan["supportRoutes"]=request.value("supportRoutes",Json());
+    }
     Json deterministic=plan;deterministic.erase("globalSnapshotSha256");
     plan["planSha256"]=json_sha256(deterministic);
     plan["bindings"]=bindings; // Internal existing route verifier compatibility.
     plan["materialFingerprint"]=json_sha256(Json{{"recipe",logical},{"bindings",bindings},{"presets",resolved}});
+    if(version==2)plan["materialFingerprint"]=json_sha256(Json{{"recipe",logical},{"executionMaterials",execution},
+        {"bindings",bindings},{"presets",resolved},{"supportRoutes",request.value("supportRoutes",Json())}});
     plan["processFingerprint"]=json_sha256(config);
     return plan;
 }

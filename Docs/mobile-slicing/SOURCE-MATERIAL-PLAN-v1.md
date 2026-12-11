@@ -1,4 +1,82 @@
-# Source material and textured source plans v1
+# Source material and textured source plans v1/v2
+
+## Confirmed physical inventory and source recipes (v2, 2026-12-11)
+
+Capability now advertises `version:2`, `evidenceVersion:2`,
+`supportedPlanVersions:[1,2]`, `executionMaterialDomain:source-plus-support-v2`.
+The domain includes **all confirmed physical spools**, including unused model
+spools and duplicate white spools, as well as original virtual mixed recipes.
+Existing v1 requests remain supported for the original source-only layout.
+Extras and explicit support routes require v2; old plan hashes/approvals cannot
+approve new SDK bytes or an expanded plan.
+
+Desktop semantics are authoritative: `WorkbenchPrinterFilaments.hpp` capture
+counts direct slots separately from mixed recipes; `stage_honor_physical_suite_import`
+retains all six suite physical nozzle identities, including duplicate white,
+and sets support selectors from `bindings[support]+1`. `Plater.cpp` registers
+support selectors against the dynamic physical material list. `Print.cpp`
+`extruders` and `GCode/ToolOrdering.cpp` read these as one-based material IDs;
+`GCode.cpp` resolves support paths through filament mapping. `HonorForgeToolRouting::Routing`
+requires injective direct tool mappings, permits mixed slots to map to their
+first component, and expands mixed components before physical tool emission.
+`CoolingBuffer.cpp` and `GCodeProcessor.cpp` map emitted physical tools back to
+those direct material IDs. A material ID is never a physical nozzle number.
+
+V2 requests use `sourceMaterialPlanVersion:2`. `physicalBindings` preserves every
+original direct `materialId` and appends any additional confirmed physical
+materials using contiguous IDs starting at the original logical count. Existing
+source mixed IDs cannot have physical bindings. Binding array order need not
+match material ID, physical `slot` or `tool`; all are explicit. Direct IDs,
+slots and tools are unique; at most six physical tools (zero-based 0..5) and 32
+execution materials are admitted. Extra `purpose:model|support` rows are retained
+even when unused. Original direct bindings retain `purpose:model`.
+
+`supportRoutes:{bodyMaterialId,interfaceMaterialId}` selects zero-based **execution
+direct** IDs independently, including explicit reuse of an existing model spool.
+Mixed IDs, missing IDs, malformed routes and unsupported purposes are rejected.
+Any appended inventory requires explicit routes. Thus a legacy source selector
+6 does not silently acquire the identity of the newly appended material ID 5.
+Without extra inventory/routes, existing zero/inherit behavior remains. Local
+object/part/height-range IDs stay within the original source domain; invalid
+local IDs require explicit source reconstruction rather than accidental admission
+by palette growth. Global explicit routes do not overwrite local settings.
+
+The result has `schemaVersion:2`, `kind:source-material-plan-v2` and adds:
+
+- `logicalMaterials`: original source materials, recipes, strings and paint IDs.
+- `executionMaterials`: the exact source prefix plus appended direct materials.
+- `sourceLogicalMaterialCount` and `sourceToExecutionIds`: explicit identity
+  mapping from source paint IDs to execution IDs; no source repaint/remapping.
+- `supportRoutes`: confirmed explicit routes, or null for inherited source routes.
+
+For source 3 direct + 2 mixed and a confirmed six-spool suite, the execution
+palette has **8** entries, not six: original IDs 0..4 plus direct IDs 5..7.
+`filament_map` maps direct execution IDs to physical nozzle+1 and mixed IDs to
+their original first component. Material presets, physical overrides (including
+temperatures), densities, colors and flush matrix/vector dimensions all use the
+execution palette. Original recipe rows are byte-preserved; added recipe rows
+use native direct defaults. Model `recipeSha256` remains source-only;
+`planSha256` binds the execution domain, routes, bindings, presets and full config.
+
+Complete configuration replay, inspect/update/analyze/validate/slice and all
+stale/config/cancellation gates use the same version. V2 actual source evidence
+has `schemaVersion:2`; `logicalUsedIds` is the validated Print **execution** set.
+Consumers compute physical closure from `executionMaterials`; inactive inventory
+is retained but is not an extrusion claim. `actualPhysicalUsage`/routes and
+ORCAPV material indices use direct execution IDs, while final G-code uses physical
+tools. `previewMaterialIdDomain:source-execution-logical` declares this domain.
+Recipe-only/source descriptors continue to describe the immutable source domain.
+
+The public C ABI regression accepts `--support-execution` to construct an actual
+overhang fixture with source support selector 6, six physical bindings and two
+mixed recipes, prepare an eight-entry plan, then replay/update/analyze/validate/
+slice and require positive actual support usage at execution ID7/tool5. It must
+be run with a source-matched local CPU library; `--fixtures-only` is only fixture
+generation. `source_execution_config_test.cpp` exercises the production assembly
+function with real Native option types, flush/routing and full typed restoration;
+it does not replace full SDK linkage, actual slicing or user device acceptance.
+
+## Original source-only contract (v1)
 
 This is a new Slicing SDK producer capability. It preserves native source logical
 materials and existing Print/ToolOrdering mixed recipes, separately from physical

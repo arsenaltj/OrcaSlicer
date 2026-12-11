@@ -1,3 +1,9 @@
+# SOURCE-SUPPORT-EXECUTION｜实体槽与叠色执行域（2026-12-11）
+
+关联 task-20261211-source-support-execution-palette，自63712ce保原3MF逻辑/paint/配方，按桌面六实体与虚拟混色分别计数；v2保全部确认实体库存，显式supportRoutes，原3direct+2mixed可执行为6direct+2mixed。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。主机生产函数与定向TU验证、完整SDK构建/实际C ABI切片/目标设备分列；独立review→QA→冻结后协调者正式构建，尚无原件制造通过结论。
+
+---
+
 # SDK-SOURCE-DELIVERY｜构建依赖外置（2026-12-11）
 
 **主线** 关联任务 task-20261211-sdk-source-dependency-boundary，正常源码供给与固定外部依赖分开。
