@@ -1,8 +1,7 @@
 #include "slic3r/GUI/ModelGenerationPanel.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
-#include "slic3r/GUI/Plater.hpp"
-#include "slic3r/GUI/AI/Orca/OrcaFilamentSelection.hpp"
 #include "ModelGenerationPresentation.hpp"
+#include "ExternalWorkbenchModel.hpp"
 #include "ModelPreview3D.hpp"
 #include "BeautyWorkbenchControls.hpp"
 #include "BeautyWorkbenchTransactionController.hpp"
@@ -31,10 +30,11 @@
 #include <wx/checkbox.h>
 #include <wx/choice.h>
 #include <wx/dialog.h>
+#include <wx/display.h>
 #include <wx/filedlg.h>
+#include <wx/filename.h>
 #include <wx/gauge.h>
 #include <wx/notebook.h>
-#include <wx/numformatter.h>
 #include <wx/msgdlg.h>
 #include <wx/menu.h>
 #include <wx/textctrl.h>
@@ -46,6 +46,7 @@
 #include <wx/sizer.h>
 #include <wx/slider.h>
 #include <wx/statbmp.h>
+#include <wx/stdpaths.h>
 #include <wx/stattext.h>
 #include <wx/weakref.h>
 #include <wx/wrapsizer.h>
@@ -57,6 +58,39 @@ namespace Slic3r::GUI {
 using namespace ModelGenerationPresentation;
 namespace {
 constexpr int beauty_finishing_tools[] = {4, 1, 3, 5, 1};
+
+struct ViewToolIcons {
+    const char* normal;
+    int size;
+    const char* selected = nullptr;
+    int selected_size = 0;
+    bool lighten_normal = false;
+};
+constexpr std::array overview_icons{
+    ViewToolIcons{"view-white", 20, "view-white-on", 20},
+    ViewToolIcons{"view-material", 20, "view-material-on", 20},
+    ViewToolIcons{"view-normals", 20, "view-normals-on", 20},
+    ViewToolIcons{"view-wireframe", 20, "view-wireframe-on", 20},
+    ViewToolIcons{"view-grid-off", 17, "view-grid", 17},
+    ViewToolIcons{"view-camera", 17},
+    ViewToolIcons{"view-environment", 20, "view-environment-on", 20},
+    ViewToolIcons{"view-base", 17, "view-base-on", 17},
+    ViewToolIcons{"view-compare", 20, "view-compare-on", 20, true},
+};
+
+void set_view_tool_icon(WorkbenchButton* control, const ViewToolIcons& icons, bool selected)
+{
+    const bool active = selected && icons.selected;
+    control->set_scaled_icon(std::string("figma-ux/workbench-overview-") + (active ? icons.selected : icons.normal),
+        active ? icons.selected_size : icons.size, false, !active && icons.lighten_normal);
+}
+
+void select_view_tool(WorkbenchButton* control, const ViewToolIcons& icons, bool selected)
+{
+    if (control->GetValue() == selected) return;
+    control->SetValue(selected);
+    if (icons.selected) set_view_tool_icon(control, icons, selected);
+}
 
 void apply_workbench_theme(wxWindow* window, bool enabled,
                            const wxColour& enabled_surface = wxColour(32, 32, 35))
@@ -72,78 +106,473 @@ void apply_workbench_theme(wxWindow* window, bool enabled,
 }
 
 }
-void ModelGenerationPanel::show_workbench_model_info()
+void ModelGenerationPanel::build_workbench_overview(wxWindow* viewport)
 {
-    if (m_preview_loading || !m_model_preview_ready || !m_model_preview || !m_model_preview->has_model())
-        return;
-    const Vec3d dimensions = m_model_preview->workbench_display_dimensions();
-    WorkbenchFloatingCard dialog(m_workbench_shell);
-    dialog.SetTitle(_L("模型信息"));
-    dialog.SetFont(m_workbench_shell->GetFont());
-    const auto text = [](wxWindow* parent, const wxString& label, bool emphasized) {
-        auto* control = new WorkbenchStaticText(parent, wxID_ANY, label);
-        control->SetForegroundColour(emphasized ? wxColour(238, 240, 244) : wxColour(183, 183, 189));
-        if (emphasized) control->SetFont(wxGetApp().bold_font());
+    const wxColour card_colour(28, 28, 31);
+    const wxColour muted(171, 171, 178);
+    const wxColour text(235, 235, 238);
+    const auto card = [viewport](const wxColour& fill, int radius) {
+        auto* panel = new WorkbenchPaintedPanel(viewport, fill, radius);
+        panel->SetName("ai_workbench_surface");
+        panel->clip_to_canvas();
+        panel->Hide();
+        return panel;
+    };
+    const auto label = [](wxWindow* parent, const wxString& value, const wxColour& colour,
+                          int alignment = wxALIGN_CENTER_VERTICAL) {
+        auto* control = new WorkbenchLabel(parent, value, alignment);
+        control->DisableFocusFromKeyboard();
+        control->SetFont(wxFontInfo(9).FaceName("HONOR Sans Design"));
+        control->SetForegroundColour(colour);
+        return control;
+    };
+    const auto button = [this](wxWindow* parent, const wxString& value, wxSize size) {
+        auto* control = workbench_button(parent, value);
+        control->SetPaddingSize(FromDIP(wxSize(6, 0)));
+        control->SetMinSize(FromDIP(size));
+        control->SetCornerRadius(FromDIP(8));
         return control;
     };
 
-    auto* root = new wxBoxSizer(wxVERTICAL);
-    auto* header = new wxBoxSizer(wxHORIZONTAL);
-    header->Add(text(&dialog, dialog.GetTitle(), true), 1, wxALIGN_CENTER_VERTICAL);
-    if (m_model_preview->round_base_preview_enabled())
-        header->Add(text(&dialog, _L("含 3 mm 底座"), false), 0, wxALIGN_CENTER_VERTICAL);
-    root->Add(header, 0, wxEXPAND | wxBOTTOM);
-
-    auto* measurements = new wxPanel(&dialog);
-    measurements->SetName("ai_content_color");
-    measurements->SetBackgroundColour(wxColour(36, 36, 40));
-    auto* columns = new wxGridSizer(3);
-    const std::array<wxString, 3> labels {_L("X"), _L("Y"), _L("高度")};
-    for (size_t axis = 0; axis < labels.size(); ++axis) {
-        auto* column = new wxBoxSizer(wxVERTICAL);
-        column->Add(text(measurements, labels[axis], false), 0, wxALIGN_CENTER_HORIZONTAL);
-        column->Add(text(measurements, wxString::Format(_L("%.1f mm"), dimensions[axis]), true),
-            0, wxALIGN_CENTER_HORIZONTAL);
-        columns->Add(column, 0, wxEXPAND | wxTOP | wxBOTTOM, dialog.FromDIP(10));
-    }
-    measurements->SetSizer(columns);
-    root->Add(measurements, 0, wxEXPAND | wxBOTTOM);
-
-    const auto faces = wxNumberFormatter::ToString(static_cast<wxLongLong_t>(m_model_preview->triangle_count()));
-    auto* footer = new wxBoxSizer(wxHORIZONTAL);
-    footer->Add(text(&dialog, wxString::Format(_L("主体三角面数  %s"), faces), false), 1, wxALIGN_CENTER_VERTICAL);
-    auto* close = workbench_button(&dialog, _L("关闭"));
-    close->Bind(wxEVT_BUTTON, [&dialog](wxCommandEvent&) { dialog.EndModal(wxID_CLOSE); });
-    footer->Add(close, 0, wxALIGN_CENTER_VERTICAL);
-    root->Add(footer, 0, wxEXPAND);
-    auto* outer = new wxBoxSizer(wxVERTICAL);
-    outer->Add(root, 1, wxEXPAND | wxALL);
-    dialog.SetSizer(outer);
-
-    const auto resize = [&] {
-        outer->GetItem(root)->SetBorder(dialog.FromDIP(14));
-        root->GetItem(header)->SetBorder(dialog.FromDIP(12));
-        root->GetItem(measurements)->SetBorder(dialog.FromDIP(12));
-        for (auto node = columns->GetChildren().GetFirst(); node; node = node->GetNext())
-            node->GetData()->SetBorder(dialog.FromDIP(10));
-        close->SetMinSize(dialog.FromDIP(wxSize(68, 32)));
-        const auto minimum = outer->CalcMin();
-        dialog.SetClientSize(wxSize(std::max(dialog.FromDIP(360), minimum.x), minimum.y));
-        dialog.Layout();
-        apply_workbench_floating_card_shape(&dialog, 8, dialog.GetBackgroundColour());
+    static_assert(overview_icons.size() == static_cast<size_t>(ViewTool::Count));
+    m_workbench_view_tools = std::make_unique<wxBoxSizer>(wxHORIZONTAL);
+    auto* view_row = m_workbench_view_tools.get();
+    view_row->SetContainingWindow(viewport);
+    const auto add_view_tool = [&](ViewTool tool, const wxString& title, auto action) {
+        const auto index = static_cast<size_t>(tool);
+        auto* control = m_workbench_view_buttons[index] = workbench_button(viewport, wxEmptyString);
+        control->use_transparent_canvas();
+        control->use_keyboard_focus_cue();
+        const wxSize size = FromDIP(wxSize(24, 24));
+        control->SetPaddingSize(wxSize(0, 0));
+        control->SetMinSize(size);
+        control->SetMaxSize(size);
+        control->SetCornerRadius(FromDIP(tool == ViewTool::Original ? 6 : 5));
+        const wxColour hovered = tool == ViewTool::Original ? wxColour(37, 37, 41) : wxColour(69, 69, 75);
+        const wxColour transparent(0, 0, 0, 0);
+        const wxColour selected = tool == ViewTool::AutoRotate ? wxColour(53, 69, 102) : transparent;
+        StateColor background(
+            std::pair<wxColour, int>(transparent, StateColor::Disabled),
+            std::pair<wxColour, int>(wxColour(79, 79, 86), StateColor::Pressed),
+            std::pair<wxColour, int>(hovered, StateColor::Hovered),
+            std::pair<wxColour, int>(selected, StateColor::Checked),
+            std::pair<wxColour, int>(transparent, StateColor::Normal));
+        background.setTakeFocusedAsHovered(false);
+        control->SetBackgroundColor(background);
+        control->SetName(title);
+        control->SetToolTip(title);
+        set_view_tool_icon(control, overview_icons[index], false);
+        control->Bind(wxEVT_BUTTON, [control, action](wxCommandEvent&) { action(control); });
+        control->Hide();
+        view_row->Add(control, 0, wxALIGN_CENTER_VERTICAL);
+        view_row->AddSpacer(FromDIP(8));
+        return control;
     };
-    dialog.Bind(wxEVT_CHAR_HOOK, [&dialog](wxKeyEvent& event) {
-        if (event.GetKeyCode() == WXK_ESCAPE) dialog.EndModal(wxID_CANCEL);
-        else event.Skip();
+    const auto divider = [&] {
+        auto* line = new WorkbenchPaintedPanel(viewport, wxColour(82, 82, 86));
+        line->SetMinSize(FromDIP(wxSize(1, 13)));
+        line->Hide();
+        view_row->Remove(view_row->GetItemCount() - 1);
+        view_row->Add(line, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(10));
+    };
+    using Shading = ModelPreview3D::WorkbenchShading;
+    const auto change_shading = [this](Shading mode) {
+        return [this, mode](WorkbenchButton*) {
+            m_model_preview->toggle_workbench_shading(mode);
+            refresh_post_generation_workbench();
+        };
+    };
+    add_view_tool(ViewTool::White, _L("纯色白模"), change_shading(Shading::White));
+    add_view_tool(ViewTool::Material, _L("PBR 渲染"), change_shading(Shading::Material));
+    add_view_tool(ViewTool::Normals, _L("法线视图"), change_shading(Shading::Normals));
+    divider();
+    add_view_tool(ViewTool::Wireframe, _L("线框"), [this](WorkbenchButton*) {
+        m_model_preview->set_wireframe_view(!m_model_preview->wireframe_view());
+        refresh_post_generation_workbench();
     });
-    dialog.Bind(wxEVT_DPI_CHANGED, [&dialog, resize](wxDPIChangedEvent& event) {
+    divider();
+    add_view_tool(ViewTool::Grid, _L("网格"), [this](WorkbenchButton*) {
+        m_model_preview->set_workbench_grid_visible(!m_model_preview->workbench_grid_visible());
+        refresh_post_generation_workbench();
+    });
+    auto* rotation = add_view_tool(ViewTool::AutoRotate, _L("自动旋转"), [this](WorkbenchButton*) {
+        m_model_preview->set_auto_rotation(!m_model_preview->auto_rotation());
+    });
+    m_model_preview->set_auto_rotation_changed_callback([rotation = wxWeakRef<WorkbenchButton>(rotation)](bool running) {
+        if (!rotation) return;
+        select_view_tool(rotation.get(), overview_icons[static_cast<size_t>(ViewTool::AutoRotate)], running);
+        rotation->SetToolTip(running ? _L("暂停自动旋转") : _L("开始自动旋转"));
+    });
+    add_view_tool(ViewTool::Environment, _L("环境光照"), [this](WorkbenchButton* control) {
+        const bool enabled = !m_model_preview->workbench_lighting();
+        m_model_preview->set_workbench_lighting(enabled);
+        select_view_tool(control, overview_icons[static_cast<size_t>(ViewTool::Environment)], enabled);
+    });
+    add_view_tool(ViewTool::Base, _L("增加底座"), [this](WorkbenchButton*) {
+        std::string error;
+        m_model_preview->set_round_base_preview(!m_model_preview->round_base_preview_enabled(), error);
+        if (!error.empty()) m_workbench_operation_notice = error;
+        refresh_post_generation_workbench();
+    });
+    add_view_tool(ViewTool::Original, _L("原色对照"), [this](WorkbenchButton*) {
+        m_model_preview->set_original_comparison(!m_model_preview->original_comparison_enabled());
+        refresh_post_generation_workbench();
+    });
+    view_row->Remove(view_row->GetItemCount() - 1);
+
+    auto* status = card(card_colour, 6);
+    m_workbench_state_status = new WorkbenchStaticText(status, wxID_ANY, wxEmptyString,
+        wxDefaultPosition, wxDefaultSize, wxST_NO_AUTORESIZE | wxST_ELLIPSIZE_END);
+    m_workbench_state_status->SetForegroundColour(wxColour(255, 194, 39));
+    m_workbench_state_status->SetMinSize(wxSize(1, -1));
+    auto* status_contents = new wxBoxSizer(wxVERTICAL);
+    status_contents->Add(m_workbench_state_status, 1, wxEXPAND | wxALL, FromDIP(8));
+    status->SetSizer(status_contents);
+
+    auto* info = m_workbench_model_info = card(card_colour, 12);
+    auto* measurements = new wxBoxSizer(wxVERTICAL);
+    const std::array names{_L("拓扑"), _L("面数"), _L("顶点数"), _L("尺寸")};
+    for (size_t row = 0; row < names.size(); ++row) {
+        auto* line = new wxBoxSizer(wxHORIZONTAL);
+        line->Add(label(info, names[row], muted), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT);
+        auto* value = label(info, wxEmptyString, text, wxALIGN_RIGHT | wxALIGN_CENTER_VERTICAL);
+        m_workbench_model_info_values[row] = value;
+        line->Add(value, 1, wxALIGN_CENTER_VERTICAL);
+        measurements->Add(line, 0, wxEXPAND);
+    }
+    auto* info_contents = new wxBoxSizer(wxVERTICAL);
+    auto* top_space = info_contents->AddSpacer(0);
+    info_contents->Add(measurements, 0, wxEXPAND | wxLEFT | wxRIGHT);
+    auto* bottom_space = info_contents->AddSpacer(0);
+    const auto size_measurements = [info, measurements, top_space, bottom_space] {
+        top_space->SetMinSize(0, info->FromDIP(6));
+        bottom_space->SetMinSize(0, info->FromDIP(2));
+        info->GetSizer()->GetItem(measurements)->SetBorder(info->FromDIP(12));
+        for (auto* item : measurements->GetChildren()) {
+            auto* row = item->GetSizer();
+            row->SetMinSize(-1, info->FromDIP(29));
+            row->GetItem(size_t(0))->SetBorder(info->FromDIP(6));
+        }
+    };
+    info->SetSizer(info_contents);
+    size_measurements();
+    info->Bind(wxEVT_DPI_CHANGED, [size_measurements](wxDPIChangedEvent& event) {
+        size_measurements();
         event.Skip();
-        dialog.CallAfter(resize);
     });
-    resize();
-    dialog.CenterOnParent();
-    close->SetFocus();
-    dialog.ShowModal();
+
+    auto* repair = m_workbench_check_host = card(card_colour, 12);
+    auto* repair_result = new wxBoxSizer(wxHORIZONTAL);
+    m_workbench_check_heading = new WorkbenchStaticText(repair, wxID_ANY, _L("修复结果"));
+    m_workbench_check_heading->SetFont(wxFontInfo(9).FaceName("HONOR Sans Design"));
+    m_workbench_check_heading->SetForegroundColour(muted);
+    repair_result->Add(m_workbench_check_heading, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+    repair_result->AddStretchSpacer();
+    auto* check = m_workbench_check = button(repair, _L("待检查"), wxSize(-1, 28));
+    check->use_keyboard_focus_cue();
+    check->SetFont(wxFontInfo(9).FaceName("HONOR Sans Design").Weight(wxFONTWEIGHT_MEDIUM));
+    check->SetPaddingSize(wxSize(0, 0));
+    StateColor check_background(
+        std::pair<wxColour, int>(card_colour, StateColor::Disabled),
+        std::pair<wxColour, int>(wxColour(40, 40, 45), StateColor::Pressed),
+        std::pair<wxColour, int>(wxColour(36, 36, 40), StateColor::Hovered),
+        std::pair<wxColour, int>(card_colour, StateColor::Normal));
+    check_background.setTakeFocusedAsHovered(false);
+    check->SetBackgroundColor(check_background);
+    check->Bind(wxEVT_BUTTON, [this, trigger = wxWeakRef<WorkbenchButton>(check)](wxCommandEvent&) {
+        const bool running = m_workbench_check_running || m_native_workbench_partition_running ||
+            (m_workbench_auto_repair && m_finishing_running);
+        const auto outcome = workbench_check_outcome(workbench_snapshot().check, running);
+        if (running)
+            cancel_workbench_check();
+        else if (has_external_workbench_model() || outcome == WorkbenchCheckOutcome::Passed ||
+                 outcome == WorkbenchCheckOutcome::Failed) {
+            const bool keyboard = trigger && trigger->keyboard_focus();
+            show_workbench_check_details();
+            if (trigger) trigger->set_keyboard_focus(keyboard);
+        } else
+            request_check_workbench();
+        refresh_post_generation_workbench();
+    });
+    repair_result->Add(check, 0, wxALIGN_CENTER_VERTICAL);
+    auto* repair_contents = new wxBoxSizer(wxVERTICAL);
+    repair_contents->Add(repair_result, 1, wxEXPAND | wxLEFT | wxRIGHT);
+    repair->SetSizer(repair_contents);
+    const auto size_repair = [repair, repair_result] {
+        repair_result->SetMinSize(-1, repair->FromDIP(40));
+        repair->GetSizer()->GetItem(repair_result)->SetBorder(repair->FromDIP(12));
+    };
+    size_repair();
+    repair->Bind(wxEVT_DPI_CHANGED, [size_repair](wxDPIChangedEvent& event) {
+        size_repair();
+        event.Skip();
+    });
+
+    auto* actions = m_workbench_overview_actions = card(wxColour(22, 22, 25), 24);
+    auto* action_row = new wxBoxSizer(wxHORIZONTAL);
+    m_beauty_entry_button = button(actions, _L("美颜工作台"), wxSize(130, 32));
+    m_beauty_entry_button->use_keyboard_focus_cue();
+    m_beauty_entry_button->SetCornerRadius(FromDIP(16));
+    m_beauty_entry_button->set_scaled_icon("figma-ux/workbench-overview-beauty", 20);
+    m_beauty_entry_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_enter_beauty(); });
+    m_beauty_entry_button->Disable();
+    action_row->Add(m_beauty_entry_button, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+
+    auto* plate = m_workbench_plate_selector = new WorkbenchChoice(actions);
+    plate->use_overview_style(120);
+    plate->SetName(_L("切换预览盘"));
+    plate->Bind(wxEVT_COMBOBOX_DROPDOWN, [plate](wxCommandEvent& event) {
+        auto& list = plate->GetDropDown();
+        const auto trigger = plate->GetScreenRect();
+        const int display = wxDisplay::GetFromWindow(plate);
+        auto area = wxDisplay(display == wxNOT_FOUND ? 0 : display).GetClientArea();
+        area.Intersect(wxGetTopLevelParent(plate)->GetScreenRect());
+        const auto size = list.GetSize();
+        const int top = trigger.y - size.y - plate->FromDIP(4);
+        if (top >= area.y && size.x <= area.width)
+            list.Move(std::clamp(trigger.x, area.x, area.GetRight() - size.x + 1), top);
+        event.Skip();
+    });
+    plate->Bind(wxEVT_COMBOBOX, [this, plate](wxCommandEvent& event) {
+        const int requested = event.GetInt();
+        plate->SetSelection(int(m_external_workbench_plate));
+        if (requested >= 0) select_external_workbench_plate(size_t(requested));
+    });
+    action_row->Add(plate, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
+    plate->Hide();
+
+    auto* download = m_workbench_download = button(actions, _L("下载"), wxSize(88, 32));
+    download->use_keyboard_focus_cue();
+    download->SetCornerRadius(FromDIP(16));
+    download->set_scaled_icon("figma-ux/workbench-overview-download", 16);
+    download->SetBackgroundColor(StateColor(
+        std::pair<wxColour, int>(wxColour(49, 49, 55), StateColor::Disabled),
+        std::pair<wxColour, int>(wxColour(27, 82, 209), StateColor::Pressed),
+        std::pair<wxColour, int>(wxColour(67, 131, 255), StateColor::Hovered),
+        std::pair<wxColour, int>(wxColour(37, 111, 255), StateColor::Normal)));
+    download->set_horizontal_gradient(StateColor(
+        std::pair<wxColour, int>(wxColour(49, 49, 55), StateColor::Disabled),
+        std::pair<wxColour, int>(wxColour(94, 5, 207), StateColor::Pressed),
+        std::pair<wxColour, int>(wxColour(141, 47, 255), StateColor::Hovered),
+        std::pair<wxColour, int>(wxColour(120, 9, 255), StateColor::Normal)));
+    download->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { download_workbench_model(); });
+    download->Disable();
+    action_row->Add(download, 0, wxALIGN_CENTER_VERTICAL);
+    auto* action_contents = new wxBoxSizer(wxVERTICAL);
+    action_contents->Add(action_row, 0, wxALL, FromDIP(8));
+    actions->SetSizer(action_contents);
+}
+
+void ModelGenerationPanel::refresh_workbench_view_tools(bool can_edit, bool original_available,
+                                                        const wxString& original_reason)
+{
+    if (!m_workbench_view_tools) return;
+    const bool ready = m_model_preview_ready && !m_preview_loading && !m_workbench_load_error &&
+        m_model_preview->has_model();
+    const auto set_state = [this, ready](ViewTool tool, bool selected, bool available = true) {
+        const auto index = static_cast<size_t>(tool);
+        auto* control = m_workbench_view_buttons[index];
+        if (control->IsEnabled() != (ready && available)) control->Enable(ready && available);
+        select_view_tool(control, overview_icons[index], selected);
+    };
+    using Shading = ModelPreview3D::WorkbenchShading;
+    const auto shading = m_model_preview->workbench_shading();
+    set_state(ViewTool::White, shading == Shading::White);
+    set_state(ViewTool::Material, shading == Shading::Material);
+    set_state(ViewTool::Normals, shading == Shading::Normals);
+    set_state(ViewTool::Wireframe, m_model_preview->wireframe_view());
+    set_state(ViewTool::Grid, m_model_preview->workbench_grid_visible());
+    set_state(ViewTool::AutoRotate, m_model_preview->auto_rotation());
+    set_state(ViewTool::Environment, m_model_preview->workbench_lighting());
+    set_state(ViewTool::Original, m_model_preview->original_comparison_enabled(), original_available);
+    auto* original = m_workbench_view_buttons[static_cast<size_t>(ViewTool::Original)];
+    const wxString original_tip = original_available ? _L("原色对照") : original_reason;
+    if (original_tip != original->GetToolTipText()) original->SetToolTip(original_tip);
+    std::string base_reason;
+    const bool plate_supports_base = !has_external_workbench_model() ||
+        external_workbench_supports_base(m_external_workbench_model, m_external_workbench_plate);
+    const bool base_available = plate_supports_base && m_model_preview->round_base_preview_available(&base_reason);
+    set_state(ViewTool::Base, m_model_preview->round_base_preview_enabled(), can_edit && base_available);
+    auto* base = m_workbench_view_buttons[static_cast<size_t>(ViewTool::Base)];
+    wxString tip = base_available ? _L("增加或移除 3 mm 圆形底座") : from_u8(base_reason);
+    if (!plate_supports_base) {
+        const auto& plates = m_external_workbench_model.at("plates");
+        if (m_external_workbench_plate >= plates.size() || plates[m_external_workbench_plate].at("members").size() != 1)
+            tip = _L("当前预览盘需只有一个可用的模型实例才能添加圆形底座");
+        else if (!plates[m_external_workbench_plate].contains("round_base_supported") ||
+            !plates[m_external_workbench_plate]["round_base_supported"].is_boolean())
+            tip = _L("此历史版本缺少底座兼容信息。重新导入原模型可检查底座资格。");
+        else
+            tip = _L("已切割或已有底座的模型无法添加圆形底座");
+    }
+    if (tip != base->GetToolTipText()) base->SetToolTip(tip);
+}
+
+void ModelGenerationPanel::refresh_workbench_plate_selector(bool compact)
+{
+    auto* choice = m_workbench_plate_selector;
+    const bool enabled = can_download_workbench_model();
+    if (!enabled && choice->GetDropDown().IsShown()) choice->DismissDropdown();
+    if (choice->IsEnabled() != enabled) {
+        choice->Enable(enabled);
+        choice->Refresh(false);
+    }
+    // Keep the previous selection visible until the history transaction commits.
+    if (m_history_open) return;
+
+    const size_t count = has_external_workbench_model() ? m_external_workbench_model["plates"].size() : 0;
+    if (count < 2) {
+        choice->Hide();
+        return;
+    }
+    if (choice->GetCount() != count) {
+        choice->DismissDropdown();
+        choice->Clear();
+        for (size_t i = 0; i < count; ++i) choice->Append(wxEmptyString);
+    }
+
+    int width = choice->FromDIP(compact ? 72 : 120);
+    for (size_t i = 0; i < count; ++i) {
+        const int number = m_external_workbench_model["plates"][i].value("index", int(i)) + 1;
+        const auto label = wxString::Format(compact ? _L("盘 %d") : _L("预览盘 %d"), number);
+        if (choice->GetString(unsigned(i)) != label) choice->SetString(unsigned(i), label);
+        width = std::max(width, choice->GetTextExtent(label).x + choice->FromDIP(38));
+    }
+    choice->set_minimum_width(choice->ToDIP(width));
+    choice->SetSelection(int(m_external_workbench_plate));
+    choice->Show();
+}
+
+void ModelGenerationPanel::layout_workbench_overview()
+{
+    if (!m_workbench_overview_actions || !m_model_preview) return;
+    const bool overview = m_finishing_workbench && !m_workbench_editing &&
+        (m_workbench_presented || m_workbench_preparing);
+    auto* overlay = m_workbench_overview_actions->GetParent();
+    // Reserve the toolbar's vertical space for the original comparison labels.
+    m_model_preview->set_overlay_insets(
+        overview && m_model_preview->original_comparison_enabled() ? overlay->FromDIP(46) : 0, 0);
+    m_model_preview->set_workbench_backdrop(overview, m_workbench_history_panel->IsShown() &&
+        m_workbench_history_panel->GetParent() == m_workbench_stage);
+    auto* canvas = m_model_preview->workbench_viewport_window();
+    const wxRect viewport = canvas->GetRect();
+    wxRect visible = viewport;
+    visible.Intersect(overlay->GetClientRect());
+    visible.Intersect(wxRect(overlay->ScreenToClient(m_workbench_shell->ClientToScreen(wxPoint())),
+        m_workbench_shell->GetClientSize()));
+    const bool show = overview && !visible.IsEmpty() && canvas->IsShownOnScreen();
+    for (auto* item : m_workbench_view_tools->GetChildren()) {
+        auto* tool = item->GetWindow();
+        if (tool && tool->Show(show) && show) tool->Raise();
+    }
+    for (auto* control : {m_workbench_model_info, m_workbench_check_host, m_workbench_overview_actions}) {
+        const bool visible_panel = show && (control != m_workbench_model_info ||
+            (m_model_preview_ready && !m_preview_loading && !m_workbench_load_error));
+        if (control->Show(visible_panel) && visible_panel) control->Raise();
+    }
+    auto* status = m_workbench_state_status->GetParent();
+    const int margin = overlay->FromDIP(16), gap = overlay->FromDIP(8);
+    const int available_width = visible.width - 2 * margin;
+    const wxString status_message = m_workbench_state_status->GetLabelText();
+    const bool show_status = show && available_width > 2 * gap && !status_message.empty();
+    if (!show_status) status->Hide();
+    if (!show) {
+        m_workbench_plate_selector->DismissDropdown();
+        return;
+    }
+    refresh_workbench_plate_selector(visible.width < overlay->FromDIP(460));
+
+    const auto place = [](wxWindow* window, int x, int y, const wxSize& size) {
+        const wxRect bounds(wxPoint(x, y), size);
+        if (window->GetRect() != bounds) window->SetSize(bounds);
+        window->Layout();
+    };
+    const wxSize tools = m_workbench_view_tools->CalcMin();
+    const int left = visible.x + margin;
+    m_workbench_view_tools->SetDimension(wxPoint(left - overlay->FromDIP(2), overlay->FromDIP(18)), tools);
+    int y = std::max(overlay->FromDIP(58), viewport.y + overlay->FromDIP(6));
+    if (show_status) {
+        const int width = m_workbench_state_status->GetTextExtent(status_message).x + 2 * gap;
+        const wxSize size(std::min(available_width, width), status->GetSizer()->CalcMin().y);
+        place(status, left, y, size);
+        if (status->Show()) status->Raise();
+        y += size.y + gap;
+    }
+    auto repair = m_workbench_check_host->GetSizer()->CalcMin();
+    auto info = m_workbench_model_info->GetSizer()->CalcMin();
+    const int card_width = std::max({overlay->FromDIP(178), info.x, repair.x});
+    if (m_workbench_model_info->IsShown()) {
+        info.x = card_width;
+        place(m_workbench_model_info, left, y, info);
+        y += info.y + gap;
+    }
+    repair.x = card_width;
+    place(m_workbench_check_host, left, y, repair);
+
+    const wxSize actions = m_workbench_overview_actions->GetSizer()->CalcMin();
+    wxRect bar(wxPoint(visible.x + std::max(0, (visible.width - actions.x) / 2),
+        viewport.y + viewport.height - actions.y - margin), actions);
+    const int navigator = overlay->FromDIP(int(view_navigator_size));
+    if (bar.GetRight() >= viewport.GetRight() - navigator + 1)
+        bar.y = viewport.y + viewport.height - navigator - actions.y - gap;
+    place(m_workbench_overview_actions, bar.x, bar.y, actions);
+}
+
+bool ModelGenerationPanel::can_download_workbench_model() const
+{
+    return m_workbench_presented && m_model_preview_ready && !m_workbench_load_error &&
+        !m_beauty_entry_pending && !m_printer_filament_trial_active && !settings_printer_switch_blocked() &&
+        can_replace_model_asset() && AI::is_model_artifact(m_displayed_model_path) &&
+        m_model_preview && m_model_preview->showing_model(m_displayed_model_path);
+}
+
+void ModelGenerationPanel::download_workbench_model()
+{
+    if (!can_download_workbench_model()) return;
+    const auto source = m_displayed_model_path;
+    const auto revision = m_sequence;
+    const auto presentation = m_workbench_presentation_sequence;
+    const auto found = std::find_if(m_library_entries.begin(), m_library_entries.end(),
+        [&source](const auto& entry) { return entry.model_path == source; });
+    wxString name = found != m_library_entries.end() ? found->title : wxString{};
+    for (const wxUniChar ch : wxFileName::GetForbiddenChars(wxPATH_DOS))
+        name.Replace(wxString(ch), "_");
+    name.Trim().Trim(false);
+    while (name.EndsWith(".")) name.RemoveLast();
+    if (name.empty()) name = from_path(source.stem());
+    if (!name.Lower().EndsWith(".glb")) name += ".glb";
+
+    wxFileDialog dialog(wxGetTopLevelParent(m_workbench_shell), _L("下载模型"),
+        wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Downloads), name,
+        _L("GLB 模型 (*.glb)|*.glb"), wxFD_SAVE);
+    const bool keyboard = m_workbench_download->keyboard_focus();
+    while (true) {
+        const auto action = dialog.ShowModal();
+        m_workbench_download->set_keyboard_focus(keyboard);
+        if (action != wxID_OK) return;
+        if (!can_download_workbench_model() || m_displayed_model_path != source ||
+            m_sequence != revision || m_workbench_presentation_sequence != presentation) {
+            wxMessageBox(_L("当前模型已变化，请重新点击「下载」。"), _L("下载模型"),
+                wxOK | wxICON_INFORMATION, dialog.GetParent());
+            return;
+        }
+        auto destination = into_path(dialog.GetPath());
+        if (AI::model_artifact_format(destination) != "glb") destination += ".glb";
+        std::string failure;
+        {
+            wxBusyCursor busy;
+            if (AI::archive_local_model(source, destination, failure)) return;
+        }
+        boost::system::error_code ec;
+        if (boost::filesystem::exists(destination, ec)) {
+            wxMessageBox(_L("该文件名已存在，请选择其他文件名。"), _L("下载模型"),
+                wxOK | wxICON_INFORMATION, dialog.GetParent());
+            continue;
+        }
+        wxMessageBox(_L("模型保存失败。") + (failure.empty() ? wxString{} : "\n" + from_u8(failure)),
+            _L("下载模型"), wxOK | wxICON_ERROR, dialog.GetParent());
+        return;
+    }
 }
 
 wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent)
@@ -155,11 +584,11 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     shell->SetMinSize(wxSize(1, 1));
     shell->SetScrollRate(FromDIP(12), 0);
     shell->SetName("ai_workbench_surface");
-    shell->SetBackgroundColour(wxColour(49, 49, 54));
+    shell->SetBackgroundColour(parent->GetBackgroundColour());
     shell->SetFont(wxFontInfo(9).FaceName("HONOR Sans Design"));
     auto* row = new wxBoxSizer(wxHORIZONTAL);
     auto command = [this](wxWindow* owner, wxSizer* sizer, const wxString& label, auto action) {
-        auto* button = new WorkbenchButton(owner, label);
+        auto* button = workbench_button(owner, label);
         button->SetCornerRadius(FromDIP(9));
         button->SetBorderWidth(0);
         button->SetBackgroundColor(StateColor(std::pair<wxColour, int>(wxColour(48, 48, 52), StateColor::Hovered),
@@ -171,105 +600,21 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
         sizer->Add(button, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
         return button;
     };
-    auto apply_slice_action_style = [this](WorkbenchButton* button) {
-        if (!button) return;
-        button->SetMinSize(FromDIP(wxSize(-1, 28)));
-        button->SetMaxSize(FromDIP(wxSize(-1, 28)));
-        button->SetCornerRadius(FromDIP(9));
-        button->SetBorderWidth(0);
-        button->SetBackgroundColor(StateColor(
-            std::pair<wxColour, int>(wxColour(48, 48, 52), StateColor::Disabled),
-            std::pair<wxColour, int>(wxColour(94, 94, 96), StateColor::Hovered),
-            std::pair<wxColour, int>(wxColour(77, 77, 79), StateColor::Normal)));
-        button->SetTextColor(StateColor(
-            std::pair<wxColour, int>(wxColour(105, 105, 110), StateColor::Disabled),
-            std::pair<wxColour, int>(wxColour(235, 235, 235), StateColor::Normal)));
-    };
-
-    auto* settings = new WorkbenchPanel(shell);
+    auto* settings = new WorkbenchPaintedPanel(shell, wxColour(32, 32, 35), 12);
+    settings->clip_to_canvas();
     m_workbench_settings = settings;
-    settings->SetMinSize(FromDIP(wxSize(280, -1)));
-    settings->SetBackgroundColour(wxColour(32, 32, 35));
+    settings->SetMinSize(FromDIP(wxSize(workbench_overview_settings_width, -1)));
     auto* settings_root = new wxBoxSizer(wxVERTICAL);
-    auto* check_host = m_workbench_check_host = new wxPanel(settings);
-    check_host->SetBackgroundColour(settings->GetBackgroundColour());
-    auto* check_contents = new wxBoxSizer(wxVERTICAL);
-    check_host->SetSizer(check_contents);
-    settings_root->Add(check_host, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(16));
     auto* scroll = new WorkbenchScrolledWindow(settings, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     m_workbench_settings_scroll = scroll;
     scroll->SetScrollRate(0, FromDIP(12));
     scroll->SetBackgroundColour(wxColour(32, 32, 35));
     auto* sections = m_workbench_settings_sections = new wxBoxSizer(wxVERTICAL);
-    for (size_t index = 0; index < m_workbench_settings_groups.size(); ++index) {
-        auto* group = m_workbench_settings_groups[index] = new wxBoxSizer(wxVERTICAL);
-        (index == 0 ? check_contents : sections)->Add(group, 0, wxEXPAND);
+    for (auto& group : m_workbench_settings_groups) {
+        group = new wxBoxSizer(wxVERTICAL);
+        sections->Add(group, 0, wxEXPAND);
     }
-    auto* controls = m_workbench_settings_groups[0];
-    wxWindow* section_parent = check_host;
-    auto heading = [this, &section_parent, &controls](const wxString& label,
-        wxStaticBitmap** info = nullptr, const wxString& tooltip = wxEmptyString) {
-        auto* text = new WorkbenchStaticText(section_parent, wxID_ANY, label);
-        text->SetForegroundColour(wxColour(220, 220, 222));
-        text->SetFont(wxGetApp().bold_font());
-        auto* title_row = new wxBoxSizer(wxHORIZONTAL);
-        title_row->Add(text, 0, wxALIGN_CENTER_VERTICAL);
-        if (info) {
-            auto* icon = *info = new wxStaticBitmap(section_parent, wxID_ANY,
-                create_scaled_bitmap("workbench_info", section_parent, 12));
-            icon->SetName("ai_content_color");
-            icon->SetBackgroundColour(section_parent->GetBackgroundColour());
-            icon->SetMinSize(FromDIP(wxSize(12, 12)));
-            icon->SetToolTip(tooltip);
-            title_row->Add(icon, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
-        }
-        controls->Add(title_row, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(12));
-        return text;
-    };
-    heading(_L("检查修复"));
-    auto* check_panel = new WorkbenchPanel(check_host);
-    check_panel->SetBackgroundColour(wxColour(22, 22, 25));
-    check_panel->SetMinSize(FromDIP(wxSize(-1, 42)));
-    auto* check_row = new wxBoxSizer(wxHORIZONTAL);
-    auto* check_label = new WorkbenchStaticText(check_panel, wxID_ANY, _L("一键检查"));
-    check_label->SetForegroundColour(wxColour(220, 220, 222));
-    check_row->Add(check_label, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(12));
-    auto* check_button = command(check_panel, check_row, _L("开始"), [this](wxCommandEvent& event) {
-        if (m_workbench_check_running && m_workbench_check_cancel) m_workbench_check_cancel->store(true);
-        else request_check_workbench();
-    });
-    m_workbench_check = check_button;
-    check_button->SetMinSize(FromDIP(wxSize(60, 27)));
-    check_button->SetBackgroundColor(StateColor(
-        std::pair<wxColour, int>(wxColour(48, 48, 52), StateColor::Disabled),
-        std::pair<wxColour, int>(wxColour(94, 94, 96), StateColor::Hovered),
-        std::pair<wxColour, int>(wxColour(77, 77, 79), StateColor::Normal)));
-    m_workbench_check->SetToolTip(_L("检查当前模型的网格质量"));
-    check_row->GetItem(m_workbench_check)->SetFlag(wxALIGN_CENTER_VERTICAL | wxRIGHT);
-    check_row->GetItem(m_workbench_check)->SetBorder(FromDIP(12));
-    check_panel->SetSizer(check_row);
-    controls->Add(check_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-    m_workbench_check_status = new WorkbenchStaticText(check_host, wxID_ANY, _L("尚未检查"));
-    m_workbench_check_status->SetForegroundColour(wxColour(170, 170, 176));
-    auto* check_status_row = new wxBoxSizer(wxHORIZONTAL);
-    check_status_row->Add(m_workbench_check_status, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
-    m_workbench_check_info = new WorkbenchButton(check_host, wxEmptyString);
-    m_workbench_check_info->SetName(_L("查看检查详情"));
-    m_workbench_check_info->SetToolTip(_L("查看检查详情"));
-    m_workbench_check_info->SetIcon("workbench_info");
-    m_workbench_check_info->SetMinSize(FromDIP(wxSize(24, 24)));
-    m_workbench_check_info->SetMaxSize(FromDIP(wxSize(24, 24)));
-    m_workbench_check_info->SetCornerRadius(FromDIP(6));
-    m_workbench_check_info->SetBorderWidth(0);
-    m_workbench_check_info->SetBackgroundColor(StateColor(
-        std::pair<wxColour, int>(wxColour(70, 70, 75), StateColor::Hovered),
-        std::pair<wxColour, int>(check_host->GetBackgroundColour(), StateColor::Normal)));
-    m_workbench_check_info->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        show_workbench_check_details();
-    });
-    check_status_row->Add(m_workbench_check_info, 0, wxALIGN_CENTER_VERTICAL);
-    controls->Add(check_status_row, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-    check_contents->Add(build_portrait_optimization(check_host), 0, wxEXPAND | wxBOTTOM, FromDIP(8));
+    auto* controls = m_workbench_settings_groups.front();
 
     // Keep the repair interaction modal without covering or hiding the GL
     // viewport. This owned, borderless card floats above the live model and
@@ -365,15 +710,18 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
             card_owner->Bind(wxEVT_ACTIVATE, &ModelGenerationPanel::on_workbench_card_owner_activate, this);
         }
     }
-    section_parent = scroll;
-    controls = m_workbench_settings_groups[1];
-    m_workbench_palette_heading = heading(_L("多色模型"));
-    controls->Add(m_model_preview->build_workbench_palette(scroll), 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-    m_workbench_palette_details = command(scroll, controls, _L("色卡详情"), [this](wxCommandEvent&) {
+    m_workbench_palette_heading = add_workbench_overview_heading(scroll, controls, _L("多色模型"),
+        _L("选择当前模型的配色来源与目标色数"), 16);
+    controls->Add(m_model_preview->build_workbench_palette(scroll), 0, wxEXPAND | wxBOTTOM, FromDIP(12));
+    auto* palette_details = workbench_button(scroll, _L("色卡详情"));
+    style_workbench_overview_action(palette_details, "figma-ux/workbench-overview-palette-details", 14);
+    palette_details->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         const auto state = post_generation_ui_state();
         if (m_workbench_presented && state.can_edit && m_finishing_candidate.empty())
             m_model_preview->show_workbench_palette_details();
     });
+    controls->Add(palette_details, 0, wxEXPAND);
+    m_workbench_palette_details = palette_details;
     m_model_preview->set_workbench_palette_details_button(m_workbench_palette_details);
     m_workbench_palette_status = new WorkbenchStaticText(scroll, wxID_ANY, wxEmptyString);
     m_workbench_palette_status->SetForegroundColour(wxColour(170, 170, 176));
@@ -392,51 +740,20 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     });
     {
         wxWeakRef<ModelGenerationPanel> weak(this);
-        m_model_preview->set_base_slot_changed_callback([weak](size_t slot) {
-            if (!weak || weak->m_shutdown || !weak->m_model_preview || weak->m_busy || weak->m_finishing_running ||
-                !weak->m_beauty_transactions || weak->m_beauty_transactions->processing()) return;
-            const auto binding = weak->m_model_preview->color_trial_state().base_binding;
-            if (!binding || !binding->valid() || binding->physical_slot == slot) return;
-            const auto path = weak->m_displayed_model_path;
-            const auto geometry = weak->m_model_preview->geometry_id();
-            const auto appearance = weak->m_model_preview->semantic_source_content_id();
-            const bool dirty = weak->m_beauty_manual_color_dirty;
-            if (!weak->m_model_preview->set_independent_base_slot(slot)) return;
-            weak->m_beauty_manual_color_dirty = true;
-            // A base-only transaction never reloads the mesh, colour regions,
-            // semantic evidence or printer match belonging to the portrait.
-            const auto restore = [weak, path, geometry, appearance](size_t target, bool was_dirty) {
-                if (!weak || weak->m_shutdown || !weak->m_model_preview ||
-                    weak->m_displayed_model_path != path || !weak->m_model_preview->showing_model(path) ||
-                    weak->m_model_preview->geometry_id() != geometry ||
-                    weak->m_model_preview->semantic_source_content_id() != appearance ||
-                    !weak->m_model_preview->set_independent_base_slot(target)) return false;
-                weak->m_beauty_manual_color_dirty = was_dirty;
-                weak->refresh_controls();
-                return true;
-            };
-            BeautyWorkbenchTransactionController::Entry entry;
-            entry.kind = BeautyWorkbenchTransactionController::OperationKind::AppearanceRecolor;
-            entry.label = "底座独立颜色";
-            entry.restore_undo = [restore, previous = binding->physical_slot, dirty] { return restore(previous, dirty); };
-            entry.restore_redo = [restore, slot] { return restore(slot, true); };
-            weak->m_beauty_transactions->record(std::move(entry));
-            weak->refresh_controls();
-        });
-        m_model_preview->set_honor_suite_application_callbacks([weak] {
+        m_model_preview->set_honor_suite_application_callbacks([weak](const HonorFilamentSuite& suite) {
             if (!weak || weak->m_shutdown || !weak->m_model_preview ||
-                !wxGetApp().preset_bundle || weak->m_workbench_honor_semantic_active) return false;
-            std::string error;
+                !wxGetApp().preset_bundle || weak->m_beauty_restore_running ||
+                weak->m_workbench_honor_semantic_active) return false;
             const auto compatibility = PrinterFilamentConfig::honor_suite_compatibility(
-                *wxGetApp().preset_bundle, honor_filament_suites().front());
+                *wxGetApp().preset_bundle, suite);
             if (!compatibility.compatible) {
-                error = compatibility.reason;
-                weak->m_workbench_operation_notice = error;
+                weak->m_workbench_operation_notice = compatibility.reason;
                 weak->refresh_post_generation_workbench();
                 return false;
             }
+            if (weak->has_external_workbench_model()) return weak->external_workbench_color_texture();
             const auto native_partition = weak->m_model_preview->native_portrait_partition();
-            if (workbench_honor_suite_requires_native_partition(
+            if (workbench_honor_suite_requires_native_partition(suite.id,
                     native_partition && native_partition->valid())) {
                 weak->m_honor_suite_partition_pending = true;
                 if (!weak->ensure_native_workbench_partition(
@@ -450,12 +767,13 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
                 }
                 return false;
             }
+            return true;
+        }, [weak] {
             weak->m_honor_suite_before = std::make_shared<BeautyCandidateSnapshot>(weak->capture_beauty_candidate());
             weak->m_honor_suite_before->project_config = std::make_shared<DynamicPrintConfig>(wxGetApp().preset_bundle->project_config);
             weak->m_honor_suite_before->project_presets = wxGetApp().preset_bundle->filament_presets;
             weak->m_honor_suite_edit_revision = weak->m_model_preview->leaf_edit_revision();
             weak->m_honor_suite_source_signature = PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature;
-            return true;
         }, [weak](bool colored) {
             if (!weak || weak->m_shutdown || !weak->m_model_preview || !weak->m_honor_suite_before) return;
             auto before = std::move(weak->m_honor_suite_before);
@@ -530,33 +848,30 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
                 weak->publish_workbench_state();
             });
     }
-    controls->Add(m_workbench_palette_status, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-    heading(_L("打印机耗材"));
-    m_workbench_apply_project_filaments = new WorkbenchButton(scroll, _L("将耗材色映射到模型"));
-    apply_slice_action_style(m_workbench_apply_project_filaments);
+    controls->Add(m_workbench_palette_status, 0, wxEXPAND | wxTOP, FromDIP(6));
+    add_workbench_overview_heading(scroll, controls, _L("打印机耗材"),
+        _L("在当前模型配色与切片耗材配置之间映射颜色"));
+    m_workbench_apply_project_filaments = workbench_button(scroll, _L("将耗材色映射到模型"));
+    style_workbench_overview_action(m_workbench_apply_project_filaments, "figma-ux/workbench-overview-palette-map", 14);
     m_workbench_apply_project_filaments->SetName("workbench_apply_project_filaments");
     m_workbench_apply_project_filaments->SetToolTip(_L("按当前实体耗材与叠色槽重建模型配色，并自动保存为新版本。"));
     m_workbench_apply_project_filaments->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         apply_workbench_printer_filaments();
     });
-    controls->Add(m_workbench_apply_project_filaments, 0, wxEXPAND | wxBOTTOM, FromDIP(6));
+    controls->Add(m_workbench_apply_project_filaments, 0, wxEXPAND | wxBOTTOM, FromDIP(12));
 
-    m_workbench_printer_filament_trial = new WorkbenchButton(scroll, _L("将模型配色导入到耗材"));
-    apply_slice_action_style(m_workbench_printer_filament_trial);
+    m_workbench_printer_filament_trial = workbench_button(scroll, _L("将模型配色导入到耗材"));
+    style_workbench_overview_action(m_workbench_printer_filament_trial, "figma-ux/workbench-overview-palette-import", 14);
     m_workbench_printer_filament_trial->SetName("workbench_printer_filament_trial");
     m_workbench_printer_filament_trial->SetToolTip(_L("将当前模型配色生成实体耗材与叠色配方，原子提交后进入试色。"));
     m_workbench_printer_filament_trial->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         toggle_printer_filament_trial();
     });
-    controls->Add(m_workbench_printer_filament_trial, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-    for (auto* control : {m_workbench_apply_project_filaments, m_workbench_printer_filament_trial}) {
-        auto* button = static_cast<WorkbenchButton*>(control);
-        button->EnableTooltipEvenDisabled();
-        button->SetFont(Label::Body_14);
-        button->SetPaddingSize(FromDIP(wxSize(8, 4)));
-        button->SetIconSpacing(FromDIP(5));
-        button->set_scaled_icon("workbench_printer", 20);
-    }
+    controls->Add(m_workbench_printer_filament_trial, 0, wxEXPAND);
+    m_workbench_apply_project_filaments->EnableTooltipEvenDisabled();
+    m_workbench_printer_filament_trial->EnableTooltipEvenDisabled();
+    add_workbench_overview_heading(scroll, controls, _L("耗材丝"),
+        _L("点击色块修改耗材颜色，点击材质名称选择预设"));
     m_workbench_project_colors = new wxPanel(scroll, wxID_ANY, wxDefaultPosition,
         wxDefaultSize, wxBORDER_NONE | wxCLIP_CHILDREN);
     m_workbench_project_colors->SetBackgroundColour(scroll->GetBackgroundColour());
@@ -610,7 +925,8 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
             _L("保存色卡组合"), wxOK | wxICON_INFORMATION, wxGetTopLevelParent(m_workbench_shell));
     });
     save_filament_pack->SetToolTip(_L("保存已确认的实体耗材颜色和材料预设；混色虚拟槽不会保存。"));
-    controls = m_workbench_settings_groups[2];
+    controls = m_workbench_settings_groups.back();
+    controls->Add(build_portrait_optimization(scroll), 0, wxEXPAND);
     auto* native_entry = command(scroll, controls, _L("orca原生"), [this](wxCommandEvent&) {
         request_workbench_color_matching();
     });
@@ -621,7 +937,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     native_entry->set_navigation_assets("workbench_native_emoji", "workbench_native_arrow");
     native_entry->Show(!RedesignFeatureFlags::model_workflow_review_enabled());
     auto* scroll_content = new wxBoxSizer(wxVERTICAL);
-    scroll_content->Add(sections, 0, wxEXPAND | wxRIGHT, FromDIP(8));
+    scroll_content->Add(sections, 0, wxEXPAND);
     scroll->SetSizer(scroll_content);
     settings_root->Add(scroll, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(16));
     m_workbench_slicing = command(settings, settings_root, _L("去切片"), [this](wxCommandEvent&) {
@@ -629,10 +945,19 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     });
     m_workbench_slicing->Disable();
     m_workbench_slicing->SetToolTip(_L("将当前模型导入切片设置；选择方案后显式启动切片。"));
-    auto* slicing = static_cast<Button*>(m_workbench_slicing);
-    slicing->SetBackgroundColor(StateColor(std::pair<wxColour, int>(wxColour(75, 75, 80), StateColor::Disabled),
-        std::pair<wxColour, int>(wxColour(255, 194, 39), StateColor::Normal)));
-    slicing->SetTextColor(StateColor(wxColour(22, 22, 25)));
+    auto* slicing = static_cast<WorkbenchButton*>(m_workbench_slicing);
+    slicing->SetMinSize(FromDIP(wxSize(-1, 44)));
+    slicing->SetCornerRadius(FromDIP(22));
+    slicing->SetBackgroundColor(StateColor(
+        std::pair<wxColour, int>(wxColour(69, 69, 75), StateColor::Disabled),
+        std::pair<wxColour, int>(wxColour(234, 147, 8), StateColor::Pressed),
+        std::pair<wxColour, int>(wxColour(255, 178, 48), StateColor::Hovered),
+        std::pair<wxColour, int>(wxColour(254, 165, 17), StateColor::Normal)));
+    slicing->set_horizontal_gradient(StateColor(
+        std::pair<wxColour, int>(wxColour(69, 69, 75), StateColor::Disabled),
+        std::pair<wxColour, int>(wxColour(65, 86, 206), StateColor::Pressed),
+        std::pair<wxColour, int>(wxColour(105, 136, 255), StateColor::Hovered),
+        std::pair<wxColour, int>(wxColour(78, 113, 255), StateColor::Normal)));
     settings_root->GetItem(slicing)->SetBorder(FromDIP(12));
     settings_root->GetItem(slicing)->SetFlag(wxEXPAND | wxALL);
     settings->SetSizer(settings_root);
@@ -647,119 +972,25 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
         queue_workbench_check();
     }, m_workbench_sync_timer.GetId());
     m_workbench_sync_timer.Start(500);
-    row->Add(settings, 0, wxEXPAND | wxTOP | wxBOTTOM | wxRIGHT, FromDIP(12));
+    row->Add(settings, 0, wxEXPAND | wxRIGHT, FromDIP(workbench_overview_panel_gap));
 
-    auto* workspace = m_workbench_view_host = new wxPanel(shell, wxID_ANY, wxDefaultPosition,
+    auto* stage = m_workbench_stage = new WorkbenchPaintedPanel(shell, workbench_overview_card_fill, 16);
+    stage->SetName("ai_workbench_surface");
+#ifdef __WXMSW__
+    // WS_EX_COMPOSITED repaints the native GL child through the stage and can
+    // cover its swap with a black or stale frame. The painted panels buffer their own paint.
+    stage->SetDoubleBuffered(false);
+#endif
+    stage->clip_to_canvas();
+    auto* stage_row = new wxBoxSizer(wxHORIZONTAL);
+    stage->SetSizer(stage_row);
+    row->Add(stage, 1, wxEXPAND);
+
+    auto* workspace = m_workbench_view_host = new wxPanel(stage, wxID_ANY, wxDefaultPosition,
         wxDefaultSize, wxTAB_TRAVERSAL | wxCLIP_CHILDREN | wxCLIP_SIBLINGS);
-    workspace->SetBackgroundColour(wxColour(49, 49, 54));
+    workspace->SetBackgroundColour(workbench_overview_card_fill);
+    workspace->SetName("ai_workbench_surface");
     auto* workspace_sizer = new wxBoxSizer(wxVERTICAL);
-    auto* toolbar_host = new wxPanel(workspace, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-        wxBORDER_NONE | wxCLIP_CHILDREN);
-    toolbar_host->SetName("ai_content_color");
-    toolbar_host->SetBackgroundColour(workspace->GetBackgroundColour());
-    // Buttons buffer their own paint. Windows compositing this container
-    // exposes its empty backing surface during a restore animation.
-    auto* toolbar = new wxBoxSizer(wxHORIZONTAL);
-    toolbar_host->SetSizer(toolbar);
-    m_workbench_model_status = new WorkbenchStaticText(toolbar_host, wxID_ANY, wxEmptyString,
-        wxDefaultPosition, FromDIP(wxSize(100, 24)), wxALIGN_CENTER_HORIZONTAL | wxST_NO_AUTORESIZE);
-    m_workbench_model_status->SetFont(wxGetApp().bold_font());
-    m_workbench_model_status->SetMinSize(FromDIP(wxSize(100, 24)));
-    m_workbench_model_status->SetMaxSize(FromDIP(wxSize(100, 24)));
-    m_workbench_model_status->SetForegroundColour(wxColour(190, 190, 196));
-    toolbar->Add(m_workbench_model_status, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-    m_workbench_history_toggle = command(toolbar_host, toolbar, wxEmptyString, [this](wxCommandEvent&) {
-        toggle_workbench_history();
-    });
-    workspace_sizer->Add(toolbar_host, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(8));
-    m_workbench_state_status = new WorkbenchStaticText(workspace, wxID_ANY, wxEmptyString);
-    m_workbench_state_status->SetForegroundColour(wxColour(255, 194, 39));
-    workspace_sizer->Add(m_workbench_state_status, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(8));
-    m_workbench_state_status->Hide();
-    auto* view_tools_host = new wxPanel(workspace, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-        wxBORDER_NONE | wxCLIP_CHILDREN);
-    view_tools_host->SetName("ai_content_color");
-    view_tools_host->SetBackgroundColour(workspace->GetBackgroundColour());
-    auto* view_tools = new wxBoxSizer(wxHORIZONTAL);
-    view_tools_host->SetSizer(view_tools);
-    auto tool_region = [view_tools_host, view_tools] {
-        auto* region = new wxPanel(view_tools_host, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-            wxBORDER_NONE | wxCLIP_CHILDREN);
-        region->SetName("ai_content_color");
-        region->SetBackgroundColour(view_tools_host->GetBackgroundColour());
-        region->SetMinSize(view_tools_host->FromDIP(wxSize(220, -1)));
-        view_tools->Add(region, 1, wxEXPAND);
-        return region;
-    };
-    auto* switches_host = tool_region();
-    auto* icons_host = tool_region();
-
-    auto* switches = new wxBoxSizer(wxHORIZONTAL);
-    switches_host->SetSizer(switches);
-    auto add_switch = [this, switches_host, switches](const wxString& label) {
-        auto* text = new WorkbenchStaticText(switches_host, wxID_ANY, label);
-        text->SetForegroundColour(wxColour(220, 220, 222));
-        switches->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(8));
-        auto* toggle = new WorkbenchSwitch(switches_host, label);
-        switches->Add(toggle, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
-        return toggle;
-    };
-    auto* base = m_workbench_base = add_switch(_L("增加底座"));
-    base->SetValue(false);
-    base->Bind(wxEVT_TOGGLEBUTTON, [this, base](wxCommandEvent& event) {
-        std::string error;
-        m_model_preview->set_round_base_preview(event.IsChecked(), error);
-        const bool enabled = m_model_preview->round_base_preview_enabled();
-        // Native toggle handling updates its value before this event reaches
-        // us; call the override unconditionally so its owner-drawn bitmap is
-        // rebuilt from the final preview state.
-        base->SetValue(enabled);
-        if (!error.empty()) m_workbench_operation_notice = error;
-        refresh_post_generation_workbench();
-    });
-    auto* original = m_workbench_original = add_switch(_L("原色对照"));
-    original->SetValue(false);
-    original->Bind(wxEVT_TOGGLEBUTTON, [this, original](wxCommandEvent& event) {
-        m_model_preview->set_original_comparison(event.IsChecked());
-        original->SetValue(m_model_preview->original_comparison_enabled());
-        refresh_post_generation_workbench();
-    });
-    auto* grid = m_workbench_grid = add_switch(_L("网格"));
-    grid->SetValue(true);
-    grid->Bind(wxEVT_TOGGLEBUTTON, [this, grid](wxCommandEvent& event) {
-        const bool visible = event.IsChecked();
-        grid->SetValue(visible);
-        m_model_preview->set_workbench_grid_visible(visible);
-    });
-
-    auto* icons = new wxBoxSizer(wxHORIZONTAL);
-    icons_host->SetSizer(icons);
-    icons->AddStretchSpacer();
-    auto icon_command = [&command, this, icons_host, icons](const wxString& label, const wxString& icon, auto action) {
-        auto* button = command(icons_host, icons, wxEmptyString, action);
-        button->SetName(label);
-        button->SetToolTip(label);
-        button->SetIcon(icon);
-        button->SetMinSize(FromDIP(wxSize(38, 38)));
-        button->SetMaxSize(FromDIP(wxSize(38, 38)));
-        icons->GetItem(button)->SetFlag(wxALIGN_CENTER_VERTICAL | wxRIGHT);
-        icons->GetItem(button)->SetBorder(FromDIP(4));
-        return button;
-    };
-    icon_command(_L("正面视图"), "workbench_front", [this](wxCommandEvent&) { m_model_preview->front_view(); });
-    icon_command(_L("重置三维视图"), "workbench_object", [this](wxCommandEvent&) { m_model_preview->reset_view(); });
-    m_workbench_model_info = icon_command(_L("模型信息"), "workbench_info",
-        [this](wxCommandEvent&) { show_workbench_model_info(); });
-    m_workbench_model_info->Disable();
-    icons->GetItem(m_workbench_model_info)->SetFlag(wxALIGN_CENTER_VERTICAL);
-    icons->GetItem(m_workbench_model_info)->SetBorder(0);
-    switches->AddStretchSpacer();
-    icons->AddStretchSpacer();
-    auto* view_footer = new wxBoxSizer(wxHORIZONTAL);
-    view_footer->Add(view_tools_host, 2, wxEXPAND);
-    // Reserve the last column without a native window painting through the navigator.
-    view_footer->Add(FromDIP(220), 0, 1, wxEXPAND);
-    workspace_sizer->Add(view_footer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(8));
     m_workbench_footer = new WorkbenchPanel(m_finishing_panel);
     m_workbench_footer->SetBackgroundColour(wxColour(32, 32, 35));
     m_finishing_compare_model->GetContainingSizer()->Detach(m_finishing_compare_model);
@@ -769,23 +1000,26 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     m_finishing_panel->GetSizer()->Add(m_workbench_footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,
         FromDIP(8));
     workspace->SetSizer(workspace_sizer);
-    m_model_preview->attach_workbench_navigation(workspace, view_tools_host);
-    row->Add(workspace, 1, wxEXPAND);
-    row->Add(build_workbench_history(shell), 0, wxEXPAND | wxTOP | wxBOTTOM | wxLEFT,
-             FromDIP(12));
+    stage_row->Add(workspace, 1, wxEXPAND);
+    stage_row->Add(build_workbench_history(stage), 0, wxEXPAND);
     shell->SetSizer(row);
     auto* parameter_host = m_model_preview->workbench_overlay_parent();
-    toolbar->Detach(m_workbench_history_toggle);
-    // The preview has its own card/splitter margins. Its edge is not the drawer edge.
-    m_workbench_history_toggle->Reparent(shell);
-    auto* history_toggle = static_cast<WorkbenchButton*>(m_workbench_history_toggle);
+    build_workbench_overview(parameter_host);
+    build_beauty_overlay(parameter_host);
+    m_model_preview->attach_workbench_navigation(workspace, m_model_preview->workbench_viewport_window());
+    // A sibling of the GL canvas stays above it when the drawer collapses.
+    auto* history_toggle = new WorkbenchButton(parameter_host, wxEmptyString);
+    m_workbench_history_toggle = history_toggle;
+    history_toggle->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_workbench_history(); });
     history_toggle->SetName("ai_content_color");
     history_toggle->SetCornerRadius(0);
-    history_toggle->SetBackgroundColour(wxColour(49, 49, 54));
+    history_toggle->SetBackgroundColour(workbench_overview_card_fill);
     history_toggle->SetPaddingSize(FromDIP(wxSize(0, 0)));
     history_toggle->SetMinSize(FromDIP(workbench_history_handle_size()));
     history_toggle->SetMaxSize(FromDIP(workbench_history_handle_size()));
     history_toggle->set_drawer_assets();
+    history_toggle->use_transparent_canvas();
+    history_toggle->Hide();
     parameter_host->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
         queue_workbench_surface_refresh(); event.Skip();
     });

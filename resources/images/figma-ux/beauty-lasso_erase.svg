@@ -1,0 +1,20 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="16.6667" height="16.6667" viewBox="0 0 16.6667 16.6667" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Frame" clip-path="url(#clip0_0_123)">
+<g id="Group 2147229968">
+<mask id="mask0_0_123" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="-5" y="-5" width="26" height="26">
+<path id="Union" d="M13.6394 0.929876L8.41914 -4.16669L-4.16675 8.12088L1.05355 13.2174L13.6394 0.929876ZM20.8333 8.54575L15.613 3.44919L3.02707 15.7367L8.24737 20.8333L20.8333 8.54575Z" fill-rule="evenodd" clip-rule="evenodd" fill="#D9D9D9"/>
+</mask>
+<g mask="url(#mask0_0_123)">
+<path id="Vector" d="M2.11201 10.1843C1.07956 8.95759 0.649796 7.46904 0.905198 6.00435C1.1606 4.53965 2.08317 3.20201 3.49586 2.24816C4.90854 1.2943 6.7118 0.791425 8.55955 0.836047C10.4073 0.88067 12.1694 1.46964 13.5076 2.48994C14.8458 3.51023 15.6658 4.88995 15.8103 6.3643C15.9548 7.83865 15.4136 9.30376 14.2905 10.4784C13.1674 11.6531 11.5417 12.4546 9.72518 12.7291C7.9087 13.0035 6.02951 12.7316 4.44825 11.9656" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" stroke="white"/>
+<path id="Vector_2" d="M4.58402 15.8342C4.11889 15.4854 3.74125 15.0332 3.48093 14.5133C3.2206 13.9934 3.08472 13.4201 3.08402 12.8387" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" stroke="white"/>
+<path id="Vector_3" d="M4.58398 11.3342C4.58398 12.1626 3.91241 12.8342 3.08398 12.8342C2.25556 12.8342 1.58398 12.1626 1.58398 11.3342C1.58398 10.5057 2.25556 9.83417 3.08398 9.83417C3.91241 9.83417 4.58398 10.5057 4.58398 11.3342Z" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" stroke="white"/>
+</g>
+</g>
+<path id="Line 24" d="M14.9999 1.66665L2.49992 14.1666" stroke-width="1.1" stroke-linecap="round" stroke="white"/>
+</g>
+<defs>
+<clipPath id="clip0_0_123">
+<rect width="16.6667" height="16.6667" fill="white"/>
+</clipPath>
+</defs>
+</svg>

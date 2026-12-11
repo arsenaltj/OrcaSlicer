@@ -50,7 +50,7 @@ public:
     }
     void show_workbench_palette_details(wxWindow* owner);
     void present_workbench_palette_details();
-    void close_workbench_palette_details();
+    void close_workbench_palette_popups();
     ~ModelPreviewColorControls() override;
     using State = ModelPreviewColorState;
     std::function<State*()> workbench_printer_source;
@@ -68,16 +68,34 @@ public:
         return snapshot && snapshot->source == 0 ? 0 : 2;
     }
     bool workbench_palette_details_available() const {
-        return !honor_suite_selected() && workbench_palette_source() != honor_suite_source &&
+        return workbench_palette_source() != honor_suite_source &&
             !workbench_palette_colors().empty();
     }
     void set_workbench_palette_details_button(wxWindow* button) {
         m_workbench_palette_details_button = button;
-        button->Show(!honor_suite_selected());
+        button->Show(workbench_palette_source() != honor_suite_source);
+    }
+    void set_external_workbench_colors(bool external, bool has_texture) {
+        const bool limited = external && !has_texture;
+        if (m_external_workbench != external || m_texture_sources_limited != limited) {
+            close_workbench_palette_menus();
+            cancel_workbench_count();
+        }
+        m_external_workbench = external;
+        m_texture_sources_limited = limited;
+        if (limited && (current_source() == 0 || honor_suite_active())) {
+            set_source_internal(2);
+            m_last_source = 2;
+            recompute(false);
+        }
+        update();
     }
     void set_workbench_editable(bool editable) {
         m_workbench_editable = editable;
-        if (!editable) close_workbench_palette_details();
+        if (!editable) {
+            close_workbench_palette_menus();
+            close_workbench_palette_details();
+        }
         if (!m_workbench_source) return;
         const bool source_enabled = editable && bool(m_histogram);
         if (m_workbench_source->IsEnabled() != source_enabled)
@@ -87,14 +105,9 @@ public:
             if (m_workbench_mode->IsEnabled() != mode_enabled)
                 m_workbench_mode->Enable(mode_enabled);
         }
-        const bool suite_selector = honor_suite_selected() || workbench_palette_source() == honor_suite_source;
-        const bool count_enabled = source_enabled && !suite_selector && workbench_count_editable();
-        if (m_workbench_count->IsEnabled() != count_enabled)
+        const bool count_enabled = source_enabled && workbench_count_editable();
+        if (m_workbench_count && m_workbench_count->IsEnabled() != count_enabled)
             m_workbench_count->Enable(count_enabled);
-        if (m_workbench_count_input && m_workbench_count_input->IsEnabled() != count_enabled)
-            m_workbench_count_input->Enable(count_enabled);
-        if (m_workbench_suite_category) m_workbench_suite_category->Enable(source_enabled && suite_selector);
-        if (m_workbench_suite_choice) m_workbench_suite_choice->Enable(source_enabled && suite_selector);
     }
     wxWindow* build_workbench_mode(wxWindow* parent) {
         auto* container = new wxPanel(parent);
@@ -112,93 +125,56 @@ public:
     wxWindow* build_workbench_palette(wxWindow* parent) {
         auto* container = new wxPanel(parent);
         container->SetBackgroundColour(parent->GetBackgroundColour());
-        auto* contents = new wxBoxSizer(wxVERTICAL);
-        auto* panel = new WorkbenchPanel(container, true);
-        panel->SetWindowStyle(panel->GetWindowStyle() | wxCLIP_CHILDREN);
-        panel->SetBackgroundColour(wxColour(22, 22, 25));
         auto* root = new wxBoxSizer(wxVERTICAL);
-        m_workbench_source = new WorkbenchPaletteChoice(panel);
+        auto* row = new wxBoxSizer(wxHORIZONTAL);
+        m_workbench_source = workbench_button(container, wxEmptyString);
         m_workbench_source->SetName(_L("色卡来源"));
-        for (unsigned i = 0; i < m_source->GetCount(); ++i) m_workbench_source->Append(m_source->GetString(i));
-        root->Add(m_workbench_source, 0, wxEXPAND);
-        auto* divider = new wxPanel(panel, wxID_ANY, wxDefaultPosition,
-            wxSize(-1, FromDIP(1)), wxBORDER_NONE);
-        divider->SetBackgroundColour(wxColour(92, 92, 98));
-        divider->SetMinSize(wxSize(-1, FromDIP(1)));
-        divider->SetMaxSize(wxSize(-1, FromDIP(1)));
-        root->Add(divider, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(12));
-        m_workbench_suite_panel = new wxPanel(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
-        m_workbench_suite_panel->SetBackgroundColour(panel->GetBackgroundColour());
-        auto* suite_layout = new wxBoxSizer(wxVERTICAL);
-        auto add_suite_choice = [&](const wxString& label, WorkbenchPaletteChoice*& choice) {
-            auto* title = new WorkbenchStaticText(m_workbench_suite_panel, wxID_ANY, label);
-            title->SetForegroundColour(wxColour(190, 190, 196));
-            suite_layout->Add(title, 0, wxBOTTOM, FromDIP(4));
-            choice = new WorkbenchPaletteChoice(m_workbench_suite_panel);
-            choice->SetName(label);
-            choice->GetDropDown().SetUseContentWidth(true, true);
-            suite_layout->Add(choice, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
-        };
-        add_suite_choice(_L("适用类型"), m_workbench_suite_category);
-        add_suite_choice(_L("具体套装"), m_workbench_suite_choice);
-        for (const auto& suite : honor_filament_suites())
-            m_workbench_suite_category->Append(wxString::FromUTF8(suite.category));
-        m_workbench_suite_category->SetSelection(0);
-        m_workbench_suite_choice->Append(wxString::FromUTF8(honor_filament_suites().front().name));
-        m_workbench_suite_choice->SetSelection(0);
-        m_workbench_suite_category->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
-            const int index = m_workbench_suite_category->GetSelection();
-            if (index < 0 || size_t(index) >= honor_filament_suites().size()) return;
-            m_honor_suite_choice_index = size_t(index);
-            sync_honor_suite_choices(true);
-        });
-        m_workbench_suite_choice->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
-            if (m_workbench_suite_choice->GetSelection() < 0) return;
-            request_honor_suite(honor_filament_suites().at(m_honor_suite_choice_index).id);
-        });
-        m_workbench_suite_panel->SetSizer(suite_layout);
-        m_workbench_suite_panel->Hide();
-        root->Add(m_workbench_suite_panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(12));
-        m_workbench_count = new WorkbenchSlider(panel, wxID_ANY, m_count->GetValue(), 1,
-            int(PreviewPalette::max_preview_colors), wxColour(255, 194, 39), "workbench_slider_thumb");
-        root->Add(m_workbench_count, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(12));
-        auto* count_row = new wxPanel(panel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
-        count_row->SetBackgroundColour(panel->GetBackgroundColour());
-        auto* count_layout = new wxBoxSizer(wxHORIZONTAL);
-        m_workbench_count_label = new WorkbenchStaticText(count_row, wxID_ANY, _L("当前色数"));
-        m_workbench_count_label->SetForegroundColour(wxColour(235, 235, 235));
-        count_layout->Add(m_workbench_count_label, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
-        m_workbench_count_input = new WorkbenchNumberStepper(count_row, m_count->GetValue(), 1,
-            int(PreviewPalette::max_preview_colors));
-        m_workbench_count_input->SetToolTip(_L("输入 1 至 32，或使用上下键逐个调整当前色数。"));
-        count_layout->Add(m_workbench_count_input, 0, wxALIGN_CENTER_VERTICAL);
-        count_row->SetSizer(count_layout);
-        m_workbench_count_row = count_row;
-        root->Add(count_row, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(12));
-        m_workbench_source->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
-            m_source->SetSelection(m_workbench_source->GetSelection());
-            wxCommandEvent event(wxEVT_CHOICE, m_source->GetId());
-            event.SetEventObject(m_source); m_source->GetEventHandler()->ProcessEvent(event);
-        });
-        m_workbench_count->Bind(wxEVT_SCROLL_THUMBTRACK, [this](wxScrollEvent& event) {
-            request_workbench_count(event.GetPosition(), false);
-        });
-        m_workbench_count->Bind(wxEVT_SCROLL_THUMBRELEASE, [this](wxScrollEvent& event) {
-            request_workbench_count(event.GetPosition(), true);
-        });
-        m_workbench_count->Bind(wxEVT_SCROLL_CHANGED, [this](wxScrollEvent& event) {
-            request_workbench_count(event.GetPosition(), true);
-        });
-        m_workbench_count->Bind(wxEVT_MOUSE_CAPTURE_LOST, [this](wxMouseCaptureLostEvent& event) {
-            if (m_workbench_count_requests.tracking())
-                request_workbench_count(m_workbench_count_requests.latest()->count, true);
+        m_workbench_source->use_keyboard_focus_cue();
+        m_workbench_source->SetPaddingSize(wxSize(0, 0));
+        StateColor source_background(
+            std::pair<wxColour, int>(wxColour(40, 40, 44), StateColor::Hovered),
+            std::pair<wxColour, int>(workbench_selector_fill, StateColor::Normal));
+        source_background.setTakeFocusedAsHovered(false);
+        m_workbench_source->SetBackgroundColor(source_background);
+        m_workbench_source->SetBorderWidth(FromDIP(1));
+        m_workbench_source->SetBorderColor(StateColor(
+            std::pair<wxColour, int>(workbench_focus_blue, StateColor::Checked),
+            std::pair<wxColour, int>(workbench_selector_border, StateColor::Normal)));
+        m_workbench_source->set_navigation_assets({}, "workbench_palette_arrow", 12, 9, true, true);
+        m_workbench_source->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { show_workbench_source_menu(); });
+        m_workbench_source->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+            if (m_workbench_source_menu && m_workbench_source_menu->IsShown()) {
+                close_workbench_source_menu();
+                return;
+            }
+            // A native popup can dismiss on deactivation before the same
+            // pointer press reaches the trigger, as with ComboBox's DropDown.
+            if (event.GetTimestamp() != 0 && std::chrono::steady_clock::now() - m_workbench_source_closed_at <
+                    std::chrono::milliseconds(20)) return;
             event.Skip();
         });
-        m_workbench_count_input->set_change_handler([this](int value) { request_workbench_count(value, true); });
+        m_workbench_source->Bind(wxEVT_MOVE, [this](wxMoveEvent& event) {
+            close_workbench_source_menu();
+            event.Skip();
+        });
+        m_workbench_source->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+            close_workbench_source_menu();
+            event.Skip();
+        });
+        row->Add(m_workbench_source, 1, wxEXPAND);
+        m_workbench_count = new WorkbenchChoice(container);
+        m_workbench_count->use_overview_style(94);
+        m_workbench_count->SetName(_L("当前色数"));
+        for (unsigned count = 1; count <= PreviewPalette::max_preview_colors; ++count)
+            m_workbench_count->Append(wxString::Format("%u", count));
+        row->Add(m_workbench_count, 0, wxLEFT | wxEXPAND, FromDIP(8));
+        root->Add(row, 0, wxEXPAND);
+
+        bind_workbench_count_inputs();
         sync_workbench_palette_tooltips();
-        panel->SetSizer(root);
-        contents->Add(panel, 0, wxEXPAND);
-        container->SetSizer(contents); update(); return container;
+        container->SetSizer(root);
+        update();
+        return container;
     }
     explicit ModelPreviewColorControls(wxWindow* parent) : wxPanel(parent), m_workbench_count_timer(this) {
         Bind(wxEVT_TIMER, [this](wxTimerEvent&) { schedule_workbench_count(); }, m_workbench_count_timer.GetId());
@@ -298,12 +274,13 @@ public:
         m_source->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
             const int previous = m_last_source;
             const int requested = internal_source(m_source->GetSelection());
+            if (m_texture_sources_limited && (requested == 0 || requested == honor_suite_source)) {
+                set_source_internal(previous);
+                return;
+            }
             if (requested == honor_suite_source) {
-                // Opening the catalog is not an application. Wait for the
-                // final suite choice so pet models never start people recognition.
-                m_honor_suite_selector_open = true;
-                sync_honor_suite_choices(true);
-                update();
+                m_source->SetSelection(visible_source(previous));
+                show_workbench_source_menu();
                 return;
             }
             set_source_internal(requested);
@@ -377,10 +354,11 @@ public:
               std::shared_ptr<const PreviewPalette::AutomaticColorUnits> automatic_units = {},
               const std::vector<Color>* history_colors = nullptr,
               std::optional<PreviewPalette::AutomaticColorBasis> default_basis = {}) {
+        close_workbench_palette_menus();
         close_workbench_palette_details();
         m_initial_trial.reset();
         m_suite_region_binding.reset();
-        m_base_binding.reset(); m_honor_semantic_applied = false;
+        m_honor_semantic_applied = false;
         m_honor_suite_request.reset();
         m_honor_suite_used_colors = 0;
         m_geometry_id = std::move(geometry_id);
@@ -429,9 +407,10 @@ public:
         update();
     }
     void clear() {
+        close_workbench_palette_menus();
         close_workbench_palette_details();
         m_initial_trial.reset();
-        m_base_binding.reset(); m_honor_semantic_applied = false;
+        m_honor_semantic_applied = false;
         m_suite_region_binding.reset();
         m_histogram.reset(); m_colors.clear(); m_mapping_colors.clear();
         m_suggestion_colors.clear(); m_manual_colors.clear();
@@ -463,7 +442,7 @@ public:
     }
     void set_source_internal(int internal) {
         if (!m_source) return;
-        m_honor_suite_selector_open = false;
+        if (internal != current_source()) close_workbench_palette_menus();
         if (internal == honor_suite_source) {
             if (!active_honor_suite()) {
                 const auto& suite = honor_filament_suites().front();
@@ -479,8 +458,6 @@ public:
         m_source_internal = internal;
         const int visible = visible_source(internal);
         if (m_source->GetSelection() != visible) m_source->SetSelection(visible);
-        if (m_workbench_source && m_workbench_source->GetSelection() != visible)
-            m_workbench_source->SetSelection(visible);
     }
     std::optional<FilamentColorPack> current_color_pack() const {
         const int active = current_source();
@@ -521,13 +498,6 @@ public:
     const HonorFilamentSuite* active_honor_suite() const {
         return find_honor_filament_suite(m_active_suite_id, m_active_suite_revision);
     }
-    const HonorFilamentSuite* selected_honor_suite_in_catalog() const {
-        if (!m_honor_suite_selector_open || !m_workbench_suite_choice ||
-            m_workbench_suite_choice->GetSelection() == wxNOT_FOUND ||
-            m_honor_suite_choice_index >= honor_filament_suites().size())
-            return nullptr;
-        return &honor_filament_suites()[m_honor_suite_choice_index];
-    }
     int automatic_count() const { return m_automatic_count; }
     void refresh_saved_color_packs() {
         // Keep existing source indices stable for history and 3MF state.
@@ -541,7 +511,6 @@ public:
                 if (!legacy_suite_card) {
                     m_source->Append(wxString::FromUTF8(pack.name));
                     m_source_visible_to_internal.push_back(int(3 + m_packs.size()));
-                    if (m_workbench_source) m_workbench_source->Append(wxString::FromUTF8(pack.name));
                 }
                 m_packs.push_back(std::move(pack));
             }
@@ -604,22 +573,27 @@ public:
     }
     bool request_honor_suite(const std::string& id) {
         const auto* suite = find_honor_filament_suite(id);
-        if (!suite || !m_histogram || (on_honor_suite_selection && !on_honor_suite_selection())) return false;
+        if (!suite || !m_histogram || m_texture_sources_limited ||
+            (on_honor_suite_selection && !on_honor_suite_selection(*suite))) return false;
+        auto request = prepare_honor_suite_request(*suite);
+        if (!request) {
+            m_notice = _L("原色证据不足，无法生成配色");
+            update();
+            return false;
+        }
+        if (on_honor_suite_begin) on_honor_suite_begin();
         const int previous = current_source();
+        cancel_workbench_count();
         m_active_suite_id = suite->id; m_active_suite_revision = suite->revision;
-        m_honor_suite_choice_index = size_t(suite - honor_filament_suites().data());
         set_source_internal(honor_suite_source); m_last_source = honor_suite_source;
-        if (!prepare_honor_suite_request()) return false;
-        sync_honor_suite_choices(false);
+        m_honor_suite_used_colors = 0;
+        m_honor_suite_fallback_reason.clear();
+        m_honor_suite_request = std::move(*request);
+        m_notice = suite->semantic_coloring() ? _L("正在识别人像区域并应用荣耀套装。")
+                                            : _L("正在应用荣耀耗材套装。");
+        update();
         if (on_source_changed) on_source_changed(previous, honor_suite_source);
         return true;
-    }
-    const std::optional<AI::ModelBaseBinding>& base_binding() const { return m_base_binding; }
-    bool set_base_slot(size_t slot) {
-        if (slot >= 5) return false;
-        const auto& suite = honor_people_suite();
-        m_base_binding = AI::ModelBaseBinding {suite.id, suite.revision, suite.physical_slots[slot].id, slot};
-        update(); return true;
     }
     bool commit_honor_suite_semantic(size_t used_slots) {
         if (!honor_suite_request_pending() || used_slots == 0 ||
@@ -641,7 +615,6 @@ public:
         m_honor_suite_request.reset();
         m_honor_suite_fallback_reason.clear();
         m_honor_semantic_applied = true;
-        if (request.suite_id == "honor.people.six" && !m_base_binding) set_base_slot(0);
         m_enabled = true;
         m_notice = wxString::Format(_L("荣耀耗材套装语义配色已完成，模型当前使用 %llu/5 色，第 6 槽专供支撑。"),
             static_cast<unsigned long long>(used_slots));
@@ -677,7 +650,6 @@ public:
         m_enabled = true;
         m_honor_semantic_applied = false;
         m_honor_suite_fallback_reason = fallback;
-        if (request.suite_id == "honor.people.six" && !m_base_binding) set_base_slot(0);
         m_notice = fallback.empty() ? _L("萌宠近色配色完成；模型只使用前 5 槽，第 6 槽专供支撑。") : fallback;
         sync_active_palette_state();
         changed();
@@ -922,7 +894,6 @@ public:
             saved.manual_count = saved.count;
         }
         saved.semantic_optimization = semantic_optimization();
-        saved.base_binding = m_base_binding;
         saved.suite_fallback_reason = m_honor_suite_fallback_reason.ToStdString(wxConvUTF8);
         saved.semantic_region_slots = m_semantic_region_slots;
         saved.semantic_role_uids=m_semantic_roles;
@@ -989,13 +960,8 @@ private:
         if (restored_suite) {
             m_active_suite_id = restored_suite->id;
             m_active_suite_revision = restored_suite->revision;
-            const auto& suites = honor_filament_suites();
-            for (size_t i = 0; i < suites.size(); ++i)
-                if (suites[i].id == restored_suite->id) m_honor_suite_choice_index = i;
-            sync_honor_suite_choices(false);
         }
         m_last_source = current_source();
-        m_base_binding = saved.base_binding;
         m_honor_semantic_applied = restored_suite && saved.semantic_optimization;
         m_automatic_count = std::clamp(saved.automatic_count, 1, int(PreviewPalette::max_preview_colors));
         m_manual_count = std::clamp(saved.manual_count, 1, int(PreviewPalette::max_preview_colors));
@@ -1069,9 +1035,9 @@ public:
     std::function<void()> on_project_colors_changed;
     std::function<void(size_t)> on_project_color_edit;
     std::function<void(int, int)> on_source_changed;
-    std::function<bool()> on_honor_suite_selection;
+    std::function<bool(const HonorFilamentSuite&)> on_honor_suite_selection;
+    std::function<void()> on_honor_suite_begin;
     std::function<WorkbenchNativePaletteBasis()> capture_native_palette_basis;
-    std::function<void(size_t)> on_base_slot_change;
 private:
     struct PaletteDetails;
     void dismiss_workbench_palette_details();
@@ -1089,15 +1055,15 @@ private:
     WorkbenchPaletteCountSeed capture_workbench_count_seed() const;
     bool apply_workbench_count(WorkbenchPaletteCountResult result);
 
-    void sync_honor_suite_choices(bool pending) {
-        if (!m_workbench_suite_category || !m_workbench_suite_choice) return;
-        const auto& suite = honor_filament_suites().at(m_honor_suite_choice_index);
-        m_workbench_suite_category->SetSelection(int(m_honor_suite_choice_index));
-        m_workbench_suite_choice->Clear();
-        m_workbench_suite_choice->Append(wxString::FromUTF8(suite.name));
-        m_workbench_suite_choice->SetSelection(pending ? wxNOT_FOUND : 0);
-        if (pending) m_workbench_suite_choice->SetValue(_L("请选择套装"));
+    void show_workbench_source_menu();
+    void close_workbench_source_menu();
+    void close_workbench_palette_details();
+    void close_workbench_palette_menus() {
+        close_workbench_source_menu();
+        if (m_workbench_count) m_workbench_count->DismissDropdown();
     }
+    void sync_workbench_source_label();
+    void bind_workbench_count_inputs();
     static wxColour wx_color(Color c) {
         return wxColour(int(std::lround(c[0]*255)), int(std::lround(c[1]*255)), int(std::lround(c[2]*255)));
     }
@@ -1115,26 +1081,24 @@ private:
         std::map<std::string, size_t> fixed_role_slots;
         PreviewPalette::AutomaticColorBasis automatic_basis;
     };
-    bool prepare_honor_suite_request() {
-        const auto* suite = active_honor_suite();
-        if (!m_histogram || !suite || !suite->valid() || m_geometry_id.empty()) return false;
+    std::optional<HonorSuiteRequest> prepare_honor_suite_request(const HonorFilamentSuite& suite) const {
+        if (!suite.valid() || m_geometry_id.empty()) return {};
         HonorSuiteRequest request;
         request.geometry_id = m_geometry_id;
-        request.suite_id = suite->id;
-        request.suite_revision = suite->revision;
-        request.palette_roles = suite->portrait_palette_roles();
-        request.fixed_role_slots = suite->semantic_role_slot_indices();
-        for (size_t i = 0; i < suite->model_slot_count; ++i) {
-            const auto& slot = suite->physical_slots[i];
+        request.suite_id = suite.id;
+        request.suite_revision = suite.revision;
+        request.palette_roles = suite.portrait_palette_roles();
+        request.fixed_role_slots = suite.semantic_role_slot_indices();
+        for (size_t i = 0; i < suite.model_slot_count; ++i) {
+            const auto& slot = suite.physical_slots[i];
             const wxColour color(wxString::FromUTF8(slot.color));
-            if (!color.IsOk()) return false;
+            if (!color.IsOk()) return {};
             request.palette.push_back({color.Red() / 255.f, color.Green() / 255.f, color.Blue() / 255.f});
         }
-        if (suite->semantic_coloring() && (request.palette_roles.size() != request.palette.size() ||
-            request.fixed_role_slots.empty())) return false;
-        const size_t source_count = suite->id == "honor.people.six"
-            ? suite->model_slot_count : request.palette.size();
-        const auto prepare_native = capture_native_palette_basis
+        if (suite.semantic_coloring() && (request.palette_roles.size() != request.palette.size() ||
+            request.fixed_role_slots.empty())) return {};
+        const size_t source_count = suite.model_slot_count;
+        const auto prepare_native = !m_external_workbench && capture_native_palette_basis
             ? capture_native_palette_basis() : WorkbenchNativePaletteBasis{};
         const auto native_basis = prepare_native ? prepare_native(source_count) : std::nullopt;
         request.automatic_basis = native_basis && native_basis->valid()
@@ -1142,15 +1106,10 @@ private:
             m_automatic_basis.requested_count == source_count ? m_automatic_basis :
             PreviewPalette::make_automatic_color_basis(*m_histogram, source_count,
                 m_geometry_id, m_fidelity->GetValue(), m_automatic_units.get());
-        if (!request.automatic_basis.valid()) return false;
+        if (!request.automatic_basis.valid()) return {};
         request.context = request.suite_id + "@" + request.suite_revision + ":" +
             request.geometry_id + ":" + request.automatic_basis.basis_signature;
-        m_honor_suite_used_colors = 0;
-        m_honor_suite_fallback_reason.clear();
-        m_honor_suite_request = std::move(request);
-        m_notice = _L("正在识别人像区域并应用荣耀套装，当前模型预览保持不变。 ");
-        update();
-        return true;
+        return request;
     }
     void clear_honor_suite_request() {
         m_honor_suite_request.reset();
@@ -1218,7 +1177,7 @@ private:
                 const wxColour color(wxString::FromUTF8(slot.color));
                 card.push_back({color.Red()/255.f, color.Green()/255.f, color.Blue()/255.f});
             }
-            const auto prepare_native = capture_native_palette_basis
+            const auto prepare_native = !m_external_workbench && capture_native_palette_basis
                 ? capture_native_palette_basis() : WorkbenchNativePaletteBasis{};
             const auto native_basis = prepare_native ? prepare_native(card.size()) : std::nullopt;
             m_automatic_basis = native_basis && native_basis->valid() ? *native_basis :
@@ -1256,7 +1215,7 @@ private:
             m_notice = wxString::Format(_L("已保留 %llu 个 AI 配色源区域，并与色卡槽位做全局一对一匹配。"),
                 static_cast<unsigned long long>(m_mapping_colors.size()));
         } else {
-            const auto prepare_native = source == 0 && capture_native_palette_basis
+            const auto prepare_native = !m_external_workbench && source == 0 && capture_native_palette_basis
                 ? capture_native_palette_basis() : WorkbenchNativePaletteBasis{};
             if (!apply_workbench_count(prepare_workbench_palette_count(capture_workbench_count_seed(),
                     m_count->GetValue(), *m_histogram, m_automatic_units.get(), prepare_native))) {
@@ -1271,17 +1230,6 @@ private:
         BOOST_LOG_TRIVIAL(info) << "AI protected color palette: source=" << source << ", colors=" << m_colors.size()
             << ", locks=" << locked.size() << ", elapsed_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - started).count();
-    }
-    void set_workbench_count(int value) {
-        value = std::clamp(value, 1, int(PreviewPalette::max_preview_colors));
-        if (!restore_workbench_count_source()) return;
-        if (m_count->GetValue() == value && !m_colors.empty()) {
-            if (m_workbench_count) m_workbench_count->SetValue(value);
-            if (m_workbench_count_input) m_workbench_count_input->SetValue(value);
-            return;
-        }
-        m_count->SetValue(value);
-        recompute();
     }
     void edit_color(size_t i) {
         // In printer-filament mode a swatch represents a real slot. Open the
@@ -1387,14 +1335,11 @@ private:
         dc.SetFont(m_status->GetFont());
         m_status->SetMinSize(wxSize(1, dc.GetMultiLineTextExtent(wrapped).y + FromDIP(2)));
     }
-    bool honor_suite_selected() const {
-        return honor_suite_active() || m_honor_suite_selector_open;
-    }
     bool workbench_count_editable() const {
         const int source = current_source();
         if (source == 1) {
             const auto* original = workbench_printer_source ? workbench_printer_source() : nullptr;
-            return original && original->suite_id.empty();
+            return original && original->suite_id.empty() && (original->source == 0 || original->source == 2);
         }
         return source == 0 || source == 2;
     }
@@ -1416,9 +1361,8 @@ private:
         if (!workbench_palette_details_available()) close_workbench_palette_details();
         const int source = current_source();
         const bool suite_active = honor_suite_active();
-        const bool suite_selector = honor_suite_selected() || workbench_palette_source() == honor_suite_source;
-        const bool suite_layout_changed = m_workbench_suite_panel &&
-            m_workbench_suite_panel->IsShown() != suite_selector;
+        const bool suite_selector = workbench_palette_source() == honor_suite_source;
+        bool count_layout_changed = false;
         // Semantic recognition is now an on-demand annotation step owned by
         // Beauty Workbench automatic partitioning.  Palette controls never
         // expose or start the frozen portrait recoloring workflow.
@@ -1430,29 +1374,20 @@ private:
                 m_workbench_mode->SetSelection(m_host_portrait_mode ? 1 : 0);
                 m_workbench_mode->Enable(m_workbench_editable && bool(m_histogram) && portrait_color_count_supported());
             }
-            m_workbench_source->SetSelection(visible_source(suite_selector ? honor_suite_source : workbench_palette_source()));
+            sync_workbench_source_label();
             m_workbench_source->Enable(m_workbench_editable && bool(m_histogram));
             sync_workbench_count_controls();
             const bool count_enabled = m_workbench_editable && bool(m_histogram) && !suite_selector &&
                 workbench_count_editable();
             if (m_workbench_count->IsEnabled() != count_enabled) m_workbench_count->Enable(count_enabled);
-            if (m_workbench_count_input->IsEnabled() != count_enabled) m_workbench_count_input->Enable(count_enabled);
-            m_workbench_count->Show(!suite_selector);
-            if (m_workbench_count_row) m_workbench_count_row->Show(!suite_selector);
-            if (m_workbench_suite_panel) m_workbench_suite_panel->Show(suite_selector);
-            if (m_workbench_suite_category)
-                m_workbench_suite_category->Enable(suite_selector && m_workbench_editable && bool(m_histogram));
-            if (m_workbench_suite_choice)
-                m_workbench_suite_choice->Enable(suite_selector && m_workbench_editable && bool(m_histogram));
+            count_layout_changed = m_workbench_count->Show(!suite_selector);
         }
         const bool detail_layout_changed = m_workbench_palette_details_button &&
             m_workbench_palette_details_button->IsShown() == suite_selector;
         if (detail_layout_changed)
             m_workbench_palette_details_button->Show(!suite_selector);
-        if (suite_layout_changed || detail_layout_changed) {
-            // The workbench palette is hosted outside this hidden detail
-            // panel. Opening its catalog changes layout without recoloring.
-            for (wxWindow* owner = m_workbench_suite_panel; owner; owner = owner->GetParent()) {
+        if ((count_layout_changed || detail_layout_changed) && m_workbench_source) {
+            for (wxWindow* owner = m_workbench_source->GetParent(); owner; owner = owner->GetParent()) {
                 owner->InvalidateBestSize();
                 owner->Layout();
                 if (auto* scroll = dynamic_cast<wxScrolledWindow*>(owner)) {
@@ -1554,14 +1489,10 @@ private:
     void sync_workbench_palette_tooltips() {
         const wxString& unavailable = m_workbench_palette_hint;
         if (m_workbench_source)
-            m_workbench_source->SetToolTip(unavailable.empty()
-                ? _L("选择配色模式") : unavailable);
+            m_workbench_source->SetToolTip(unavailable.empty() ? m_workbench_source->GetLabel() : unavailable);
         if (m_workbench_count)
             m_workbench_count->SetToolTip(unavailable.empty()
-                ? _L("调整 AI 配色或手动试色的目标色数") : unavailable);
-        if (m_workbench_count_input)
-            m_workbench_count_input->SetToolTip(unavailable.empty()
-                ? _L("输入 1 至 32，或使用上下键逐个调整当前色数。") : unavailable);
+                ? _L("选择色数，或在此处滚动鼠标滚轮") : unavailable);
     }
     wxWeakRef<wxWindow> m_workbench_palette_details_button;
     std::shared_ptr<PaletteDetails> m_palette_details;
@@ -1574,14 +1505,13 @@ private:
     std::vector<int> m_source_visible_to_internal;
     bool m_host_portrait_mode {false};
     wxWeakRef<WorkbenchPaletteChoice> m_workbench_mode;
-    wxWeakRef<WorkbenchPaletteChoice> m_workbench_source;
-    wxPanel* m_workbench_suite_panel {nullptr};
-    WorkbenchPaletteChoice* m_workbench_suite_category {nullptr};
-    WorkbenchPaletteChoice* m_workbench_suite_choice {nullptr};
-    wxWeakRef<wxSlider> m_workbench_count;
-    wxWeakRef<WorkbenchNumberStepper> m_workbench_count_input;
-    wxWeakRef<wxStaticText> m_workbench_count_label;
-    wxPanel* m_workbench_count_row {nullptr};
+    bool m_external_workbench {false};
+    bool m_texture_sources_limited {false};
+    wxWeakRef<WorkbenchButton> m_workbench_source;
+    wxWeakRef<wxWindow> m_workbench_source_menu;
+    std::chrono::steady_clock::time_point m_workbench_source_closed_at {};
+    wxWeakRef<WorkbenchChoice> m_workbench_count;
+    int m_workbench_wheel_remainder {0};
     bool m_workbench_editable {false};
     wxButton* m_toggle;
     wxChoice* m_source;
@@ -1608,7 +1538,6 @@ private:
     std::vector<Color> m_colors, m_project_colors, m_mapping_colors;
     PreviewPalette::AutomaticColorBasis m_automatic_basis;
     std::optional<PortraitSuite::Binding> m_suite_region_binding;
-    std::optional<AI::ModelBaseBinding> m_base_binding;
     bool m_honor_semantic_applied {false};
     PreviewPalette::ColorCardRemap m_color_card_remap;
     std::vector<Color> m_color_card_palette;
@@ -1619,8 +1548,6 @@ private:
     // Printer-filament source id 1 is hidden from the card selector but is
     // still needed while the workbench is in native-material trial mode.
     int m_source_internal {0};
-    bool m_honor_suite_selector_open {false};
-    size_t m_honor_suite_choice_index {0};
     std::string m_active_suite_id;
     std::string m_active_suite_revision;
     std::optional<HonorSuiteRequest> m_honor_suite_request;

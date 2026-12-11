@@ -17,6 +17,7 @@ enum class WorkbenchCheckPhase { Idle, Inspecting, Repairing, Rechecking };
 enum class WorkbenchCheckIssue { None, Canceled, SourceChanged, RepairFailed, RecheckFailed, SaveFailed, PreviewFailed, InsufficientResources };
 enum class RepairCandidateStatus { None, Generating, Ready, Accepted, Rejected, Failed };
 enum class WorkbenchFloatingCardMode { None, ModelCheck, HonorSuiteSemantic };
+enum class WorkbenchCheckCancelTarget { None, NativePartition, HonorContinuation, HonorRecognition, RepairSave, Check };
 enum class WorkbenchCheckPurpose { GeneralImport, PortraitSourceRisk, PortraitPostColorReadOnly, SavedModelReadOnly };
 // Both entry points inspect, repair and atomically publish without user review.
 enum class WorkbenchCheckSource { Automatic, Manual };
@@ -132,17 +133,21 @@ inline bool workbench_default_ai_palette_ready(bool enabled, int source,
     return enabled && source == 0 && requested_count == 6 && !suite_active && has_native_basis;
 }
 
-inline bool workbench_honor_suite_requires_native_partition(bool native_partition_valid)
+inline bool workbench_honor_suite_requires_native_partition(const std::string& suite_id,
+    bool native_partition_valid)
 {
-    return !native_partition_valid;
+    return suite_id == "honor.people.six" && !native_partition_valid;
 }
 
 inline bool workbench_check_card_should_show(bool workbench_open, bool workbench_presented,
                                              bool requested_visible,
                                              bool check_running, bool automatic_repair_saving,
-                                             const WorkbenchCheckResult& result)
+                                             const WorkbenchCheckResult& result, bool external_model = false)
 {
     if (!workbench_open || !workbench_presented) return false;
+    // Explicit external retries use the progress card while they can be canceled.
+    // Their terminal results belong to the read-only details table.
+    if (external_model) return check_running && result.source == WorkbenchCheckSource::Manual;
     // Both entry checks and explicit checks need an immediate, cancellable
     // progress card, including the initial inspection phase.
     if (check_running || automatic_repair_saving) return true;
@@ -162,27 +167,45 @@ inline bool workbench_check_card_should_show(bool workbench_open, bool workbench
 inline WorkbenchFloatingCardMode workbench_floating_card_mode(bool workbench_open,
     bool workbench_presented, bool honor_semantic_active, bool requested_check_visible,
     bool check_running, bool automatic_repair_saving, bool native_partition_running,
-    const WorkbenchCheckResult& result)
+    const WorkbenchCheckResult& result, bool external_model = false)
 {
     if (!workbench_open || !workbench_presented) return WorkbenchFloatingCardMode::None;
     if (native_partition_running) return WorkbenchFloatingCardMode::ModelCheck;
     if (honor_semantic_active) return WorkbenchFloatingCardMode::HonorSuiteSemantic;
     return workbench_check_card_should_show(workbench_open, workbench_presented, requested_check_visible,
-        check_running, automatic_repair_saving, result)
+        check_running, automatic_repair_saving, result, external_model)
         ? WorkbenchFloatingCardMode::ModelCheck : WorkbenchFloatingCardMode::None;
+}
+
+inline WorkbenchCheckCancelTarget workbench_check_cancel_target(bool native_partition_running,
+    bool honor_continuation_queued, bool honor_recognition_active, bool saving_repair, bool check_running)
+{
+    if (native_partition_running) return WorkbenchCheckCancelTarget::NativePartition;
+    if (honor_continuation_queued) return WorkbenchCheckCancelTarget::HonorContinuation;
+    if (honor_recognition_active) return WorkbenchCheckCancelTarget::HonorRecognition;
+    if (saving_repair) return WorkbenchCheckCancelTarget::RepairSave;
+    if (check_running) return WorkbenchCheckCancelTarget::Check;
+    return WorkbenchCheckCancelTarget::None;
 }
 
 inline bool workbench_modal_navigation_blocked(bool workbench_open, bool workbench_presented,
     bool honor_semantic_active, bool requested_check_visible, bool check_running,
     bool automatic_repair_saving, bool native_partition_running,
-    const WorkbenchCheckResult& result)
+    const WorkbenchCheckResult& result, bool external_model = false)
 {
     if (!workbench_open || !workbench_presented) return false;
-    return check_running || automatic_repair_saving || native_partition_running ||
+    return (check_running && !external_model) || automatic_repair_saving || native_partition_running ||
         workbench_floating_card_mode(workbench_open, workbench_presented, honor_semantic_active,
             requested_check_visible, check_running, automatic_repair_saving,
-            native_partition_running, result) !=
+            native_partition_running, result, external_model) !=
             WorkbenchFloatingCardMode::None;
+}
+
+inline bool workbench_external_recheck_has_result(const WorkbenchCheckResult& result)
+{
+    return result.source == WorkbenchCheckSource::Manual &&
+        result.status != WorkbenchCheckStatus::NotRun && result.status != WorkbenchCheckStatus::Running &&
+        result.issue != WorkbenchCheckIssue::Canceled;
 }
 
 inline bool workbench_navigation_allowed(bool modal_blocking, bool leaves_workbench)
@@ -344,6 +367,7 @@ struct WorkbenchPrinterFilaments {
 };
 
 struct PostGenerationWorkbenchState {
+    bool external_model {false};
     PostGenerationUiState actions;
     std::uint64_t revision {0};
     std::string asset_id;

@@ -23,7 +23,49 @@ excluded untracked research documents may be listed in `excluded_untracked_docs`
 A dirty checkout without a complete manifest must be corrected by completing the
 snapshot, not by automatically committing or cleaning the user's worktree.
 
+## Windows model file Open With registration
+
+The 64-bit NSIS installer registers OBJ, GLB, STL and 3MF with the Windows
+shell after installing Honor Forge Studio. The registration uses the actual
+selected install directory, machine-level `Software\Classes` and stable
+product-specific `HonorForgeStudio.*` ProgIDs. Existing default file handlers
+remain controlled by Windows. The portable ZIP has no installation-time
+registration. To use the association, right-click a model, choose **Open with**,
+and select Honor Forge Studio. The user's Windows default selection is optional.
+
+The NSIS uninstall hook checks each registered command against the installation
+path before removing matching product entries. A conflicting or unreadable
+registration is preserved. A failed optional registration rolls back the
+values added by that attempt. The installer/uninstaller details identify the
+failed or preserved entries. The silent installer and the uninstall worker
+return exit code 10 on an association warning. A standard silent uninstall
+launch can return 0 even when the worker reports a warning. Check the retained
+registration when verifying uninstall ownership. The installer payload follows
+the existing install lifecycle.
+
+Run the targeted regression with an installed NSIS and CMake/CPack on PATH, or
+set `NSIS_MAKENSIS` to the local `makensis.exe` path.
+
+```powershell
+python -B release/test_windows_model_file_associations.py
+```
+
+The tests compile the production NSIS macros, exercise a private per-run HKCU
+registry tree, and compile a minimal CPack installer using the real hooks.
+Actual Explorer acceptance requires a complete product installer and a test
+Windows environment. Verify the selected process path, four model imports,
+existing default handlers, install/upgrade/uninstall, and conflicts with any
+prior user-level registration using the
+[acceptance cases](../Docs/plans/2026-12-05-windows-model-file-association-design-and-tests.md).
+
 ## Internal build entry point
+
+`config/product.json` owns the branded version. The app and package names
+use `major.minor.patch.build` for releases with a nonzero build number and
+`V<major.minor.patch>` for build zero. The optional `version_suffix` field
+formats prereleases such as `V<major.minor.patch>.<build>_beta`. Windows file
+versions and numeric package-manifest versions use four numeric components.
+Store MSIX uses `major.minor.patch.0` in its manifest identity.
 
 Use an independently configured Windows CMake build with the normal dependencies
 and NSIS. The wrapper reads its Python/CMake paths from that build and reconfigures

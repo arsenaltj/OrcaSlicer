@@ -223,7 +223,7 @@ void ModelGenerationPanel::update_workbench_history_actions()
 wxWindow* ModelGenerationPanel::build_workbench_history(wxWindow* parent)
 {
     auto* panel = m_workbench_history_panel = new WorkbenchPanel(parent);
-    panel->SetMinSize(FromDIP(wxSize(260, 200)));
+    panel->SetMinSize(FromDIP(wxSize(workbench_overview_history_width, 200)));
     panel->SetBackgroundColour(wxColour(32, 32, 34));
     auto* root = new wxBoxSizer(wxVERTICAL);
     m_workbench_history_title = new wxStaticText(panel, wxID_ANY,

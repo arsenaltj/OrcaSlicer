@@ -40768,3 +40768,67 @@ msgstr "当前打印盘表面不适用所选耗材。请检查打印盘和耗材
 #, c-format, boost-format
 #~ msgid "The selected preset: %s is not found."
 #~ msgstr "未找到所选预设：%s。"
+
+# AI Translated
+msgid "Imported external 3MF geometry and colors. Slicing will use the current printer, filament, and process presets."
+msgstr "已导入外部 3MF 的几何和颜色。切片将使用当前打印机、耗材和工艺预设。"
+
+# AI Translated
+msgid "Imported external 3MF"
+msgstr "已导入外部 3MF"
+
+# AI Translated
+msgid "Map the external 3MF colors in Filament Mapping before slicing."
+msgstr "请先在「耗材映射」中为外部 3MF 匹配颜色，再切片。"
+
+# AI Translated
+msgid "Map the external 3MF colors in Filament Mapping before saving the project."
+msgstr "请先在「耗材映射」中为外部 3MF 匹配颜色，再保存工程。"
+
+# AI Translated
+msgid "Map external 3MF colors to filaments"
+msgstr "将外部 3MF 颜色映射到耗材"
+
+# AI Translated
+msgid "Some imported models do not fit on the selected plate and were placed outside it."
+msgstr "部分导入模型无法放入所选打印盘，已放在盘外。"
+
+# AI Translated
+msgid "There are not enough plates to import the external 3MF."
+msgstr "剩余打印盘不足，无法按原分组导入该外部 3MF。"
+
+# AI Translated
+msgid "The external 3MF contains invalid or duplicate plate assignments."
+msgstr "外部 3MF 包含无效或重复的打印盘分配。"
+
+# AI Translated
+msgid "The external 3MF does not identify a plate for every model instance."
+msgstr "外部 3MF 中有模型实例未指定打印盘。"
+
+# AI Translated
+msgid "The model has invalid bounds for placement."
+msgstr "模型的包围盒无效，无法摆放。"
+
+# AI Translated
+msgid "The file does not contain usable geometry for every model."
+msgstr "文件中的部分模型缺少可用几何。"
+
+# AI Translated
+msgid "This Honor Forge project uses an unsupported 3MF project version."
+msgstr "该 Honor Forge 工程使用了当前软件不支持的 3MF 工程版本。"
+
+# AI Translated
+msgid "This Honor Forge project contains conflicting 3MF project versions."
+msgstr "该 Honor Forge 工程包含相互冲突的 3MF 工程版本。"
+
+# AI Translated
+msgid "The Honor Forge project settings are missing or unreadable."
+msgstr "该 Honor Forge 工程缺少设置，或设置不可读取。"
+
+# AI Translated
+msgid "The Honor Forge project requires an unavailable preset:"
+msgstr "该 Honor Forge 工程需要以下不可用的预设："
+
+# AI Translated
+msgid "The Honor Forge project contains invalid print settings:"
+msgstr "该 Honor Forge 工程包含无效打印设置："

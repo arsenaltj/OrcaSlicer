@@ -235,6 +235,33 @@ public:
         float m_height;
     };
 
+    // ORCA Planar fill: the faces within a distance from a plane. As a cursor it paints them on the visible side of the clipping plane.
+    class PlaneRange : public Cursor
+    {
+    public:
+        PlaneRange() = delete;
+        explicit PlaneRange(const Vec3f &normal_, float offset_, float distance_world, const Transform3d &trafo_, const ClippingPlane &clipping_plane_);
+        ~PlaneRange() override = default;
+
+        static constexpr float EdgeLimit   = 0.1f;  // mm, faces are split down to this edge length along the clipping plane, as for HeightRange
+        static constexpr float MinDistance = 1e-3f; // mm, added to every distance, so that rounding does not leave out a face exactly at it
+
+        // The faces planar fill paints are within the distance, so only the clipping plane limits what is painted of them
+        bool is_mesh_point_inside(const Vec3f &point) const override { return !clipping_plane.is_active() || !clipping_plane.is_mesh_point_clipped(point); }
+        bool is_pointer_in_triangle(const Vec3f &p1, const Vec3f &p2, const Vec3f &p3) const override { return false; }
+        // Asked for a triangle with no vertex inside, which the clipping plane then hides entirely
+        bool is_edge_inside_cursor(const Triangle &tr, const std::vector<Vertex> &vertices) const override { return false; }
+        bool is_facet_visible(int facet_idx, const std::vector<Vec3f> &face_normals) const override { return true; }
+        // Whether the whole triangle is within the distance, visible or not
+        bool contains(const Triangle &tr, const std::vector<Vertex> &vertices) const;
+
+        // In mesh coordinates
+        Vec3f normal;
+        float offset;
+        float distance;
+        float mesh_per_mm;
+    };
+
     class Capsule3D : public DoublePointCursor
     {
     public:
@@ -369,6 +396,22 @@ public:
                                       bool                 propagate,                  // if bucket fill is propagated to neighbor faces or if it fills the only facet of the modified mesh that the hit point belongs to.
                                       bool                 force_reselection = false); // force reselection of the triangle mesh even in cases that mouse is pointing on the selected triangle
 
+    // ORCA Planar fill preview: selects the faces parallel to the facet under the cursor and within plane_distance_tolerance of its plane,
+    // whatever their state and whether the clipping plane hides them or not.
+    void coplanar_select_triangles(const Vec3f         &hit,                          // point where to start
+                                   int                  facet_start,                  // facet of the original mesh (unsplit) that the hit point belongs to
+                                   const Transform3d   &trafo_no_translate,           // matrix to get from mesh to world without translation
+                                   float                plane_distance_tolerance,     // max distance (world mm) of a face's vertices from that plane
+                                   bool                 connected,                    // only faces connected to the facet, with the faces between them and the parallel faces they enclose
+                                   std::optional<float> highlight_by_angle_deg,       // When set, select only faces within this overhang angle.
+                                   const Vec3f         &up_direction,                 // up direction for the overhang test
+                                   bool                 force_reselection = false);   // force reselection even in cases that mouse is pointing on the selected triangle
+
+    // ORCA Planar fill: paints what coplanar_select_triangles() previews for facet_start, on the visible side of the clipping plane only.
+    // Faces the clipping plane cuts are split along it. Leaves the same preview as coplanar_select_triangles().
+    void coplanar_paint_triangles(int facet_start, const Transform3d &trafo_no_translate, const ClippingPlane &clp, float plane_distance_tolerance,
+                                  bool connected, std::optional<float> highlight_by_angle_deg, const Vec3f &up_direction, EnforcerBlockerType new_state);
+
     bool                 has_facets(EnforcerBlockerType state) const;
     static bool          has_facets(const TriangleSplittingData &data, EnforcerBlockerType test_state);
     int                  num_facets(EnforcerBlockerType state) const;
@@ -382,7 +425,25 @@ public:
     // original mesh triangle each sub-triangle came from. That is what lets a caller carry partial
     // paint - the pieces of a triangle a brush stroke only partly covered - across a refinement of
     // the same surface, instead of having to round each source triangle to wholly painted or not.
-    indexed_triangle_set get_facets_strict(EnforcerBlockerType state, std::vector<int> *out_source = nullptr) const;
+    indexed_triangle_set get_facets_strict(std::optional<EnforcerBlockerType> state,
+        std::vector<int>* out_source = nullptr, std::vector<EnforcerBlockerType>* out_states = nullptr) const;
+
+    // Apply a projected or otherwise custom region to one original face.
+    // Boundary coverage is sampled at its center when no edge can be split further.
+    using FacetVertices = std::array<Vec3f, 3>;
+    enum class Coverage { Outside, Inside, BoundaryOutside, BoundaryInside };
+    using FacetCoverage = std::function<Coverage(const FacetVertices&)>;
+    using FacetVisitor = std::function<void(const FacetVertices&, EnforcerBlockerType)>;
+    struct PaintedFacet {
+        FacetVertices corners;
+        EnforcerBlockerType state;
+    };
+    // Encode a complete partition of a single face using native edge splits.
+    static std::optional<TriangleSplittingData> encode_facet_paint(
+        const FacetVertices& original, const std::vector<PaintedFacet>& parts);
+    bool paint_facet(int facet, EnforcerBlockerType state, float edge_limit, const FacetCoverage& coverage);
+    void visit_facet(int facet, const FacetVisitor& visitor) const;
+    std::optional<EnforcerBlockerType> facet_state_at(int facet, const Vec3f& point) const;
     // Get edges around the selected area by seed fill.
     std::vector<Vec2i32> get_seed_fill_contour() const;
 
@@ -563,14 +624,27 @@ protected:
     int m_orig_size_vertices = 0;
     int m_orig_size_indices = 0;
 
+    // ORCA Plane of the facet the coplanar_select_triangles() selection started from, and the faces selected for being enclosed
+    Vec3f            m_coplanar_seed_normal = Vec3f::Zero();
+    float            m_coplanar_seed_offset = 0.f;
+    std::vector<int> m_coplanar_enclosed;
+
     std::unique_ptr<Cursor> m_cursor;
     // Zero indicates an uninitialized state.
     float m_old_cursor_radius_sqr = 0;
 
     // Private functions:
 private:
+    // ORCA Faces of the original mesh planar fill takes. Those from enclosed_begin on are enclosed, not connected to facet_start.
+    std::vector<int> coplanar_facets(int facet_start, const PlaneRange &range, bool connected, const Transform3d &trafo_no_translate,
+                                     std::optional<float> highlight_by_angle_deg, const Vec3f &up_direction, size_t &enclosed_begin) const;
+    // ORCA Selects these faces by seed fill and remembers what coplanar_select_triangles() needs to keep that selection
+    void coplanar_seed_fill(const PlaneRange &range, std::vector<int> facets, size_t enclosed_begin);
     bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
     bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
+    FacetVertices facet_vertices(const Triangle& tr) const;
+    bool paint_facet_recursive(int facet, const Vec3i32& neighbors, EnforcerBlockerType state,
+                              const FacetCoverage& coverage);
     void undivide_triangle(int facet_idx);
     void split_triangle(int facet_idx, const Vec3i32 &neighbors);
     void remove_useless_children(int facet_idx); // No hidden meaning. Triangles are meant.
@@ -605,8 +679,9 @@ private:
     void get_facets_strict_recursive(
         const Triangle                              &tr,
         const Vec3i32                                 &neighbors,
-        EnforcerBlockerType                          state,
-        std::vector<stl_triangle_vertex_indices>    &out_triangles) const;
+        std::optional<EnforcerBlockerType>             state,
+        std::vector<stl_triangle_vertex_indices>      &out_triangles,
+        std::vector<EnforcerBlockerType>*              out_states) const;
     void get_facets_split_by_tjoints(const Vec3i32 &vertices, const Vec3i32 &neighbors, std::vector<stl_triangle_vertex_indices> &out_triangles) const;
 
     void get_seed_fill_contour_recursive(int facet_idx, const Vec3i32 &neighbors, const Vec3i32 &neighbors_propagated, std::vector<Vec2i32> &edges_out) const;

@@ -3,6 +3,7 @@
 #include "RedesignWidgets.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "RedesignMessageDialog.hpp"
+#include "RedesignSettingsDialog.hpp"
 #include "../GUI_App.hpp"
 #include "../DeviceManager.hpp"
 #include "../DeviceCore/DevManager.h"
@@ -11,6 +12,8 @@
 #include "../Widgets/WebView.hpp"
 #include "../wxMediaCtrl3.h"
 #include "../../Utils/NetworkAgent.hpp"
+#include "../../Utils/HonorForgePrinterAgent.hpp"
+#include "../../Utils/NetworkAgentFactory.hpp"
 #include "../Printer/PrinterFileSystem.h"
 #include "../wxExtensions.hpp"
 #include "libslic3r/Utils.hpp"
@@ -247,6 +250,25 @@ wxString discovery_error_message(PrinterDiscoveryError error)
     return {};
 }
 
+void observe_discovery_backend(PrinterDiscoveryState& state, std::uint64_t request_id,
+                               const PrinterDiscoveryBackendStatus& backend)
+{
+    if (state.phase != PrinterDiscoveryPhase::Discovering || !request_id || backend.request_id != request_id ||
+        backend.emitted_count != 0 || (backend.phase != PrinterDiscoveryBackendPhase::Completed &&
+                                      backend.phase != PrinterDiscoveryBackendPhase::Failed))
+        return;
+    switch (backend.result) {
+    case PrinterDiscoveryBackendResult::Empty: state.reject(PrinterDiscoveryError::BackendEmpty); break;
+    case PrinterDiscoveryBackendResult::NoEligibleInterface: state.reject(PrinterDiscoveryError::NoEligibleInterface); break;
+    case PrinterDiscoveryBackendResult::AuthenticationRequired: state.reject(PrinterDiscoveryError::AuthenticationRequired); break;
+    case PrinterDiscoveryBackendResult::ProtocolMismatch: state.reject(PrinterDiscoveryError::ProtocolMismatch); break;
+    case PrinterDiscoveryBackendResult::NetworkFailure: state.reject(PrinterDiscoveryError::BackendNetworkFailure); break;
+    case PrinterDiscoveryBackendResult::Timeout: state.reject(PrinterDiscoveryError::BackendTimeout); break;
+    case PrinterDiscoveryBackendResult::InternalError: state.reject(PrinterDiscoveryError::BackendInternalError); break;
+    default: break;
+    }
+}
+
 wxString device_state_label(const PrinterWorkspaceDevice& device)
 {
     wxString value;
@@ -405,11 +427,13 @@ private:
 class PrinterDiscoveryDialog final : public wxDialog
 {
 public:
-    PrinterDiscoveryDialog(wxWindow* parent, OrcaPrinterAdapter& adapter, std::uint64_t& sequence)
+    PrinterDiscoveryDialog(wxWindow* parent, OrcaPrinterAdapter& adapter, std::uint64_t& sequence,
+                           std::unique_ptr<HonorForgePrinterAgent>& honor_discovery)
         : wxDialog(wxGetTopLevelParent(parent), wxID_ANY, {}, wxDefaultPosition, wxDefaultSize,
                    wxBORDER_NONE | wxFRAME_NO_TASKBAR | wxFRAME_FLOAT_ON_PARENT)
         , m_adapter(adapter)
         , m_sequence(sequence)
+        , m_honor_discovery(honor_discovery)
         , m_timer(this)
     {
         SetName(text("打印机发现"));
@@ -468,11 +492,28 @@ public:
         CentreOnParent();
     }
 
-    ~PrinterDiscoveryDialog() override { m_timer.Stop(); }
+    ~PrinterDiscoveryDialog() override
+    {
+        m_timer.Stop();
+        cancel_honor_discovery();
+    }
+
+    const std::string& switch_target() const { return m_switch_target; }
+    const std::function<bool()>& project_scope() const { return m_project_current; }
 
 private:
+    void cancel_honor_discovery()
+    {
+        if (m_honor_request_id)
+            m_honor_discovery->start_discovery(false, false);
+        m_honor_request_id = 0;
+        m_honor_state = {};
+    }
+
     void start_discovery(PrinterDiscoveryTrigger trigger)
     {
+        cancel_honor_discovery();
+        m_project_current = m_adapter.capture_discovery_scope();
         const auto result = m_adapter.request_discovery();
         m_state.begin(++m_sequence, trigger, result.agent_id, result.device_count);
         m_started_at = std::chrono::steady_clock::now();
@@ -490,17 +531,49 @@ private:
             BOOST_LOG_TRIVIAL(info) << "[PrinterDiscovery] request_accepted request=" << m_state.request_id
                                     << " agent=" << result.agent_id;
         }
+        if (m_project_current && m_adapter.active_agent_id() != HONOR_FORGE_PRINTER_AGENT_ID) {
+            m_honor_state.begin(m_state.request_id, trigger, HONOR_FORGE_PRINTER_AGENT_ID, 0);
+            if (!m_honor_discovery)
+                m_honor_discovery = std::make_unique<HonorForgePrinterAgent>(data_dir());
+            m_honor_request_id = m_honor_discovery->start_read_only_discovery();
+            if (!m_honor_request_id)
+                m_honor_state.reject(PrinterDiscoveryError::RequestRejected);
+        }
         m_signature.clear();
         poll();
     }
 
-    void poll()
+    std::vector<PrinterWorkspaceDevice> current_devices() const
     {
         auto devices = m_adapter.devices();
         const auto current_agent = m_adapter.active_agent_id();
         devices.erase(std::remove_if(devices.begin(), devices.end(), [&](const auto& device) {
             return !printer_discovery_device_matches(m_state.agent_id, current_agent, device.agent_id);
         }), devices.end());
+        return devices;
+    }
+
+    HonorForgePrinterAgent::DiscoverySnapshot honor_snapshot() const
+    {
+        if (m_honor_request_id) {
+            auto scan = m_honor_discovery->discovery_snapshot();
+            if (scan.status.request_id == m_honor_request_id)
+                return scan;
+        }
+        return {};
+    }
+
+    void poll()
+    {
+        if (m_project_current && !m_project_current()) {
+            cancel_honor_discovery();
+            m_state.reject(PrinterDiscoveryError::SelectionChanged);
+            rebuild_devices({});
+            update_status(0);
+            return;
+        }
+        auto devices = current_devices();
+        const auto current_agent = m_adapter.active_agent_id();
         const auto previous_phase = m_state.phase;
         const size_t previous_count = m_state.current_count;
         const size_t discovered_count = static_cast<size_t>(std::count_if(devices.begin(), devices.end(), [](const auto& device) {
@@ -509,31 +582,7 @@ private:
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - m_started_at);
         m_state.observe(current_agent, discovered_count, elapsed, printer_discovery_timeout);
-        const auto backend = m_adapter.discovery_status();
-        if (m_state.phase == PrinterDiscoveryPhase::Discovering && discovered_count == 0 &&
-            m_backend_request_id != 0 && backend.request_id == m_backend_request_id &&
-            backend.emitted_count == 0 &&
-            (backend.phase == PrinterDiscoveryBackendPhase::Completed ||
-             backend.phase == PrinterDiscoveryBackendPhase::Failed)) {
-            switch (backend.result) {
-            case PrinterDiscoveryBackendResult::Empty:
-                m_state.reject(PrinterDiscoveryError::BackendEmpty); break;
-            case PrinterDiscoveryBackendResult::NoEligibleInterface:
-                m_state.reject(PrinterDiscoveryError::NoEligibleInterface); break;
-            case PrinterDiscoveryBackendResult::AuthenticationRequired:
-                m_state.reject(PrinterDiscoveryError::AuthenticationRequired); break;
-            case PrinterDiscoveryBackendResult::ProtocolMismatch:
-                m_state.reject(PrinterDiscoveryError::ProtocolMismatch); break;
-            case PrinterDiscoveryBackendResult::NetworkFailure:
-                m_state.reject(PrinterDiscoveryError::BackendNetworkFailure); break;
-            case PrinterDiscoveryBackendResult::Timeout:
-                m_state.reject(PrinterDiscoveryError::BackendTimeout); break;
-            case PrinterDiscoveryBackendResult::InternalError:
-                m_state.reject(PrinterDiscoveryError::BackendInternalError); break;
-            default:
-                break;
-            }
-        }
+        observe_discovery_backend(m_state, m_backend_request_id, m_adapter.discovery_status());
         if (previous_count != discovered_count) {
             size_t online = 0, connecting = 0, connected = 0;
             for (const auto& device : devices) {
@@ -562,15 +611,38 @@ private:
                                            << " elapsed_ms=" << elapsed.count();
             }
         }
+        const auto honor = honor_snapshot();
+        observe_discovery_backend(m_honor_state, m_honor_request_id, honor.status);
+        m_honor_state.observe(HONOR_FORGE_PRINTER_AGENT_ID, honor.devices.size(), elapsed, printer_discovery_timeout);
+        for (const auto& discovered : honor.devices) {
+            if (std::none_of(devices.begin(), devices.end(), [&](const auto& device) {
+                return device.agent_id == HONOR_FORGE_PRINTER_AGENT_ID && device.id == discovered.id;
+            })) {
+                PrinterWorkspaceDevice device;
+                device.id = discovered.id;
+                device.name = discovered.name;
+                device.address = discovered.address;
+                device.agent_id = HONOR_FORGE_PRINTER_AGENT_ID;
+                device.online = true;
+                device.discovered_on_network = true;
+                devices.push_back(std::move(device));
+            }
+        }
         rebuild_devices(devices);
-        update_status(discovered_count);
+        update_status(devices.size(), honor.status.phase == PrinterDiscoveryBackendPhase::Running &&
+                                      elapsed < printer_discovery_timeout);
     }
 
-    void update_status(size_t count)
+    void update_status(size_t count, bool honor_running = false)
     {
         wxString status;
         wxColour colour = RedesignTheme::secondary_text_colour();
-        switch (m_state.phase) {
+        const bool searching = m_state.phase == PrinterDiscoveryPhase::Discovering ||
+            m_honor_state.phase == PrinterDiscoveryPhase::Discovering || honor_running;
+        const auto& preferred = m_honor_state.phase == PrinterDiscoveryPhase::Idle ? m_state : m_honor_state;
+        const auto phase = searching ? PrinterDiscoveryPhase::Discovering :
+            count != 0 ? PrinterDiscoveryPhase::DevicesAvailable : preferred.phase;
+        switch (phase) {
         case PrinterDiscoveryPhase::Idle:
             status = text("准备发现打印机");
             break;
@@ -582,7 +654,7 @@ private:
             status = wxString::Format(text("当前共 %zu 台设备，可随时重新发现"), count);
             break;
         case PrinterDiscoveryPhase::Failed:
-            status = discovery_error_message(m_state.error);
+            status = discovery_error_message(preferred.error);
             colour = wxColour(255, 172, 100);
             break;
         case PrinterDiscoveryPhase::TimedOut:
@@ -593,7 +665,7 @@ private:
         m_status->SetLabel(status);
         m_status->SetForegroundColour(colour);
         m_status->Wrap(std::max(FromDIP(320), GetClientSize().x - FromDIP(40)));
-        m_retry->Show(m_state.retryable());
+        m_retry->Show(phase == PrinterDiscoveryPhase::Failed || phase == PrinterDiscoveryPhase::TimedOut);
         Layout();
     }
 
@@ -638,12 +710,18 @@ private:
                 state->SetForegroundColour(RedesignTheme::accent_colour());
             details->Add(state, 0, wxEXPAND);
             row->Add(details, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(16));
-            const bool ready_selected = device.selected && connection == PrinterDeviceConnectionState::Ready;
-            auto* select = new RoundedActionButton(card, ready_selected ? text("已选择") :
-                device.selected ? text("重新连接") : text("选择"), !ready_selected, 34);
+            const bool needs_preset = device.agent_id == HONOR_FORGE_PRINTER_AGENT_ID && !m_adapter.honor_forge_preset_active();
+            const bool ready_selected = !needs_preset && device.selected && connection == PrinterDeviceConnectionState::Ready;
+            auto* select = new RoundedActionButton(card, needs_preset ? text("切换配置") :
+                ready_selected ? text("已选择") : device.selected ? text("重新连接") : text("选择"),
+                !ready_selected, 34);
             select->SetMinSize(FromDIP(wxSize(100, 34)));
             select->Enable(!ready_selected);
-            select->Bind(wxEVT_BUTTON, [this, target = device.id](wxCommandEvent&) { select_device(target); });
+            select->Bind(wxEVT_BUTTON, [this, target = device.id, agent = device.agent_id,
+                                        request = m_state.request_id](wxCommandEvent&) {
+                if (request == m_state.request_id)
+                    select_device(target, agent);
+            });
             row->Add(select, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, FromDIP(16));
             card->SetSizer(row);
             m_items->Add(card, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
@@ -653,16 +731,29 @@ private:
         m_scroll->Thaw();
     }
 
-    void select_device(const std::string& target)
+    void select_device(const std::string& target, const std::string& agent)
     {
-        const auto before = m_adapter.devices();
-        const bool present = std::any_of(before.begin(), before.end(), [&](const auto& device) {
-            return device.id == target;
+        if (!m_project_current || !m_project_current()) {
+            poll();
+            return;
+        }
+        const auto before = current_devices();
+        const bool live = std::any_of(before.begin(), before.end(), [&](const auto& device) {
+            return device.id == target && device.agent_id == agent;
         });
+        if (agent == HONOR_FORGE_PRINTER_AGENT_ID && !m_adapter.honor_forge_preset_active()) {
+            const auto scan = honor_snapshot();
+            if (live || std::any_of(scan.devices.begin(), scan.devices.end(),
+                        [&](const auto& device) { return device.id == target; })) {
+                m_switch_target = target;
+                EndModal(wxID_OK);
+                return;
+            }
+        }
         BOOST_LOG_TRIVIAL(info) << "[PrinterDiscovery] selection_requested request=" << m_state.request_id
                                 << " device_ref=" << discovery_device_ref(target)
-                                << " present=" << present;
-        if (!present || !m_adapter.select_device(target)) {
+                                << " present=" << live;
+        if (!live || !m_adapter.select_device(target)) {
             BOOST_LOG_TRIVIAL(warning) << "[PrinterDiscovery] selection_result request=" << m_state.request_id
                                        << " device_ref=" << discovery_device_ref(target)
                                        << " accepted=false";
@@ -684,8 +775,13 @@ private:
 
     OrcaPrinterAdapter& m_adapter;
     std::uint64_t& m_sequence;
+    std::unique_ptr<HonorForgePrinterAgent>& m_honor_discovery;
     std::uint64_t m_backend_request_id {0};
+    std::uint64_t m_honor_request_id {0};
     PrinterDiscoveryState m_state;
+    PrinterDiscoveryState m_honor_state;
+    std::function<bool()> m_project_current;
+    std::string m_switch_target;
     std::chrono::steady_clock::time_point m_started_at {std::chrono::steady_clock::now()};
     wxTimer m_timer;
     wxStaticText* m_status {nullptr};
@@ -725,8 +821,8 @@ void PrinterWorkspace::build_workspace()
 {
     using namespace RedesignTheme;
     auto* root = new wxBoxSizer(wxHORIZONTAL);
-    m_settings = new RoundedPanel(this, FromDIP(wxSize(373, -1)), panel_colour(), flow_background_colour(), 12);
-    m_settings->SetMinSize(FromDIP(wxSize(373, -1)));
+    m_settings = new RoundedPanel(this, FromDIP(wxSize(344, -1)), panel_colour(), flow_background_colour(), 12);
+    m_settings->SetMinSize(FromDIP(wxSize(344, -1)));
     auto* settings = new wxBoxSizer(wxVERTICAL);
     m_settings_scroll = new wxScrolledWindow(m_settings, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     m_settings_scroll->SetBackgroundColour(panel_colour());
@@ -734,7 +830,7 @@ void PrinterWorkspace::build_workspace()
     auto* sections = new wxBoxSizer(wxVERTICAL);
     m_prepare = new wxPanel(m_settings_scroll); m_prepare->SetBackgroundColour(panel_colour());
     auto* prepare = new wxBoxSizer(wxVERTICAL);
-    m_preview_back = new RoundedActionButton(m_prepare, text("返回切片预览"), false, 40);
+    m_preview_back = new RoundedActionButton(m_prepare, text("返回切片"), false, 40);
     m_preview_back->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         if (m_return_to_preview) m_return_to_preview();
     });
@@ -997,7 +1093,7 @@ void PrinterWorkspace::set_active(bool active)
         }
     }
     else {
-        m_timer.Stop();
+        if (!m_pending && !m_pending_printer_selection && !printer_task_active(m_state.phase)) m_timer.Stop();
         if (m_interactive_preview) m_interactive_preview(false, m_layer_preview, m_show_support);
         cancel_snapshot_request();
         if (m_media_play) m_media_play->SetMachineObject(nullptr);
@@ -1020,7 +1116,7 @@ void PrinterWorkspace::update_compact_layout()
 {
     if (!m_settings || !m_gallery || GetClientSize().x <= 0) return;
     const int width = GetClientSize().x;
-    const int settings_width = std::clamp(width / (m_view == View::Media ? 3 : 2), FromDIP(280), FromDIP(373));
+    const int settings_width = std::clamp(width / (m_view == View::Media ? 3 : 2), FromDIP(280), FromDIP(344));
     const int gallery_width = std::clamp(width / 4, FromDIP(180), FromDIP(373));
     if (m_settings->GetMinSize().x == settings_width && m_gallery->GetMinSize().x == gallery_width) return;
     m_settings->SetMinSize(wxSize(settings_width, -1));
@@ -1041,10 +1137,11 @@ void PrinterWorkspace::set_preparation_notice(const wxString& notice)
     m_preparation_notice = notice;
     set_error(m_action_error);
 }
-void PrinterWorkspace::set_return_to_preview_handler(std::function<void()> handler)
+void PrinterWorkspace::set_slice_navigation(std::function<void()> handler, std::function<bool()> current_result)
 {
     m_return_to_preview = std::move(handler);
-    m_preview_back->Show(bool(m_return_to_preview) && m_view == View::Prepare);
+    m_slice_result_current = std::move(current_result);
+    m_preview_back->Show(bool(m_return_to_preview) && m_view == View::Prepare && m_state.gcode_ready);
     update_compact_layout();
 }
 void PrinterWorkspace::show_monitor() { set_view(View::Monitor); refresh_state(); }
@@ -1121,7 +1218,12 @@ void PrinterWorkspace::set_view(View view)
 void PrinterWorkspace::refresh_state()
 {
     if (m_destroying) return;
-    const auto state = m_adapter.snapshot();
+    select_printer_after_discovery();
+    auto state = m_adapter.snapshot();
+    if (state.gcode_ready && m_slice_result_current && !m_slice_result_current()) {
+        state.gcode_ready = false;
+        state.estimated_seconds.reset();
+    }
     const bool connection_changed = state.device_id != m_state.device_id ||
         state.device_selected != m_state.device_selected || state.device_online != m_state.device_online ||
         state.connecting != m_state.connecting || state.connected != m_state.connected ||
@@ -1193,6 +1295,7 @@ void PrinterWorkspace::refresh_state()
         }
     }
     apply_state(state);
+    if (!m_active && !m_pending && !m_pending_printer_selection && !printer_task_active(m_state.phase)) m_timer.Stop();
     if (m_active && m_view == View::Monitor && m_media_play) {
         auto* manager = wxGetApp().getDeviceManager();
         auto* machine = manager ? manager->get_selected_machine() : nullptr;
@@ -1250,15 +1353,22 @@ void PrinterWorkspace::apply_state(const PrinterWorkspaceSnapshot& state)
     update_enabled(m_detection_option, state.info_ready && !m_modal && !m_pending_detection);
     update_label(m_detection_status, m_pending_detection ? text("等待设备确认") :
         !state.info_ready ? text("等待设备状态") : state.detection_enabled ? text("设备已开启") : text("设备已关闭"));
+    const bool go_to_slice = m_return_to_preview && !state.gcode_ready;
+    const bool can_slice_here = !m_return_to_preview && printer_can_slice(state);
     update_label(m_start, m_view == View::Media ? text("再次准备打印") :
+                     go_to_slice ? text("去切片") :
                      m_view == View::Monitor ? text("G-code 发送选项") :
                      state.slicing ? text("正在切片…") :
-                     printer_can_slice(state) ? text("切片并准备打印") : text("开始打印"));
-    update_enabled(m_start, !m_modal && !m_pending && (m_view == View::Media || printer_can_review(state) || printer_can_slice(state)));
+                     can_slice_here ? text("切片并准备打印") : text("开始打印"));
+    update_enabled(m_start, !m_modal && !m_pending &&
+        (m_view == View::Media || go_to_slice || printer_can_review(state) || can_slice_here));
     update_tooltip(m_start, m_view == View::Media ? text("返回准备页，重新核对当前工程与设备") :
+        go_to_slice ? text("先完成当前盘的切片") :
         m_view == View::Monitor ? text("打开导出、仅上传 G-code 和上传并打印选项") :
         state.gcode_ready ? text("核对当前切片后，进入设备确认或本地导出") : text("先完成当前工程的正式切片"));
-    const bool show_import = !state.gcode_ready && !state.can_slice && !state.slicing;
+    if (update_visibility(m_preview_back, bool(m_return_to_preview) && m_view == View::Prepare && state.gcode_ready))
+        m_prepare->Layout();
+    const bool show_import = !m_return_to_preview && !state.gcode_ready && !state.can_slice && !state.slicing;
     if (m_import->IsShown() != show_import) { m_import->Show(show_import); m_prepare_visual->Layout(); }
     update_enabled(m_import, !m_modal && m_adapter.can_import_model());
     m_progress->set_value(state.progress);
@@ -1314,7 +1424,8 @@ void PrinterWorkspace::request_discovery(PrinterDiscoveryTrigger trigger)
     } else {
         BOOST_LOG_TRIVIAL(warning) << "[PrinterDiscovery] request_rejected request=" << request
                                    << " reason=" << discovery_error_name(result.error);
-        set_error(discovery_error_message(result.error));
+        if (result.error != PrinterDiscoveryError::DiscoveryUnsupported)
+            set_error(discovery_error_message(result.error));
     }
     refresh_state();
 }
@@ -1322,19 +1433,68 @@ void PrinterWorkspace::request_discovery(PrinterDiscoveryTrigger trigger)
 void PrinterWorkspace::choose_printer()
 {
     if (m_modal) return;
+    m_pending_printer_selection.reset();
     m_modal = true;
     apply_state(m_adapter.snapshot());
-    PrinterDiscoveryDialog dialog(this, m_adapter, m_discovery_sequence);
-    dialog.ShowModal();
+    std::string target;
+    std::function<bool()> project_current;
+    {
+        PrinterDiscoveryDialog dialog(this, m_adapter, m_discovery_sequence, m_honor_discovery);
+        if (dialog.ShowModal() == wxID_OK) {
+            target = dialog.switch_target();
+            project_current = dialog.project_scope();
+        }
+    }
+    const bool applied = !target.empty() && project_current && project_current() &&
+        open_redesign_printer_settings("Honor Forge 0.4 nozzle", std::move(project_current));
     m_modal = false;
+    if (applied) {
+        if (m_return_to_preview)
+            m_return_to_preview();
+        if (m_adapter.honor_forge_preset_active()) {
+            const auto scan = m_adapter.request_discovery();
+            if (scan.accepted && scan.backend_request_id) {
+                m_pending_printer_selection = PendingPrinterSelection{std::move(target), scan.backend_request_id,
+                    m_adapter.capture_discovery_scope(), std::chrono::steady_clock::now() + printer_discovery_timeout};
+                m_timer.Start(1000);
+            } else {
+                set_error(discovery_error_message(scan.error));
+            }
+        }
+    }
     refresh_state();
+}
+
+void PrinterWorkspace::select_printer_after_discovery()
+{
+    if (!m_pending_printer_selection)
+        return;
+    auto pending = std::move(*m_pending_printer_selection);
+    m_pending_printer_selection.reset();
+    if (!pending.project_current || !pending.project_current())
+        return;
+    if (m_adapter.select_rediscovered_honor_device(pending.id, pending.request_id)) {
+        set_error({});
+        return;
+    }
+    if (m_adapter.discovery_status().request_id == pending.request_id &&
+        std::chrono::steady_clock::now() < pending.deadline) {
+        m_pending_printer_selection = std::move(pending);
+        return;
+    }
+    set_error(text("所选打印机未能重新确认，请重新发现后选择。"));
 }
 
 void PrinterWorkspace::request_start()
 {
     if (m_modal || m_pending) return;
     if (m_view == View::Media) { show_prepare(); return; }
-    const bool slicing = printer_can_slice(m_adapter.snapshot());
+    const auto state = m_adapter.snapshot();
+    if (m_return_to_preview && (!state.gcode_ready || (m_slice_result_current && !m_slice_result_current()))) {
+        m_return_to_preview();
+        return;
+    }
+    const bool slicing = !m_return_to_preview && printer_can_slice(state);
     m_modal = true;
     apply_state(m_adapter.snapshot());
     const bool accepted = slicing ? m_adapter.start_slice() : m_adapter.review_print(this);
@@ -1484,7 +1644,7 @@ void PrinterWorkspace::update_preview()
     m_interactive_host->Show(interactive);
     m_preview_controls->Show(interactive);
     m_model_image->Show(!interactive);
-    m_import->Show(!interactive && !m_state.gcode_ready && !m_state.can_slice && !m_state.slicing);
+    m_import->Show(!m_return_to_preview && !interactive && !m_state.gcode_ready && !m_state.can_slice && !m_state.slicing);
     if (changed) {
         m_prepare_visual->Layout(); m_stage->Layout(); Layout();
         m_preview_controls->Layout(); m_interactive_host->Layout();

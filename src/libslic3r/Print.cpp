@@ -437,7 +437,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "use_3mf"
     };
 
-    static std::unordered_set<std::string> steps_ignore;
+    static std::unordered_set<std::string> steps_ignore = {
+        // Which printer asset packs and printer plugins the printer preset uses: no influence on slicing.
+        "printer_asset_plugins",
+        "printer_plugins",
+    };
     static const std::unordered_set<std::string> steps_exclusion_geometry = {
         "bed_exclude_area",
         "bed_exclude_volumes",
@@ -751,6 +755,24 @@ std::vector<unsigned int> Print::support_material_extruders() const
 
     sort_remove_duplicates(extruders);
     return extruders;
+}
+
+// Painted all over, the object prints only its painted filaments, unless the segmented region
+// max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
+// Beam interlocking turns that band off.
+bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders)
+{
+    if (! ((config.interlocking_beam.value ||
+            (config.mmu_segmented_region_max_width.value == 0. && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
+           std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
+               return !volume->is_model_part() || volume->is_mm_painted_everywhere();
+           })))
+        return false;
+    for (const ModelVolume *volume : mo.volumes)
+        if (volume->is_model_part())
+            for (size_t filament_id : volume->get_extruders_from_multi_material_painting())
+                extruders.push_back(static_cast<unsigned int>(filament_id));
+    return true;
 }
 
 // Appends 0-based indices of the support and support interface filaments of an object printing support material.
@@ -1748,12 +1770,13 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     // Custom G-code tool changes (MultiAsSingle) build a real tower on a plate whose objects
     // all use one filament, so they have to be counted or the hull below collapses to a point.
     int                 filaments_count = print.extruders(true).size();
-    int                 plate_index = print.get_plate_index();
-    const Vec3d         plate_origin = print.get_plate_origin();
-    float               x            = config.wipe_tower_x.get_at(plate_index) + plate_origin(0);
-    float               y            = config.wipe_tower_y.get_at(plate_index) + plate_origin(1);
-    float               a            = config.wipe_tower_rotation_angle.value;
-    //float               v            = config.wiping_volume.value;
+    const int plate_index = print.get_plate_index();
+    const Vec2d tower_position(config.wipe_tower_x.get_at(plate_index), config.wipe_tower_y.get_at(plate_index));
+    const Point plate_shift(scale_(print_origin.x()), scale_(print_origin.y()));
+    // Round in the same plate-local frame as tower generation. Narrowing the
+    // coordinates to float can push an exactly fitted brim over the bed edge.
+    const Point tower_anchor = Point(scale_(tower_position.x()), scale_(tower_position.y())) + plate_shift;
+    const double rotation = Geometry::deg2rad(config.wipe_tower_rotation_angle.value);
 
     // The estimate resolves the effective width (a rib wall squares the tower).
     const WipeTowerData &wipe_tower_estimate = print.wipe_tower_data(filaments_count);
@@ -1765,19 +1788,18 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     if (print.has_wipe_tower()) {
         if (!print.is_step_done(psWipeTower)) {
             Polygon wipe_tower_convex_hull;
-            wipe_tower_convex_hull.points.emplace_back(scale_(x), scale_(y));
-            wipe_tower_convex_hull.points.emplace_back(scale_(x + width), scale_(y));
-            wipe_tower_convex_hull.points.emplace_back(scale_(x + width), scale_(y + depth));
-            wipe_tower_convex_hull.points.emplace_back(scale_(x), scale_(y + depth));
-            wipe_tower_convex_hull.rotate(Geometry::deg2rad(a), Point(scale_(x), scale_(y)));
+            const Point size(scale_(width), scale_(depth));
+            wipe_tower_convex_hull.points = {Point(0, 0), Point(size.x(), 0), size, Point(0, size.y())};
+            wipe_tower_convex_hull.rotate(rotation);
+            wipe_tower_convex_hull.translate(tower_anchor);
             convex_hulls_temp.push_back(wipe_tower_convex_hull);
         } else {
             //here, wipe_tower_polygon is not always convex.
             Polygon wipe_tower_polygon;
             if (print.wipe_tower_data().wipe_tower_mesh_data)
                 wipe_tower_polygon = print.wipe_tower_data().wipe_tower_mesh_data->bottom;
-            wipe_tower_polygon.rotate(Geometry::deg2rad(a));
-            wipe_tower_polygon.translate(Point(scale_(x), scale_(y)));
+            wipe_tower_polygon.rotate(rotation);
+            wipe_tower_polygon.translate(tower_anchor);
             convex_hulls_temp.push_back(wipe_tower_polygon);
         }
     }
@@ -1795,8 +1817,8 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         for (const PrintObject *object : print.objects())
             max_height = std::max(max_height, unscale_(object->size().z()));
         Polygon base = estimate_wipe_tower_first_layer_outline(config, print.wipe_tower_type(), width, depth, max_height);
-        base.rotate(Geometry::deg2rad(a));
-        base.translate(Point(scale_(x), scale_(y)));
+        base.rotate(rotation);
+        base.translate(tower_anchor);
         tower_polys_estimated = offset(base, float(scale_(brim_width)));
     }
     // Object proximity stays a body-only warning: brim near-misses would newly warn on
@@ -1822,7 +1844,6 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
     // are degenerate and every check passes. Re-deriving it here missed the wrapping-detection
     // tower on a single-filament plate.
     Polygons    printable_polys = print.get_extruder_shared_printable_polygon();
-    const Point plate_shift(scale_(plate_origin.x()), scale_(plate_origin.y()));
     for (Polygon &p : printable_polys)
         p.translate(plate_shift);
     if (!diff(tower_polys_checked, printable_polys).empty()) {
@@ -2532,7 +2553,10 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         // spiral vase cannot print.
         const auto &is_mixed = m_config.filament_is_mixed.values;
         for (const PrintObject *object : m_objects) {
-            const auto used_filament_ids = object->object_extruders();
+            std::vector<unsigned int> used_filament_ids;
+            if (!append_painted_everywhere_extruders(object->config(), *object->model_object(), used_filament_ids))
+                used_filament_ids = object->object_extruders();
+            sort_remove_duplicates(used_filament_ids);
             if (used_filament_ids.size() > 1 ||
                 std::any_of(used_filament_ids.begin(), used_filament_ids.end(), [&is_mixed](unsigned int filament_id) {
                     return filament_id < is_mixed.size() && is_mixed[filament_id];
@@ -5239,7 +5263,7 @@ WipeTowerPositionStatus Print::WipeTowerPositionGeometry::check(const Vec2d& pos
     if (footprint.points.size() < 3 || !position.allFinite())
         return WipeTowerPositionStatus::Unavailable;
     auto placed = footprint;
-    placed.translate(Point::new_scale(position.x(), position.y()));
+    placed.translate(Point(scale_(position.x()), scale_(position.y())));
     if (printable.empty() || !diff(Polygons{placed}, printable).empty())
         return WipeTowerPositionStatus::Outside;
     if (!intersection(Polygons{placed}, exclusions).empty())

@@ -195,6 +195,7 @@ void ModelGenerationPanel::cancel_native_workbench_partition()
     m_native_workbench_partition_context = {};
     m_honor_suite_partition_pending = false;
     m_honor_suite_partition_resume_queued = false;
+    m_honor_suite_partition_resume_scope.cancel();
     if (was_running && !m_native_workbench_partition_draining) m_busy = false;
 }
 
@@ -221,10 +222,12 @@ void ModelGenerationPanel::queue_honor_suite_after_native_partition()
         return;
     }
     const auto context = m_native_workbench_context;
+    const auto resume = m_honor_suite_partition_resume_scope.begin("honor-suite-continuation");
     m_honor_suite_partition_resume_queued = true;
     wxWeakRef<ModelGenerationPanel> weak(this);
-    wxGetApp().CallAfter([weak, context, identity] {
-        if (!weak) return;
+    wxGetApp().CallAfter([weak, context, identity, resume] {
+        if (!weak || !weak->m_honor_suite_partition_resume_queued ||
+            !weak->m_honor_suite_partition_resume_scope.matches(resume)) return;
         auto* self = weak.get();
         self->m_honor_suite_partition_resume_queued = false;
         if (!self->m_honor_suite_partition_pending) return;
@@ -265,6 +268,7 @@ void ModelGenerationPanel::queue_honor_suite_after_native_partition()
 bool ModelGenerationPanel::ensure_native_workbench_partition(
     NativeWorkbenchPartitionConsumers consumers)
 {
+    if (has_external_workbench_model()) return false;
     const auto has_consumer = [consumers](NativeWorkbenchPartitionConsumer consumer) {
         return PP::native_workbench_partition_requested(consumers, consumer);
     };

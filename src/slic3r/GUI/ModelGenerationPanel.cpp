@@ -150,6 +150,8 @@ std::string ModelGenerationPanel::smart_generation_rejection() const
     if (has_image_input()) input.image_path = wxString(m_selected_image_path.wstring()).ToStdString(wxConvUTF8);
     input.prompt = m_prompt->GetValue().ToStdString(wxConvUTF8);
     input.style = current_style(); input.custom_style = current_custom_style();
+    if (m_shell_smart_creation && smart_creation_has_mixed_input(input))
+        return "smart_mixed_input";
     const bool palette_ready = !use_printable_colors() || m_palette_source->GetSelection() == 2 || !m_palette.empty();
     if (auto reason = design_generation_rejection(input, true, false, post_generation_ui_state(), palette_ready);
         !reason.empty()) return reason;
@@ -627,6 +629,12 @@ void ModelGenerationPanel::show_input_hint(const wxString& message, wxWindow* fo
     if (focus != nullptr) focus->SetFocus();
 }
 
+void ModelGenerationPanel::note_smart_input_tab_changed()
+{
+    m_smart_restore_guard.input_changed();
+    m_smart_restore_pending = false;
+}
+
 void ModelGenerationPanel::set_smart_creation_presented(bool presented)
 {
     m_smart_restore_guard.set_presented(presented);
@@ -940,7 +948,7 @@ void ModelGenerationPanel::begin_background_shutdown()
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel) local->cancel->store(true);
     auto& runner = Presentation::background_tasks();
     runner.retire(m_finishing_worker); runner.retire(m_workbench_check_worker);
-    runner.retire(m_native_workbench_partition_worker); runner.retire(m_library_import_worker);
+    runner.retire(m_native_workbench_partition_worker);
     if (m_library_load_state) {
         auto scanner = m_library_load_state->begin_shutdown(); runner.retire(scanner);
     }
@@ -951,6 +959,7 @@ void ModelGenerationPanel::shutdown()
     if (m_shutdown && !m_shutdown_draining)
         return;
     m_shutdown_draining = false;
+    restore_beauty_overlay_host();
     detach_workbench_floating_card();
     if (m_workbench_check_card) {
         m_workbench_check_card->Destroy();
@@ -977,7 +986,6 @@ void ModelGenerationPanel::shutdown()
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel) local->cancel->store(true);
     if (m_preview_canceled) m_preview_canceled->store(true);
     m_preview_task_scope.cancel();
-    if (m_library_import_worker.joinable()) m_library_import_worker.join();
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel)
         complete_local_model_import(m_library_import, local->cancel, true);
     ++m_sequence;
@@ -2626,11 +2634,7 @@ void ModelGenerationPanel::on_stop(wxCommandEvent&)
     if (m_smart_mode) m_smart_flow.stop();
     if (auto* local = local_model_import_state(m_library_import); local && local->cancel) {
         local->cancel->store(true);
-        const wxString progress = local->open_beauty
-            ? _L("正在取消创建副本，原模型和当前编辑保持不变……")
-            : _L("正在取消本地导入，原文件和当前模型保持不变……");
-        m_status->SetLabel(progress);
-        if (local->open_beauty) m_model_preview_message->SetLabel(progress);
+        m_status->SetLabel(local->parsing ? _L("正在读取模型与贴图…") : _L("正在导入模型…"));
         refresh_controls();
         return;
     }

@@ -54,6 +54,7 @@ set(ORCA_REDESIGN_WORKFLOW_SOURCES
     GUI/AI/ModelGeneration/PortraitColorBlockPostprocess.cpp
     GUI/AI/ColorMatching/LocalPrintColorPanel.cpp GUI/AI/ModelGeneration/ModelGenerationPreviewLayout.cpp GUI/AI/ModelGeneration/ModelGenerationSubmission.cpp
     GUI/AI/ModelGeneration/PortraitParentCleanup.hpp
+    GUI/AI/ModelGeneration/ExternalWorkbenchModel.cpp GUI/AI/ModelGeneration/ExternalWorkbenchModel.hpp
     GUI/AI/Model/VertexColorRegionEditor.hpp GUI/AI/Model/ModelArtifact.cpp GUI/AI/Model/ModelArtifact.hpp GUI/AI/Model/GlbGeometryEditing.cpp GUI/AI/ModelGeneration/ModelGenerationLocalImport.cpp
     GUI/Redesign/RedesignCommand.cpp
     GUI/Redesign/RedesignCommand.hpp

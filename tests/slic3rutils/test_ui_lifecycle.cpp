@@ -2,6 +2,7 @@
 #include <wx/frame.h>
 #include <wx/panel.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "slic3r/GUI/Presentation/UiRuntime.hpp"
 #include "slic3r/GUI/Presentation/AsyncPreviewImage.hpp"
 #include "slic3r/GUI/Presentation/WindowCloseController.hpp"
@@ -208,6 +209,48 @@ TEST_CASE("A preview can center crop without changing existing upper-aligned con
     CHECK(new_preview.GetGreen(16, 16) == 255);
     CHECK(new_preview.GetAlpha(0, 0) == 0);
     CHECK(new_preview.GetAlpha(16, 16) == 255);
+}
+
+TEST_CASE("Contained previews keep the four corners and transparent margins at every aspect ratio",
+          "[UiLifecycle][PreviewImage]")
+{
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    if (!wxImage::FindHandler(wxBITMAP_TYPE_PNG)) wxInitAllImageHandlers();
+    const auto path = wxFileName::CreateTempFileName("orca-preview-contain-");
+    struct Remove { wxString name; ~Remove() { wxRemoveFile(name); } } cleanup{path};
+    const wxSize size = GENERATE(wxSize(192, 96), wxSize(96, 96), wxSize(96, 192));
+    wxImage source(size.x, size.y);
+    source.SetRGB(wxRect(0, 0, size.x / 2, size.y / 2), 255, 0, 0);
+    source.SetRGB(wxRect(size.x / 2, 0, size.x / 2, size.y / 2), 0, 255, 0);
+    source.SetRGB(wxRect(0, size.y / 2, size.x / 2, size.y / 2), 0, 0, 255);
+    source.SetRGB(wxRect(size.x / 2, size.y / 2, size.x / 2, size.y / 2), 255, 255, 0);
+    source.InitAlpha();
+    for (int y = 0; y < size.y; ++y)
+        for (int x = 0; x < size.x; ++x)
+            if (x < 6 || x >= size.x - 6 || y < 6 || y >= size.y - 6)
+                source.SetAlpha(x, y, 0);
+    REQUIRE(source.SaveFile(path, wxBITMAP_TYPE_PNG));
+
+    const PreviewImageRequest request{std::string(path.ToUTF8()), "complete", {96, 96}};
+    const auto image = prepare_preview_image(request, [] { return false; });
+    REQUIRE(image.IsOk());
+    REQUIRE(image.HasAlpha());
+    const int width = image.GetWidth(), height = image.GetHeight();
+    CHECK(std::max(width, height) == 96);
+    CHECK(width * size.y == height * size.x);
+    CHECK(image.GetAlpha(0, height / 2) == 0);
+    CHECK(image.GetAlpha(width - 1, height / 2) == 0);
+    CHECK(image.GetAlpha(width / 2, 0) == 0);
+    CHECK(image.GetAlpha(width / 2, height - 1) == 0);
+    const int left = width / 8, right = width - 1 - left;
+    const int top = height / 8, bottom = height - 1 - top;
+    CHECK(image.GetRed(left, top) == 255);
+    CHECK(image.GetGreen(right, top) == 255);
+    CHECK(image.GetBlue(left, bottom) == 255);
+    CHECK(image.GetRed(right, bottom) == 255);
+    CHECK(image.GetGreen(right, bottom) == 255);
+    CHECK(image.GetAlpha(left, top) == 255);
 }
 
 TEST_CASE("Cancellation retains request ownership until its completion drains", "[UiLifecycle]")

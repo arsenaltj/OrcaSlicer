@@ -43,6 +43,271 @@
 **下一步**　按控制面保存的固定代码版本继续串行 dev→review→第三 QA，先推进独立项；正式构建保内存与磁盘守卫。
 
 **计划变更**　用户明确新增独立目标。实际状态唯一源为 [task.json](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)；本页只作工程入口，完整范围和证据见主计划新任务段。
+---
+
+# PR #106｜外部 3MF 美颜保存
+
+**主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地修复。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-external-3mf-paint-20261209)
+
+**本轮**　外部 3MF 应用返回、历史同盘重开和原生切片交接已实测。底板资源包完成序列化回读回归，原生导入按实际快照回滚。Windows Release 已更新，CTest 314 项通过、3 项跳过。 [验收记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-beauty-publication-20261209/verification.md)
+
+**未结**　首帧失败有自动化覆盖。检查与保存重叠、真实生成的首次预览待实窗补验。下载协议的实窗启动被自动审批拒绝。
+
+**下一步**　从现有隔离验证入口试用外部 3MF 涂色。 [打开 PR106 当前验证版](</D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/desktop-open/打开 PR106 当前验证版.cmd>)
+
+**计划变更**　保存版本随盘绑定到原面索引，用于极窄三角面上的细分涂色交接。
+
+---
+
+# WORKBENCH-RECHECK-BEAUTY｜外部模型复检与美颜蒙层
+
+**主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地改动。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-recheck-beauty-20261209)
+
+**本轮**　外部模型复检回到同一结果表。美颜蒙层重新布局展示卡，释放历史栏宽度，窄窗工具栏避让 3D 导航。Windows Release 和 55 项定向回归通过。 [实窗与构建记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-recheck-beauty-20261209/verification.md)
+
+**未结**　旧分区样本的耗材映射发生卡顿。复检取消和切换模型后的迟到结果仍需实窗核对。
+
+**下一步**　从现有隔离入口验证美颜卡及复检。 [打开 PR106 当前验证版](<D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/pr106-review-fixes-20261209/desktop-open/打开 PR106 当前验证版.cmd>)
+
+**计划变更**　追加右侧黑块和窄窗色块遮挡修复。
+
+# WORKSPACE-TABS｜工作台、切片与打印
+
+**PR #106 修复**　桌面 3MF 工程确认替换后可在无进度回调时提交。首次生成预览支持没有历史元数据，美颜界面使用画笔可用的耗材槽位。Windows Release 和 365 项定向回归通过，桌面工程实窗取消与重试见本页首项。既有原生计数器并发审查项待处置。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-review-fixes-20261209)
+
+**主线**　`task/upstream-backport-followups-20261205`。当前改动提交为 `2d11b5e558`，同步团队集成 `18ea321dae`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-team-sync-20261208)
+
+**本轮**　同步团队的智能和高级创作页签。合并参考图文件框、历史输入回填和工作台首帧事务，保留外部 3MF 盘组、当前预设及顶部提示。
+
+**未结**　运行中切换到 125% 时已有预览一度偏移，重切后恢复。工程暂存后的首帧失败与取消、工作台和导航的完整缩放走查仍待实窗复测。
+
+**下一步**　从隔离入口试用。源版本和实窗覆盖见验证记录。 [合并验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/team-integration-sync-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
+
+**计划变更**　导入和原生工程交接复用已验收的 3MF 规则，创作页输入由原历史选择回填。 [3MF 导入规则](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-3mf-policy-20261208)
+
+
+---
+
+# BEAUTY-OVERVIEW-SYNC｜美颜总览与 3MF 分盘
+
+**主线**　本地候选 `3be93fb097` 已合入团队集成 `430fe958a17`，包含远端开发主线 `12c4f82d594`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#beauty-overview-sync-20261207)
+
+**本轮**　修复安装版外部多色 3MF 预览描述超限和读取期间停在切片页。Windows Release、358 项定向回归、原复现样本 962,590 面回读、隔离主窗冷启动与工程切片交接通过。新版安装包和便携包已生成并完成核验。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/installed-import-fix-20261208/verification.md) · [交付记录](D:/TEST/packages/current/beauty-workbench-import-fix/delivery.json)
+
+**未结**　新安装包的资源管理器冷启动、已有窗口及文件选择的加载阶段实窗，取消和错误后重试。切回已切片盘的原生侧栏文案、切盘取消和 100%/125% 完整走查待复核。旧包及 CPack 中间文件清理受到自动审批拒绝。
+
+**下一步**　安装修复包，用资源管理器和软件内文件选择补验读取阶段工作台显示及失败重试。 [新版安装包](D:/TEST/packages/current/beauty-workbench-import-fix/Honor_Forge_Studio_Internal_1.0.0.6_20261208-3be93fb097-snapshot-1f009e65c4_x64.exe)
+
+**计划变更**　外部模型接受时即进入工作台，沿用历史打开事务提交和恢复模型。原生多色预览改为保序顶点色编码。 [安装版故障修复](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#installed-external-import-fix-20261208)
+
+---
+
+
+# EXTERNAL-WORKBENCH-IMPORT｜外部模型单文件导入
+
+**主线**　`task/upstream-backport-followups-20261205@27155a443ea`。[主计划](../plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-workbench-import-20261207)
+
+**本轮**　接通 Windows 单文件入口、源文件归档、只读检查和多盘 3MF。固定 Release 和 105 项定向回归通过。
+
+**未结**　安装关联和 DPI 矩阵。同步团队主线后的集成与文件关联自动检查已通过。
+
+**下一步**　用当前候选补资源管理器关联实窗。双盘切换、历史重开和去切片已在最新隔离版验收。[验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/beauty-overview-sync/verification.md)
+
+**计划变更**　外部来源的拓扑检查提供风险信息，工程与原始几何通过原生读取器交接。
+
+---
+
+# WORKBENCH-IMPORT-20261207｜工作台导入等待与重试
+
+**主线**　后三笔回补本地候选 `task/upstream-backport-followups-20261205@f7ea1c779c1`。[主计划](../plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-import-20261207)
+
+**本轮**　修复工作台计时器绑定。两套 Windows Release 重建，73 项原生定向回归通过。新版隔离窗口的同一进程连续导入两份模型，两次均提交工作台。
+
+**未结**　原复现 OBJ 文件框重叠、取消和坏文件后重试，以及历史重开。
+
+**下一步**　从隔离入口完成剩余实窗用例。通过后更新原候选入口。[隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/gui/打开导入修复隔离版.cmd)
+
+**计划变更**　首帧超过 15 秒显示慢加载提示，模态退出后继续当前请求。
+
+---
+
+# JOURNEY-BREAKPOINTS｜工作台到本地导出（2026-12-05）
+
+**主线**　复用 `task/mainline-bugfix` 向 `codex/team/integration` 提交，实窗基线为 `16337e566b`。[主计划与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#journey-breakpoints-20261205)
+
+**本轮**　修复擦拭塔复检、普通窗口布局、保色续接和默认六色减色。Windows Release、248 项定向测试及首次智能导出实窗验收通过。
+
+**未结**　单样本仍见本地分区等待和下腹深色区域。云生成重跑、长时性能、实体打印待单独验收。
+
+**下一步**　本轮候选和验证证据保留于隔离目录，可从主计划按 E2E-05、19、20 回查。
+
+**计划变更**　后续沿用现有主线修复分支。减色保留目标色数约束，工作台和 Orca 校验沿用原有跨模块契约。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜智能与高级创作 PR #104（2026-12-08）
+
+**主线**　[同步、验证和审查状态](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-pr-104-20261208)。
+**本轮**　`PR105-001` 已修复并通过 Windows 实窗验收。旧主图在重开历史、新尝试及停止后均可见，3D 计划引用原版本。C++ 125 项、Sidecar 118 项通过。[验收证据](../../.tmp/dev/evidence/pr105-pure-text-fix-20261209/index.html)。
+**未结**　当前修复候选待提交，其他原审查条目继续按主计划跟踪。
+**下一步**　需要提交时复核当前工作区差异及验收版本。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜左栏标题合并（2026-12-08）
+
+**主线**　[高级模式左栏标题合并与内容上移](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-sidebar-heading-20261208)。
+**本轮**　阶段切换和标题行上移 36 DIP，Windows 实窗 5/5 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已部署到 `.tmp/dev/run`，可在独立测试窗口查看。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜图文页占位文案（2026-12-08）
+
+**主线**　[高级模式图文页描述框文案](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-image-text-hint-20261208)。
+**本轮**　图文页显示指定占位文案，Windows 实窗 5/5 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已部署到 `.tmp/dev/run`，独立测试窗口停在高级图文页。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜统一顶部模式按钮（2026-12-08）
+
+**主线**　[两页顶部模式按钮统一](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-mode-appearance-20261208)。
+**本轮**　智能页移除深色底座，两页复用尺寸和绘制规则。Windows 实窗 7/7 通过。
+**未结**　本轮验收结清，模型调用 0 次，原 200% 缩放已恢复。
+**下一步**　新版已安装到 `.tmp/dev/run`，测试实例正常退出。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜顶部模式按钮圆角（2026-12-08）
+
+**主线**　[高级页顶部模式按钮底色](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-mode-button-background-20261208)。
+**本轮**　高级页顶部两按钮使用父容器画布色，Windows 实窗 6/6 通过。
+**未结**　本轮验收结清，模型调用 0 次，恢复原 200% 缩放。
+**下一步**　可在新版主窗口查看高级页顶部圆角。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜四格和单图预览（2026-12-08）
+
+**主线**　[高级模式中央预览布局](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-preview-sizing-20261208)。
+**本轮**　等比放大两种预览并对齐切换组。Windows 实窗及 C++ 高级创作 113/113 通过。
+**未结**　本轮验收结清，模型调用 0/10。
+**下一步**　候选实窗停留在已保存套图的四格预览，保留原运行实例。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜高级模式输入 Tab（2026-12-08）
+
+**主线**　[高级模式三页签](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-creation-input-tabs-20261208)及[智能描述框底行和高级上传区微调](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-layout-20261208)。
+**本轮**　移除高级「清除所有」，合并智能魔法棒和计数行。Windows 7/7 和 C++ 123/123 通过，实窗正文由 3 行增至 5 行。
+**未结**　本轮验收结清，新增模型调用 0 次。
+**下一步**　`.tmp/dev/run` 的本轮候选已启动，可直接使用。
+**计划变更**　`ADV-TABS-08` 由单槽移除承接。追加底部同行、正文增行和三个页签新建回归，证据见 `.tmp/dev/evidence/creation-input-layout-20261208/index.html`。
+
+---
+
+# UX/N-WORKBENCH-STYLE-20261029｜智能模式输入 Tab（2026-12-07）
+
+**主线**　沿用原 AI 创作 UX 事项。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-creation-input-tabs-20261207)
+**本轮**　新候选 87 项定向回归通过。悬停提示、离线润色修复和高级 2D 实窗证据已保存。累计模型调用 5/20 次。
+**未结**　12 条场景合计 10 条通过。跨窗拖放待人工操作。高级 2D 的图文、套图恢复和原润色入口已补验，独立图像创作对应入口待确认。
+**下一步**　正常配置的修正版与验收样本窗口已并排摆放，图片上传区可见。等待人工分别向图文两页拖入本地样本，并确认独立图像创作入口。
+**计划变更**　追加新候选的离线润色、页签提示及旧壳入口证据。
+
+---
+
+# PORTRAIT-DELIGHTING-20261205｜人像参考照按需去光影
+
+**主线**　人像 2D 参考图，`codex/task/portrait-delighting-prompt`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#portrait-delighting-20261205)
+**本轮**　按需减弱明显投影、强反光和光源偏色，保留人物固有色及细节。112 项定向离线回归通过。
+**未结**　候选的独立评审与集成检查。正式提示词的真实生图效果待后续现场验证。
+**下一步**　按团队流程提交并复核候选。
+**计划变更**　将 5 组实窗对照的结论接入生产提示词。
+
+---
+
+# MAINLINE-BUGFIX-001｜人像优化取消与底座耗材（2026-12-04）
+
+**主线**　`task/mainline-bugfix` 沿用团队集成 `0d14ca12ae` 及萌宠分流修复。
+
+**本轮**　固定 Windows Release 和 614 项定向回归通过，1 项符号链接用例跳过。新版实窗验证普通检查取消、人物分区取消及重试。萌宠六色保存的 3MF 中，主体和底座均使用第 3 槽。
+
+**未结**　实窗已看到识别阶段的「取消优化」入口。Esc 停止自动操作，识别中止后的回退与重试待补验。
+
+**下一步**　用已分区的人物副本复测识别中止后的状态。旧底座字段和待续接取消由原生测试覆盖。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-cancel-base-20261204)
+
+**计划变更**　所有工作台底座统一继承主体，已有 3MF 工程按工程记录打开。
+
+---
+
+# MAINLINE-BUGFIX-001｜萌宠六色误进人像优化（2026-12-04）
+
+**主线**　`task/mainline-bugfix` 已快进到团队集成 `0d14ca12ae`。
+
+**本轮**　萌宠六色沿用近色匹配，人物六色按需准备人像分区。固定 Windows Release 和 479 项原生定向回归通过。
+
+**未结**　自动审批拒绝启动实窗验证。人物识别取消入口及底座槽位跨套装残留已从源码定位。
+
+**下一步**　用已准备的原模型副本核对冷启动、切换套装和历史重开。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#mainline-workbench-pet-suite-20261204)
+
+**计划变更**　等待所选套装的配色输入准备完成后再切换，保留原配色和撤销资格。
+
+---
+
+# 智能切片试切调度与参数日志（2026-12-05）
+
+**主线**　沿原审批范围实施 `SS-EST-01～08`、`SS-LOG-01～03`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-parameter-log-and-estimate-20261204)
+**本轮**　11 项原定用例与侧栏补充场景通过验收，390 项定向 C++ 测试通过。Windows 测试程序完成 19,619 个运行文件的校验。 [逐项验收](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-20261205-acceptance)
+**未结**　全仓 AI 集成检查仍报告既有 Plater 差异预算问题。
+**下一步**　经过验收的 Windows 测试程序可供本机试用，原开发事项返回点保留在下方。
+**计划变更**　试切调度、正式切片参数日志和侧栏连续显示一并归档到本地代码提交，验收证据及运行版本见主计划。
+
+**当前焦点**　侧栏连续显示通过 Windows 实窗验收。原马模型对照中，新版连续三次平移保留数据和位置，最后一次试切回填统计。正式切片交接、故障恢复与显示归属通过复验。 [.tmp/dev/run 测试版本、截图与结果](../../.tmp/dev/evidence/smart-slicing-sidebar-20261205/index.html)
+
+---
+
+# ai-commit-report｜聊天需求与代码变更核对（2026-12-03）
+
+**主线**　`codex/task/ai-commit-report` 已同步团队集成 `6dfdf873a6`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#ai-commit-report)
+
+**本轮**　项目技能已接入。首份聊天记录存于本机，Git 钩子已安装。八项端到端用例及 Edge 桌面和窄屏验证通过。PR #97 改用本机会话钩子安装模板。
+
+**未结**　新版 PR 待原初审流程复核。Codex 项目与会话钩子待客户端信任。
+
+**下一步**　按团队流程复核 PR 候选。在受信任的 Codex 会话复验轮次标识。
+
+**计划变更**　会话钩子的安装文件改为本机配置，PR 提供模板和安装说明。
+
+---
+
+# 2026-12-02 当前 · PR 自动审查机制复查
+
+**主线**　`ARCH-20261102` 对照自动触发、专家 Agent 审查、会话及 PR 逐条交付三项要求复核。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#independent-pr-review-handoff-20261202)
+**本轮**　已实施 Codex 会话内 PR 自动专家调度规则、六模块业务／UX清单、双端交付校验及离线 CI 回归。26 项交付与 25 项文档回归通过；实际专家完成 #95 固定版本历史回放，零具体发现，已在当前会话报告范围和缺口。
+**未结**　新 PR 的实际自动触发、完整会话回执及 GitHub 评论发布／回读待本轮真实验收；合入仍需当前候选检查、非作者复核及维护者处理。#95 回放不补记为创建时已审核。
+**下一步**　用户已明确授权提交审查相关改动、创建 PR 并推进远端合入。沿现有分支同步集成 `5c40eb50baced959dc843497d4dfebdc7e2236c6`，只提交本次范围；创建 PR 后自动委派专家并完成先会话后 PR 的全文交付。
+**计划变更**　提交／推送／PR 的边界改为已授权，审查发现仍须开发者逐条决定，不能据此自动代修或补测。网页／独立 CLI 事件入口保持范围外。原 Windows 实窗和跨屏未结保留在[回归试点](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-gui-regression-pilot-20261129)，云端客户端草稿及其他协调差异保持原状态。
+
+---
+
+# UX/ADVANCED-MULTIVIEW-20261107｜高级多视角与 3D 预览首帧（2026-12-03）
+
+**主线**　高级多视角与 3D 首帧修复。PR 审查返回点见本页首项。
+**本轮**　首帧调度修复已部署到本地 Windows 1.0.5 开发运行树。鼠标和坦克历史首开、双向跨 DPI、离页返回均显示正常。22 项定向测试通过，新增生成 0 次。[实窗证据](../../.tmp/dev/evidence/advanced-preview-first-frame-final-20261203/index.html)
+**未结**　真实新建任务完成后的页内预览及故障态重载按钮待实窗补验。智能历史已验证交接到工作台。跨屏过渡记录了一帧局部未重绘，稳定后恢复。
+**下一步**　用下一次已授权的真实建模补验任务交付后的页内首帧。已有重现证据可用于重载按钮的专项回归。
+**计划变更**　左右视角、提示词和首帧修复已纳入当前分支的本地提交。原小节保留测试范围和覆盖缺口。前轮 v4 鼠标四图及一次 Tripo 建模证据已归入同一主计划。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-multiview-side-minimal-proposal-20261203)
+
+---
+
+**3MF 多盘显示**　`3MF-10` 已实施。工作台默认逐盘显示，16 项验收和 3 项 C++ 定向测试通过。最终 DLL `d9abb3ddc247`，本机可试用。全仓集成检查仍有既有 Plater 差异预算问题。[实窗报告](../../.tmp/dev/evidence/3mf-10-focus-20261205/report/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#desktop-3mf-turntable-plate-display-20261205)
+
+**团队集成候选**　`codex/task/windows-workbench-integration` 已同步集成 `d71721459ecb`，候选包含桌面 3MF 导入、智能切片侧栏、多盘工作台及模型文件关联。合并只需手动合并本页状态条目，相关行为在候选版本继续核对。
+
+**Plater 架构整改与文件关联**　Windows 1.0.0.6 回归 61/62，PL-62 部分验证。FA-13 跨版本默认项保留通过。FA-14 已实测正式安装冲突回滚及卸载路径归属保护，保留静默卸载外层退出 0、子进程退出 10 的发现。当前产品已恢复。返回点为 FA-01，WHPX 已验，评估镜像下载后继续标准交互安装。原 `3MF-10` 返回点保留。[续验报告](../../.tmp/dev/evidence/file-assoc-final-20261206/report.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-model-file-association-20261205)
 
 ---
 
@@ -190,6 +455,17 @@
 **未结**　PR 候选验证、非作者评审与维护者合入。成员机器试用、飞书正式 API 实测及持续画面采样仍待验证。
 **下一步**　在 `codex/task/windows-gui-regression-20261129` 验证提交候选，提交 PR。
 **计划变更**　团队成员优先通过分享链接取快照。既有快照实窗 3/3、8 步通过。[本机实窗 HTML](../../.tmp/dev/evidence/windows-gui-feishu-20261129-live-01/index.html)
+**返回点**　2026-11-30 智能和高级模式风格分类闪烁已修复并通过 Windows 1.0.5 开发运行树复测。两种模式合计 32 次切换的采样均无混合帧，已有高级套图可从只读恢复编辑。返回 Windows 实窗回归试点。[诊断和证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-creation-style-filter-flicker-20261130)
+**跨屏诊断**　高级创作自绘字号在 96→192→96 DPI 往返中出现 13→52→13 像素的重复缩放。[定位证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-creation-mixed-dpi-20261130)
+**双屏修复**　启动空指针和重复字号缩放已修复。Windows 1.0.5 的原崩溃位置启动、双屏字号、向导、设置页及高级创作验收通过。返回 Windows 实窗回归试点。[日志定位](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#settings-startup-dpi-crash-20261130)
+
+**跨屏补查**　新版智能、高级创作的顶部错误提示已修复，Windows 1.0.5 运行树 `6e64ddd46e16` 的 8 条用例通过。耗材色号仍待新版工作台复验。返回 Windows 实窗回归试点。[实窗报告](../../.tmp/dev/evidence/toast-dpi-fix-20261130/index.html)
+
+**完整预览**　已恢复高级单图外框与原控件布局，四格和单图在卡内等比完整显示。同图对照和选图实窗通过，100%／200%跨屏待双屏条件。[实施与证据](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#advanced-complete-design-preview-20261201)
+
+**智能切片预计时间**　AI 估算已合入时间行。200% 实窗和定向测试通过，100% 与跨屏待补。返回 Windows 实窗回归试点。[验收记录](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#smart-slicing-ai-time-20261202)
+
+**首次切到高级模式**　已延后高级左栏合成。同机首切中位数 2.32→0.69 秒，候选 9/10 在 1 秒内。两种模式分类回归通过，双屏待接入第二块显示器。返回 Windows 实窗回归试点。[验收记录](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-first-advanced-fix-20261201)
 
 ---
 

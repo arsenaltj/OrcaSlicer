@@ -8,6 +8,7 @@
 #include <wx/dcbuffer.h>
 #include <wx/graphics.h>
 #include <wx/control.h>
+#include <wx/sizer.h>
 
 namespace Slic3r::GUI {
 
@@ -59,6 +60,70 @@ private:
     wxColour m_face, m_surrounding;
     int m_radius;
 };
+
+namespace CreationModeButtonStyle {
+
+inline constexpr int width = 150;
+inline constexpr int height = 40;
+inline constexpr int gap = 6;
+inline constexpr int radius = 10;
+
+inline wxBoxSizer* layout(wxWindow& parent, wxWindow* smart, wxWindow* advanced)
+{
+    auto* row = new wxBoxSizer(wxHORIZONTAL);
+    smart->SetBackgroundColour(parent.GetBackgroundColour());
+    advanced->SetBackgroundColour(parent.GetBackgroundColour());
+    auto* first = row->Add(smart, 0, wxRIGHT, parent.FromDIP(gap));
+    row->Add(advanced, 0);
+    const auto resize = [&parent, smart, advanced, first] {
+        const auto size = parent.FromDIP(wxSize(width, height));
+        smart->SetMinSize(size);
+        advanced->SetMinSize(size);
+        first->SetBorder(parent.FromDIP(gap));
+    };
+    resize();
+    parent.Bind(wxEVT_DPI_CHANGED, [resize](wxDPIChangedEvent& event) {
+        resize();
+        event.Skip();
+    });
+    return row;
+}
+
+inline void paint(wxWindow& button, bool selected, bool hovered, bool pressed)
+{
+    wxAutoBufferedPaintDC dc(&button);
+    dc.SetBackground(wxBrush(button.GetBackgroundColour()));
+    dc.Clear();
+    const auto size = button.GetClientSize();
+    const int inset = button.FromDIP(1);
+    if (size.x <= 2 * inset || size.y <= 2 * inset) return;
+    auto gc = std::unique_ptr<wxGraphicsContext>(wxGraphicsContext::Create(dc));
+    if (!gc) return;
+
+    wxColour face;
+    wxColour text_colour;
+    if (!button.IsEnabled()) {
+        face = selected ? wxColour(91, 80, 43) : wxColour(43, 43, 47);
+        text_colour = selected ? wxColour(25, 25, 25, 150) : wxColour(255, 255, 255, 78);
+    } else if (selected) {
+        face = pressed ? wxColour(231, 168, 20) : hovered ? wxColour(255, 207, 76) : RedesignTheme::accent_colour();
+        text_colour = wxColour(20, 20, 20);
+    } else {
+        face = pressed ? wxColour(52, 52, 56) : hovered ? wxColour(47, 47, 51) : RedesignTheme::control_colour();
+        text_colour = RedesignTheme::primary_text_colour();
+    }
+    gc->SetBrush(wxBrush(face));
+    gc->SetPen(button.HasFocus() ? wxPen(RedesignTheme::accent_colour(), std::max(1, inset)) : *wxTRANSPARENT_PEN);
+    gc->DrawRoundedRectangle(inset, inset, size.x - 2 * inset, size.y - 2 * inset, button.FromDIP(radius));
+    dc.SetFont(button.GetFont());
+    dc.SetTextForeground(text_colour);
+    const auto caption = wxControl::Ellipsize(button.GetLabel(), dc, wxELLIPSIZE_END,
+        std::max(0, size.x - 2 * button.FromDIP(16)));
+    const auto extent = dc.GetTextExtent(caption);
+    dc.DrawText(caption, (size.x - extent.x) / 2, (size.y - extent.y) / 2);
+}
+
+} // namespace CreationModeButtonStyle
 
 class RoundedActionButton final : public RedesignPaintPanel {
 public:
@@ -114,6 +179,7 @@ public:
         Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) { Refresh(); event.Skip(); });
     }
 
+    void use_creation_mode_style() { m_creation_mode_style = true; Refresh(false); }
     void set_secondary_face(const wxColour& colour) { m_secondary_face = colour; Refresh(); }
     void set_alignment(int alignment) { m_alignment = alignment; Refresh(); }
     void set_icon(const wxBitmap& icon) { m_icon = icon; Refresh(); }
@@ -127,6 +193,7 @@ public:
     void set_text_colour(const wxColour& colour) { m_text_colour = colour; Refresh(); }
     void set_generation_gradient(bool value) { m_generation_gradient = value; Refresh(); }
     void set_corner_radius(int radius) { m_corner_radius = radius; Refresh(); }
+    void show_keyboard_focus() { m_show_keyboard_focus = true; }
     // Opt in for the Figma completion pair; existing controls retain their style.
     void set_generation_completion_style(bool primary) {
         m_completion_style = true; m_generation_gradient = primary;
@@ -136,6 +203,10 @@ public:
 private:
     void paint()
     {
+        if (m_creation_mode_style) {
+            CreationModeButtonStyle::paint(*this, m_primary, m_hovered, m_pressed);
+            return;
+        }
         wxAutoBufferedPaintDC dc(this);
         dc.SetBackground(wxBrush(GetBackgroundColour()));
         dc.Clear();
@@ -206,6 +277,13 @@ private:
             if (x >= 0)
                 dc.DrawBitmap(m_icon, x, (size.y - m_icon.GetLogicalHeight()) / 2, true);
         }
+        if (m_show_keyboard_focus && HasFocus() && IsEnabled()) {
+            const int inset = FromDIP(2);
+            dc.SetPen(wxPen(wxColour(120, 163, 255), 1, wxPENSTYLE_DOT));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.DrawRoundedRectangle(inset, inset, size.x - 2 * inset, size.y - 2 * inset,
+                FromDIP(std::max(1, m_corner_radius - 2)));
+        }
     }
 
     wxColour m_secondary_face { RedesignTheme::control_colour() };
@@ -217,8 +295,10 @@ private:
     int m_icon_horizontal_padding { 12 };
     int m_icon_gap {7};
     bool m_primary { false };
+    bool m_creation_mode_style {false};
     bool m_generation_gradient { false };
     bool m_completion_style {false};
+    bool m_show_keyboard_focus {false};
     bool m_icon_on_left { false };
     bool m_hovered { false };
     bool m_pressed { false };

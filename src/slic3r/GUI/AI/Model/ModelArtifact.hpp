@@ -37,7 +37,7 @@ std::vector<ModelArtifactTextureSurface::Image> model_texture_mipmaps(const Mode
 bool load_model_artifact(const boost::filesystem::path& path, TriangleMesh& mesh,
                          ObjInfo& colors, std::string& error, const std::function<bool()>& canceled = {},
                          ModelArtifactTextureSurface* texture_surface = nullptr,
-                         TexturedMesh* obj_texture = nullptr);
+                         TexturedMesh* obj_texture = nullptr, bool preserve_mesh = false);
 bool write_model_artifact(const boost::filesystem::path& path, const indexed_triangle_set& mesh,
                           const std::vector<RGBA>& colors, std::string& error);
 // Rebind original colors after coincident vertices were split for face colors.
@@ -47,7 +47,8 @@ std::vector<RGBA> remap_model_vertex_colors(const indexed_triangle_set& original
     const std::vector<RGBA>& colors, const indexed_triangle_set& target);
 bool is_model_artifact(const boost::filesystem::path& path);
 std::string model_artifact_format(const boost::filesystem::path& path);
-std::string model_artifact_sha256(const boost::filesystem::path& path);
+std::string model_artifact_sha256(const boost::filesystem::path& path,
+                                  const std::function<bool()>& canceled = {});
 // A single process-local, verified GLB import copy. Persistent OBJ files are
 // never trusted as a decoding shortcut until this process checks the GLB.
 struct VerifiedGlbImportCopy {
@@ -63,6 +64,8 @@ bool prepare_glb_obj_import(const boost::filesystem::path& source,
                             bool& reused);
 // Archive a local model as a self-contained GLB. Existing GLBs are copied
 // exactly; OBJ positions use Orca's Z-up millimetres, with embedded PNG/JPEGs.
+bool write_textured_model_artifact(const boost::filesystem::path& path, TexturedMesh mesh,
+                                   std::vector<RGBA> colors, std::string& error, bool preserve_mesh = false);
 bool archive_local_model(const boost::filesystem::path& source,const boost::filesystem::path& destination,std::string& error);
 
 } // namespace Slic3r::AI

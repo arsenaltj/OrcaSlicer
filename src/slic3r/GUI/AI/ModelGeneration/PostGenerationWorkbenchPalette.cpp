@@ -5,6 +5,7 @@
 #include "BeautyWorkbenchTransactionController.hpp"
 #include "ModelGenerationPresentation.hpp"
 #include "WorkbenchStyle.hpp"
+#include "WorkbenchImportColorDialog.hpp"
 #include "slic3r/GUI/ColorPickerDialog.hpp"
 #include "slic3r/GUI/Redesign/RedesignMessageDialog.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -12,6 +13,7 @@
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/Widgets/PopupWindow.hpp"
 #include "slic3r/GUI/AI/Orca/OrcaPrintPaletteSnapshot.hpp"
 #include "slic3r/GUI/Presentation/UiRuntime.hpp"
 #include <wx/display.h>
@@ -26,6 +28,441 @@
 #include <utility>
 
 namespace Slic3r::GUI {
+
+namespace {
+
+struct WorkbenchPaletteMenuRow {
+    wxString title;
+    bool selected {false};
+    int source {-1};
+    std::string suite;
+    std::vector<WorkbenchPaletteMenuRow> children;
+    wxString unavailable;
+};
+
+class WorkbenchPaletteMenu final : public PopupWindow {
+public:
+    using Choose = std::function<void(int, const std::string&)>;
+
+    WorkbenchPaletteMenu(WorkbenchButton* anchor, std::vector<WorkbenchPaletteMenuRow> rows,
+                         Choose choose, std::function<void()> closed)
+        : PopupWindow(anchor, wxBORDER_NONE | wxPU_CONTAINS_CONTROLS | wxCLIP_CHILDREN),
+          m_anchor(anchor), m_rows(std::move(rows)), m_choose(std::move(choose)), m_closed(std::move(closed))
+    {
+        SetName(_L("色卡来源"));
+        SetBackgroundColour(m_fill);
+        SetFont(anchor->GetFont());
+        int display = wxDisplay::GetFromWindow(anchor);
+        m_area = wxDisplay(display == wxNOT_FOUND ? 0 : display).GetClientArea();
+        const int gap = FromDIP(2);
+        const int right = m_area.GetRight() + 1;
+        const wxRect attached = anchor->GetScreenRect();
+        m_root_width = std::clamp(attached.width, 1, std::max(1, m_area.width));
+        m_root_x = std::clamp(attached.x, m_area.x, right - m_root_width);
+        const int child_width = FromDIP(180);
+        const int room_left = m_root_x - m_area.x;
+        const int room_right = right - (m_root_x + m_root_width);
+        m_left = room_right < 2 * (gap + child_width) && room_left > room_right;
+        const int room = m_left ? room_left : room_right;
+        m_sub_width = std::clamp(room / 2 - gap, 1, child_width);
+        m_root_y = attached.GetBottom() + 1 + FromDIP(4);
+        m_anchor_top = attached.y - FromDIP(4);
+        m_keyboard_navigation = anchor->keyboard_focus();
+        Bind(wxEVT_CHAR_HOOK, &WorkbenchPaletteMenu::on_key, this);
+        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+            close(true);
+            event.Skip();
+        });
+        build_column(0, m_rows);
+        place_columns();
+    }
+
+    void open() {
+        auto* first = m_columns[0].buttons[size_t(m_focus_rows[0])];
+        first->set_keyboard_focus(m_keyboard_navigation);
+        Popup(first);
+        first->SetFocus();
+        if (m_anchor) m_anchor->SetValue(IsShown());
+    }
+
+    void close(bool focus_anchor = false) {
+        m_refocus_anchor = focus_anchor;
+        DismissAndNotify();
+    }
+
+private:
+    struct Column {
+        WorkbenchPaintedPanel* panel {nullptr};
+        wxScrolledWindow* scroll {nullptr};
+        const std::vector<WorkbenchPaletteMenuRow>* rows {nullptr};
+        std::vector<WorkbenchButton*> buttons;
+        int anchor_row {-1};
+    };
+
+    void OnDismiss() override {
+        PopupWindow::OnDismiss();
+        if (m_dismissed) return;
+        m_dismissed = true;
+        m_closed();
+        if (m_anchor) {
+            m_anchor->SetValue(false);
+            m_anchor->set_keyboard_focus(m_refocus_anchor && m_keyboard_navigation);
+            if (m_refocus_anchor && m_anchor->IsShownOnScreen() && m_anchor->IsEnabled()) {
+                m_anchor->SetFocus();
+            }
+        }
+        Destroy();
+    }
+
+    bool ProcessLeftDown(wxMouseEvent& event) override {
+        auto* source = static_cast<wxWindow*>(event.GetEventObject());
+        if (!source || !m_anchor ||
+            !m_anchor->GetScreenRect().Contains(source->ClientToScreen(event.GetPosition()))) return false;
+        close();
+        return true;
+    }
+
+    void build_column(size_t depth, const std::vector<WorkbenchPaletteMenuRow>& rows, int anchor_row = -1)
+    {
+        auto& column = m_columns[depth];
+        column.rows = &rows;
+        column.anchor_row = anchor_row;
+        const int border = FromDIP(depth == 0 ? 8 : 4);
+        column.panel = new WorkbenchPaintedPanel(this, m_fill, 8);
+        auto* root = new wxBoxSizer(wxVERTICAL);
+
+        column.scroll = new wxScrolledWindow(column.panel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+            wxVSCROLL | wxBORDER_NONE | wxCLIP_CHILDREN);
+        column.scroll->SetBackgroundColour(m_fill);
+        column.scroll->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_NEVER);
+        column.scroll->SetScrollRate(0, FromDIP(32));
+        auto* list = new wxBoxSizer(wxVERTICAL);
+        int selected = -1;
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto& item = rows[i];
+            auto* button = workbench_button(column.scroll, item.title);
+            button->SetName(item.title);
+            button->use_keyboard_focus_cue();
+            button->SetPaddingSize(wxSize(0, 0));
+            button->SetMinSize(FromDIP(wxSize(1, 32)));
+            button->SetMaxSize(FromDIP(wxSize(-1, 32)));
+            button->SetCornerRadius(FromDIP(6));
+            button->SetCenter(false);
+            button->SetLeftPadding(FromDIP(8));
+            button->SetIconSpacing(FromDIP(8));
+            if (depth > 0) button->set_scaled_icon("figma-ux/workbench-suite-thumbnail", 16);
+            if (depth == 0 && !item.children.empty())
+                button->set_navigation_assets({}, "figma-ux/workbench-suite-chevron", 12, 8,
+                    false, false, m_left);
+            button->Bind(wxEVT_BUTTON, [this, depth, i](wxCommandEvent&) { activate(depth, int(i)); });
+            button->Bind(wxEVT_SET_FOCUS, [this, depth, i](wxFocusEvent& event) {
+                if (m_columns[depth].panel) focus_row(depth, int(i));
+                event.Skip();
+            });
+            button->Bind(wxEVT_ENTER_WINDOW, [this, depth, i](wxMouseEvent& event) {
+                if (wxGetMousePosition() != m_last_pointer) {
+                    m_last_pointer = wxGetMousePosition();
+                    browse(depth, int(i));
+                }
+                event.Skip();
+            });
+            if (!item.unavailable.empty()) {
+                button->SetToolTip(item.unavailable);
+                button->Disable();
+            } else if (item.selected || selected < 0) {
+                selected = int(i);
+            }
+            list->Add(button, 0, wxEXPAND);
+            column.buttons.push_back(button);
+        }
+        if (column.buttons.empty()) return;
+        m_focus_rows[depth] = std::max(0, selected);
+        column.scroll->SetSizer(list);
+        const int page = std::min(int(column.buttons.size()) * FromDIP(32),
+            std::max(FromDIP(32), m_area.height - 2 * border));
+        column.scroll->SetMinSize(wxSize(1, page));
+        root->Add(column.scroll, 0, wxEXPAND | wxALL, border);
+        column.panel->SetSizer(root);
+        column.panel->SetSize(depth == 0 ? m_root_width : m_sub_width, root->CalcMin().y);
+        column.panel->Layout();
+        column.scroll->FitInside();
+        update_row_style(depth);
+    }
+
+    void place_columns()
+    {
+        std::array<wxRect, 3> bounds;
+        wxRect extent;
+        for (size_t depth = 0; depth < m_columns.size() && m_columns[depth].panel; ++depth) {
+            const auto& column = m_columns[depth];
+            const wxSize size = column.panel->GetSize();
+            int x = m_root_x, y = m_root_y;
+            if (depth == 0 && y + size.y > m_area.GetBottom() + 1)
+                y = m_anchor_top - size.y;
+            if (depth != 0) {
+                const auto& parent = m_columns[depth - 1];
+                const int gap = FromDIP(2);
+                x = m_left ? bounds[depth - 1].x - gap - size.x : bounds[depth - 1].GetRight() + 1 + gap;
+                y = bounds[depth - 1].y + parent.panel->ScreenToClient(
+                    parent.buttons[size_t(column.anchor_row)]->GetScreenPosition()).y - FromDIP(4);
+            }
+            x = std::clamp(x, m_area.x, std::max(m_area.x, m_area.GetRight() + 1 - size.x));
+            y = std::clamp(y, m_area.y, std::max(m_area.y, m_area.GetBottom() + 1 - size.y));
+            bounds[depth] = wxRect(wxPoint(x, y), size);
+            extent.Union(bounds[depth]);
+        }
+        SetSize(extent);
+#ifdef __WXMSW__
+        HRGN region = ::CreateRectRgn(0, 0, 0, 0);
+#endif
+        for (size_t depth = 0; depth < m_columns.size() && m_columns[depth].panel; ++depth) {
+            auto local = bounds[depth];
+            local.Offset(-extent.x, -extent.y);
+            m_columns[depth].panel->Move(local.GetPosition());
+#ifdef __WXMSW__
+            const int round = FromDIP(16);
+            if (HRGN part = ::CreateRoundRectRgn(local.x, local.y, local.x + local.width,
+                                               local.y + local.height, round, round)) {
+                if (region) ::CombineRgn(region, region, part, RGN_OR);
+                ::DeleteObject(part);
+            }
+#endif
+        }
+#ifdef __WXMSW__
+        if (region && !::SetWindowRgn(GetHwnd(), region, TRUE)) ::DeleteObject(region);
+#endif
+    }
+
+    void update_row_style(size_t depth)
+    {
+        auto& column = m_columns[depth];
+        if (!column.panel) return;
+        const auto& child = depth + 1 < m_columns.size() ? &m_columns[depth + 1] : nullptr;
+        for (size_t i = 0; i < column.buttons.size(); ++i) {
+            auto* control = column.buttons[i];
+            const bool active = child && child->anchor_row == int(i);
+            const bool selected = column.rows->at(i).selected || active;
+            const bool focused = depth == m_focus_depth && m_focus_rows[depth] == int(i);
+            control->SetBackgroundColor(StateColor(
+                std::pair<wxColour, int>(m_highlight, StateColor::Hovered),
+                std::pair<wxColour, int>(selected || focused ? m_highlight : m_fill, StateColor::Normal)));
+            control->SetTextColor(StateColor(
+                std::pair<wxColour, int>(wxColour(105, 105, 110), StateColor::Disabled),
+                std::pair<wxColour, int>(selected ? workbench_selected_blue : wxColour(235, 235, 238), StateColor::Normal)));
+        }
+    }
+
+    void focus_row(size_t depth, int row)
+    {
+        const size_t previous = m_focus_depth;
+        m_focus_depth = depth;
+        m_focus_rows[depth] = row;
+        update_row_style(previous);
+        if (previous != depth) update_row_style(depth);
+    }
+
+    void browse(size_t depth, int row)
+    {
+        const auto& item = m_columns[depth].rows->at(size_t(row));
+        const bool has_children = !item.children.empty();
+        const auto next = depth + 1;
+        focus_row(depth, row);
+        if (next == m_columns.size() ||
+            (has_children && m_columns[next].anchor_row == row) ||
+            (!has_children && !m_columns[next].panel)) return;
+        for (size_t index = m_columns.size(); index-- > next;) {
+            if (auto* panel = m_columns[index].panel) { panel->Hide(); panel->Destroy(); }
+            m_columns[index] = {};
+        }
+        if (has_children) build_column(next, item.children, row);
+        update_row_style(depth);
+        place_columns();
+    }
+
+    void activate(size_t depth, int row)
+    {
+        const auto& item = m_columns[depth].rows->at(size_t(row));
+        if (!item.unavailable.empty()) return;
+        if (!item.children.empty()) {
+            browse(depth, row);
+            auto& next = m_columns[depth + 1];
+            const int first = m_focus_rows[depth + 1];
+            focus_row(depth + 1, first);
+            next.buttons[size_t(first)]->set_keyboard_focus(m_keyboard_navigation);
+            next.buttons[size_t(first)]->SetFocus();
+            return;
+        }
+        const auto source = item.source;
+        const auto suite = item.suite;
+        auto choose = m_choose;
+        close(true);
+        choose(source, suite);
+    }
+
+    void on_key(wxKeyEvent& event)
+    {
+        const auto key = event.GetKeyCode();
+        if (key == WXK_ESCAPE) { close(true); return; }
+        m_keyboard_navigation = true;
+        const auto depth = m_focus_depth;
+        const int row = m_focus_rows[depth];
+        const auto forward = m_left ? WXK_LEFT : WXK_RIGHT;
+        const auto back = m_left ? WXK_RIGHT : WXK_LEFT;
+        if (key == WXK_UP || key == WXK_DOWN) {
+            auto& column = m_columns[depth];
+            const int step = key == WXK_DOWN ? 1 : -1;
+            for (int next = row + step; next >= 0 && next < int(column.buttons.size()); next += step) {
+                if (!column.buttons[size_t(next)]->IsEnabled()) continue;
+                browse(depth, next);
+                column.buttons[size_t(next)]->SetFocus();
+                break;
+            }
+            return;
+        }
+        if (key == WXK_RETURN || key == WXK_NUMPAD_ENTER || key == WXK_SPACE ||
+            (key == forward && !m_columns[depth].rows->at(size_t(row)).children.empty())) {
+            activate(depth, row);
+            return;
+        }
+        if (key == back && depth > 0) {
+            const int previous = m_columns[depth].anchor_row;
+            focus_row(depth - 1, previous);
+            m_columns[depth - 1].buttons[size_t(previous)]->SetFocus();
+            return;
+        }
+        event.Skip();
+    }
+
+    wxWeakRef<WorkbenchButton> m_anchor;
+    const std::vector<WorkbenchPaletteMenuRow> m_rows;
+    const Choose m_choose;
+    const std::function<void()> m_closed;
+    const wxColour m_fill {28, 28, 30};
+    const wxColour m_highlight {44, 44, 46};
+    wxRect m_area;
+    std::array<Column, 3> m_columns;
+    std::array<int, 3> m_focus_rows {};
+    size_t m_focus_depth {0};
+    wxPoint m_last_pointer {wxGetMousePosition()};
+    int m_sub_width {0}, m_root_width {0}, m_root_x {0}, m_root_y {0}, m_anchor_top {0};
+    bool m_left {false};
+    bool m_keyboard_navigation {false};
+    bool m_refocus_anchor {false};
+    bool m_dismissed {false};
+};
+
+}
+
+void ModelPreviewColorControls::show_workbench_source_menu()
+{
+    if (!m_workbench_source || !m_workbench_source->IsShownOnScreen() || !m_workbench_source->IsEnabled()) return;
+    if (m_workbench_source_menu && m_workbench_source_menu->IsShown()) {
+        close_workbench_source_menu();
+        return;
+    }
+    const auto* active = workbench_palette_source() == honor_suite_source ? active_honor_suite() : nullptr;
+    const int current = workbench_palette_source();
+    std::vector<WorkbenchPaletteMenuRow> rows;
+    for (unsigned i = 0; i < m_source->GetCount(); ++i) {
+        const int source = internal_source(int(i));
+        const bool honor = source == honor_suite_source;
+        auto label = honor && active ? m_workbench_source->GetLabel() : m_source->GetString(i);
+        WorkbenchPaletteMenuRow row{std::move(label), current == source, int(i), {}, {}};
+        if (m_texture_sources_limited && (source == 0 || honor)) {
+            row.unavailable = _L("模型没有可用的颜色贴图");
+            row.title += _L(" · 缺少颜色贴图");
+        }
+        if (honor && row.unavailable.empty()) for (const auto& suite : honor_filament_suites()) {
+            const auto category_name = wxString::FromUTF8(suite.category);
+            const bool selected = active && active->id == suite.id;
+            auto category = std::find_if(row.children.begin(), row.children.end(),
+                [&](const auto& entry) { return entry.title == category_name; });
+            if (category == row.children.end()) {
+                row.children.push_back({category_name, selected, -1, {}, {}});
+                category = std::prev(row.children.end());
+            }
+            category->selected |= selected;
+            category->children.push_back({wxString::FromUTF8(suite.name), selected, -1, suite.id, {}});
+        }
+        rows.push_back(std::move(row));
+    }
+    wxWeakRef<ModelPreviewColorControls> weak(this);
+    const auto geometry = m_geometry_id;
+    auto* menu = new WorkbenchPaletteMenu(m_workbench_source.get(), std::move(rows),
+        [weak, geometry](int source, const std::string& suite) {
+            if (!weak) return;
+            if (!weak->m_workbench_editable || weak->m_geometry_id != geometry || !weak->m_workbench_source ||
+                !weak->m_workbench_source->IsShownOnScreen()) return;
+            if (!suite.empty()) {
+                const auto* active_suite = weak->active_honor_suite();
+                if (!active_suite || active_suite->id != suite) weak->request_honor_suite(suite);
+                return;
+            }
+            if (source == wxNOT_FOUND || weak->internal_source(source) == weak->current_source()) return;
+            weak->cancel_workbench_count();
+            weak->m_source->SetSelection(source);
+            wxCommandEvent event(wxEVT_CHOICE, weak->m_source->GetId());
+            event.SetEventObject(weak->m_source);
+            weak->m_source->GetEventHandler()->ProcessEvent(event);
+        },
+        [weak] {
+            if (!weak) return;
+            weak->m_workbench_source_menu = nullptr;
+            weak->m_workbench_source_closed_at = std::chrono::steady_clock::now();
+        });
+    m_workbench_source_menu = menu;
+    menu->open();
+}
+
+void ModelPreviewColorControls::close_workbench_source_menu()
+{
+    auto* menu = static_cast<WorkbenchPaletteMenu*>(m_workbench_source_menu.get());
+    m_workbench_source_menu = nullptr;
+    if (menu && menu->IsShown() && !menu->IsBeingDeleted()) menu->close();
+}
+
+void ModelPreviewColorControls::sync_workbench_source_label()
+{
+    const int source = workbench_palette_source();
+    auto label = m_source->GetString(visible_source(source));
+    if (source == honor_suite_source) {
+        if (const auto* suite = active_honor_suite())
+            label += " / " + wxString::FromUTF8(suite->category) + " / " + wxString::FromUTF8(suite->name);
+    }
+    if (m_workbench_source->GetLabel() == label) return;
+    m_workbench_source->SetLabel(label);
+    m_workbench_source->SetName(_L("色卡来源") + " · " + label);
+    m_workbench_source->set_navigation_swatch_visible(source != honor_suite_source);
+    sync_workbench_palette_tooltips();
+}
+
+void ModelPreviewColorControls::bind_workbench_count_inputs()
+{
+    m_workbench_count->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent&) {
+        m_workbench_wheel_remainder = 0;
+        const int selection = m_workbench_count->GetSelection();
+        if (selection != wxNOT_FOUND) request_workbench_count(selection + 1, true);
+    });
+    m_workbench_count->Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event) {
+        m_workbench_wheel_remainder = 0;
+        event.Skip();
+    });
+    m_workbench_count->Bind(wxEVT_MOUSEWHEEL, [this](wxMouseEvent& event) {
+        if (event.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL || !m_workbench_count->IsEnabled() ||
+            !m_workbench_count->GetScreenRect().Contains(wxGetMousePosition())) {
+            event.Skip();
+            return;
+        }
+        if (m_workbench_count->is_drop_down()) return;
+        const auto& latest = m_workbench_count_requests.latest();
+        const auto& colors = workbench_palette_colors();
+        const int current = m_workbench_count_requests.pending() ? latest->count :
+            colors.empty() ? m_count->GetValue() : int(colors.size());
+        const int next = workbench_wheel_color_count(current, event.GetWheelRotation(), event.GetWheelDelta(),
+            m_workbench_wheel_remainder);
+        if (next != current) request_workbench_count(next, true);
+    });
+}
 
 struct ModelPreviewColorControls::PaletteDetails {
     struct Row {
@@ -258,6 +695,7 @@ struct ModelPreviewColorControls::PaletteDetails {
 
 ModelPreviewColorControls::~ModelPreviewColorControls()
 {
+    close_workbench_source_menu();
     cancel_workbench_count();
     dismiss_workbench_palette_details();
 }
@@ -377,6 +815,23 @@ void ModelPreviewColorControls::on_workbench_palette_key(wxKeyEvent& event)
     if (m_palette_details && !m_palette_details->picker_open && event.GetKeyCode() == WXK_ESCAPE)
         finish_workbench_palette_details();
     else event.Skip();
+}
+
+void ModelPreviewColorControls::close_workbench_palette_popups()
+{
+    close_workbench_palette_menus();
+    close_workbench_palette_details();
+    // The history transition can capture the page before the next paint event.
+    if (m_workbench_source) {
+        m_workbench_source->SetValue(false);
+        m_workbench_source->set_keyboard_focus(false);
+        m_workbench_source->Refresh(false);
+        m_workbench_source->Update();
+    }
+    if (m_workbench_count) {
+        m_workbench_count->Refresh(false);
+        m_workbench_count->Update();
+    }
 }
 
 void ModelPreviewColorControls::close_workbench_palette_details()
@@ -569,21 +1024,18 @@ void ModelPreviewColorControls::sync_workbench_count_controls()
     if (!m_workbench_count) return;
     const auto& colors = workbench_palette_colors();
     const int actual = colors.empty() ? m_count->GetValue() : int(colors.size());
-    const bool pending = m_workbench_count_requests.pending();
     const auto& latest = m_workbench_count_requests.latest();
-    const int number = pending ? latest->count : actual;
-    const int slider = pending || m_workbench_count_requests.tracking() ? latest->count : actual;
-    const wxString label = pending || colors.empty() ? _L("目标色数") : _L("当前色数");
-    if (m_workbench_count_label->GetLabel() != label) {
-        m_workbench_count_label->SetLabel(label);
-        m_workbench_count_row->Layout();
-    }
-    if (m_workbench_count->GetValue() != slider) m_workbench_count->SetValue(slider);
-    m_workbench_count_input->SetValue(number);
+    const int count = m_workbench_count_requests.pending() ? latest->count : actual;
+    const int selection = count > 0 && unsigned(count) <= m_workbench_count->GetCount() ? count - 1 : wxNOT_FOUND;
+    if (m_workbench_count->GetSelection() != selection)
+        m_workbench_count->SetSelection(selection);
+    if (selection == wxNOT_FOUND)
+        m_workbench_count->SetLabel(wxString::Format("%d", count));
 }
 
 void ModelPreviewColorControls::cancel_workbench_count()
 {
+    m_workbench_wheel_remainder = 0;
     if (!m_workbench_count_requests.latest()) return;
     m_workbench_count_timer.Stop();
     m_workbench_count_scope.cancel();
@@ -593,11 +1045,7 @@ void ModelPreviewColorControls::cancel_workbench_count()
 
 void ModelPreviewColorControls::request_workbench_count(int value, bool final)
 {
-    if (!m_workbench_editable || !m_histogram || honor_suite_selected() || !workbench_count_editable()) return;
-    if (!m_palette_details && !m_workbench_count_requests.pending()) {
-        if (final) set_workbench_count(value);
-        return;
-    }
+    if (!m_workbench_editable || !m_histogram || !workbench_count_editable()) return;
     if (!restore_workbench_count_source()) return;
     value = std::clamp(value, 1, int(PreviewPalette::max_preview_colors));
     if (!m_workbench_count_requests.tracking() && !m_workbench_count_requests.pending() &&
@@ -605,12 +1053,9 @@ void ModelPreviewColorControls::request_workbench_count(int value, bool final)
         sync_workbench_count_controls();
         return;
     }
-    if (!m_workbench_count_seed || !m_workbench_count_requests.tracking()) {
-        const auto& latest = m_workbench_count_requests.latest();
-        if (!latest || latest->kind != WorkbenchPaletteCountRequests::Kind::Adjust ||
-            latest->count != value || !final || !m_workbench_count_seed)
-            m_workbench_count_seed = capture_workbench_count_seed();
-    }
+    const auto& latest = m_workbench_count_requests.latest();
+    if (!m_workbench_count_seed || !latest || latest->kind != WorkbenchPaletteCountRequests::Kind::Adjust)
+        m_workbench_count_seed = capture_workbench_count_seed();
     m_workbench_count_requests.request(value, final);
     sync_workbench_count_controls();
     sync_workbench_palette_details();
@@ -633,7 +1078,7 @@ void ModelPreviewColorControls::schedule_workbench_count()
     const auto units = m_automatic_units;
     const auto seed = *m_workbench_count_seed;
     const auto source = current_source();
-    const auto compute_native = seed.automatic && capture_native_palette_basis
+    const auto compute_native = !m_external_workbench && seed.automatic && capture_native_palette_basis
         ? capture_native_palette_basis() : WorkbenchNativePaletteBasis{};
     const auto initial = reset && m_initial_trial && m_initial_trial->default_ai_palette
         ? m_initial_trial : nullptr;
@@ -695,14 +1140,6 @@ void ModelPreviewColorControls::schedule_workbench_count()
 namespace {
 
 enum class NativeFilamentControl { Color, Preset, Actions };
-
-void style_beauty_color_confirmation(RedesignConfirmationOptions& options)
-{
-    options.message_point_size = 11;
-    options.action_point_size = 11;
-    options.fit_message_to_content = true;
-    options.maximum_message_height = 260;
-}
 
 std::optional<AI::ModelMatchedColors> saved_beauty_filament_match(
     const boost::filesystem::path& model, const boost::filesystem::path& root)
@@ -787,6 +1224,34 @@ std::string workbench_filament_layout(const WorkbenchPrinterFilaments& state, co
 
 }
 
+void ModelGenerationPanel::update_workbench_round_base_color(const WorkbenchPrinterFilaments& configuration)
+{
+    auto& preview = *m_model_preview;
+    if (m_preview_loading || !preview.round_base_preview_enabled()) {
+        m_workbench_round_base_color_key.reset();
+        return;
+    }
+    const auto trial = preview.color_trial_state();
+    const bool live_binding = trial.source == 1 && preview.project_matching_valid();
+    const bool has_edit_match = m_beauty_color_gate_state == BeautyColorGateState::Compatible;
+    const auto key = std::make_tuple(m_sequence, preview.leaf_edit_revision(),
+        preview.color_trial_revision(), preview.model_sha256(), configuration.signature,
+        live_binding, has_edit_match);
+    if (m_workbench_round_base_color_key == key) return;
+    m_workbench_round_base_color_key = key;
+
+    std::optional<PreviewPalette::Color> color;
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (bundle && (live_binding || beauty_color_match_current())) {
+        // Resolve the displayed whole-face assignments using the same exact
+        // matching as Go to Slice. Refresh on input changes, outside GL paint.
+        const auto request = capture_beauty_color_gate_request(*bundle, preview, preview.model_sha256());
+        const auto result = match_beauty_workbench_colors(request);
+        if (result.matched) color = matched_model_default_color(*result.matched);
+    }
+    preview.set_round_base_material_color(color);
+}
+
 bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(BeautyColorGateResult)> complete,
     std::function<void()> discard, std::shared_ptr<WorkbenchImportSession> import)
 {
@@ -813,7 +1278,7 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
                 match.result.error = "模型内容已变化，请重新打开模型后重试。"; return match;
             }
             if (!import || !import->cancelled())
-                match.result = match_beauty_workbench_colors(request, context.cancellation.get(), bool(import));
+                match.result = match_beauty_workbench_colors(request, context.cancellation.get(), true);
             return match;
         }, [weak, task, path, sequence, session, revision, geometry, signature, complete, discard, import](
             Presentation::TaskResult<Match> outcome) {
@@ -855,7 +1320,7 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
 
 bool ModelGenerationPanel::request_beauty_color_gate(bool enter_after_success)
 {
-    if (enter_after_success && !workbench_beauty_editing_available) return false;
+    if (enter_after_success && (!m_beauty_overlay_bar || !m_workbench_presented)) return false;
     if (m_shutdown || !m_model_preview || !m_model_preview_ready ||
         !ModelGenerationPresentation::is_nonempty_model(m_displayed_model_path)) return false;
     if (enter_after_success) m_beauty_entry_pending = true;
@@ -876,6 +1341,36 @@ bool ModelGenerationPanel::request_beauty_color_gate(bool enter_after_success)
     }
     auto preferred = m_beauty_matched_colors;
     auto request = capture_beauty_color_gate_request(*bundle, *m_model_preview, source_sha256, preferred);
+    if (!preferred && has_external_workbench_model() && !m_model_preview->color_trial_state().enabled) {
+        const auto& plate = m_external_workbench_model["plates"][m_external_workbench_plate];
+        const auto runs = plate.find("native_slot_runs");
+        if (plate.value("sha256", std::string{}) == source_sha256 && runs != plate.end() && runs->is_array()) {
+            size_t count = 0;
+            bool valid = true;
+            for (const auto& run : *runs) {
+                if (!run.is_array() || run.size() != 2 || !run[0].is_number_unsigned() || !run[1].is_number_integer()) {
+                    valid = false;
+                    break;
+                }
+                const size_t length = run[0].get<size_t>();
+                const int slot = run[1].get<int>();
+                if (length == 0 || length > request.faces.size() - count ||
+                    slot < 1 || slot > int(EnforcerBlockerType::ExtruderMax)) {
+                    valid = false;
+                    break;
+                }
+                count += length;
+            }
+            if (valid && count == request.faces.size()) {
+                size_t face = 0;
+                for (const auto& run : *runs) {
+                    const size_t length = run[0].get<size_t>();
+                    const size_t slot = run[1].get<size_t>() - 1;
+                    for (size_t i = 0; i < length; ++i) request.faces[face++].preferred_slot = slot;
+                }
+            }
+        }
+    }
     const auto identity = beauty_color_gate_identity(request);
     const std::string key = identity.cache_key();
     m_beauty_color_gate_expected_key = key;
@@ -906,7 +1401,7 @@ bool ModelGenerationPanel::request_beauty_color_gate(bool enter_after_success)
                 }
                 evidence.identity = beauty_color_gate_identity(request);
                 evidence.result = cache && cache_key == evidence.identity.cache_key() ? *cache :
-                    match_beauty_workbench_colors(request, context.cancellation.get());
+                    match_beauty_workbench_colors(request, context.cancellation.get(), true);
             }
             return evidence;
         }, [weak, task, request_id, model_sequence, source, identity](Presentation::TaskResult<Evidence> outcome) mutable {
@@ -983,6 +1478,11 @@ void ModelGenerationPanel::finish_beauty_color_gate(
         m_beauty_color_gate_message = "模型颜色已逐面绑定到当前耗材，可安全编辑。";
         if (m_beauty_entry_pending) {
             m_beauty_entry_pending = false;
+            if (m_beauty_overlay_bar && !mount_beauty_overlay_host()) {
+                m_status->SetLabel(_L("无法打开美颜工作台，请重试。"));
+                refresh_post_generation_workbench();
+                return;
+            }
             // The session baseline is established before any selection or
             // appearance input. Region restore, discard and history therefore
             // all share the same colors, native slots and protected selection.
@@ -1004,62 +1504,52 @@ void ModelGenerationPanel::finish_beauty_color_gate(
         ? "模型仍有颜色未绑定到当前耗材，新增编辑和保存已暂停。" : result.error;
     refresh_model_finishing();
     refresh_post_generation_workbench();
-    if (m_beauty_entry_pending && !m_workbench_editing) show_beauty_color_gate_guide(result);
+    if (m_beauty_entry_pending && !m_workbench_editing) show_beauty_color_gate_guide(result, identity);
 }
 
-void ModelGenerationPanel::show_beauty_color_gate_guide(const BeautyColorGateResult& result)
+void ModelGenerationPanel::show_beauty_color_gate_guide(const BeautyColorGateResult& result,
+                                                        const BeautyColorGateIdentity& identity)
 {
-    wxString missing;
-    const size_t visible = std::min<size_t>(result.missing_colors.size(), 8);
-    for (size_t index = 0; index < visible; ++index) {
-        if (index) missing += _L("、");
-        missing += wxString::FromUTF8(result.missing_colors[index]);
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    const auto sequence = m_sequence;
+    const auto request = m_beauty_color_gate_request;
+    auto action = WorkbenchImportColorAction::Close;
+    if (result.can_show_import_comparison()) {
+        action = show_workbench_import_color_comparison(
+            m_workbench_shell, result.import_comparison, WorkbenchColorDestination::Beauty);
     }
-    if (result.missing_colors.size() > visible)
-        missing += wxString::Format(_L(" 等 %llu 色"),
-            static_cast<unsigned long long>(result.missing_colors.size()));
-    wxString message = result.error.empty()
-        ? _L("进入美颜前，需要让模型全部颜色对应当前可打印耗材。")
-        : wxString::FromUTF8(result.error);
-    if (!missing.empty()) message += _L("\n\n尚未匹配：") + missing;
-    if (!result.ambiguous_colors.empty()) {
-        wxString ambiguous;
-        const size_t count = std::min<size_t>(result.ambiguous_colors.size(), 8);
-        for (size_t index = 0; index < count; ++index) {
-            if (index) ambiguous += _L("、");
-            ambiguous += wxString::FromUTF8(result.ambiguous_colors[index]);
+    if (!weak || weak->m_shutdown || request != m_beauty_color_gate_request || !m_beauty_entry_pending)
+        return;
+    if (action != WorkbenchImportColorAction::Close) {
+        const auto* bundle = wxGetApp().preset_bundle;
+        const auto native = bundle ? OrcaPrintPaletteSnapshot::capture(*bundle) : AI::PrintablePaletteSnapshot{};
+        if (sequence != m_sequence || !m_workbench_presented || !bundle || !m_model_preview ||
+            identity.source_sha256 != m_model_preview->model_sha256() ||
+            identity.geometry_id != m_model_preview->geometry_id() ||
+            identity.configuration_signature != PrinterFilamentConfig::capture(*bundle).signature ||
+            identity.material_fingerprint != native.material_fingerprint ||
+            identity.process_fingerprint != native.process_fingerprint) {
+            m_workbench_operation_notice = "模型或耗材已变化，请重新点击“3D 美颜工作台”核对配色。";
+            action = WorkbenchImportColorAction::Close;
         }
-        if (result.ambiguous_colors.size() > count) ambiguous += _L(" 等");
-        message += _L("\n\n槽位身份不明确：") + ambiguous;
     }
-    message += _L("\n\n推荐“用当前耗材适配模型”，会保存一个新模型版本，原模型不会被覆盖。\n") +
-               _L("也可以保留模型配色，并按它配置当前耗材。");
-
-    const int adapt_model = wxWindow::NewControlId();
-    const int configure_filaments = wxWindow::NewControlId();
-    RedesignConfirmationOptions options;
-    options.style = wxCANCEL | wxCANCEL_DEFAULT;
-    options.dismiss_result = wxID_CANCEL;
-    style_beauty_color_confirmation(options);
-    options.actions = {{adapt_model, _L("用当前耗材适配模型"), true},
-                       {configure_filaments, _L("按模型配色配置耗材"), false}};
-    const int answer = show_redesign_confirmation(this, message, _L("先完成打印配色"), options);
-    if (answer == adapt_model) {
+    if (action == WorkbenchImportColorAction::MapToModel) {
         apply_workbench_printer_filaments();
         if (!m_apply_filaments_saving && !m_beauty_restore_running) m_beauty_entry_pending = false;
-    } else if (answer == configure_filaments) {
+    } else if (action == WorkbenchImportColorAction::ImportToFilaments) {
         if (m_printer_filament_trial_active) exit_printer_filament_trial();
-        wxWeakRef<ModelGenerationPanel> weak(this);
         apply_model_palette_to_filaments([weak](bool applied) {
             if (!weak || weak->m_shutdown) return;
             if (applied && weak->m_printer_filament_trial_active) weak->request_beauty_color_gate(true);
-            else weak->m_beauty_entry_pending = false;
+            else {
+                weak->m_beauty_entry_pending = false;
+                weak->refresh_post_generation_workbench();
+            }
         });
     } else {
         m_beauty_entry_pending = false;
-        m_beauty_color_gate_state = BeautyColorGateState::Blocked;
-        m_workbench_operation_notice = "已取消进入美颜，模型和耗材配置保持不变。";
         refresh_controls();
+        refresh_post_generation_workbench();
     }
 }
 
@@ -1412,8 +1902,11 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             "耗材已匹配，但预览与点击前模型状态均恢复失败；请重新加载模型", true);
         return;
     }
-    if (m_beauty_controls) m_beauty_controls->synchronize_preview_options();
+    const bool enter_external_beauty = m_beauty_entry_pending && has_external_workbench_model();
+    if (m_beauty_controls && !enter_external_beauty) m_beauty_controls->synchronize_preview_options();
     auto request = capture_beauty_color_gate_request(*staged, *m_model_preview, m_model_preview->model_sha256());
+    const auto identity = enter_external_beauty ? beauty_color_gate_identity(request) : BeautyColorGateIdentity{};
+    const auto gate_request = m_beauty_color_gate_request;
     const auto task = m_beauty_restore_scope.begin(m_displayed_model_path.string(), Presentation::TaskLifetime::Transaction);
     const auto sequence = m_sequence;
     const auto session = m_model_generation_session;
@@ -1434,7 +1927,8 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             if (!files.current()) { result.matched.reset(); result.error = "模型内容已变化，请重新打开模型后重试。"; }
             return result;
         }, [weak, task, sequence, session, path, geometry, edit_revision, signature,
-            before, staged, trial_was_active, rollback_model, continue_to_slice](Presentation::TaskResult<BeautyColorGateResult> outcome) {
+            before, staged, trial_was_active, rollback_model, continue_to_slice, enter_external_beauty,
+            identity, gate_request](Presentation::TaskResult<BeautyColorGateResult> outcome) {
             if (!weak || !weak->m_beauty_restore_scope.owns(task)) return;
             weak->m_beauty_restore_running = false;
             if (weak->m_shutdown || weak->m_sequence != sequence || weak->m_model_generation_session != session ||
@@ -1445,8 +1939,9 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
             const bool current = wxGetApp().preset_bundle &&
                 PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature == signature;
             if (!current || outcome.canceled || outcome.error) captured_match.matched.reset();
-            self->m_apply_filaments_match = std::move(captured_match.matched);
-            if (!self->m_apply_filaments_match) {
+            const bool entry_current = !enter_external_beauty ||
+                (self->m_beauty_entry_pending && self->m_beauty_color_gate_request == gate_request);
+            if (!captured_match.matched || !entry_current) {
                 self->m_beauty_entry_pending = false;
                 self->m_model_preview->set_project_configuration_override({});
                 const bool restored = rollback_model();
@@ -1458,6 +1953,15 @@ void ModelGenerationPanel::apply_workbench_printer_filaments_prepared(bool physi
                 self->m_workbench_operation_notice = self->m_workbench_printer_filament_error = message;
                 self->refresh_controls(); self->publish_workbench_state(); return;
             }
+            if (enter_external_beauty) {
+                // The entry match is the baseline of the surface-paint draft.
+                // Apply publishes the edited version together with this binding.
+                self->m_model_preview->set_project_configuration_override({});
+                self->m_beauty_color_gate_expected_key = identity.cache_key();
+                self->finish_beauty_color_gate(gate_request, sequence, path, identity, std::move(captured_match));
+                return;
+            }
+            self->m_apply_filaments_match = std::move(captured_match.matched);
             self->m_apply_filaments_before = before;
             self->m_apply_filaments_staged = staged;
             self->m_apply_filaments_changes.clear();
@@ -1642,54 +2146,60 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
         auto* contents = m_workbench_project_colors->GetSizer();
         contents->Clear(true);
         m_workbench_filament_rows.clear();
-        m_workbench_mixed_filament_title = nullptr;
-        // Keep one native-style filament row per line. The workbench is a
-        // narrow settings rail, so every row keeps the native control scale.
-        auto* grid = new wxFlexGridSizer(1, FromDIP(5), FromDIP(7));
+        auto* grid = new wxFlexGridSizer(1, FromDIP(6), 0);
         grid->AddGrowableCol(0);
-        contents->Add(grid, 0, wxEXPAND | wxBOTTOM, FromDIP(4));
+        contents->Add(grid, 0, wxEXPAND);
         auto make_row = [&](size_t id, bool mixed) {
-            const int row_height = FromDIP(PrinterFilamentConfig::workbench_row_height_dip);
+            const int row_height = FromDIP(32);
+            const wxSize chip_size = FromDIP(wxSize(16, 16));
             WorkbenchFilamentRowView view;
             view.slot = id;
             view.mixed = mixed;
             view.color = "\x01";
             view.panel = new wxPanel(m_workbench_project_colors);
             view.panel->SetBackgroundColour(m_workbench_project_colors->GetBackgroundColour());
-            view.panel->SetMinSize(wxSize(-1, row_height));
-            view.panel->SetMaxSize(wxSize(-1, row_height));
             view.panel->SetSizer(new wxBoxSizer(wxHORIZONTAL));
-            view.swatch = new WorkbenchButton(view.panel, wxString::Format("%u", unsigned(id + 1)));
-            view.swatch->SetMinSize(wxSize(row_height, row_height));
-            view.swatch->SetMaxSize(wxSize(row_height, row_height));
-            view.swatch->SetCornerRadius(FromDIP(4));
+            auto* field = new WorkbenchPaintedPanel(view.panel, workbench_selector_fill, 8, workbench_selector_border);
+            field->clip_to_canvas();
+            auto* field_row = new wxBoxSizer(wxHORIZONTAL);
+            field->SetSizer(field_row);
+            view.panel->GetSizer()->Add(field, 1, wxEXPAND);
+            view.swatch = workbench_button(field, wxEmptyString);
+            view.swatch->SetPaddingSize(wxSize(0, 0));
+            view.swatch->SetMinSize(chip_size);
+            view.swatch->SetMaxSize(chip_size);
+            view.swatch->SetCornerRadius(FromDIP(3));
             view.swatch->SetName(wxString::Format("project_filament_color_%u", unsigned(id + 1)));
-            view.preset = new WorkbenchButton(view.panel, wxEmptyString);
-            view.preset->SetMinSize(wxSize(1, row_height));
-            view.preset->SetMaxSize(wxSize(-1, row_height));
-            view.preset->SetCornerRadius(FromDIP(7));
-            view.preset->SetBorderWidth(0);
+            view.swatch->SetBorderWidth(FromDIP(1));
+            view.swatch->SetBorderColor(StateColor(
+                std::pair<wxColour, int>(wxColour(122, 150, 255), StateColor::Focused),
+                std::pair<wxColour, int>(wxColour(185, 200, 255), StateColor::Hovered),
+                std::pair<wxColour, int>(wxColour(239, 239, 242), StateColor::Normal)));
+            field_row->Add(view.swatch, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(9));
+            field_row->AddSpacer(FromDIP(6));
+            view.preset = workbench_button(field, wxEmptyString);
+            view.preset->SetName(_L("耗材材质"));
+            view.preset->SetFont(wxFontInfo(10).FaceName("HONOR Sans Design"));
+            view.preset->SetMinSize(wxSize(1, FromDIP(28)));
+            view.preset->SetPaddingSize(wxSize(0, 0));
             view.preset->SetBackgroundColor(StateColor(
-                std::pair<wxColour, int>(wxColour(94, 94, 98), StateColor::Hovered),
-                std::pair<wxColour, int>(wxColour(80, 80, 84), StateColor::Normal),
-                std::pair<wxColour, int>(wxColour(58, 58, 63), StateColor::Disabled)));
-            view.preset->SetTextColor(StateColor(
-                std::pair<wxColour, int>(wxColour(236, 237, 240), StateColor::Normal),
-                std::pair<wxColour, int>(wxColour(145, 145, 151), StateColor::Disabled)));
-            view.actions = new WorkbenchButton(view.panel, _L("..."));
-            view.actions->SetMinSize(wxSize(row_height, row_height));
-            view.actions->SetMaxSize(wxSize(row_height, row_height));
-            view.actions->SetCornerRadius(row_height / 2);
-            view.actions->SetBorderWidth(0);
-            view.actions->SetBackgroundColor(StateColor(
-                std::pair<wxColour, int>(wxColour(86, 86, 91), StateColor::Hovered),
-                std::pair<wxColour, int>(wxColour(55, 55, 60), StateColor::Normal),
-                std::pair<wxColour, int>(wxColour(48, 48, 52), StateColor::Disabled)));
-            view.actions->SetTextColor(StateColor(wxColour(190, 190, 196)));
-            view.actions->SetToolTip(_L("更多耗材操作"));
-            view.panel->GetSizer()->Add(view.swatch, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
-            view.panel->GetSizer()->Add(view.preset, 1, wxALIGN_CENTER_VERTICAL);
-            view.panel->GetSizer()->Add(view.actions, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
+                std::pair<wxColour, int>(wxColour(45, 45, 50), StateColor::Pressed),
+                std::pair<wxColour, int>(wxColour(33, 33, 37), StateColor::Hovered),
+                std::pair<wxColour, int>(wxColour(33, 33, 37), StateColor::Focused),
+                std::pair<wxColour, int>(workbench_selector_fill, StateColor::Normal)));
+            view.preset->set_navigation_assets({}, "workbench_palette_arrow", 12, 0, !mixed);
+            field_row->Add(view.preset, 1, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
+            if (mixed) {
+                view.panel->SetMinSize(wxSize(1, row_height));
+            } else {
+                view.actions = workbench_button(view.panel, wxEmptyString);
+                style_workbench_overview_action(view.actions, "figma-ux/workbench-overview-filament-more", 16);
+                view.actions->SetMinSize(wxSize(row_height, row_height));
+                view.actions->SetMaxSize(wxSize(row_height, row_height));
+                view.actions->SetName(_L("更多耗材操作"));
+                view.actions->SetToolTip(_L("更多耗材操作"));
+                view.panel->GetSizer()->Add(view.actions, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(8));
+            }
             return view;
         };
         for (const auto& slot : state.slots) {
@@ -1700,8 +2210,8 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
                     weak->workbench_snapshot().can_edit_project_colors) weak->m_project_color_edit(id);
             };
             view.swatch->Bind(wxEVT_BUTTON,
-                [weak, edit, native_filament_control, id=slot.slot, removable=slot.removable, swatch=view.swatch](wxCommandEvent&) {
-                    if (!weak || weak->m_shutdown) return;
+                [weak, edit, native_filament_control, id=slot.slot, swatch=view.swatch](wxCommandEvent&) {
+                    if (!weak || weak->m_shutdown || !weak->workbench_snapshot().can_edit_project_colors) return;
                     if (native_filament_control(id, NativeFilamentControl::Color, swatch)) {
                         wxWeakRef<ModelGenerationPanel> refresh(weak);
                         wxGetApp().CallAfter([refresh] {
@@ -1709,20 +2219,12 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
                         });
                         return;
                     }
-                    wxMenu menu;
-                    const int first = wxWindow::NewControlId(2);
-                    menu.Append(first, _L("配置耗材"));
-                    menu.Append(first + 1, _L("删除并替换引用"));
-                    menu.Enable(first + 1, removable);
-                    const int chosen = swatch->GetPopupMenuSelectionFromUser(menu);
-                    if (chosen == first) edit();
-                    else if (chosen == first + 1 && weak->m_project_filament_delete &&
-                        weak->workbench_snapshot().can_edit_project_colors) weak->m_project_filament_delete(id);
+                    edit();
                 });
             view.preset->Bind(wxEVT_BUTTON,
                 [weak, native_filament_control, id=slot.slot, preset=view.preset](wxCommandEvent&) {
                     if (!weak || weak->m_shutdown || !weak->workbench_snapshot().can_edit_project_colors) return;
-                    native_filament_control(id, NativeFilamentControl::Preset, preset);
+                    native_filament_control(id, NativeFilamentControl::Preset, preset->GetParent());
                     wxWeakRef<ModelGenerationPanel> refresh(weak);
                     wxGetApp().CallAfter([refresh] {
                         if (refresh) refresh->synchronize_workbench_project_palette(true);
@@ -1742,14 +2244,12 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
             m_workbench_filament_rows.push_back(std::move(view));
         }
         if (!state.mixed.empty()) {
-            m_workbench_mixed_filament_title = new WorkbenchStaticText(
-                m_workbench_project_colors, wxID_ANY, _L("叠色配方"));
-            m_workbench_mixed_filament_title->SetForegroundColour(wxColour(190, 190, 196));
-            contents->Add(m_workbench_mixed_filament_title, 0, wxTOP | wxBOTTOM, FromDIP(5));
+            add_workbench_overview_heading(m_workbench_project_colors, contents, _L("耗材混色"),
+                _L("查看当前混色及其实体耗材比例"));
             for (const auto& mix : state.mixed) {
                 auto view = make_row(mix.slot, true);
                 const wxWeakRef<ModelGenerationPanel> weak(this);
-                view.swatch->Bind(wxEVT_BUTTON, [weak, id=mix.slot](wxCommandEvent&) {
+                const auto edit_mix = [weak, id=mix.slot](wxCommandEvent&) {
                     auto* plater = wxGetApp().plater();
                     if (!weak || weak->m_shutdown || !plater ||
                         !weak->workbench_snapshot().can_edit_project_colors) return;
@@ -1761,29 +2261,33 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
                     wxGetApp().CallAfter([refresh] {
                         if (refresh) refresh->synchronize_workbench_project_palette(true);
                     });
-                });
-                view.actions->Hide();
+                };
+                view.swatch->Bind(wxEVT_BUTTON, edit_mix);
+                view.preset->Bind(wxEVT_BUTTON, edit_mix);
                 if (mix.valid && bundle) {
                     const auto& config = bundle->project_config;
                     const auto ids = parse_mixed_components(
                         config.opt_string("filament_mixed_components", mix.slot));
-                    view.components = new wxPanel(view.panel);
-                    view.components->SetBackgroundColour(view.panel->GetBackgroundColour());
-                    const int row_height = FromDIP(PrinterFilamentConfig::workbench_row_height_dip);
-                    view.components->SetMinSize(wxSize(1, row_height));
-                    view.components->SetMaxSize(wxSize(-1, row_height));
+                    auto* field = view.preset->GetParent();
+                    view.components = new wxPanel(field);
+                    view.components->SetBackgroundColour(workbench_selector_fill);
                     auto* wrap = new wxBoxSizer(wxHORIZONTAL);
                     view.components->SetSizer(wrap);
+                    auto* current = new WorkbenchStaticText(view.components, wxID_ANY, _L("当前色："));
+                    current->SetForegroundColour(wxColour(218, 218, 222));
+                    wrap->Add(current, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(4));
                     for (size_t i = 0; i < ids.size(); ++i) {
                         if (i) {
                             auto* plus = new WorkbenchStaticText(view.components, wxID_ANY, "+");
                             plus->SetForegroundColour(wxColour(190, 190, 196));
                             wrap->Add(plus, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(2));
                         }
-                        auto* chip = new WorkbenchButton(view.components, wxString::Format("%u", ids[i]));
-                        chip->SetMinSize(FromDIP(wxSize(22, 22)));
-                        chip->SetMaxSize(FromDIP(wxSize(22, 22)));
-                        chip->SetCornerRadius(FromDIP(4));
+                        auto* chip = workbench_button(view.components, wxEmptyString);
+                        chip->SetName(wxString::Format(_L("耗材槽位 %u"), ids[i]));
+                        chip->SetPaddingSize(wxSize(0, 0));
+                        chip->SetMinSize(FromDIP(wxSize(16, 16)));
+                        chip->SetMaxSize(FromDIP(wxSize(16, 16)));
+                        chip->SetCornerRadius(FromDIP(3));
                         const size_t component_slot = ids[i] ? size_t(ids[i] - 1) : size_t(-1);
                         chip->Bind(wxEVT_BUTTON, [weak, id=component_slot](wxCommandEvent&) {
                             if (id != size_t(-1) && weak && !weak->m_shutdown && weak->m_project_color_edit &&
@@ -1801,7 +2305,7 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
                         view.component_tooltips.emplace_back();
                         view.component_percentages.push_back(-1);
                     }
-                    view.panel->GetSizer()->Replace(view.preset, view.components, true);
+                    field->GetSizer()->Replace(view.preset, view.components);
                     view.preset->Hide();
                 }
                 contents->Add(view.panel, 0, wxEXPAND | wxBOTTOM, FromDIP(4));

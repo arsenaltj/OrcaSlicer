@@ -10,7 +10,9 @@ from model_contracts import MAX_PROMPT_BYTES, RequestError
 from model_request import _normalize_custom_style, _normalize_style
 
 VIEWS = ("front", "left", "back", "right")
-VIEW_CONTRACT_SCHEMA = "advanced-relative-camera-v2"
+LEGACY_VIEW_CONTRACT_SCHEMA = "advanced-relative-camera-v2"
+SIDE_VIEW_CONTRACT_SCHEMA = "advanced-relative-camera-v3"
+VIEW_CONTRACT_SCHEMA = "advanced-relative-camera-v4"
 GROUP_SCHEMA = "advanced-multiview-group-v1"
 OPERATION_SCHEMA = "advanced-multiview-operation-v1"
 VERSION_SCHEMA = "advanced-multiview-design-v1"
@@ -21,7 +23,7 @@ MAX_RECORD_BYTES = 256 * 1024
 ACTIVE_ATTEMPTS = frozenset({"planned", "blocked", "queued", "submitting", "running"})
 MAX_DISPLAY_NAME_BYTES = 240
 
-VIEW_CAMERA_CONTRACTS = {
+LEGACY_VIEW_CAMERA_CONTRACTS = {
     "front": {
         "signed_yaw_degrees": 0,
         "top_view_orbit": "none",
@@ -58,11 +60,27 @@ VIEW_CAMERA_CONTRACTS = {
 }
 
 
-def view_contract_snapshot() -> dict[str, Any]:
-    """Return the stable advanced-only camera contract frozen into a confirmed plan."""
+VIEW_CAMERA_CONTRACTS = {
+    **LEGACY_VIEW_CAMERA_CONTRACTS,
+    "left": {
+        "signed_yaw_degrees": -90,
+        "top_view_orbit": "counterclockwise",
+        "camera_result": "Move only the camera to the subject's own left side.",
+    },
+    "right": {
+        "signed_yaw_degrees": 90,
+        "top_view_orbit": "clockwise",
+        "camera_result": "Move only the camera to the subject's own right side.",
+    },
+}
+
+
+def view_contract_snapshot(*, legacy: bool = False) -> dict[str, Any]:
+    """Freeze the current camera contract or reconstruct the default for old records."""
+    contracts = LEGACY_VIEW_CAMERA_CONTRACTS if legacy else VIEW_CAMERA_CONTRACTS
     return {
-        "schema": VIEW_CONTRACT_SCHEMA,
-        "views": {view: dict(VIEW_CAMERA_CONTRACTS[view]) for view in VIEWS},
+        "schema": LEGACY_VIEW_CONTRACT_SCHEMA if legacy else VIEW_CONTRACT_SCHEMA,
+        "views": {view: dict(contracts[view]) for view in VIEWS},
     }
 
 
@@ -139,9 +157,15 @@ def design_request_fields(value: Any) -> dict[str, Any]:
             or value["version"] != 1 or value.get("scope") not in {"all_inputs", "single_view"}):
         raise RequestError("invalid_request", "A supported advanced design scope is required.", 400)
     if value["scope"] == "all_inputs":
-        if set(value) != {"version", "scope"}:
+        if set(value) - {"version", "scope", "input_mode"}:
             raise RequestError("invalid_request", "A full-input request cannot contain a local edit.", 400)
-        return {"version": 1, "scope": "all_inputs"}
+        intent = {"version": 1, "scope": "all_inputs"}
+        if "input_mode" in value:
+            mode = value["input_mode"]
+            if mode not in ("image", "text", "image_text"):
+                raise RequestError("invalid_request", "A supported advanced input mode is required.", 400)
+            intent["input_mode"] = mode
+        return intent
     if (set(value) != {"version", "scope", "target_view", "local_prompt"}
             or value["target_view"] not in VIEWS):
         raise RequestError("invalid_request", "A single named design direction is required.", 400)

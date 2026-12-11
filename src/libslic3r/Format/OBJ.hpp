@@ -45,8 +45,8 @@ struct ObjDialogInOut
 };
 typedef std::function<void(ObjDialogInOut &in_out)> ObjImportColorFn;
 extern bool load_obj(const char *path, TriangleMesh *mesh, ObjInfo &vertex_colors, std::string &message, ObjParser::MtlData *out_mtl = nullptr,
-                     const std::function<bool()>& canceled = {});
-extern bool load_obj(const char *path, Model *model, ObjInfo &vertex_colors, std::string &message, const char *object_name = nullptr, ObjParser::MtlData *out_mtl = nullptr);
+                     const std::function<bool()>& canceled = {}, bool preserve_mesh = false);
+extern bool load_obj(const char *path, Model *model, ObjInfo &vertex_colors, std::string &message, const char *object_name = nullptr, ObjParser::MtlData *out_mtl = nullptr, bool preserve_mesh = false);
 
 struct TexturedMesh;
 // Build a TexturedMesh (vertices + per-face UVs + the texture files named by map_Kd) from a
@@ -56,7 +56,7 @@ extern bool obj_to_textured_mesh(
     const indexed_triangle_set& its,
     const ObjParser::MtlData& mtl_data,
     const std::string& obj_directory,
-    TexturedMesh& out);
+    TexturedMesh& out, bool allow_untextured_materials = false);
 
 extern bool store_obj(const char *path, TriangleMesh *mesh);
 extern bool store_obj(const char *path, ModelObject *model);

@@ -236,7 +236,22 @@ bool TriangleMesh::from_stl(stl_file& stl, bool repair)
     m_stats.number_of_parts = stl.stats.number_of_parts;
 #endif
 
-    stl_generate_shared_vertices(&stl, this->its);
+    if (repair) {
+        stl_generate_shared_vertices(&stl, this->its);
+    } else {
+        // Exact welding supplies connectivity for STL's triangle soup while
+        // retaining every face and its original winding.
+        this->its.vertices.clear();
+        this->its.indices.clear();
+        this->its.vertices.reserve(stl.stats.number_of_facets * size_t(3));
+        this->its.indices.reserve(stl.stats.number_of_facets);
+        for (const auto& facet : stl.facet_start) {
+            const int first = int(this->its.vertices.size());
+            for (const auto& vertex : facet.vertex) this->its.vertices.push_back(vertex);
+            this->its.indices.emplace_back(first, first + 1, first + 2);
+        }
+        its_merge_vertices(this->its);
+    }
     fill_initial_stats(this->its, this->m_stats);
     return true;
 }

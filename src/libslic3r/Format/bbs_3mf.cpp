@@ -175,6 +175,12 @@ const unsigned int VERSION_BBS_3MF = 1;
 // Allow loading version 2 file as well.
 const unsigned int VERSION_BBS_3MF_COMPATIBLE = 2;
 const char* BBS_3MF_VERSION1 = "bamboo_slicer:Version3mf"; // definition of the metadata name saved into .model file
+namespace {
+constexpr char desktop_project_namespace[] = "urn:honorforge:studio:3mf:project";
+constexpr char desktop_project_version[] = "1";
+constexpr char desktop_project_version_tag[] = "hfs:ProjectVersion";
+}
+
 const char* BBS_3MF_VERSION = "BambuStudio:3mfVersion"; //compatible with prusa currently
 // Painting gizmos data version numbers
 // 0 : initial version of fdm, seam, mm
@@ -1246,6 +1252,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_load_model = false;
         bool m_load_aux = false;
         bool m_load_config = false;
+        bool m_external_geometry = false;
+        bool m_require_desktop_project = false;
+        Desktop3mfIdentity probe_desktop_part(mz_zip_archive& archive);
         bool m_keep_original_names = false;
         // backup & restore
         bool m_load_restore = false;
@@ -1325,6 +1334,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_invalid_reserved_plate_metadata { false };
         std::vector<std::string> m_config_xml_path;
         PlateDataMaps m_plater_data;
+        std::map<const PlateData*, std::map<std::pair<int, int>, int>> m_plate_instances;
         PlateData* m_curr_plater;
         CurrentInstance m_curr_instance;
 
@@ -1332,6 +1342,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::map<int, std::string> m_group_id_to_color;
 
     public:
+        Desktop3mfIdentity probe_desktop_identity(const std::string& path);
+
         _BBS_3MF_Importer();
         ~_BBS_3MF_Importer();
 
@@ -1580,7 +1592,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_load_model  = strategy & LoadStrategy::LoadModel;
         m_load_aux = strategy & LoadStrategy::LoadAuxiliary;
         m_load_restore = strategy & LoadStrategy::Restore;
-        m_load_config = strategy & LoadStrategy::LoadConfig;
+        m_external_geometry = strategy & LoadStrategy::External3mfGeometry;
+        m_require_desktop_project = strategy & LoadStrategy::DesktopProject;
+        m_load_config = (strategy & LoadStrategy::LoadConfig) && !m_external_geometry;
         // Project part metadata remains authoritative; the opt-in only fills missing CAD labels.
         m_keep_original_names = (strategy & LoadStrategy::KeepOriginalNames) && !m_load_config;
         m_model = &model;
@@ -1604,6 +1618,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_curr_characters.clear();
         //BBS: plater data init
         m_plater_data.clear();
+        m_plate_instances.clear();
         m_curr_instance.object_id = -1;
         m_curr_instance.instance_id = -1;
         m_curr_instance.identify_id = 0;
@@ -1965,6 +1980,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         if (m_start_part_path.empty())
             return false;
         // BBS: load sub models (Production Extension)
+        if (m_require_desktop_project && probe_desktop_part(archive) != Desktop3mfIdentity::Supported) {
+            add_error("Honor Forge project identity is missing or incompatible");
+            return false;
+        }
         std::string sub_rels = m_start_part_path;
         sub_rels.insert(boost::find_last(sub_rels, "/").end() - sub_rels.begin(), "_rels/");
         sub_rels.append(".rels");
@@ -2160,21 +2179,21 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     continue;
                 }
 
-                if (name.rfind("Metadata/ImageMap/", 0) == 0) {
+                if (!m_external_geometry && name.rfind("Metadata/ImageMap/", 0) == 0) {
                     add_error("This project uses the removed ImageMap experimental mode. Reimport the original GLB/OBJ and match filament colors before slicing.");
                     return false;
                 }
 
-                if (boost::algorithm::iequals(name, BBS_LAYER_HEIGHTS_PROFILE_FILE)) {
+                if (!m_external_geometry && boost::algorithm::iequals(name, BBS_LAYER_HEIGHTS_PROFILE_FILE)) {
                     // extract slic3r layer heights profile file
                     _extract_layer_heights_profile_config_from_archive(archive, stat);
                 }
                 else
-                if (boost::algorithm::iequals(name, LAYER_CONFIG_RANGES_FILE)) {
+                if (!m_external_geometry && boost::algorithm::iequals(name, LAYER_CONFIG_RANGES_FILE)) {
                     // extract slic3r layer config ranges file
                     _extract_layer_config_ranges_from_archive(archive, stat, config_substitutions);
                 }
-                else if (boost::algorithm::iequals(name, BRIM_EAR_POINTS_FILE)) {
+                else if (!m_external_geometry && boost::algorithm::iequals(name, BRIM_EAR_POINTS_FILE)) {
                     // extract slic3r config file
                     _extract_brim_ear_points_from_archive(archive, stat);
                 }
@@ -2196,8 +2215,25 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     // extract slic3r print config file
                     _extract_project_config_from_archive(archive, stat, config, config_substitutions, model);
                 }
-                else if (boost::algorithm::iequals(name, ORCA_CAD_RECIPE_FILE)
-                      || boost::algorithm::iequals(name, LEGACY_CAD_RECIPE_FILE)) {
+                else if (m_external_geometry && boost::algorithm::iequals(name, BBS_PROJECT_CONFIG_FILE)) {
+                    // Only the palette is data here. Do not deserialize any of the foreign print config.
+                    constexpr mz_uint64 max_palette_source_size = 16 * 1024 * 1024;
+                    if (stat.m_uncomp_size > 0 && stat.m_uncomp_size <= max_palette_source_size) {
+                        std::string text(static_cast<size_t>(stat.m_uncomp_size), '\0');
+                        if (mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, text.data(), text.size(), 0)) {
+                            const auto project_json = nlohmann::json::parse(text, nullptr, false);
+                            const auto palette = project_json.find("filament_colour");
+                            if (palette != project_json.end() && palette->is_array()) {
+                                std::vector<std::string> colors;
+                                for (const auto& color : *palette)
+                                    colors.push_back(color.is_string() ? color.get<std::string>() : std::string());
+                                config.set_key_value("filament_colour", new ConfigOptionStrings(std::move(colors)));
+                            }
+                        }
+                    }
+                }
+                else if (!m_external_geometry && (boost::algorithm::iequals(name, ORCA_CAD_RECIPE_FILE)
+                      || boost::algorithm::iequals(name, LEGACY_CAD_RECIPE_FILE))) {
                     // Restore the editable CAD recipe (optional; absent in non-CAD projects).
                     // The current name wins over the legacy one whichever the archive lists
                     // first, and the size the archive claims is capped before it is allocated.
@@ -2212,7 +2248,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                             model.cad_recipe = std::move(buf);
                     }
                 }
-                else if (boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
+                else if (!m_external_geometry && boost::algorithm::iequals(name, CUT_INFORMATION_FILE)) {
                     // extract object cut info
                     _extract_cut_information_from_archive(archive, stat, config_substitutions);
                 }
@@ -2293,7 +2329,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         lock.close();
 
-        if (!m_is_bbl_3mf && !_is_published_3mf()) {
+        if (!m_is_bbl_3mf && !_is_published_3mf() && !(m_external_geometry && !m_plater_data.empty())) {
             // if the 3mf was not produced by OrcaSlicer and there is more than one instance,
             // split the object in as many objects as instances
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", found 3mf from other vendor, split as instance");
@@ -2352,6 +2388,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             } else {
                 color_group_id_to_extruder_id_map[group_iter->first] = color_iter->second;
             }
+        }
+
+        if (m_external_geometry && !color_to_extruder_id_map.empty() && !config.has("filament_colour")) {
+            std::vector<std::string> colors(color_to_extruder_id_map.size());
+            for (const auto& [color, slot] : color_to_extruder_id_map)
+                colors[slot - 1] = color;
+            config.set_key_value("filament_colour", new ConfigOptionStrings(std::move(colors)));
         }
 
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", begin to assemble objects, size %1%\n")%m_objects.size();
@@ -2436,7 +2479,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     //BBS: add module name
                     else if (metadata.key == "module")
                         model_object->module_name = metadata.value;
-                    else
+                    else if (!m_external_geometry || metadata.key == "extruder")
                         model_object->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
                 }
 
@@ -2546,7 +2589,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (extruder_id == 0 || extruder_id > max_filament_id)
                 mo->config.set_key_value("extruder", new ConfigOptionInt(1));
 
-            if (mo->volumes.size() == 1) {
+            if (mo->volumes.size() == 1 && !m_external_geometry) {
                 mo->volumes[0]->config.erase("extruder");
             }
             else {
@@ -2619,22 +2662,32 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate_data_list[it->first-1]->pattern_bbox_file = (m_load_restore || it->second->pattern_bbox_file.empty()) ? it->second->pattern_bbox_file : m_backup_path + "/" + it->second->pattern_bbox_file;
             plate_data_list[it->first-1]->config = it->second->config;
             plate_data_list[it->first-1]->workbench_slicing = it->second->workbench_slicing;
+            if (m_external_geometry) {
+                auto& output = plate_data_list[it->first - 1]->objects_and_instances;
+                for (const auto& [archive_object, instance] : it->second->objects_and_instances) {
+                    const auto path = m_index_paths.find(archive_object);
+                    if (path == m_index_paths.end()) {
+                        output.emplace_back(-1, -1);
+                        continue;
+                    }
+                    const auto object = m_objects.find(Id{path->second, archive_object});
+                    output.emplace_back(object == m_objects.end() ? -1 : object->second, instance);
+                }
+            }
             const auto& archive_profiles = it->second->workbench_layer_profiles;
+            const auto& members = m_plate_instances[it->second];
 
             current_plate_data = plate_data_list[it->first - 1];
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", plate %1%, thumbnail_file=%2%, no_light_thumbnail_file=%3%")%it->first %plate_data_list[it->first-1]->thumbnail_file %plate_data_list[it->first-1]->no_light_thumbnail_file;
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", top_thumbnail_file=%1%, pick_thumbnail_file=%2%")%plate_data_list[it->first-1]->top_file %plate_data_list[it->first-1]->pick_file;
             it++;
 
-            //update the arrange order
-            std::map<int, std::pair<int, int>>::iterator map_it = current_plate_data->obj_inst_map.begin();
-            while (map_it != current_plate_data->obj_inst_map.end()) {
-                int obj_index, obj_id = map_it->first, inst_index = map_it->second.first;
+            for (const auto& [member, identify_id] : members) {
+                const auto [obj_id, inst_index] = member;
                 IndexToPathMap::iterator index_iter = m_index_paths.find(obj_id);
                 if (index_iter == m_index_paths.end()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__
                         << boost::format(", can not find object from plate's obj_map, id=%1%, skip this object")%obj_id;
-                    map_it++;
                     continue;
                 }
                 Id temp_id = std::make_pair(index_iter->second, index_iter->first);
@@ -2642,27 +2695,26 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 if (object_item == m_objects.end()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__
                         << boost::format(", can not find object from plate's obj_map, ID <%1%, %2%>, skip this object")%index_iter->second %index_iter->first;
-                    map_it++;
                     continue;
                 }
-                obj_index = object_item->second;
+                const auto obj_index = object_item->second;
 
                 if (obj_index >= m_model->objects.size()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__ << boost::format("invalid object id %1%\n")%obj_index;
-                    map_it++;
                     continue;
                 }
-                ModelObject* obj =  m_model->objects[obj_index];
-                if (inst_index >= obj->instances.size()) {
+                ModelObject* obj = m_model->objects[obj_index];
+                if (inst_index < 0 || size_t(inst_index) >= obj->instances.size()) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ":" << __LINE__ << boost::format("invalid instance id %1%\n")%inst_index;
-                    map_it++;
                     continue;
                 }
-                ModelInstance* inst =  obj->instances[inst_index];
-                inst->loaded_id = map_it->second.second;
+                obj->instances[inst_index]->loaded_id = identify_id;
+                // External geometry already copied the raw plate members above,
+                // including invalid or duplicate assignments for caller validation.
+                if (plate_id <= 0 && !m_external_geometry)
+                    current_plate_data->objects_and_instances.emplace_back(obj_index, inst_index);
                 if (const auto curve = archive_profiles.find(obj_id); curve != archive_profiles.end())
                     current_plate_data->workbench_layer_profiles.emplace(obj->id().id, curve->second);
-                map_it++;
             }
             if (archive_profiles.size() != current_plate_data->workbench_layer_profiles.size())
                 BOOST_LOG_TRIVIAL(warning) << "Ignoring workbench layer profiles without a matching plate object";
@@ -4795,6 +4847,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         std::string value = bbs_get_attribute_value_string(attributes, num_attributes, VALUE_ATTR);
         if (key.empty())
             return true;
+        if (m_external_geometry && m_curr_plater && key != PLATERID_ATTR && key != PLATE_IDX_ATTR &&
+            key != INSTANCEID_ATTR && key != OBJECT_ID_ATTR)
+            return true;
+        if (m_external_geometry && PlateProcess::reserved_key(key))
+            return true;
         // Reserved process/session metadata belongs to direct plate metadata
         // in ModelSettings, never statistics or an instance/object/part.
         if (PlateProcess::reserved_key(key) &&
@@ -5264,7 +5321,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return true;
         }
 
+        if (m_external_geometry)
+            m_curr_plater->objects_and_instances.emplace_back(m_curr_instance.object_id, m_curr_instance.instance_id);
         m_curr_plater->obj_inst_map.emplace(m_curr_instance.object_id, std::make_pair(m_curr_instance.instance_id, m_curr_instance.identify_id));
+        m_plate_instances[m_curr_plater].emplace(
+            std::make_pair(m_curr_instance.object_id, m_curr_instance.instance_id), m_curr_instance.identify_id);
         m_curr_instance.object_id = m_curr_instance.instance_id = -1;
         m_curr_instance.identify_id = 0;
         return true;
@@ -5671,13 +5732,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     assert(sub_object->geometry.custom_seam.empty() || i < sub_object->geometry.custom_seam.size());
                     assert(sub_object->geometry.mmu_segmentation.empty() || i < sub_object->geometry.mmu_segmentation.size());
                     assert(sub_object->geometry.fuzzy_skin.empty() || i < sub_object->geometry.fuzzy_skin.size());
-                    if (!sub_object->geometry.custom_supports.empty() && !sub_object->geometry.custom_supports[i].empty())
+                    if (!m_external_geometry && !sub_object->geometry.custom_supports.empty() && !sub_object->geometry.custom_supports[i].empty())
                         volume->supported_facets.set_triangle_from_string(i, sub_object->geometry.custom_supports[i]);
-                    if (!sub_object->geometry.custom_seam.empty() && !sub_object->geometry.custom_seam[i].empty())
+                    if (!m_external_geometry && !sub_object->geometry.custom_seam.empty() && !sub_object->geometry.custom_seam[i].empty())
                         volume->seam_facets.set_triangle_from_string(i, sub_object->geometry.custom_seam[i]);
                     if (!sub_object->geometry.mmu_segmentation.empty() && !sub_object->geometry.mmu_segmentation[i].empty())
                         volume->mmu_segmentation_facets.set_triangle_from_string(i, sub_object->geometry.mmu_segmentation[i]);
-                    if (!sub_object->geometry.fuzzy_skin.empty() && !sub_object->geometry.fuzzy_skin[i].empty())
+                    if (!m_external_geometry && !sub_object->geometry.fuzzy_skin.empty() && !sub_object->geometry.fuzzy_skin[i].empty())
                         volume->fuzzy_skin_facets.set_triangle_from_string(i, sub_object->geometry.fuzzy_skin[i]);
                     if (i < sub_object->geometry.painted_modifier.size() && !sub_object->geometry.painted_modifier[i].empty())
                         volume->painted_modifier_facets.set_triangle_from_string(i, sub_object->geometry.painted_modifier[i]);
@@ -5756,7 +5817,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     volume->source.is_converted_from_meters = metadata.value == "1";
                 else if ((metadata.key == MATRIX_KEY) || (metadata.key == MESH_SHARED_KEY))
                     continue;
-                else
+                else if (!m_external_geometry || metadata.key == "extruder")
                     volume->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
             }
 
@@ -5907,9 +5968,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 assert(geometry.custom_supports.empty() || index < geometry.custom_supports.size());
                 assert(geometry.custom_seam.empty() || index < geometry.custom_seam.size());
                 assert(geometry.mmu_segmentation.empty() || index < geometry.mmu_segmentation.size());
-                if (!geometry.custom_supports.empty() && !geometry.custom_supports[index].empty())
+                if (!m_external_geometry && !geometry.custom_supports.empty() && !geometry.custom_supports[index].empty())
                     volume->supported_facets.set_triangle_from_string(i, geometry.custom_supports[index]);
-                if (!geometry.custom_seam.empty() && !geometry.custom_seam[index].empty())
+                if (!m_external_geometry && !geometry.custom_seam.empty() && !geometry.custom_seam[index].empty())
                     volume->seam_facets.set_triangle_from_string(i, geometry.custom_seam[index]);
                 if (!geometry.mmu_segmentation.empty() && !geometry.mmu_segmentation[index].empty())
                     volume->mmu_segmentation_facets.set_triangle_from_string(i, geometry.mmu_segmentation[index]);
@@ -5961,7 +6022,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     volume->source.is_converted_from_inches = metadata.value == "1";
                 else if (metadata.key == SOURCE_IN_METERS)
                     volume->source.is_converted_from_meters = metadata.value == "1";
-                else
+                else if (!m_external_geometry || metadata.key == "extruder")
                     volume->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
             }
 
@@ -6664,6 +6725,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_save_gcode { false };        // whether to save gcode for normal save
         bool m_skip_model { false };        // skip model when exporting .gcode.3mf
         bool m_skip_auxiliary { false };    // skip normal axuiliary files
+        bool m_desktop_project { false };
         bool m_minimal_published { false }; // published 3MF: omit the project config, the embedded preset files and the slicer tags
         bool m_use_loaded_id { false };        // whether to use loaded id for identify_id
         bool m_share_mesh { false };        // whether to share mesh between objects
@@ -6768,6 +6830,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_share_mesh       = store_params.strategy & SaveStrategy::ShareMesh;
         m_from_backup_save = store_params.strategy & SaveStrategy::Backup;
         m_minimal_published = store_params.strategy & SaveStrategy::MinimalPublished;
+        m_desktop_project = (store_params.strategy & SaveStrategy::DesktopProject) && !m_minimal_published;
 
         m_use_loaded_id = store_params.strategy & SaveStrategy::UseLoadedId;
 
@@ -7634,6 +7697,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             reset_stream(stream);
             stream << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
             stream << "<" << MODEL_TAG << " unit=\"millimeter\" xml:lang=\"en-US\" xmlns=\"http://schemas.microsoft.com/3dmanufacturing/core/2015/02\" xmlns:BambuStudio=\"http://schemas.bambulab.com/package/2021\"";
+            if (m_desktop_project)
+                stream << " xmlns:hfs=\"" << desktop_project_namespace << "\"";
             if (m_production_ext)
                 stream << " xmlns:p=\"http://schemas.microsoft.com/3dmanufacturing/production/2015/06\" requiredextensions=\"p\"";
             stream << ">\n";
@@ -7738,12 +7803,19 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
             }
 
+            // Always derive product identity from the current writer after merging source metadata.
+            metadata_item_map.erase(desktop_project_version_tag);
+            if (m_desktop_project) {
+                metadata_item_map[BBL_APPLICATION_TAG] = "HonorForgeStudio-" HONOR_PRODUCT_VERSION;
+                metadata_item_map[desktop_project_version_tag] = desktop_project_version;
+                metadata_item_map[ORCASLICER_TAG] = SoftFever_VERSION;
+            }
             // store metadata info
             for (auto item : metadata_item_map) {
                 BOOST_LOG_TRIVIAL(info) << "bbs_3mf: save key= " << item.first << ", value = " << item.second;
                 stream << " <" << METADATA_TAG << " name=\"" << item.first << "\">"
                        << xml_escape(item.second) << "</" << METADATA_TAG << ">\n";
-                if (item.first == BBL_APPLICATION_TAG && !m_minimal_published) {
+                if (item.first == BBL_APPLICATION_TAG && !m_minimal_published && !m_desktop_project) {
                     // The OrcaSlicer tag is only written for files that carry the Application
                     // tag, which a minimal published 3MF erases (see the map assignment above):
                     // the explicit !m_minimal_published guard keeps the tag-less guarantee from
@@ -10111,8 +10183,20 @@ bool load_bbs_3mf(const char* path, DynamicPrintConfig* config, ConfigSubstituti
                     bool* is_bbl_3mf, bool* is_orca_3mf, Semver* file_version, Import3mfProgressFn proFn, LoadStrategy strategy, BBLProject *project, int plate_id)
 {
     g_last_bbs_error.clear();
-    if (path == nullptr || config == nullptr || model == nullptr)
+    if (path == nullptr || config == nullptr || config_substitutions == nullptr || model == nullptr)
         return false;
+
+    PlateDataPtrs discarded_plates;
+    std::vector<Preset*> discarded_presets;
+    Semver discarded_version;
+    ScopeGuard release_discarded([&] {
+        release_PlateData_list(discarded_plates);
+        for (auto* preset : discarded_presets)
+            delete preset;
+    });
+    if (plate_data_list == nullptr) plate_data_list = &discarded_plates;
+    if (project_presets == nullptr) project_presets = &discarded_presets;
+    if (file_version == nullptr) file_version = &discarded_version;
 
     // All import should use "C" locales for number formatting.
     CNumericLocalesSetter locales_setter;
@@ -10196,6 +10280,134 @@ struct PublishedXmlProbe
 };
 
 } // namespace
+
+namespace {
+struct DesktopMetadataProbe
+{
+    XML_Parser parser;
+    unsigned depth = 0;
+    bool finished = false;
+    bool reading_version = false;
+    std::optional<std::string> version;
+    bool conflicting = false;
+    std::string value;
+    std::map<std::string, std::vector<std::string>> namespaces;
+
+    static void XMLCALL start_namespace(void* data, const char* prefix, const char* uri)
+    {
+        if (prefix)
+            static_cast<DesktopMetadataProbe*>(data)->namespaces[prefix].emplace_back(uri ? uri : "");
+    }
+
+    static void XMLCALL end_namespace(void* data, const char* prefix)
+    {
+        if (prefix)
+            static_cast<DesktopMetadataProbe*>(data)->namespaces.at(prefix).pop_back();
+    }
+
+    static void XMLCALL start(void* data, const char* name, const char** attrs)
+    {
+        auto& probe = *static_cast<DesktopMetadataProbe*>(data);
+        ++probe.depth;
+        constexpr std::string_view core = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02|";
+        auto is_core_element = [&](std::string_view local) {
+            const std::string_view expanded(name);
+            return expanded.substr(0, core.size()) == core && expanded.substr(core.size()) == local;
+        };
+        if ((probe.depth == 1 && !is_core_element("model")) ||
+            (probe.depth == 2 && (is_core_element("resources") || is_core_element("build")))) {
+            probe.finished = true;
+            XML_StopParser(probe.parser, XML_FALSE);
+            return;
+        }
+        if (probe.depth != 2 || !is_core_element("metadata"))
+            return;
+        for (; *attrs; attrs += 2) {
+            if (std::string_view(attrs[0]) != "name")
+                continue;
+            const std::string_view qualified(attrs[1]);
+            const auto colon = qualified.find(':');
+            if (colon == std::string_view::npos || qualified.substr(colon + 1) != "ProjectVersion")
+                break;
+            const auto binding = probe.namespaces.find(std::string(qualified.substr(0, colon)));
+            if (binding != probe.namespaces.end() && !binding->second.empty() && binding->second.back() == desktop_project_namespace) {
+                probe.reading_version = true;
+                probe.value.clear();
+            }
+            break;
+        }
+    }
+
+    static void XMLCALL text(void* data, const char* text, int length)
+    {
+        auto& probe = *static_cast<DesktopMetadataProbe*>(data);
+        if (probe.reading_version && probe.value.size() < 64) {
+            const auto remaining = 64 - probe.value.size();
+            probe.value.append(text, std::min(remaining, static_cast<size_t>(length)));
+        }
+    }
+
+    static void XMLCALL end(void* data, const char*)
+    {
+        auto& probe = *static_cast<DesktopMetadataProbe*>(data);
+        if (probe.depth == 2 && probe.reading_version) {
+            boost::trim(probe.value);
+            if (probe.version && *probe.version != probe.value)
+                probe.conflicting = true;
+            probe.version = std::move(probe.value);
+            probe.reading_version = false;
+        }
+        --probe.depth;
+    }
+};
+}
+
+Desktop3mfIdentity _BBS_3MF_Importer::probe_desktop_identity(const std::string& path)
+{
+    mz_zip_archive archive;
+    mz_zip_zero_struct(&archive);
+    if (!open_zip_reader(&archive, path))
+        return Desktop3mfIdentity::External;
+    ScopeGuard close_archive([&] { close_zip_reader(&archive); });
+    if (!_extract_xml_from_archive(archive, RELATIONSHIPS_FILE, _handle_start_relationships_element, _handle_end_relationships_element) ||
+        m_start_part_path.empty())
+        return Desktop3mfIdentity::External;
+
+    return probe_desktop_part(archive);
+}
+
+Desktop3mfIdentity _BBS_3MF_Importer::probe_desktop_part(mz_zip_archive& archive)
+{
+    XML_Parser parser = XML_ParserCreateNS(nullptr, '|');
+    if (!parser)
+        return Desktop3mfIdentity::External;
+    ScopeGuard free_parser([&] { XML_ParserFree(parser); });
+    DesktopMetadataProbe probe{parser};
+    XML_SetUserData(parser, &probe);
+    XML_SetElementHandler(parser, DesktopMetadataProbe::start, DesktopMetadataProbe::end);
+    XML_SetCharacterDataHandler(parser, DesktopMetadataProbe::text);
+    XML_SetNamespaceDeclHandler(parser, DesktopMetadataProbe::start_namespace, DesktopMetadataProbe::end_namespace);
+    const bool parsed = _extract_from_archive(archive, m_start_part_path,
+        [&](mz_zip_archive& zip, const mz_zip_archive_file_stat& stat) {
+            const auto feed = [](void* data, mz_uint64, const void* bytes, size_t length) -> size_t {
+                auto& input = *static_cast<DesktopMetadataProbe*>(data);
+                return XML_Parse(input.parser, static_cast<const char*>(bytes), static_cast<int>(length), XML_FALSE) == XML_STATUS_OK ? length : 0;
+            };
+            return mz_zip_reader_extract_to_callback(&zip, stat.m_file_index, feed, &probe, 0) &&
+                XML_Parse(parser, nullptr, 0, XML_TRUE) == XML_STATUS_OK;
+        });
+    if ((!parsed && !probe.finished) || !probe.version)
+        return Desktop3mfIdentity::External;
+    if (probe.conflicting)
+        return Desktop3mfIdentity::Conflicting;
+    return *probe.version == desktop_project_version ? Desktop3mfIdentity::Supported : Desktop3mfIdentity::Unsupported;
+}
+
+Desktop3mfIdentity probe_desktop_3mf_identity(const std::string& path)
+{
+    _BBS_3MF_Importer importer;
+    return importer.probe_desktop_identity(path);
+}
 
 bool bbs_3mf_is_published(const std::string &path)
 {

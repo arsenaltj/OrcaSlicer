@@ -19,12 +19,27 @@ struct ModelHistoryOpenEvent {
     Stage stage {Stage::Reading};
     std::string resolved_asset;
     std::string error; // Internal diagnostic; the existing failure dialog owns presentation.
+    bool local_import {false}; // Begin opens the workbench before reading an external file.
+    bool external_3mf_import {false}; // A newly archived geometry-only 3MF, reported in Loaded.
 
     bool matches(uint64_t generation, const std::string& selected_asset) const {
         return request != 0 && request == generation && asset == selected_asset;
     }
 };
 using ModelHistoryOpenHandler = std::function<bool(const ModelHistoryOpenEvent&)>;
+
+// The parser can report several stages while the native dialog owns the main window.
+inline bool defer_model_history_open_event(std::optional<ModelHistoryOpenEvent>& pending,
+                                           const ModelHistoryOpenEvent& event, uint64_t request,
+                                           const std::string& asset)
+{
+    if (!event.matches(request, asset)) return false;
+    using Phase = ModelHistoryOpenEvent::Phase;
+    if (!pending || (pending->phase != Phase::Failed &&
+        (pending->phase != Phase::Loaded || event.phase == Phase::Failed)))
+        pending = event;
+    return true;
+}
 
 struct ModelHistoryScene {
     boost::filesystem::path model, record;
@@ -51,9 +66,26 @@ struct ModelHistoryOpenRequest {
     bool installed {false}, restoring {false}, generated {false}, reuse_failed {false};
     bool worker_pending {false}; // GUI-owned, includes the deferred worker start.
     std::chrono::steady_clock::time_point started {};
+    std::function<void(const std::function<bool()>&)> before_parse;
+    nlohmann::json external_model, previous_external_model;
     std::function<void(ModelHistoryOpenEvent::Stage)> progress;
     std::function<void()> drained;
     std::function<void()> restored, restore_presentation;
+
+    bool matches_installed_asset(uint64_t expected_request, const std::string& displayed_asset) const {
+        return expected_request != 0 && generation == expected_request && installed && !canceled &&
+            !entry.job_id.empty() && entry.job_id == displayed_asset;
+    }
+
+    const ModelLibraryEntry* original_selection_for_installed_asset(
+        uint64_t expected_request, const std::string& displayed_asset) const
+    {
+        // The resolved entry can be a certified repair of the selected model.
+        if (!matches_installed_asset(expected_request, displayed_asset) ||
+            selected_asset.empty() || selection.job_id != selected_asset)
+            return nullptr;
+        return &selection;
+    }
 
     // Cancellation keeps the request/busy gate until its parser has returned.
     // Both methods run on the GUI thread; canceled is the worker's stop token.

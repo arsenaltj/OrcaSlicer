@@ -1,0 +1,245 @@
+# Configured by CMake. These macros execute inside CPack's installer/uninstaller
+# sections. ROOT, HANDLE and BASE allow tests to use a private registry namespace.
+!include LogicLib.nsh
+
+!define HFA_APP "Applications\@HONOR_PRODUCT_EXE@"
+!define HFA_COMMAND `$\"$INSTDIR\@HONOR_PRODUCT_EXE@$\" $\"%1$\"`
+!define HFA_ICON `$\"$INSTDIR\@HONOR_PRODUCT_EXE@$\",0`
+
+# Query the same 64-bit registry view used by the NSIS registry instructions.
+# RegGetValue distinguishes absent values from access errors and non-string values.
+# $7 = Win32 status, $6 = existing string (only valid on success).
+!macro HFA_Query ROOT HANDLE BASE KEY NAME
+  System::Call 'advapi32::RegGetValueW(p ${HANDLE}, w "${BASE}\${KEY}", w "${NAME}", i 0x10010002, p 0, p 0, *i .r8) i .r7'
+  ${If} $7 == 0
+    ClearErrors
+    ReadRegStr $6 ${ROOT} "${BASE}\${KEY}" "${NAME}"
+    ${If} ${Errors}
+      StrCpy $7 13
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+# $9 tracks failure and $5 counts entries added during this invocation. Existing
+# identical entries are intentionally left untouched. A different existing value
+# belongs to another registration and must survive both install and rollback.
+!macro HFA_Add ROOT HANDLE BASE KEY NAME DATA
+  ${If} $9 == 0
+    !insertmacro HFA_Query ${ROOT} ${HANDLE} "${BASE}" "${KEY}" "${NAME}"
+    ${If} $7 == 2
+    ${OrIf} $7 == 3
+      Push "${KEY}"
+      Push "${NAME}"
+      Push `${DATA}`
+      IntOp $5 $5 + 1
+      ClearErrors
+      WriteRegStr ${ROOT} "${BASE}\${KEY}" "${NAME}" `${DATA}`
+      ${If} ${Errors}
+        DetailPrint "Honor Forge file association: cannot write ${KEY} [${NAME}]"
+        StrCpy $9 1
+      ${Else}
+        !insertmacro HFA_Query ${ROOT} ${HANDLE} "${BASE}" "${KEY}" "${NAME}"
+        ${If} $7 != 0
+        ${OrIf} $6 != `${DATA}`
+          DetailPrint "Honor Forge file association: readback failed for ${KEY} [${NAME}]"
+          StrCpy $9 1
+        ${EndIf}
+      ${EndIf}
+    ${ElseIf} $7 != 0
+    ${OrIf} $6 != `${DATA}`
+      DetailPrint "Honor Forge file association: existing value differs or cannot be read: ${KEY} [${NAME}]"
+      StrCpy $9 1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+# Apply the same list to installation and owned-value removal. The product's
+# ProgIDs are stable across versions, independent of Orca's original ProgID.
+!macro HFA_TypeValues OP ROOT HANDLE BASE EXT ID DESCRIPTION
+  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${ID}" "" "${DESCRIPTION}"
+  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${ID}" "FriendlyTypeName" "${DESCRIPTION}"
+  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${ID}\DefaultIcon" "" `${HFA_ICON}`
+  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" ".${EXT}\OpenWithProgids" "${ID}" ""
+!macroend
+
+!macro HFA_AppValues OP ROOT HANDLE BASE
+  !insertmacro ${OP} ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}" "FriendlyAppName" "@HONOR_PRODUCT_NAME@"
+@HONOR_MODEL_ASSOC_SUPPORTED_TYPES@!macroend
+
+!macro HFA_AddType ROOT HANDLE BASE EXT ID DESCRIPTION
+  !insertmacro HFA_Add ${ROOT} ${HANDLE} "${BASE}" "${ID}\shell\open\command" "" `${HFA_COMMAND}`
+  !insertmacro HFA_TypeValues HFA_Add ${ROOT} ${HANDLE} "${BASE}" ${EXT} ${ID} "${DESCRIPTION}"
+!macroend
+
+# $4 tracks deletion errors within one ownership group. Only compare-defined
+# strings are deleted, including the application-owned named OpenWithProgids.
+!macro HFA_Remove ROOT HANDLE BASE KEY NAME DATA
+  !insertmacro HFA_Query ${ROOT} ${HANDLE} "${BASE}" "${KEY}" "${NAME}"
+  ${If} $7 == 0
+    ${If} $6 == `${DATA}`
+      ClearErrors
+      DeleteRegValue ${ROOT} "${BASE}\${KEY}" "${NAME}"
+      ${If} ${Errors}
+        DetailPrint "Honor Forge file association: cannot delete ${KEY} [${NAME}]"
+        StrCpy $4 1
+        StrCpy $9 1
+      ${EndIf}
+    ${Else}
+      DetailPrint "Honor Forge file association: preserving changed value ${KEY} [${NAME}]"
+    ${EndIf}
+  ${ElseIf} $7 != 2
+  ${AndIf} $7 != 3
+    DetailPrint "Honor Forge file association: cannot query ${KEY} [${NAME}]"
+    StrCpy $4 1
+    StrCpy $9 1
+  ${EndIf}
+!macroend
+
+!macro HFA_PruneType ROOT BASE ID
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${ID}\shell\open\command"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${ID}\shell\open"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${ID}\shell"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${ID}\DefaultIcon"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${ID}"
+!macroend
+
+!macro HFA_PruneApp ROOT BASE
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${HFA_APP}\shell\open\command"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${HFA_APP}\shell\open"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${HFA_APP}\shell"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${HFA_APP}\SupportedTypes"
+  DeleteRegKey /ifempty ${ROOT} "${BASE}\${HFA_APP}"
+!macroend
+
+!macro HFA_RemoveType ROOT HANDLE BASE EXT ID DESCRIPTION
+  !insertmacro HFA_Query ${ROOT} ${HANDLE} "${BASE}" "${ID}\shell\open\command" ""
+  ${If} $7 == 0
+  ${AndIf} $6 == `${HFA_COMMAND}`
+    StrCpy $4 0
+    !insertmacro HFA_TypeValues HFA_Remove ${ROOT} ${HANDLE} "${BASE}" ${EXT} ${ID} "${DESCRIPTION}"
+    # Keep the ownership command when a deletion fails so cleanup can be retried.
+    ${If} $4 == 0
+      !insertmacro HFA_Remove ${ROOT} ${HANDLE} "${BASE}" "${ID}\shell\open\command" "" `${HFA_COMMAND}`
+    ${EndIf}
+    !insertmacro HFA_PruneType ${ROOT} "${BASE}" ${ID}
+  ${ElseIf} $7 != 2
+  ${AndIf} $7 != 3
+    DetailPrint "Honor Forge file association: preserving registration for another path or unreadable key: ${ID}"
+    StrCpy $9 1
+  ${EndIf}
+!macroend
+
+!macro HFA_RemoveApp ROOT HANDLE BASE
+  !insertmacro HFA_Query ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}\shell\open\command" ""
+  ${If} $7 == 0
+  ${AndIf} $6 == `${HFA_COMMAND}`
+    StrCpy $4 0
+    !insertmacro HFA_AppValues HFA_Remove ${ROOT} ${HANDLE} "${BASE}"
+    ${If} $4 == 0
+      !insertmacro HFA_Remove ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}\shell\open\command" "" `${HFA_COMMAND}`
+    ${EndIf}
+    !insertmacro HFA_PruneApp ${ROOT} "${BASE}"
+  ${ElseIf} $7 != 2
+  ${AndIf} $7 != 3
+    DetailPrint "Honor Forge file association: preserving registration for another path or unreadable key: ${HFA_APP}"
+    StrCpy $9 1
+  ${EndIf}
+!macroend
+
+!macro HFA_SaveRegisters
+  Push $0
+  Push $1
+  Push $2
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  Push $9
+  StrCpy $9 0
+  SetRegView 64
+!macroend
+
+!macro HFA_Finish
+  # SHCNE_ASSOCCHANGED, SHCNF_IDLIST
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  SetRegView lastused
+  ${If} $9 == 0
+    ClearErrors
+  ${Else}
+    SetErrors
+  ${EndIf}
+  Pop $9
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
+!macro HonorRegisterModelFileAssociations ROOT HANDLE BASE
+  !insertmacro HFA_SaveRegisters
+  StrCpy $5 0
+  ${If} ${FileExists} "$INSTDIR\@HONOR_PRODUCT_EXE@"
+    !insertmacro HFA_Add ${ROOT} ${HANDLE} "${BASE}" "${HFA_APP}\shell\open\command" "" `${HFA_COMMAND}`
+    !insertmacro HFA_AppValues HFA_Add ${ROOT} ${HANDLE} "${BASE}"
+    !insertmacro HFA_AddType ${ROOT} ${HANDLE} "${BASE}" obj HonorForgeStudio.OBJ "OBJ 3D Model"
+    !insertmacro HFA_AddType ${ROOT} ${HANDLE} "${BASE}" glb HonorForgeStudio.GLB "GLB 3D Model"
+    !insertmacro HFA_AddType ${ROOT} ${HANDLE} "${BASE}" stl HonorForgeStudio.STL "STL 3D Model"
+    !insertmacro HFA_AddType ${ROOT} ${HANDLE} "${BASE}" 3mf HonorForgeStudio.3MF "3MF 3D Model"
+  ${Else}
+    DetailPrint "Honor Forge file association: installed executable is missing"
+    StrCpy $9 1
+  ${EndIf}
+  # Discard the journal on success, or remove only newly added matching values.
+  ${While} $5 > 0
+    Pop $2
+    Pop $1
+    Pop $0
+    ${If} $9 != 0
+      !insertmacro HFA_Remove ${ROOT} ${HANDLE} "${BASE}" "$0" "$1" "$2"
+    ${EndIf}
+    IntOp $5 $5 - 1
+  ${EndWhile}
+  ${If} $9 != 0
+    !insertmacro HFA_PruneApp ${ROOT} "${BASE}"
+    !insertmacro HFA_PruneType ${ROOT} "${BASE}" HonorForgeStudio.OBJ
+    !insertmacro HFA_PruneType ${ROOT} "${BASE}" HonorForgeStudio.GLB
+    !insertmacro HFA_PruneType ${ROOT} "${BASE}" HonorForgeStudio.STL
+    !insertmacro HFA_PruneType ${ROOT} "${BASE}" HonorForgeStudio.3MF
+  ${EndIf}
+  !insertmacro HFA_Finish
+!macroend
+
+!macro HonorUnregisterModelFileAssociations ROOT HANDLE BASE
+  !insertmacro HFA_SaveRegisters
+  !insertmacro HFA_RemoveType ${ROOT} ${HANDLE} "${BASE}" obj HonorForgeStudio.OBJ "OBJ 3D Model"
+  !insertmacro HFA_RemoveType ${ROOT} ${HANDLE} "${BASE}" glb HonorForgeStudio.GLB "GLB 3D Model"
+  !insertmacro HFA_RemoveType ${ROOT} ${HANDLE} "${BASE}" stl HonorForgeStudio.STL "STL 3D Model"
+  !insertmacro HFA_RemoveType ${ROOT} ${HANDLE} "${BASE}" 3mf HonorForgeStudio.3MF "3MF 3D Model"
+  !insertmacro HFA_RemoveApp ${ROOT} ${HANDLE} "${BASE}"
+  !insertmacro HFA_Finish
+!macroend
+
+# The payload remains installed if optional registration fails. Interactive
+# callers see the warning and silent callers get a distinct exit status (10).
+!macro HonorModelAssociationInstallHook
+  !insertmacro HonorRegisterModelFileAssociations HKLM 0x80000002 "Software\Classes"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "File association registration was incomplete. See installation details." /SD IDOK
+    SetErrorLevel 10
+    ClearErrors
+  ${EndIf}
+!macroend
+
+!macro HonorModelAssociationUninstallHook
+  !insertmacro HonorUnregisterModelFileAssociations HKLM 0x80000002 "Software\Classes"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Some file association entries were preserved or could not be removed. See uninstall details." /SD IDOK
+    SetErrorLevel 10
+    ClearErrors
+  ${EndIf}
+!macroend

@@ -1,6 +1,7 @@
 #include "ModelGenerationFeatureHost.hpp"
 #include "ModelWorkspaceFeatureHost.hpp"
 #include "ModelGenerationPresentation.hpp"
+#include "ModelHistoryOpen.hpp"
 #include "WorkbenchImportEligibility.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
 
@@ -314,7 +315,8 @@ bool ModelGenerationFeatureHost::import_workbench_model_async(const AI::ModelImp
         const auto latest = panel->workbench_snapshot();
         return latest.revision == source.revision && latest.asset_id == source.asset_id &&
             latest.model_path == source.model_path && latest.candidate_path.empty() && !latest.dirty &&
-            latest.check.model_sha256 == source.check.model_sha256;
+            latest.external_model == source.external_model &&
+            (source.external_model || latest.check.model_sha256 == source.check.model_sha256);
     };
     m_impl->import_session = session;
     panel->set_workbench_import_running(true);
@@ -461,6 +463,12 @@ bool ModelGenerationFeatureHost::request_restore_latest()
     return m_impl->model_generation != nullptr && m_impl->model_generation->request_restore_latest();
 }
 
+void ModelGenerationFeatureHost::note_smart_input_tab_changed()
+{
+    if (m_impl->model_generation)
+        m_impl->model_generation->note_smart_input_tab_changed();
+}
+
 void ModelGenerationFeatureHost::set_smart_creation_presented(bool presented)
 {
     if (m_impl->model_generation) m_impl->model_generation->set_smart_creation_presented(presented);
@@ -501,6 +509,50 @@ bool ModelGenerationFeatureHost::request_open_history(const std::string& job_id)
     return m_impl->model_generation != nullptr && m_impl->model_generation->request_open_history(job_id);
 }
 
+std::optional<ModelGenerationUIInput> ModelGenerationFeatureHost::snapshot_smart_history_input(uint64_t request) const
+{
+    const auto* workbench = m_impl->workbench;
+    if (!workbench || !workbench->m_history_open) return std::nullopt;
+    const auto* selection = workbench->m_history_open->original_selection_for_installed_asset(
+        request, workbench->m_displayed_model_job_id);
+    if (!selection) return std::nullopt;
+
+    const auto& job_id = selection->job_id;
+    using namespace ModelGenerationPresentation;
+    const auto root = generated_models_root();
+    const auto record = read_json(library_metadata_path(job_id));
+    const auto field = [&record](const char* key) -> std::string {
+        const auto value = record.find(key);
+        return value != record.end() && value->is_string() ? value->get<std::string>() : std::string{};
+    };
+    const auto source = field("source");
+    if (source != "image" && source != "text_image" && source != "text") return std::nullopt;
+
+    ModelGenerationUIInput input;
+    input.prompt = field("prompt");
+    if (input.prompt == INTERNAL_DEFAULT_IMAGE_INSTRUCTION) input.prompt.clear();
+    input.style = field("style");
+    input.custom_style = field("custom_style");
+    if (source == "text") return input;
+
+    try {
+        auto original = library_image_path(record, "reference_image_path", root);
+        if (original.empty()) {
+            const auto directory = root / job_id;
+            if (path_is_inside(root, directory)) {
+                const auto saved_job = read_json(directory / "job.json");
+                const auto saved_id = saved_job.find("id");
+                if (saved_id != saved_job.end() && saved_id->is_string() && saved_id->get_ref<const std::string&>() == job_id)
+                    original = library_image_path(saved_job, "input_path", directory);
+            }
+        }
+        if (!original.empty()) input.image_path = wxString(original.wstring()).ToStdString(wxConvUTF8);
+    } catch (const boost::filesystem::filesystem_error&) {
+        // A removed reference still leaves the saved description available.
+    }
+    return input;
+}
+
 void ModelGenerationFeatureHost::set_smart_creation_presentation(bool smart)
 { if (m_impl->model_generation) m_impl->model_generation->set_smart_creation_presentation(smart); }
 
@@ -524,6 +576,12 @@ void ModelGenerationFeatureHost::set_workbench_return_to_design_handler(std::fun
     m_impl->workbench->set_workbench_return_to_design_handler(std::move(handler));
 }
 
+void ModelGenerationFeatureHost::request_external_model_import(const boost::filesystem::path& source)
+{
+    if (!m_impl->shutdown_requested)
+        m_impl->workbench->request_library_local_import(source);
+}
+
 bool ModelGenerationFeatureHost::request_open_workbench() { return m_impl->workbench->request_open_workbench(); }
 void ModelGenerationFeatureHost::present_existing_workbench()
 {
@@ -543,9 +601,9 @@ void ModelGenerationFeatureHost::present_workbench_restore_frame()
     if (m_impl->workbench) m_impl->workbench->present_workbench_restore_frame();
 }
 
-void ModelGenerationFeatureHost::prepare_workbench_presentation(std::function<void()> ready)
+void ModelGenerationFeatureHost::prepare_workbench_presentation(std::function<void(bool)> complete)
 {
-    m_impl->workbench->prepare_workbench_presentation(std::move(ready));
+    m_impl->workbench->prepare_workbench_presentation(std::move(complete));
 }
 
 void ModelGenerationFeatureHost::cancel_workbench_presentation()
@@ -553,7 +611,10 @@ void ModelGenerationFeatureHost::cancel_workbench_presentation()
     m_impl->workbench->cancel_workbench_presentation();
 }
 void ModelGenerationFeatureHost::raise_workbench_modal() { m_impl->workbench->raise_workbench_modal(); }
-void ModelGenerationFeatureHost::mount_workbench(wxWindow* parent) { m_impl->workbench->mount_workbench(parent); }
+void ModelGenerationFeatureHost::mount_workbench(wxWindow* parent, wxWindow* beauty_overlay_root)
+{
+    m_impl->workbench->mount_workbench(parent, beauty_overlay_root);
+}
 wxWindow* ModelGenerationFeatureHost::workbench_import_viewport() const { return m_impl->workbench->workbench_import_viewport(); }
 wxWindow* ModelGenerationFeatureHost::workbench_import_history() const { return m_impl->workbench->workbench_import_history(); }
 void ModelGenerationFeatureHost::mount_workbench_import_history(wxWindow* parent) { m_impl->workbench->mount_workbench_import_history(parent); }
@@ -596,7 +657,10 @@ void ModelGenerationFeatureHost::set_color_matching_handler(std::function<void(c
     m_impl->workbench->set_color_matching_handler(std::move(handler));
 }
 bool ModelGenerationFeatureHost::request_enter_beauty() { return m_impl->workbench->request_enter_beauty(); }
-bool ModelGenerationFeatureHost::request_return_overview() { return m_impl->workbench->request_return_overview(); }
+bool ModelGenerationFeatureHost::request_return_overview(std::function<void()> after_return)
+{
+    return m_impl->workbench->request_return_overview(std::move(after_return));
+}
 bool ModelGenerationFeatureHost::request_workbench_color_matching() { return m_impl->workbench->request_workbench_color_matching(); }
 bool ModelGenerationFeatureHost::request_enable_portrait(bool enabled) { return m_impl->workbench->request_enable_portrait(enabled); }
 

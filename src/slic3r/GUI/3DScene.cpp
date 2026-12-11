@@ -552,7 +552,7 @@ void GLVolume::render()
 }
 
 //BBS add render for simple case
-void GLVolume::simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_objects, std::vector<ColorRGBA>& extruder_colors, bool ban_light, bool ban_color_volume)
+void GLVolume::simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_objects, std::vector<ColorRGBA>& project_colors, bool ban_light, bool ban_color_volume)
 {
     if (this->is_left_handed())
         glFrontFace(GL_CW);
@@ -586,7 +586,14 @@ void GLVolume::simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_obj
         }
     } while (0);
 
-    if (color_volume && !picking && !ban_color_volume) {
+    std::vector<ColorRGBA> imported_colors;
+    if (model_object && !model_object->external_3mf_palette.empty()) {
+        imported_colors.resize(model_object->external_3mf_palette.size(), ColorRGBA::GRAY());
+        for (size_t i = 0; i < imported_colors.size(); ++i)
+            decode_color(model_object->external_3mf_palette[i], imported_colors[i]);
+    }
+    auto& extruder_colors = imported_colors.empty() ? project_colors : imported_colors;
+    if (color_volume && !picking && !ban_color_volume && !extruder_colors.empty()) {
         const bool brighten_selected = selected && !disabled && !force_native_color && !force_neutral_color;
 
         // when force_transparent, we need to keep the alpha
@@ -650,6 +657,12 @@ void GLVolume::simple_render(GLShaderProgram* shader, ModelObjectPtrs& model_obj
                 m.render(this->tverts_range, shader);
         }
     } else {
+        if (!picking && shader && model_volume && !imported_colors.empty()) {
+            const int slot = std::clamp(model_volume->extruder_id() - 1, 0, int(imported_colors.size()) - 1);
+            auto source = adjust_color_for_rendering(imported_colors[slot]);
+            source.a(render_color.a());
+            model.set_color(source);
+        }
         if (tverts_range == std::make_pair<size_t, size_t>(0, -1))
             model.render(shader);
         else

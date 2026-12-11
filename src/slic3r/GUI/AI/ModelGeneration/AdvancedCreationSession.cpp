@@ -18,6 +18,41 @@ std::optional<ViewId> parse_view(const std::string& name)
     return std::nullopt;
 }
 
+namespace {
+
+// Python str.strip() also accepts U+001C–U+001F and U+0085.
+std::size_t description_space_size(std::string_view text)
+{
+    if (text.empty()) return 0;
+    const auto first = static_cast<unsigned char>(text.front());
+    if ((first >= 0x09 && first <= 0x0d) || (first >= 0x1c && first <= 0x20)) return 1;
+    const auto pair = text.substr(0, 2);
+    if (pair == "\xc2\x85" || pair == "\xc2\xa0") return 2;
+    const auto triple = text.substr(0, 3);
+    if (triple == "\xe1\x9a\x80" || triple == "\xe2\x80\xa8" || triple == "\xe2\x80\xa9" ||
+        triple == "\xe2\x80\xaf" || triple == "\xe2\x81\x9f" || triple == "\xe3\x80\x80") return 3;
+    if (text.size() >= 3 && pair == "\xe2\x80") {
+        const auto last = static_cast<unsigned char>(text[2]);
+        if (last >= 0x80 && last <= 0x8a) return 3;
+    }
+    return 0;
+}
+
+} // namespace
+
+std::string normalize_description(std::string_view text)
+{
+    while (const auto space = description_space_size(text)) text.remove_prefix(space);
+    while (!text.empty()) {
+        std::size_t last = text.size() - 1;
+        while (last > 0 && (static_cast<unsigned char>(text[last]) & 0xc0) == 0x80) --last;
+        const auto suffix = text.substr(last);
+        if (description_space_size(suffix) != suffix.size()) break;
+        text.remove_suffix(suffix.size());
+    }
+    return std::string(text);
+}
+
 bool DesignDraft::operator==(const DesignDraft& other) const
 {
     return prompt == other.prompt && style == other.style && custom_style == other.custom_style &&
@@ -69,6 +104,31 @@ bool design_attempt_recoverable(const std::string& state)
     return state == "result_pending" || state == "result_saved";
 }
 
+bool Session::select_input_mode(InputMode mode)
+{
+    if (m_input_mode == mode) return false;
+    m_input_mode = mode;
+    ++m_draft_revision;
+    return true;
+}
+
+InputDraft Session::design_input() const
+{
+    return project_design_input(m_draft, m_input_mode);
+}
+
+InputDraft Session::project_design_input(InputDraft input, std::optional<InputMode> mode)
+{
+    if (mode == InputMode::Image) input.design.prompt.clear();
+    else if (mode) input.design.prompt = normalize_description(input.design.prompt);
+    if (mode == InputMode::Text) {
+        input.uploads = {};
+        input.replaced_uploads = {};
+        input.upload_revisions = {};
+    }
+    return input;
+}
+
 bool Session::set_design_draft(DesignDraft draft)
 {
     if (m_draft.design == draft) return false;
@@ -108,6 +168,7 @@ bool Session::set_upload(ViewId view, std::string path, bool explicit_replacemen
     m_draft.replaced_uploads[slot] = explicit_replacement;
     ++m_draft.upload_revisions[slot];
     m_invalidated_uploads[slot] = true;
+    m_deferred_text_operations[slot].clear();
     if (m_group) {
         auto& design = m_group->views[slot];
         if (!design.canonical_version_id.empty()) m_invalidated_versions[slot] = design.canonical_version_id;
@@ -132,12 +193,14 @@ std::string Session::upload_change_rejection(ViewId view, const std::string& pat
 
 std::vector<ViewId> Session::all_design_views() const
 {
-    const bool images = std::any_of(m_draft.uploads.begin(), m_draft.uploads.end(),
+    const auto input = design_input();
+    const bool images = std::any_of(input.uploads.begin(), input.uploads.end(),
         [](const auto& path) { return !path.empty(); });
     std::vector<ViewId> result;
-    if (!images && m_draft.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) return result;
+    if ((!images || m_input_mode == InputMode::ImageText) &&
+        input.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) return result;
     for (ViewId view : AllViews)
-        if (!images || !m_draft.uploads[index(view)].empty()) result.push_back(view);
+        if (!images || !input.uploads[index(view)].empty()) result.push_back(view);
     return result;
 }
 
@@ -153,7 +216,7 @@ std::string Session::single_design_rejection(ViewId view, const std::string& tex
 {
     if (!has_local_design_target(view)) return "missing_current_view";
     if (text.size() > 2000) return "invalid_input";
-    const auto input = input_rejection();
+    const auto input = input_rejection(false);
     if (!input.empty() && input != "empty_input") return input;
     for (const auto& design : m_group->views)
         if (design_attempt_recoverable(design.attempt_state)) return "recovery_required";
@@ -175,13 +238,49 @@ void Session::mark_draft_saved(const DesignDraft& saved)
         m_draft_dirty = false;
 }
 
+void Session::defer_uploads_for_text(const std::string& operation, const std::array<std::uint64_t, 4>& revisions,
+                                     const std::array<bool, 4>& targets)
+{
+    for (std::size_t slot = 0; slot < AllViews.size(); ++slot)
+        if (targets[slot] && m_invalidated_uploads[slot] && revisions[slot] == m_draft.upload_revisions[slot])
+            m_deferred_text_operations[slot] = operation;
+}
+
+bool Session::has_deferred_uploads() const
+{
+    return std::any_of(m_deferred_text_operations.begin(), m_deferred_text_operations.end(),
+                       [](const std::string& operation) { return !operation.empty(); });
+}
+
+bool Session::upload_blocks_view(std::size_t slot, const DesignView& view) const
+{
+    if (!m_invalidated_uploads[slot]) return false;
+    const auto& operation = m_deferred_text_operations[slot];
+    if (operation.empty()) return true;
+    if (!view.canonical_version_id.empty()) {
+        // A later attempt can fail while the service still publishes the verified text version.
+        // An upload edit's explicitly invalidated version remains excluded.
+        return view.canonical_version_id == m_invalidated_versions[slot] ||
+            (!view.pure_text_version && view.version_operation_id != operation);
+    }
+    // Publish status for the tracked attempt while its result is pending or failed.
+    return view.operation_id != operation;
+}
+
 bool Session::inputs_match_results() const
 {
-    return m_group && m_draft.uploads == m_group->uploads &&
-           std::none_of(m_group->pending_views.begin(), m_group->pending_views.end(),
-                        [](bool pending) { return pending; }) &&
-           m_group->latest_submitted_draft &&
-           m_draft.design == *m_group->latest_submitted_draft;
+    if (!m_group || !m_group->latest_submitted_draft) return false;
+    if (m_group->latest_submitted_input_mode.empty()) {
+        return m_draft.uploads == m_group->uploads &&
+            std::none_of(m_group->pending_views.begin(), m_group->pending_views.end(),
+                         [](bool pending) { return pending; }) &&
+            m_draft.design == *m_group->latest_submitted_draft;
+    }
+    if (!m_input_mode || m_group->latest_submitted_input_mode != input_mode_name(*m_input_mode)) return false;
+    const auto input = design_input();
+    return input.design == *m_group->latest_submitted_draft &&
+        (*m_input_mode == InputMode::Text || (input.uploads == m_group->uploads &&
+          std::none_of(m_group->pending_views.begin(), m_group->pending_views.end(), [](bool pending) { return pending; })));
 }
 
 bool Session::can_open_snapshot(const GroupSnapshot& snapshot, const std::string& target) const
@@ -201,6 +300,7 @@ CallbackContext Session::begin_open(std::string group_id)
     m_guidance_targets.clear(); m_guidance_input_epoch.clear();
     m_model_selected.fill(false); m_model_seen.fill(false);
     m_invalidated_uploads.fill(false); m_invalidated_versions.fill({});
+    m_deferred_text_operations.fill({});
     return context();
 }
 
@@ -253,6 +353,7 @@ bool Session::consume_initial_design_guidance()
 CallbackContext Session::new_creation()
 {
     begin_open({});
+    if (m_input_mode) m_input_mode = InputMode::Image;
     m_draft = {};
     m_group.reset();
     m_selected.fill(false);
@@ -285,11 +386,28 @@ bool Session::apply_snapshot(GroupSnapshot snapshot, const CallbackContext& call
         if (m_invalidated_uploads[slot] && acknowledged &&
             (incoming.canonical_version_id.empty() || incoming.canonical_version_id != m_invalidated_versions[slot])) {
             m_invalidated_uploads[slot] = false;
+            m_deferred_text_operations[slot].clear();
             m_draft.replaced_uploads[slot] = false;
         }
-        if (m_invalidated_uploads[slot]) incoming = {};
-        if (!incoming.usable && !incoming.canonical_version_id.empty() &&
-            !m_invalidated_uploads[slot] && m_group && m_group->id == snapshot.id) {
+        const bool blocked = upload_blocks_view(slot, incoming);
+        if (blocked) {
+            const auto own_attempt = !m_deferred_text_operations[slot].empty() &&
+                incoming.operation_id == m_deferred_text_operations[slot];
+            if (own_attempt) {
+                incoming.canonical_version_id.clear();
+                incoming.version_id.clear();
+                incoming.version_operation_id.clear();
+                incoming.pure_text_version = false;
+                incoming.sha256.clear();
+                incoming.image_path.clear();
+                incoming.asset_pending = false;
+                incoming.usable = false;
+            } else {
+                incoming = {};
+            }
+        }
+        if (!blocked && !incoming.usable && !incoming.canonical_version_id.empty() &&
+            m_group && m_group->id == snapshot.id) {
             const auto& visible = m_group->views[index(view)];
             if (visible.usable) {
                 const bool same_verified_asset = !incoming.display_error &&
@@ -303,7 +421,7 @@ bool Session::apply_snapshot(GroupSnapshot snapshot, const CallbackContext& call
         }
         if (!incoming.usable) { incoming.version_id.clear(); incoming.image_path.clear(); }
     }
-    if (restore_draft || (inputs_changed && (saved_input || !m_draft_dirty))) {
+    if (restore_draft || (inputs_changed && (saved_input || !m_draft_dirty)) || (!m_group && saved_input)) {
         // A save acknowledges its captured input, not edits made while its
         // request/cache verification was running. Still adopt canonical upload
         // paths for slots that have not changed since that request.
@@ -311,6 +429,8 @@ bool Session::apply_snapshot(GroupSnapshot snapshot, const CallbackContext& call
         auto design = snapshot.saved_draft;
         if (saved_input && !restore_draft) {
             if (m_draft.design != saved_input->design) design = m_draft.design;
+            else if (m_input_mode && normalize_description(m_draft.design.prompt) == design.prompt)
+                design.prompt = m_draft.design.prompt;
             for (ViewId view : AllViews)
                 if (m_draft.uploads[index(view)] != saved_input->uploads[index(view)] ||
                     m_draft.upload_revisions[index(view)] != saved_input->upload_revisions[index(view)])
@@ -319,6 +439,13 @@ bool Session::apply_snapshot(GroupSnapshot snapshot, const CallbackContext& call
         m_draft.uploads = std::move(uploads);
         m_draft.design = std::move(design);
         if (restore_draft) {
+            if (m_input_mode) {
+                const auto& prompt = m_draft.design.prompt;
+                const bool description = prompt.size() <= 2000 &&
+                    !normalize_description(prompt).empty();
+                m_input_mode = m_draft.uploads[0].empty() ? (description ? InputMode::Text : InputMode::Image) :
+                    (description ? InputMode::ImageText : InputMode::Image);
+            }
             m_selected.fill(false);
             m_draft.replaced_uploads.fill(false);
             m_draft.upload_revisions.fill(0);
@@ -428,8 +555,10 @@ std::vector<ViewId> Session::effective_views() const
 
 bool Session::model_view_usable(ViewId view) const
 {
-    if (!m_group || m_invalidated_uploads[index(view)]) return false;
-    const auto& image = m_group->views[index(view)];
+    if (!m_group) return false;
+    const auto slot = index(view);
+    const auto& image = m_group->views[slot];
+    if (upload_blocks_view(slot, image)) return false;
     return image.usable && !image.asset_pending && !image.display_error &&
         !image.version_id.empty() && !image.image_path.empty() &&
         image.version_id == image.canonical_version_id;
@@ -440,7 +569,7 @@ std::array<bool, 4> Session::model_selection() const
     std::array<bool, 4> result {};
     if (m_group) for (ViewId view : AllViews) {
         const auto slot = index(view);
-        result[slot] = !m_invalidated_uploads[slot] &&
+        result[slot] = !upload_blocks_view(slot, m_group->views[slot]) &&
             !m_group->views[slot].canonical_version_id.empty() && (slot == 0 || m_model_selected[slot]);
     }
     return result;
@@ -580,16 +709,22 @@ std::optional<ViewId> Session::double_click(ViewId view)
     return view;
 }
 
-std::string Session::input_rejection() const
+std::string Session::input_rejection(bool use_mode) const
 {
-    if (m_draft.design.prompt.size() > 2000) return "prompt_too_long";
+    const auto mode = use_mode ? m_input_mode : std::nullopt;
+    const auto input = use_mode ? design_input() : m_draft;
+    if (mode != InputMode::Image && m_draft.design.prompt.size() > 2000) return "prompt_too_long";
     if (m_draft.design.custom_style.size() > 1000) return "custom_style_too_long";
     if (m_draft.design.style == "custom" &&
         m_draft.design.custom_style.find_first_not_of(" \r\n\t") == std::string::npos) return "custom_style_empty";
-    const bool any_upload = std::any_of(m_draft.uploads.begin(), m_draft.uploads.end(),
+    const bool any_upload = std::any_of(input.uploads.begin(), input.uploads.end(),
         [](const std::string& value) { return !value.empty(); });
-    if (any_upload && m_draft.uploads[0].empty()) return "missing_front";
-    if (!any_upload && m_draft.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) return "empty_input";
+    if ((any_upload || mode == InputMode::Image || mode == InputMode::ImageText) &&
+        input.uploads[0].empty()) return "missing_front";
+    if (input.design.prompt.find_first_not_of(" \r\n\t") == std::string::npos) {
+        if (mode == InputMode::Text || mode == InputMode::ImageText) return "missing_description";
+        if (!any_upload) return "empty_input";
+    }
     return {};
 }
 
@@ -632,15 +767,18 @@ Eligibility Session::eligibility_for(const Capabilities& capabilities, const Hos
     // interaction directly from the guards, not from the first error string.
     result.click_generate_design = !busy && guards.can_start;
     result.click_generate_model = result.click_generate_design;
-    const bool any_upload = std::any_of(m_draft.uploads.begin(), m_draft.uploads.end(),
+    const auto input = design_input();
+    const bool any_upload = std::any_of(input.uploads.begin(), input.uploads.end(),
                                         [](const std::string& value) { return !value.empty(); });
-    const bool valid = input_rejection().empty();
+    const auto input_reason = input_rejection();
     const bool initial = !m_group || !m_group->published;
     const bool image_capable = initial ? (any_upload ? capabilities.initial_references : capabilities.initial_text)
                                       : capabilities.edit_current;
     result.design_reason = busy ? "group_busy" : !guards.can_start ? "workbench_guard" :
         recoverable ? "recovery_required" :
-        !capabilities.service_available ? "service_unavailable" : any_upload && m_draft.uploads[0].empty() ? "missing_front" : !valid ? "invalid_input" :
+        !m_input_mode && !capabilities.service_available ? "service_unavailable" :
+        !input_reason.empty() ? (input_reason == "missing_front" ? "missing_front" : "invalid_input") :
+        !capabilities.service_available ? "service_unavailable" :
         !image_capable ? "unsupported_multiview" : "";
     result.generate_design = result.design_reason.empty();
     result.model_reason = busy ? "group_busy" : selected_recoverable ? "recovery_required" :
@@ -660,7 +798,8 @@ Eligibility Session::eligibility_for(const Capabilities& capabilities, const Hos
 
 LocalDraft Session::local_draft() const
 {
-    return {m_draft, m_invalidated_uploads, m_model_selected, m_model_seen, m_invalidated_versions, m_draft_dirty};
+    return {m_draft, m_invalidated_uploads, m_model_selected, m_model_seen, m_invalidated_versions,
+            m_draft_dirty, m_deferred_text_operations};
 }
 
 void Session::restore_local_draft(const LocalDraft& local)
@@ -671,8 +810,11 @@ void Session::restore_local_draft(const LocalDraft& local)
         m_draft_dirty = true;
         m_invalidated_uploads = local.invalidated_uploads;
         m_invalidated_versions = local.invalidated_versions;
-        if (m_group) for (ViewId view : AllViews)
-            if (m_invalidated_uploads[index(view)]) m_group->views[index(view)] = {};
+        m_deferred_text_operations = local.deferred_text_operations;
+        if (m_group) for (auto view : AllViews) {
+            const auto slot = index(view);
+            if (upload_blocks_view(slot, m_group->views[slot])) m_group->views[slot] = {};
+        }
         ++m_draft_revision;
     }
     m_model_selected = local.model_selected; m_model_seen = local.model_seen;

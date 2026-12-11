@@ -131,6 +131,63 @@ class MultiviewTests(unittest.TestCase):
                     self.execute(plan); self.drain()
                     self.assertEqual([r.view for r in self.requests], expected)
 
+    def test_current_version_preserves_its_text_provenance_during_another_attempt(self):
+        group = self.create()
+        intent = {"version": 1, "scope": "all_inputs", "input_mode": "text"}
+        plan = self.plan(group, prompt="Rounded box", design_request=intent)
+        self.execute(plan); self.drain()
+        group = self.repository.load(group["id"])
+        front = group["views"]["front"]["current_version_id"]
+        editing = self.scoped_plan(group, prompt="Rounder box", design_request=intent)
+        self.execute(editing)
+        snapshot = self.repository.snapshot(group["id"])
+        state = snapshot["views"]["front"]
+        self.assertEqual(state["latest_attempt"]["operation_id"], editing["id"])
+        self.assertEqual(state["current"]["id"], front)
+        self.assertEqual(state["current"]["input_mode"], "text")
+        self.assertNotIn("input_mode", self.repository.version(group["id"], "front", front))
+
+    def test_current_version_does_not_inherit_text_provenance_from_the_latest_attempt(self):
+        group, _ = self.initial({"front": png("navy")})
+        editing = self.scoped_plan(group, prompt="A round box", design_request={
+            "version": 1, "scope": "all_inputs", "input_mode": "text"})
+        self.execute(editing)
+        self.assertNotIn("input_mode", self.repository.snapshot(group["id"])["views"]["front"]["current"])
+
+    def test_selected_input_is_frozen_without_replacing_the_shared_history_draft(self):
+        for mode, expected_prompt, targets_ in (
+            ("image", "", ["front", "left"]),
+            ("text", "Round box", list(VIEWS)),
+            ("image_text", "Round box", ["front", "left"]),
+        ):
+            with self.subTest(mode=mode):
+                group, _ = self.initial({"front": png("navy"), "left": png("green")})
+                plan = self.scoped_plan(group, prompt="Round box", design_request={
+                    "version": 1, "scope": "all_inputs", "input_mode": mode})
+                self.assertEqual(plan["draft"]["prompt"], expected_prompt)
+                self.assertEqual(plan["targets"], targets_)
+                self.assertEqual(bool(plan["frozen"]["uploads"]["front"]), mode != "text")
+                self.assertEqual(plan["base_versions"]["front"], group["views"]["front"]["current_version_id"])
+                self.requests.clear()
+                self.execute(plan)
+                self.drain()
+                saved = self.repository.load(group["id"])
+                self.assertEqual(saved["uploads"], group["uploads"])
+                self.assertEqual(saved["saved_draft"]["prompt"], expected_prompt if mode != "image" else "One object")
+                self.assertEqual([r.view for r in self.requests], targets_)
+
+    def test_combined_intent_rejects_each_missing_input_before_planning(self):
+        intent = {"version": 1, "scope": "all_inputs", "input_mode": "image_text"}
+        for group, prompt, expected_error in (
+            (self.create(), "Round box", "missing_front"),
+            (self.create({"front": png()}), "   ", "empty_input"),
+        ):
+            with self.subTest(expected_error=expected_error), self.assertRaises(RequestError) as rejected:
+                self.plan(group, **{**group["saved_draft"], "prompt": prompt, "design_request": intent})
+            self.assertEqual(rejected.exception.code, expected_error)
+        self.assertFalse(self.queue)
+        self.assertFalse(self.requests)
+
     def test_local_edits_preserve_global_baseline_other_views_and_pending_work_for_both_image_providers(self):
         for provider in ("gpt", "yoyoclaw"):
             for view in VIEWS:
@@ -1132,11 +1189,13 @@ class MultiviewTests(unittest.TestCase):
     def test_confirmed_plan_freezes_relative_camera_contract_and_one_call_per_target(self):
         plan = self.plan(self.create())
         contract = plan["frozen"]["view_contract"]
-        self.assertEqual(contract["schema"], "advanced-relative-camera-v2")
-        self.assertEqual(contract["views"]["left"]["signed_yaw_degrees"], 90)
-        self.assertEqual(contract["views"]["left"]["top_view_orbit"], "clockwise")
-        self.assertEqual(contract["views"]["right"]["signed_yaw_degrees"], -90)
-        self.assertEqual(contract["views"]["right"]["top_view_orbit"], "counterclockwise")
+        self.assertEqual(contract["schema"], "advanced-relative-camera-v4")
+        self.assertEqual(contract["views"]["front"]["signed_yaw_degrees"], 0)
+        self.assertEqual(contract["views"]["left"]["signed_yaw_degrees"], -90)
+        self.assertEqual(contract["views"]["left"]["top_view_orbit"], "counterclockwise")
+        self.assertEqual(contract["views"]["back"]["signed_yaw_degrees"], 180)
+        self.assertEqual(contract["views"]["right"]["signed_yaw_degrees"], 90)
+        self.assertEqual(contract["views"]["right"]["top_view_orbit"], "clockwise")
         self.assertEqual(plan["max_new_image_calls"], 4)
 
     def test_one_operation_freezes_one_yoyoclaw_model_and_a_later_edit_can_change_it(self):
@@ -1908,6 +1967,41 @@ class MultiviewTests(unittest.TestCase):
         self.assertEqual(len(fake.download_calls), 2)
         self.assertTrue(output.is_file())
 
+    def test_both_image_transports_submit_the_target_side_prompt_with_the_main_reference(self):
+        from base64 import b64encode
+        from dataclasses import replace
+        from email import policy
+        from email.parser import BytesParser
+        from advanced_multiview_design_workflow import DesignImageRequest
+        from advanced_multiview_image_gateway import AdvancedMultiviewImageGateway, design_prompt
+
+        root = Path(self.temporary.name)
+        reference = root / "side-anchor.png"
+        reference.write_bytes(png())
+        refs = (("front_design", reference),)
+        left = DesignImageRequest("left", True, "Same mouse", "realistic", "", "gpt", "gpt-image-2", new_id(), refs)
+        yoyo = _FakeYoYoImageGateway()
+        gateway = AdvancedMultiviewImageGateway(yoyo)
+        saved_image = {"data": [{"b64_json": b64encode(png()).decode()}]}
+        with mock.patch("openai_preprocessor._image_config", return_value=mock.Mock(model="gpt-image-2")), \
+             mock.patch("openai_preprocessor._image_provider_request", return_value=saved_image) as send:
+            gateway.generate(left, root / "gpt-side.png")
+        send.assert_called_once()
+        route, body, content_type = send.call_args.args
+        self.assertEqual(route, "/images/edits")
+        envelope = BytesParser(policy=policy.default).parsebytes(
+            ("Content-Type: " + content_type + "\r\n\r\n").encode() + body)
+        files = [part for part in envelope.iter_parts() if part.get_filename()]
+        parts = {part.get_param("name", header="content-disposition"): part.get_payload(decode=True)
+                 for part in envelope.iter_parts() if not part.get_filename()}
+        self.assertEqual([part.get_payload(decode=True) for part in files], [reference.read_bytes()])
+        self.assertEqual(parts["prompt"].decode(), design_prompt(left))
+        self.assertIn(b"orbit 90 degrees counterclockwise", parts["prompt"])
+        right = replace(left, view="right", provider="yoyoclaw", model=QWEN_IMAGE)
+        gateway.generate(right, root / "yoyo-side.png")
+        self.assertEqual(yoyo.generate_calls, [(QWEN_IMAGE, design_prompt(right), (reference,))])
+        self.assertIn("orbit 90 degrees clockwise", yoyo.generate_calls[0][1])
+
     def test_yoyoclaw_capabilities_list_each_available_supported_model_without_fallback(self):
         from advanced_multiview_image_gateway import AdvancedMultiviewImageGateway
         fake = _FakeYoYoImageGateway()
@@ -2035,26 +2129,31 @@ class MultiviewTests(unittest.TestCase):
         self.assertIn("Replace any such backdrop in the source image", prompt)
         self.assertNotIn("signed yaw", prompt)
 
-    def test_missing_view_prompt_uses_only_camera_angle_and_allows_hidden_region_inference(self):
+    def test_missing_side_prompt_uses_target_side_and_allows_only_newly_visible_surfaces(self):
         from advanced_multiview_design_workflow import DesignImageRequest
         from advanced_multiview_image_gateway import design_prompt
-        from model_contracts import DEFAULT_IMAGE_INSTRUCTION
-        from openai_preprocessor import build_geometry_reference_prompt
+        from image_preprocessing_prompts import PORTRAIT_RULES
         path = Path(self.temporary.name) / "reference.png"
         path.write_bytes(png())
-        request = DesignImageRequest("left", True, "", "realistic", "", "gpt", "gpt-image-2", new_id(),
-                                     (("front_upload", path), ("front_design", path)))
-        prompt = design_prompt(request)
-        self.assertIn("signed yaw +90 degrees (clockwise)", prompt)
-        self.assertIn("Preserve the shape, proportions, and pose", prompt)
-        self.assertIn("person, figurine, pet, building, or other object", prompt)
-        self.assertIn("regions that are not visible", prompt)
-        self.assertIn("reasonable inference", prompt)
-        self.assertIn(build_geometry_reference_prompt(DEFAULT_IMAGE_INSTRUCTION, "realistic"), prompt)
-        self.assertIn("Multiview override", prompt)
-        self.assertIn("background replacement", prompt)
-        self.assertNotIn("quality-correction", prompt)
-        self.assertNotIn("same physical right hand", prompt)
+        for style in ("realistic", "sculpture", "relief"):
+            with self.subTest(style=style):
+                request = DesignImageRequest("left", True, "", style, "", "gpt", "gpt-image-2", new_id(),
+                                             (("front_upload", path), ("front_design", path)), local_prompt="Keep red")
+                prompt = design_prompt(request)
+                self.assertIn("subject's own left side", prompt)
+                self.assertIn("orbit 90 degrees counterclockwise", prompt)
+                self.assertIn("For an oblique reference", prompt)
+                self.assertIn("each asymmetric feature on the same physical side", prompt)
+                self.assertIn("Keep the subject unmirrored", prompt)
+                self.assertIn("Infer only surfaces newly visible", prompt)
+                self.assertIn("uniform opaque solid-color studio background", prompt)
+                self.assertIn("Use the target camera for this slot", prompt)
+                self.assertIn("Keep red", prompt)
+                self.assertEqual(prompt.count(PORTRAIT_RULES["face_base_color"]), int(style == "realistic"))
+                self.assertNotIn("Preserve its exact viewpoint", prompt)
+                self.assertNotIn("camera view unchanged", prompt)
+                self.assertNotIn("nose points", prompt)
+                self.assertNotIn("Do not invent unseen anatomy", prompt)
 
     def test_rotated_views_are_relative_to_the_main_reference_camera(self):
         from advanced_multiview_design_workflow import DesignImageRequest
@@ -2062,9 +2161,9 @@ class MultiviewTests(unittest.TestCase):
         path = Path(self.temporary.name) / "reference.png"
         path.write_bytes(png())
         expected = {
-            "left": "signed yaw +90 degrees (clockwise)",
-            "back": "signed yaw +180 degrees (half-turn)",
-            "right": "signed yaw -90 degrees (counterclockwise)",
+            "left": "orbit 90 degrees counterclockwise",
+            "back": "Move the camera to the opposite side of the main reference (180 degrees)",
+            "right": "orbit 90 degrees clockwise",
         }
         for view, phrase in expected.items():
             with self.subTest(view=view):
@@ -2072,11 +2171,78 @@ class MultiviewTests(unittest.TestCase):
                                              (("front_upload", path), ("front_design", path)))
                 prompt = design_prompt(request)
                 self.assertIn(phrase, prompt)
-                self.assertIn("keep the subject fixed", prompt)
+                self.assertIn("keep the subject fixed", prompt.lower())
+                if view != "back":
+                    self.assertIn(f"subject's own {view} side", prompt)
+
+    def test_old_camera_snapshots_keep_the_original_prompt(self):
+        from advanced_multiview_contracts import SIDE_VIEW_CONTRACT_SCHEMA, view_contract_snapshot
+        from advanced_multiview_image_gateway import design_prompt
+        operation = {
+            "draft": {"prompt": "", "style": "realistic", "custom_style": "", "design_provider": "gpt",
+                      "design_model": "gpt-image-2"},
+            "frozen": {}, "initial": True, "attempts": {"left": {"id": new_id()}, "right": {"id": new_id()}},
+        }
+        refs = (("front_design", Path("main.png")),)
+        for frozen in ({}, {"view_contract": view_contract_snapshot(legacy=True)}):
+            operation["frozen"] = frozen
+            left = design_prompt(self.workflow._request(operation, "left", refs))
+            right = design_prompt(self.workflow._request(operation, "right", refs))
+            self.assertIn("signed yaw +90 degrees (clockwise)", left)
+            self.assertIn("signed yaw -90 degrees (counterclockwise)", right)
+            self.assertIn("Multiview override", left)
+        previous = view_contract_snapshot()
+        previous["schema"] = SIDE_VIEW_CONTRACT_SCHEMA
+        operation["frozen"] = {"view_contract": previous}
+        old_side = design_prompt(self.workflow._request(operation, "left", refs))
+        self.assertIn("orbit 90 degrees counterclockwise", old_side)
+        self.assertIn("physical side of every asymmetric feature", old_side)
+        self.assertNotIn("front end points toward image-left", old_side)
+        operation["frozen"] = {"view_contract": view_contract_snapshot()}
+        self.assertIn("front end points toward image-left", design_prompt(self.workflow._request(operation, "left", refs)))
+
+    def test_text_designs_keep_asymmetry_and_apply_the_camera_requested_by_each_slot(self):
+        from advanced_multiview_image_gateway import design_prompt
+        from image_preprocessing_prompts import PORTRAIT_RULES
+        description = ("A mouse with two blue buttons on its own left only. Its right has no side buttons. "
+                       "Use a straight-on camera from the front for the reference image.")
+        group = self.create(prompt=description)
+        self.execute(self.plan(group))
+        self.drain()
+        self.assertEqual([r.view for r in self.requests], list(VIEWS))
+        self.assertEqual([tuple(role for role, _ in r.references) for r in self.requests],
+                         [(), ("front_design",), ("front_design",), ("front_design",)])
+        self.assertEqual(len({r.references[0][1] for r in self.requests[1:]}), 1)
+        prompts = {r.view: design_prompt(r) for r in self.requests}
+        self.assertIn("own left projects to image-right", prompts["front"])
+        self.assertIn("own left projects to image-left", prompts["back"])
+        self.assertIn("front end points toward image-left", prompts["left"])
+        self.assertIn("front end points toward image-right", prompts["right"])
+        for view, prompt in prompts.items():
+            with self.subTest(view=view):
+                self.assertIn(description, prompt)
+                self.assertIn("Show that feature only when its physical side is visible", prompt)
+                self.assertNotIn(PORTRAIT_RULES["face_base_color"], prompt)
+                self.assertNotIn("Preserve its exact viewpoint", prompt)
+                if view != "front":
+                    self.assertLess(prompt.index("Use the target camera above"), prompt.index(description))
+                    self.assertIn("starting-camera instruction in it applies to the main view only", prompt)
+
+    def test_a_text_only_side_retry_without_a_reference_requests_the_side_camera(self):
+        from advanced_multiview_design_workflow import DesignImageRequest
+        from advanced_multiview_image_gateway import design_prompt
+        request = DesignImageRequest("right", True, "A blue bicycle", "realistic", "", "gpt", "gpt-image-2",
+                                     new_id(), (), local_prompt="Keep the seat black")
+        prompt = design_prompt(request)
+        self.assertIn("true profile of the subject's own right side", prompt)
+        self.assertIn("front end points toward image-right", prompt)
+        self.assertIn("Keep the seat black", prompt)
+        self.assertNotIn("establishes the main-reference camera", prompt)
 
     def test_text_only_first_view_becomes_the_main_reference_camera(self):
         from advanced_multiview_design_workflow import DesignImageRequest
         from advanced_multiview_image_gateway import design_prompt
+        from image_preprocessing_prompts import PORTRAIT_RULES
         from openai_preprocessor import build_text_geometry_reference_prompt
         request = DesignImageRequest("front", True, "A small building", "realistic", "", "gpt", "gpt-image-2",
                                      new_id(), ())
@@ -2086,9 +2252,15 @@ class MultiviewTests(unittest.TestCase):
         self.assertIn(build_text_geometry_reference_prompt("A small building", "realistic"), prompt)
         self.assertIn("uniform opaque solid-color studio background", prompt)
 
+        portrait_side = DesignImageRequest(
+            "left", True, "Adult portrait", "realistic", "", "gpt", "gpt-image-2",
+            new_id(), (("front_design", Path("generated-front.png")),))
+        self.assertNotIn(PORTRAIT_RULES["face_base_color"], design_prompt(portrait_side))
+
     def test_edit_prompt_preserves_current_target_view_and_only_applies_requested_change(self):
         from advanced_multiview_design_workflow import DesignImageRequest
         from advanced_multiview_image_gateway import design_prompt
+        from image_preprocessing_prompts import COMMON_RULES, PORTRAIT_RULES
         from openai_preprocessor import build_geometry_reference_prompt
         path = Path(self.temporary.name) / "current.png"
         path.write_bytes(png())
@@ -2099,7 +2271,10 @@ class MultiviewTests(unittest.TestCase):
         self.assertIn("camera viewpoint, rotation", prompt)
         self.assertIn("framing, crop", prompt)
         self.assertIn("Change the jacket color", prompt)
-        self.assertIn(build_geometry_reference_prompt("Change the jacket color", "realistic"), prompt)
+        self.assertIn(build_geometry_reference_prompt(
+            "Change the jacket color", "realistic", apply_print_color_lighting=False), prompt)
+        self.assertNotIn(COMMON_RULES["print_color_lighting"], prompt)
+        self.assertNotIn(PORTRAIT_RULES["face_base_color"], prompt)
         self.assertIn("uniform opaque solid-color studio background", prompt)
         self.assertNotIn("signed yaw", prompt)
 

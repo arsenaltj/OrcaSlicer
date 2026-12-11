@@ -10,7 +10,9 @@ from pathlib import Path
 import uuid
 from typing import Any
 
-from advanced_multiview_contracts import VIEW_CAMERA_CONTRACTS
+from advanced_multiview_contracts import (
+    LEGACY_VIEW_CONTRACT_SCHEMA, SIDE_VIEW_CONTRACT_SCHEMA, VIEW_CAMERA_CONTRACTS, VIEW_CONTRACT_SCHEMA,
+)
 from advanced_multiview_design_workflow import DesignImageRequest, DesignImageResult
 from model_contracts import DEFAULT_IMAGE_INSTRUCTION, MAX_IMAGE_BYTES
 from model_provider_gateway import ProviderGatewayError
@@ -26,21 +28,116 @@ SUPPORTED_YOYOCLAW_IMAGE_MODELS = {
 }
 
 
+_SUBJECT_SIDE_RULE = (
+    "Follow explicitly specified physical part placement, including the subject's own left and right. "
+    "Keep the subject unmirrored, with each asymmetric feature on the same physical side across the set. "
+    "Show that feature only when its physical side is visible. "
+)
+
+
+def _target_view_base_prompt(request: DesignImageRequest, instruction: str, *,
+                             projected: bool, source_is_upload: bool) -> str:
+    layers = gpt.build_geometry_reference_prompt_layers(
+        instruction, request.style, request.custom_style, source_is_upload=source_is_upload)
+    parts = []
+    for layer in layers:
+        text = layer["text"]
+        if projected and layer["rule"] == "user":
+            text = (
+                "\nUse the target camera above for this output. Use the following description for the subject and "
+                "style. Any starting-camera instruction in it applies to the main view only.\n" + instruction + "\n"
+            )
+        elif layer["rule"] == "COMMON_RULES.legacy_source_inventory":
+            text = (
+                "Preserve the reference subject's identity, shape, component count, negative spaces, and "
+                "any physical part placement or asymmetry unspecified in the description. "
+                "Show these features from the target camera. "
+                if projected else
+                "Use the source as the authority for subject identity, shape, physical part placement, "
+                "component count, negative spaces, and all identity-defining asymmetry. "
+                "Show these features as seen from the target camera. Never mirror the subject or substitute "
+                "a more typical example of its category. "
+            )
+        elif layer["rule"] == "COMMON_RULES.source_inventory":
+            text = text.replace(
+                "Preserve its exact viewpoint and pose; do not rotate a side/rear image into a front or three-quarter view. "
+                "Do not reconstruct unseen parts or extend a cropped object. ",
+                "Preserve the subject's pose from the target camera. Infer only surfaces newly visible from that "
+                "camera. Keep the subject within the source crop's visible extent. ",
+            )
+        elif layer["rule"] == "LEGACY_RULES.subject_preservation":
+            text = text.replace(
+                "Do not invent unseen anatomy; use the explicit bust treatment for cropped people instead. ",
+                "Infer only surfaces newly visible from the target camera. Use the explicit bust treatment "
+                "for cropped people. ",
+            )
+        parts.append(text)
+    return "".join(parts)
+
+
+def _target_camera_prompt(view: str, contract: dict[str, Any], *, has_main_reference: bool) -> str:
+    if view == "back":
+        return (
+            "Show a true rear view from behind the subject. "
+            + ("Move the camera to the opposite side of the main reference (180 degrees). " if has_main_reference else "")
+            + "In a straight-on rear view, the subject's own left projects to image-left and its right to image-right. "
+        )
+    if has_main_reference:
+        angle = abs(int(contract["signed_yaw_degrees"]))
+        setup = (
+            f"{contract['camera_result']} If the main reference is straight-on, orbit {angle} degrees "
+            f"{contract['top_view_orbit']} when viewed from above. For an oblique reference, use the subject's own "
+            "target side as the camera destination. "
+        )
+    else:
+        setup = f"Show a true profile of the subject's own {view} side. "
+    return setup + (
+        f"When the subject has a distinct front and rear, its front end points toward image-{view} in this profile. "
+    )
+
+
 def design_prompt(request: DesignImageRequest) -> str:
     roles = "; ".join(f"image {index + 1}: {role}" for index, (role, _) in enumerate(request.references))
     user_instruction = request.prompt.strip() or DEFAULT_IMAGE_INSTRUCTION
     contract = request.view_contract or VIEW_CAMERA_CONTRACTS[request.view]
     signed_angle = int(contract["signed_yaw_degrees"])
     orbit = contract["top_view_orbit"]
-    base_prompt = (gpt.build_geometry_reference_prompt(user_instruction, request.style, request.custom_style)
-                   if request.references else
-                   gpt.build_text_geometry_reference_prompt(user_instruction, request.style, request.custom_style))
+    reference_roles = {role for role, _ in request.references}
+    source_is_upload = any(role.endswith("_upload") for role in reference_roles)
+    target_upload = f"{request.view}_upload"
+    schema = request.view_contract_schema or (LEGACY_VIEW_CONTRACT_SCHEMA if request.view_contract else VIEW_CONTRACT_SCHEMA)
+    infer_view = (
+        request.initial and request.view != "front" and target_upload not in reference_roles
+        and bool(reference_roles & {"front_upload", "front_design"})
+    )
+    projected = schema == VIEW_CONTRACT_SCHEMA
+    previous_side = schema == SIDE_VIEW_CONTRACT_SCHEMA and infer_view and request.view in {"left", "right"}
+    use_target_camera = projected and (infer_view or (not request.references and request.view != "front"))
+    if use_target_camera and not request.references:
+        user_instruction = (
+            "Use this description for subject and style. Any requested starting camera applies to the main view only.\n"
+            + user_instruction
+        )
+    if (projected and infer_view) or previous_side:
+        base_prompt = _target_view_base_prompt(
+            request, user_instruction, projected=projected, source_is_upload=source_is_upload)
+    elif request.references:
+        base_prompt = gpt.build_geometry_reference_prompt(
+            user_instruction, request.style, request.custom_style,
+            apply_print_color_lighting=request.initial, source_is_upload=source_is_upload)
+    else:
+        base_prompt = gpt.build_text_geometry_reference_prompt(user_instruction, request.style, request.custom_style)
     if request.local_prompt is not None and request.local_prompt.strip():
+        if use_target_camera:
+            camera_rule = "Use the target camera for this slot and keep all unrequested subject details. "
+        elif previous_side:
+            camera_rule = "Use the target side camera and keep all unrequested subject details. "
+        else:
+            camera_rule = "Keep all unrequested details and the camera view unchanged. "
         base_prompt += (
             f"\nLocal edit for the {request.view} image only. The following local requirements take precedence "
             "over conflicting global description or style requirements for this image only. "
-            "Keep all unrequested details and the camera view unchanged. Local requirements:\n"
-            + request.local_prompt.strip()
+            + camera_rule + "Local requirements:\n" + request.local_prompt.strip()
         )
     single_output = (
         " Return exactly ONE standalone design image. Do not output a contact sheet, multiple panels, labels, "
@@ -55,13 +152,35 @@ def design_prompt(request: DesignImageRequest) -> str:
             f"consistency reference. Reference roles: {roles}. " + base_prompt + single_output
         )
 
-    target_upload = f"{request.view}_upload"
-    if request.initial and request.references and any(role == target_upload for role, _ in request.references):
+    if request.initial and target_upload in reference_roles:
         return (
             f"Generate the {request.view} design directly from the FIRST image, the uploaded {request.view} view. "
             "Keep the uploaded subject's identity, shape, proportions, pose, camera viewpoint, rotation, silhouette, "
             "framing, crop, visible extent, and main appearance. Do not reinterpret it from another view. "
             f"Reference roles: {roles}. " + base_prompt + single_output
+        )
+
+    if use_target_camera:
+        target = _target_camera_prompt(request.view, contract, has_main_reference=infer_view)
+        reference_rule = (
+            "Keep the subject fixed in position and pose. Keep framing and crop where practical. "
+            f"Infer only surfaces newly visible from the target camera. Reference roles: {roles}. "
+            if infer_view else ""
+        )
+        return (
+            f"Generate the {request.view} design using this slot's camera. " + target + _SUBJECT_SIDE_RULE
+            + reference_rule + base_prompt + single_output
+        )
+
+    if previous_side:
+        return (
+            f"Generate the missing {request.view} design from the main reference. {contract['camera_result']} "
+            f"If the main reference is straight-on, treat its camera as 0 degrees and orbit {abs(signed_angle)} "
+            f"degrees {orbit} when viewed from above. For an oblique reference, prioritize showing the "
+            "subject's own target side. Keep the subject fixed in position and pose. Preserve its shape, "
+            "proportions, and the physical side of every asymmetric feature, including buttons and markings. "
+            "Never mirror the subject. Keep framing and crop where practical. Infer only surfaces newly visible "
+            f"from the target camera. Reference roles: {roles}. " + base_prompt + single_output
         )
 
     if request.references:
@@ -78,9 +197,15 @@ def design_prompt(request: DesignImageRequest) -> str:
             "single-subject rules remain in force." + single_output
         )
 
+    main_camera = (
+        "Apply the requested main-reference camera to this image. In a straight-on front view, "
+        "the subject's own left projects to image-right and its right to image-left. " + _SUBJECT_SIDE_RULE
+        if projected else ""
+    )
     return (
         f"Create the {request.view} design from the description. This image establishes the main-reference camera at "
-        f"0 degrees for the four-view set. Keep the subject centered and clearly visible. " + base_prompt + single_output
+        "0 degrees for the four-view set. Keep the subject centered and clearly visible. "
+        + main_camera + base_prompt + single_output
     )
 
 

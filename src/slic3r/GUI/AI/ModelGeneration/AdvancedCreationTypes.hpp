@@ -4,16 +4,31 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Slic3r::GUI::AdvancedCreation {
 
 enum class ViewId : std::size_t { Front, Left, Back, Right };
+enum class InputMode { Image, Text, ImageText };
+inline const char* input_mode_name(InputMode mode)
+{
+    switch (mode) {
+    case InputMode::Image: return "image";
+    case InputMode::Text: return "text";
+    case InputMode::ImageText: return "image_text";
+    }
+    return "image";
+}
+
 enum class SelectionContext { Design, Model, DesignForNextModel };
 inline constexpr std::array<ViewId, 4> AllViews {ViewId::Front, ViewId::Left, ViewId::Back, ViewId::Right};
 inline constexpr std::size_t index(ViewId view) { return static_cast<std::size_t>(view); }
 const char* view_name(ViewId view);
 std::optional<ViewId> parse_view(const std::string& name);
+
+// Match the edge whitespace accepted by the Sidecar description contract.
+std::string normalize_description(std::string_view text);
 
 struct DesignDraft {
     std::string prompt;
@@ -47,6 +62,7 @@ struct LocalDraft {
     std::array<bool, 4> invalidated_uploads {}, model_selected {}, model_seen {};
     std::array<std::string, 4> invalidated_versions;
     bool dirty {false};
+    std::array<std::string, 4> deferred_text_operations;
 };
 
 struct DesignView {
@@ -58,6 +74,9 @@ struct DesignView {
     bool usable {false};
     bool asset_pending {false};
     bool display_error {false};
+    std::string version_operation_id;
+    // Provenance of the canonical version, independent of the latest attempt.
+    bool pure_text_version {false};
     std::string operation_id;
     std::string attempt_state;
     std::string error_code;
@@ -77,6 +96,7 @@ struct GroupSnapshot {
     DesignDraft initial_input;
     DesignDraft saved_draft;
     std::optional<DesignDraft> latest_submitted_draft;
+    std::string latest_submitted_input_mode;
     std::array<DesignView, 4> views;
     std::string active_operation_id;
     std::string execution_state;

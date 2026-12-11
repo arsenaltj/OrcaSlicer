@@ -24,6 +24,7 @@
 - 当前生成请求默认输出GLB，本地模型加载与后处理支持OBJ/GLB；具体格式以任务产物元数据和实际文件为准。`color-intent.v1.json`是OBJ交接链路的伴随契约，不能假定每个GLB都具有该文件。客户端schema/hash校验只证明检查覆盖的文件关联，不证明SmartSlicing已使用意图生成配方。
 - 生成模型不等于Orca项目3MF。项目3MF包含项目/配置语义，生成模块不应自行拥有这些状态；已实现的GLB载入和候选导出，与制造母版的完整目标分别判断。
 - 生成阶段结束于产物交付；导入、试切、正式切片/G-code 和机器执行分别需要证据。导入成功不应隐式改变预设或触发切片。
+- 美颜蒙层从入场时已确认的耗材绑定取色。色板、当前色块和吸色共用可涂槽位，按实际槽号区分同 RGB 耗材。新笔划可用的槽位限于 Orca 能编码的第 1–32 槽。历史模型已有的面级和子面级槽位随入场外观一起保留，供擦除还原。[表面涂色](../../src/slic3r/GUI/AI/ModelGeneration/BeautySurfacePaint.hpp)
 
 依据：[生成产物](../../src/slic3r/AI/Contracts/GeneratedModelArtifact.hpp)、[请求默认格式](../../src/slic3r/GUI/AIModelGenerationClient.hpp)、[客户端校验](../../src/slic3r/GUI/AIModelGenerationClient.cpp)、[OBJ/GLB载入](../../src/slic3r/GUI/AI/Model/ModelArtifact.cpp)、[候选导出](../../src/slic3r/GUI/AI/ModelGeneration/ModelGenerationBeautyExport.cpp)、[Orca适配器](../../src/slic3r/GUI/AI/Orca/OrcaWorkspaceAdapter.cpp)。
 
@@ -32,6 +33,16 @@
 从主窗口齿轮打开「设置 → 打印机」，选择目标机型及喷嘴直径。工作台耗材区显示当前配置的摘要。选择荣耀六色套装时，如果实体喷头不足，工作台给出容量和设置路径的文字提示。设置里的机型和喷嘴直径指向本机预设。喷头数是硬件能力，已装载实体耗材和叠色是工程配置。应用后载入目标预设的上次耗材和工艺，初次应用按原生默认配置。切回原规格时恢复其配置。
 
 工程按目标槽位重新核对材料和颜色。若目标缺少已用槽位，提示对应盘及引用位置。成功换机返回原工作台模型。用户在耗材区显式应用荣耀套装，之后按原流程切片。绑定旧机的耗材撤销记录在切回原机后恢复。界面控制和工程规则分别见[设置窗口](../../src/slic3r/GUI/Redesign/RedesignSettingsDialog.cpp)及[预设切换服务](../../src/slic3r/GUI/Redesign/PrinterSettingsService.cpp)。
+
+工作台按用户选中的套装校验打印机。人物六色在缺少有效原生分区时先准备分区，再继续人像配色。萌宠六色按模型颜色匹配套装的前五个模型槽，第六槽专供支撑。模型颜色资料准备成功后才切换到所选套装。[套装入口](../../src/slic3r/GUI/AI/ModelGeneration/PostGenerationWorkbenchView.cpp)
+
+人物六色在准备分区、等待续接和识别期间均可点击「取消优化」。恢复结束后可重新选择套装。
+
+工作台圆底座使用主体体积的默认耗材槽。预览确认了当前耗材绑定时取主体整面实际使用的最小槽号，去切片沿用主体导入后的默认槽。旧工作台记录的独立底座绑定仅用于格式校验，新记录保存主体配色。已有完整 3MF 工程照常恢复工程中保存的耗材。[底座准备](../../src/slic3r/GUI/AI/Orca/OrcaModelPreparation.cpp)
+
+在「去切片」的配色确认里选择「保留模型配色并去切片」，耗材应用成功后继续导入。工作台耗材区仍可单独试色。生成默认 AI 六色色卡时，减色优先合并相邻的浅色和近中性阴影，沿用已有的目标色数约束。原色对照保留原始外观。[导入交接](../../src/slic3r/GUI/AI/ModelGeneration/PostGenerationWorkbenchHost.cpp) · [自动色卡](../../src/slic3r/GUI/AI/ModelGeneration/PortraitNativePartition.cpp)
+
+擦拭塔生成和后续验证先在单盘坐标中使用相同精度计算塔足迹，验证时再平移到工程坐标。实际越过可打印区域、禁打区的塔仍会被拦截。[塔位置校验](../../src/libslic3r/Print.cpp)
 
 ## 质量检查能证明什么
 

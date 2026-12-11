@@ -48,8 +48,11 @@ public:
     PrinterDiscoveryStartResult request_discovery() const;
     PrinterDiscoveryBackendStatus discovery_status() const;
     std::string active_agent_id() const;
+    bool honor_forge_preset_active() const;
+    std::function<bool()> capture_discovery_scope() const;
     std::vector<PrinterWorkspaceDevice> devices() const;
     bool select_device(const std::string& id) const;
+    bool select_rediscovered_honor_device(const std::string& id, std::uint64_t request_id) const;
     OrcaPrintTargetSnapshot print_target_snapshot() const;
     bool review_print(wxWindow* parent, bool allow_unready_review = false) const;
     bool start_slice() const;

@@ -18,7 +18,14 @@ def load_product(root: Path) -> dict:
         raise ValueError("product.json version must be major.minor.patch")
     if type(build) is not int or not 0 <= build <= 65535 or any(int(part) > 65535 for part in version.split(".")):
         raise ValueError("product.json version components must be integers between 0 and 65535")
-    return {**data, "display_version": "V" + version, "file_version": f"{version}.{build}",
+    file_version = f"{version}.{build}"
+    display_version = file_version if build else "V" + version
+    if "version_suffix" in data:
+        suffix = data["version_suffix"]
+        if not isinstance(suffix, str) or not re.fullmatch(r"[a-z][a-z0-9]*", suffix):
+            raise ValueError("product.json version_suffix must start with a lowercase letter and contain only lowercase letters and digits")
+        display_version = f"V{file_version}_{suffix}"
+    return {**data, "display_version": display_version, "file_version": file_version,
             "exe": name + ".exe", "dll": name + ".dll", "pdb": name + ".pdb",
             "package_stem": name.replace(" ", "_"), "command": name.lower().replace(" ", "-")}
 

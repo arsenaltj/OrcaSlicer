@@ -74,6 +74,25 @@ TEST_CASE("Log snapshots export only current diagnostic logs and a readable mani
     REQUIRE(archive.at("logs/orca-ai-sidecar.log").find("TOKEN_VALUE")==std::string::npos);
     REQUIRE(archive.at("logs/orca-ai-sidecar.log").find("ai-456")!=std::string::npos);
 }
+TEST_CASE("Diagnostic exports include only generated smart slice snapshots from their dedicated directory", "[DiagnosticLogs]")
+{
+    LogsDirectory root;
+    root.put("log/smart-slicing/smart-slice-1796400000000-aabbccdd.json",
+             R"({"request_id":17,"layer_height":"0.16","print_host_token":"TOKEN_VALUE"})");
+    root.put("log/smart-slicing/unrelated.json", "unrelated");
+    root.put("log/other/smart-slice-1796400000000-aabbccdd.json", "wrong directory");
+    std::atomic_bool cancel{false};
+    const auto target = root.path / "smart-slice-diagnostics.zip";
+    const auto result = export_logs(root.path, target, "test-version", cancel);
+    REQUIRE(result.success);
+    CHECK(result.files.size() == 1);
+    const auto archive = unzip(target);
+    REQUIRE(archive.size() == 2);
+    const auto saved = nlohmann::json::parse(archive.at("logs/smart-slicing/smart-slice-1796400000000-aabbccdd.json"));
+    CHECK(saved.at("request_id") == 17);
+    CHECK(saved.at("layer_height") == "0.16");
+    CHECK(saved.at("print_host_token") == "<redacted>");
+}
 TEST_CASE("Running logs use a finite snapshot and late cancellation protects an existing archive", "[DiagnosticLogs]") {
     LogsDirectory root;root.put("log/current.log","first line\n");root.put("target.zip","original archive");
     fs::ofstream running(root.path/"log/current.log",std::ios::binary|std::ios::app);running<<"running line\n";running.flush();

@@ -1,0 +1,15 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="14.0482" height="14.5795" viewBox="0 0 14.0482 14.5795" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<g id="Group 421">
+<path id="Rectangle 58" d="M3.95823 3.44785H8.12488C11.0014 3.44785 13.3332 5.77969 13.3332 8.65616C13.3332 11.5326 11.0014 13.8645 8.12488 13.8645H3.95823" stroke-width="1.43" stroke-linecap="round" stroke="white"/>
+<g id="Rectangle 59">
+<use xlink:href="#stroke0_0_10" fill="white"/>
+<mask id="stroke1_0_10" fill="white">
+<use xlink:href="#stroke0_0_10"/>
+</mask>
+<path d="M4.68756 4.16662H0.822013C0.534665 4.16662 0.399634 3.81146 0.614401 3.62056L4.16745 0.462291C4.36898 0.283152 4.68756 0.426216 4.68756 0.695856V4.16662Z" stroke-width="2.53124" stroke="white" mask="url(#stroke1_0_10)"/>
+</g>
+</g>
+<defs>
+<path id="stroke0_0_10" d="M4.68756 0.695855C4.68756 0.426216 4.36898 0.283152 4.16745 0.462291L0.614401 3.62056C0.399634 3.81146 0.534665 4.16662 0.822013 4.16662H4.68756V0.695855Z"/>
+</defs>
+</svg>

@@ -233,28 +233,52 @@ TEST_CASE("Preview cards fill their sizing budget proportionally and center in t
           "[AdvancedCreation][AdvancedPreviewLayout]")
 {
     using namespace Slic3r::GUI;
-    const wxSize viewport = GENERATE(wxSize(900, 950), wxSize(600, 451), wxSize(275, 811));
-    const wxSize available(viewport.x, viewport.y - 8);
-    const auto single = center_design_preview(viewport, fit_design_preview(available, {548, 740}));
+    const wxSize viewport = GENERATE(wxSize(900, 950), wxSize(600, 451), wxSize(275, 811), wxSize(900, 951));
+    constexpr int vertical_inset = 12;
+    const auto single = design_preview_single(viewport, {548, 740}, vertical_inset);
     CHECK(wxRect(wxPoint{}, viewport).Contains(single));
-    CHECK(single.height <= available.y);
-    CHECK(single.width <= 548);
-    CHECK(single.height <= 740);
+    CHECK(single.GetTop() >= vertical_inset);
+    CHECK(viewport.y - single.GetBottom() - 1 >= vertical_inset);
     CHECK(std::abs(single.width * 740 - single.height * 548) <= 740);
     CHECK(std::abs(single.GetTop() - (viewport.y - single.GetBottom() - 1)) <= 1);
 
-    const auto grid = design_preview_grid(viewport, available.y, {260, 350}, 8);
+    const auto grid = design_preview_grid(viewport, {260, 350}, vertical_inset, 8);
     for (const auto& card : grid) {
         CHECK(wxRect(wxPoint{}, viewport).Contains(card));
         CHECK(card.GetSize() == grid.front().GetSize());
-        CHECK(card.width <= 260);
-        CHECK(card.height <= 350);
         CHECK(std::abs(card.width * 350 - card.height * 260) <= 350);
     }
     CHECK(grid[1].GetLeft() - grid[0].GetRight() - 1 == 8);
     CHECK(grid[2].GetTop() - grid[0].GetBottom() - 1 == 8);
-    CHECK(grid.back().GetBottom() - grid.front().GetTop() + 1 <= available.y);
+    CHECK(grid.front().GetTop() >= vertical_inset);
+    CHECK(viewport.y - grid.back().GetBottom() - 1 >= vertical_inset);
     CHECK(std::abs(grid.front().GetTop() - (viewport.y - grid.back().GetBottom() - 1)) <= 1);
+    CHECK(std::abs(grid.front().GetLeft() - (viewport.x - grid.back().GetRight() - 1)) <= 1);
+    if (viewport.x == 900) {
+        CHECK(single.height == viewport.y - 2 * vertical_inset);
+        CHECK(single.width > 548);
+        CHECK(grid.front().width > 260);
+        CHECK(grid.front().height > 350);
+    }
+    if (viewport.x == 275) {
+        CHECK(single.width == viewport.x);
+        CHECK(grid.back().GetRight() - grid.front().GetLeft() + 1 >= viewport.x - 1);
+    }
+}
+
+TEST_CASE("Preview layout remains within a viewport smaller than its normal spacing",
+          "[AdvancedCreation][AdvancedPreviewLayout]")
+{
+    using namespace Slic3r::GUI;
+    const wxSize viewport(3, 4);
+    const auto single = design_preview_single(viewport, {548, 740}, 12);
+    const auto grid = design_preview_grid(viewport, {260, 350}, 12, 8);
+    const wxRect bounds(wxPoint{}, viewport);
+    CHECK(bounds.Contains(single));
+    for (const auto& card : grid)
+        CHECK(bounds.Contains(card));
+    CHECK_FALSE(grid[0].Intersects(grid[1]));
+    CHECK_FALSE(grid[0].Intersects(grid[2]));
 }
 
 TEST_CASE("The thumbnail strip stays inside a narrow preview and leaves the star clickable",
@@ -2559,6 +2583,36 @@ TEST_CASE("Late cache failures cannot change a newer local or model command and 
     }
 }
 
+TEST_CASE("Advanced input tabs share their draft but validate and snapshot only the selected inputs", "[AdvancedCreation][AdvancedDraftInput]")
+{
+    Session session;
+    REQUIRE(session.select_input_mode(InputMode::Image));
+    CHECK(session.input_rejection() == "missing_front");
+    REQUIRE(session.set_upload(ViewId::Front, "front.png"));
+    auto design = session.draft().design;
+    design.prompt = "Round box";
+    REQUIRE(session.set_design_draft(design));
+    CHECK(session.input_rejection().empty());
+    CHECK(session.design_input().design.prompt.empty());
+    CHECK(session.design_input().uploads[0] == "front.png");
+    const auto old_command = session.command_context();
+    REQUIRE(session.select_input_mode(InputMode::Text));
+    CHECK_FALSE(session.matches_command(old_command, false));
+    CHECK(session.input_rejection().empty());
+    CHECK(session.design_input().uploads[0].empty());
+    CHECK(session.design_input().design.prompt == "Round box");
+    CHECK(session.all_design_views().size() == 4);
+    REQUIRE(session.select_input_mode(InputMode::ImageText));
+    CHECK(session.design_input().uploads[0] == "front.png");
+    CHECK(session.design_input().design.prompt == "Round box");
+    design.prompt = " \t ";
+    REQUIRE(session.set_design_draft(design));
+    CHECK(session.input_rejection() == "missing_description");
+    CHECK_FALSE(session.draft().uploads[0].empty());
+    session.new_creation();
+    CHECK(session.input_mode() == InputMode::Image);
+}
+
 TEST_CASE("A late verified image preserves a new creation and its initial guidance",
           "[AdvancedCreation][Advanced2DPreview][AdvancedImageRefresh][AdvancedInitialGuidance][Regression]")
 {
@@ -3747,5 +3801,443 @@ TEST_CASE("Model selection entry rejects initial and reset creations without pre
     probe.drain();
     CHECK(probe.count("/model-plans") == 0);
     CHECK(probe.count("/model-jobs") == 0);
+    host.shutdown();
+}
+
+TEST_CASE("Accepted text results are usable with a pending reference replacement", "[AdvancedCreation][PR104Regression]")
+{
+    auto session = ready_session();
+    REQUIRE(session.set_upload(ViewId::Front, "replacement.png", true));
+    REQUIRE(session.select_input_mode(InputMode::Text));
+    auto response = complete_group();
+    response.revision++;
+    response.latest_submitted_input_mode = "text";
+    for (std::size_t i = 1; i < response.views.size(); ++i) response.views[i] = {};
+    auto& front = response.views[0];
+    front.version_id = "front-text-v2";
+    front.operation_id = "text-operation";
+    front.version_operation_id = front.operation_id;
+    front.attempt_state = "succeeded";
+    auto stale = response;
+    stale.views[0].version_operation_id = "other-operation";
+    session.defer_uploads_for_text("text-operation", session.draft().upload_revisions, {true, false, false, false});
+    REQUIRE(session.apply_snapshot(stale, session.context()));
+    CHECK(session.effective_model_views().empty());
+    response.revision++;
+    REQUIRE(session.apply_snapshot(response, session.context()));
+    CHECK(session.effective_model_views() == std::vector<ViewId>{ViewId::Front});
+    CHECK(session.draft().uploads[0] == "replacement.png");
+    CHECK(session.has_deferred_uploads());
+    Session restored;
+    REQUIRE(restored.apply_snapshot(response, restored.begin_open(response.id), true));
+    restored.restore_local_draft(session.local_draft());
+    CHECK(restored.effective_model_views() == std::vector<ViewId>{ViewId::Front});
+    REQUIRE(restored.set_upload(ViewId::Front, "another.png", true));
+    CHECK(restored.effective_model_views().empty());
+}
+
+TEST_CASE("A new pure text attempt preserves the verified design until a new image is usable", "[AdvancedCreation][Regression]")
+{
+    const auto state = GENERATE("failed", "stopped", "succeeded");
+    const Capabilities capabilities {true, true, true, true, true};
+    const HostGuards guards {true, true, true};
+    auto session = ready_session();
+    REQUIRE(session.set_upload(ViewId::Front, "replacement.png", true));
+    REQUIRE(session.select_input_mode(InputMode::Text));
+    auto a = complete_group();
+    ++a.revision;
+    auto& published = a.views[0];
+    published.version_id = "front-a";
+    published.operation_id = published.version_operation_id = "operation-a";
+    published.pure_text_version = true;
+    published.attempt_state = "succeeded";
+    session.defer_uploads_for_text("operation-a", session.draft().upload_revisions, {true, false, false, false});
+    REQUIRE(session.apply_snapshot(a, session.context()));
+    REQUIRE(session.group()->views[0].version_id == "front-a");
+
+    auto b = a;
+    ++b.revision;
+    b.active_operation_id = "operation-b";
+    auto& front = b.views[0];
+    front.operation_id = "operation-b";
+    front.attempt_state = "submitting";
+    session.defer_uploads_for_text("operation-b", session.draft().upload_revisions, {true, false, false, false});
+    REQUIRE(session.apply_snapshot(b, session.context()));
+    CHECK(session.group()->views[0].version_id == "front-a");
+    CHECK(session.group()->views[0].attempt_state == "submitting");
+
+    ++b.revision;
+    b.active_operation_id.clear();
+    front.attempt_state = state;
+    if (std::string_view(state) == "succeeded") {
+        front.canonical_version_id = "front-b";
+        front.version_id = "front-b";
+        front.version_operation_id = "operation-b";
+        auto pending = b;
+        pending.views[0].asset_pending = true;
+        pending.views[0].usable = false;
+        REQUIRE(session.apply_snapshot(pending, session.context()));
+        CHECK(session.group()->views[0].version_id == "front-a");
+        CHECK(session.model_selection_entry_eligibility(capabilities, guards).model_reason == "missing_current_view");
+    }
+    REQUIRE(session.apply_snapshot(b, session.context()));
+    CHECK(session.group()->views[0].version_id == (std::string_view(state) == "succeeded" ? "front-b" : "front-a"));
+    CHECK(session.model_selection_entry_eligibility(capabilities, guards).generate_model);
+}
+
+TEST_CASE("A partial text retry updates only its affected view bindings", "[AdvancedCreation][Regression]")
+{
+    auto session = ready_session();
+    REQUIRE(session.set_upload(ViewId::Front, "front-reference.png", true));
+    REQUIRE(session.set_upload(ViewId::Left, "left-reference.png", true));
+    const auto revisions = session.draft().upload_revisions;
+    session.defer_uploads_for_text("initial-text", revisions, {true, true, false, false});
+    auto group = complete_group();
+    ++group.revision;
+    auto& front = group.views[0];
+    front.version_id = "text-front";
+    front.operation_id = front.version_operation_id = "initial-text";
+    // Use a response without the optional provenance to prove the initial binding survives.
+    REQUIRE(session.apply_snapshot(group, session.context()));
+    REQUIRE(session.group()->views[0].usable);
+    session.defer_uploads_for_text("retry-left", revisions, {false, true, false, false});
+    ++group.revision;
+    group.views[1] = {};
+    group.views[1].operation_id = "retry-left";
+    group.views[1].attempt_state = "failed";
+    REQUIRE(session.apply_snapshot(group, session.context()));
+    CHECK(session.group()->views[0].version_id == "text-front");
+    CHECK(session.group()->views[1].attempt_state == "failed");
+    CHECK(session.local_draft().deferred_text_operations[0] == "initial-text");
+    CHECK(session.local_draft().deferred_text_operations[1] == "retry-left");
+}
+
+TEST_CASE("Affected history reopens only the verified text version of the current view", "[AdvancedCreation][Regression]")
+{
+    auto group = complete_group();
+    auto& front = group.views[0];
+    front.version_id = "old-text-front";
+    front.version_operation_id = "published-a";
+    front.operation_id = "stopped-b";
+    front.attempt_state = "stopped";
+    const auto evidence = GENERATE("verified", "wrong-source", "invalidated", "missing-file");
+    front.pure_text_version = std::string_view(evidence) != "wrong-source";
+    if (std::string_view(evidence) == "missing-file") {
+        front.usable = false;
+        front.asset_pending = true;
+    }
+    auto local = ready_session().local_draft();
+    local.dirty = true;
+    local.input.uploads[0] = "local-reference.png";
+    local.invalidated_uploads[0] = true;
+    local.deferred_text_operations[0] = "stopped-b";
+    if (std::string_view(evidence) == "invalidated") local.invalidated_versions[0] = front.version_id;
+    Session session;
+    REQUIRE(session.apply_snapshot(group, session.begin_open(group.id), true));
+    session.restore_local_draft(local);
+    const bool expected = std::string_view(evidence) == "verified";
+    CHECK(session.group()->views[0].usable == expected);
+    const Capabilities capabilities {true, true, true, true, true};
+    const HostGuards guards {true, true, true};
+    CHECK(session.model_selection_entry_eligibility(capabilities, guards).generate_model == expected);
+    CHECK(session.draft().uploads[0] == "local-reference.png");
+}
+
+TEST_CASE("Advanced whole-input descriptions use service whitespace rules and retain the raw draft", "[AdvancedCreation][PR104Regression]")
+{
+    const auto mode = GENERATE(InputMode::Text, InputMode::ImageText);
+    Session session;
+    REQUIRE(session.select_input_mode(mode));
+    REQUIRE(session.set_upload(ViewId::Front, "front.png"));
+    auto draft = session.draft().design;
+    draft.prompt = u8" \n\u3000Rounded object\u00a0\r\n";
+    REQUIRE(session.set_design_draft(draft));
+    CHECK(session.input_rejection().empty());
+    CHECK(session.design_input().design.prompt == "Rounded object");
+    CHECK(session.draft().design.prompt == draft.prompt);
+    draft.prompt = u8"\u3000\u00a0\n";
+    REQUIRE(session.set_design_draft(draft));
+    CHECK(session.input_rejection() == "missing_description");
+    CHECK(session.all_design_views().empty());
+    draft.prompt = " " + std::string(1999, 'x');
+    REQUIRE(session.set_design_draft(draft));
+    CHECK(session.input_rejection().empty());
+    draft.prompt += ' ';
+    REQUIRE(session.set_design_draft(draft));
+    CHECK(session.input_rejection() == "prompt_too_long");
+}
+
+static void check_first_advanced_submission(InputMode mode, const std::string& failure)
+{
+    using Slic3r::GUI::AdvancedCreationFeatureHost;
+    using Json = nlohmann::json;
+    CAPTURE(input_mode_name(mode), failure);
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    ScopedTemporaryDir temporary {"orca-pr104-receipt"};
+    ScopedEnvVar output("ORCASLICER_AI_OUTPUT_DIR", temporary.path().string());
+    if (!wxImage::FindHandler(wxBITMAP_TYPE_PNG)) wxImage::AddHandler(new wxPNGHandler());
+    wxImage image(128, 128);
+    image.SetRGB(wxRect(0, 0, 128, 128), 90, 60, 40);
+    const auto reference = temporary.path() / "reference.png";
+    REQUIRE(image.SaveFile(reference.string(), wxBITMAP_TYPE_PNG));
+    AdvancedHttpProbe probe;
+    probe.held_suffixes = {"/groups"};
+    auto host = std::make_unique<AdvancedCreationFeatureHost>(nullptr, probe.endpoint());
+    REQUIRE(host->session().select_input_mode(mode));
+    REQUIRE(host->session().set_upload(ViewId::Front, reference.string(), true));
+    auto draft = host->session().draft().design;
+    draft.prompt = "Preserve this description";
+    REQUIRE(host->session().set_design_draft(draft));
+    host->set_service_available(true);
+    const bool eligible = probe.until([&] { return host->eligibility().generate_design; });
+    INFO(host->eligibility().design_reason);
+    INFO(host->message());
+    REQUIRE(eligible);
+    host->generate_design([](const Json&) { return true; });
+    REQUIRE(probe.until([&] { return probe.count("/groups") == 1; }));
+    const auto create = probe.at("/groups");
+    const auto& payload = probe.requests[create].payload;
+    auto group = host_test_group(990);
+    if (payload.is_string()) {
+        const auto data = payload.get<std::string>();
+        const auto field = data.find("name=\"request_id\"");
+        REQUIRE(field != std::string::npos);
+        const auto value = data.find("\r\n\r\n", field);
+        REQUIRE(value != std::string::npos);
+        group.id = data.substr(value + 4, 36);
+    } else {
+        group.id = payload.at("request_id").get<std::string>();
+    }
+    group.saved_draft = host->session().design_input().design;
+    group.initial_input = group.saved_draft;
+    auto group_payload = advanced_history_draft_response(group);
+    group_payload["group"]["latest_submitted_input_mode"] = input_mode_name(mode);
+    if (mode == InputMode::Image) {
+        const auto asset = host_test_group(991).id;
+        boost::filesystem::ifstream stream(reference, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+        unsigned char digest[EVP_MAX_MD_SIZE]; unsigned length = 0;
+        REQUIRE(EVP_Digest(bytes.data(), bytes.size(), digest, &length, EVP_sha256(), nullptr) == 1);
+        std::string hash;
+        for (unsigned i = 0; i < length; ++i) {
+            hash += "0123456789abcdef"[digest[i] >> 4];
+            hash += "0123456789abcdef"[digest[i] & 15];
+        }
+        group_payload["group"]["uploads"]["front"] = {{"asset_id", asset}, {"sha256", hash}};
+        const auto cached = Slic3r::GUI::AdvancedMultiviewClient::asset_path(temporary.path() / "advanced-cache", group.id, asset);
+        boost::filesystem::create_directories(cached.parent_path());
+        boost::filesystem::copy_file(reference, cached);
+    }
+    const auto group_path = "/groups/" + group.id;
+    probe.held_suffixes.push_back(group_path);
+    probe.reply(create, group_payload);
+    REQUIRE(probe.until([&] { return probe.count("/plans") == 1; }));
+    const auto plan_request = probe.at("/plans");
+    const auto intent = probe.requests[plan_request].payload;
+    const auto operation = intent.at("command_id").get<std::string>();
+    const auto targets = mode == InputMode::Image ? Json::array({"front"}) : Json::array({"front", "left", "back", "right"});
+    Json uploads {{"front", nullptr}, {"left", nullptr}, {"back", nullptr}, {"right", nullptr}};
+    if (mode == InputMode::Image) uploads["front"] = {{"asset_id", host_test_group(991).id}};
+    const Json plan {{"id", operation}, {"group_id", group.id}, {"kind", "initial"},
+        {"expected_group_revision", intent.at("expected_group_revision")}, {"targets", targets},
+        {"design_request", intent.at("design_request")}, {"draft", AdvancedMultiviewClient::design_json(group.saved_draft)},
+        {"frozen", {{"source", mode == InputMode::Image ? "image" : "text"}, {"uploads", uploads},
+                     {"input_epoch", group.input_epoch}, {"design_targets", targets}}},
+        {"confirmation_fingerprint", std::string(64, 'e')}};
+    if (failure == "storage") {
+        const auto journal = temporary.path() / "advanced-cache" / "pending-submissions";
+        boost::filesystem::create_directories(journal.parent_path());
+        boost::filesystem::ofstream file(journal);
+        file << "blocked";
+    }
+    probe.reply(plan_request, {{"plan", plan}});
+    if (failure == "storage") {
+        REQUIRE(probe.until([&] { return !host->command_pending(); }));
+        CHECK(probe.count("/operations") == 0);
+        CHECK_FALSE(host->has_pending_receipt());
+        CHECK(host->session().draft().design.prompt == draft.prompt);
+        CHECK(host->session().draft().uploads[0] == reference.string());
+        host->shutdown();
+        return;
+    }
+    REQUIRE(probe.until([&] { return probe.count("/operations") == 1; }));
+    if (failure == "normal" || failure == "first-read") {
+        probe.reply(probe.at("/operations"), {{"operation", {{"id", operation}, {"group_id", group.id},
+            {"design_request", intent.at("design_request")}}}});
+        REQUIRE(probe.until([&] { return probe.count(group_path) == 1; }));
+        probe.reply(probe.at(group_path), failure == "normal" ? group_payload : Json::object(), failure != "normal");
+    } else {
+        probe.reply(probe.at("/operations"), Json::object(), true);
+    }
+    if (failure != "normal") {
+        REQUIRE(probe.until([&] { return host->has_pending_receipt() && !host->command_pending(); }));
+        if (failure == "restart") {
+            host->shutdown();
+            host = std::make_unique<AdvancedCreationFeatureHost>(nullptr, probe.endpoint());
+            host->set_service_available(true);
+        }
+        REQUIRE(probe.until([&] {
+            host->reconcile_submission();
+            return probe.count("/reconcile") == 1;
+        }));
+        probe.reply(probe.at("/reconcile"), {{"accepted", true}, {"group", group_payload.at("group")},
+            {"operation", {{"id", operation}, {"group_id", group.id}, {"design_request", intent.at("design_request")}}}});
+    }
+    REQUIRE(probe.until([&] { return !host->has_pending_receipt(); }));
+    REQUIRE(host->session().group());
+    CHECK(host->session().group()->id == group.id);
+    CHECK(host->session().input_mode() == mode);
+    CHECK(host->session().draft().design.prompt == draft.prompt);
+    if (mode == InputMode::Text) CHECK(host->session().draft().uploads[0] == reference.string());
+    CHECK(probe.count("/operations") == 1);
+    host->shutdown();
+}
+
+TEST_CASE("First image submission reconciles a lost response and retains the description", "[AdvancedCreation][PR104Regression]")
+{
+    check_first_advanced_submission(InputMode::Image, "acceptance");
+}
+
+TEST_CASE("First text submission reconciles a failed snapshot read and retains the reference", "[AdvancedCreation][PR104Regression]")
+{
+    check_first_advanced_submission(InputMode::Text, "first-read");
+}
+
+TEST_CASE("First text submission can recover the reference draft in a new host", "[AdvancedCreation][PR104Regression]")
+{
+    check_first_advanced_submission(InputMode::Text, "restart");
+}
+
+TEST_CASE("First submission retains its draft when the recovery journal cannot be written", "[AdvancedCreation][PR104Regression]")
+{
+    check_first_advanced_submission(InputMode::Text, "storage");
+}
+
+TEST_CASE("Normal first submission and reconciliation use the same draft restoration", "[AdvancedCreation][PR104Regression]")
+{
+    check_first_advanced_submission(InputMode::Image, "normal");
+}
+
+TEST_CASE("Advanced whole-input plan rejects changed descriptions and reference identities", "[AdvancedCreation][PR104Regression]")
+{
+    using Slic3r::GUI::AdvancedMultiviewClient;
+    using Json = nlohmann::json;
+    const auto group = host_test_group(999).id;
+    const auto front = host_test_group(998).id;
+    const auto operation = host_test_group(997).id;
+    const std::array<std::string,4> assets {front, {}, {}, {}};
+    const Json request {{"command_id", operation}, {"kind", "edit"}, {"expected_group_revision", 4},
+        {"prompt", "Round box"}, {"design_request", {{"version", 1}, {"scope", "all_inputs"}, {"input_mode", "image_text"}}}};
+    const Json plan {{"id", operation}, {"group_id", group}, {"kind", "edit"}, {"expected_group_revision", 4},
+        {"targets", Json::array({"front"})}, {"design_request", request.at("design_request")}, {"draft", {{"prompt", "Round box"}}},
+        {"frozen", {{"source", "image"}, {"uploads", {{"front", {{"asset_id", front}}}, {"left", nullptr}, {"back", nullptr}, {"right", nullptr}}}}}};
+    CHECK(AdvancedMultiviewClient::design_plan_matches(plan, request, group, {ViewId::Front}, assets));
+    auto changed = plan;
+    changed["draft"]["prompt"] = "Changed box";
+    CHECK_FALSE(AdvancedMultiviewClient::design_plan_matches(changed, request, group, {ViewId::Front}, assets));
+    changed = plan;
+    changed["frozen"]["uploads"]["front"]["asset_id"] = group;
+    CHECK_FALSE(AdvancedMultiviewClient::design_plan_matches(changed, request, group, {ViewId::Front}, assets));
+    changed = plan;
+    changed["design_request"]["input_mode"] = "image";
+    CHECK_FALSE(AdvancedMultiviewClient::design_plan_matches(changed, request, group, {ViewId::Front}, assets));
+    changed = plan;
+    changed["targets"].push_back("left");
+    CHECK_FALSE(AdvancedMultiviewClient::design_plan_matches(changed, request, group, {ViewId::Front}, assets));
+    auto legacy_request = request;
+    legacy_request["design_request"].erase("input_mode");
+    changed = plan;
+    changed["design_request"] = legacy_request.at("design_request");
+    changed.erase("frozen");
+    CHECK(AdvancedMultiviewClient::design_plan_matches(changed, legacy_request, group, {ViewId::Front}));
+}
+
+TEST_CASE("A deferred reference stays local through saving and reopening a completed text operation", "[AdvancedCreation][PR104Regression]")
+{
+    using Slic3r::GUI::AdvancedCreationFeatureHost;
+    using Slic3r::GUI::AdvancedMultiviewClient;
+    using Json = nlohmann::json;
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    ScopedTemporaryDir temporary {"orca-pr104-deferred-reference"};
+    ScopedEnvVar output("ORCASLICER_AI_OUTPUT_DIR", temporary.string());
+    if (!wxImage::FindHandler(wxBITMAP_TYPE_PNG)) wxImage::AddHandler(new wxPNGHandler());
+    wxImage image(128, 128);
+    image.SetRGB(wxRect(0, 0, 128, 128), 90, 60, 40);
+    const auto reference = temporary.path() / "replacement.png";
+    REQUIRE(image.SaveFile(reference.string(), wxBITMAP_TYPE_PNG));
+    auto group = host_test_group(982);
+    const auto version = host_test_group(983).id;
+    const auto group_path = "/groups/" + group.id;
+    const auto asset_path = AdvancedMultiviewClient::asset_path(temporary.path() / "advanced-cache", group.id, version);
+    boost::filesystem::create_directories(asset_path.parent_path());
+    boost::filesystem::copy_file(reference, asset_path);
+    boost::filesystem::ifstream stream(reference, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    unsigned char digest[EVP_MAX_MD_SIZE]; unsigned length = 0;
+    REQUIRE(EVP_Digest(bytes.data(), bytes.size(), digest, &length, EVP_sha256(), nullptr) == 1);
+    std::string hash;
+    for (unsigned i = 0; i < length; ++i) {
+        hash += "0123456789abcdef"[digest[i] >> 4];
+        hash += "0123456789abcdef"[digest[i] & 15];
+    }
+    AdvancedHttpProbe probe;
+    probe.held_suffixes = {group_path, "/name", "/inputs"};
+    AdvancedCreationFeatureHost host(nullptr, probe.endpoint());
+    REQUIRE(host.session().apply_snapshot(group, host.session().begin_open(group.id), true));
+    host.set_service_available(true);
+    REQUIRE(probe.until([&] { return host.eligibility().generate_design; }));
+    REQUIRE(host.session().set_upload(ViewId::Front, reference.string(), true));
+    REQUIRE(host.session().select_input_mode(InputMode::Text));
+    host.changed();
+    host.generate_design([](const Json&) { return true; });
+    REQUIRE(probe.until([&] { return probe.count("/plans") == 1; }));
+    const auto request = probe.requests[probe.at("/plans")].payload;
+    const auto operation = request.at("command_id").get<std::string>();
+    const auto intent = request.at("design_request");
+    REQUIRE(intent.at("input_mode") == "text");
+    CHECK(probe.count("/inputs") == 0);
+    const auto targets = Json::array({"front", "left", "back", "right"});
+    const Json plan {{"id", operation}, {"group_id", group.id}, {"kind", "edit"},
+        {"expected_group_revision", group.revision}, {"targets", targets}, {"design_request", intent},
+        {"draft", AdvancedMultiviewClient::design_json(group.saved_draft)}, {"confirmation_fingerprint", std::string(64, 'a')},
+        {"frozen", {{"input_epoch", group.input_epoch}, {"design_targets", targets}, {"source", "text"},
+            {"uploads", {{"front", nullptr}, {"left", nullptr}, {"back", nullptr}, {"right", nullptr}}}}}};
+    probe.reply(probe.at("/plans"), {{"plan", plan}});
+    REQUIRE(probe.until([&] { return probe.count("/operations") == 1; }));
+    probe.reply(probe.at("/operations"), {{"operation", {{"id", operation}, {"group_id", group.id}, {"design_request", intent}}}});
+    REQUIRE(probe.until([&] { return probe.count(group_path) == 1; }));
+    group.revision++;
+    auto value = advanced_history_draft_response(group);
+    value["group"]["latest_submitted_input_mode"] = "text";
+    value["group"]["views"]["front"] = {{"current_version_id", version},
+        {"current", {{"id", version}, {"sha256", hash}, {"operation_id", operation}}},
+        {"latest_attempt", {{"operation_id", operation}, {"state", "succeeded"}}}};
+    probe.reply(probe.at(group_path), value);
+    REQUIRE(probe.until([&] { return !host.has_pending_receipt(); }));
+    REQUIRE(host.session().group()->views[0].version_id == version);
+    CHECK(host.session().effective_model_views() == std::vector<ViewId>{ViewId::Front});
+    host.changed();
+    const auto autosave_time = std::chrono::steady_clock::now() + std::chrono::milliseconds(800);
+    while (std::chrono::steady_clock::now() < autosave_time) probe.pump();
+    CHECK(probe.count("/inputs") == 0);
+    host.rename_group(group.id, group.revision, "Text design");
+    REQUIRE(probe.until([&] { return probe.count("/name") == 1; }));
+    CHECK(probe.count("/inputs") == 0);
+    probe.reply(probe.at("/name"), value);
+    REQUIRE(probe.until([&] { return host.eligibility().generate_design; }));
+    host.open_group(group.id);
+    REQUIRE(probe.until([&] { return probe.count(group_path) == 2; }));
+    probe.reply(probe.at(group_path, 1), value);
+    REQUIRE(probe.until([&] { return !host.command_pending() && host.session().group()->views[0].usable; }));
+    CHECK(host.session().group()->views[0].version_id == version);
+    CHECK(host.session().draft().uploads[0] == reference.string());
+    CHECK(probe.count("/inputs") == 0);
+    host.session().select_input_mode(InputMode::Image);
+    REQUIRE(probe.until([&] { return host.eligibility().generate_design; }));
+    host.generate_design([](const Json&) { return false; });
+    REQUIRE(probe.until([&] { return probe.count("/inputs") == 1; }));
+    CHECK(probe.count("/operations") == 1);
     host.shutdown();
 }

@@ -598,6 +598,7 @@ ModelVolumeType type_from_string(const std::string &s)
         _3MF_Importer();
         ~_3MF_Importer();
 
+        bool external_geometry = false;
         bool load_model_from_file(const std::string& filename, Model& model, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, bool check_version);
         unsigned int version() const { return m_version; }
 
@@ -944,7 +945,7 @@ ModelVolumeType type_from_string(const std::string &s)
                 for (const Metadata& metadata : obj_metadata->second.metadata) {
                     if (metadata.key == "name")
                         model_object->name = metadata.value;
-                    else
+                    else if (!external_geometry || metadata.key == "extruder")
                         model_object->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
                 }
 
@@ -2263,7 +2264,8 @@ ModelVolumeType type_from_string(const std::string &s)
                 else if (metadata.key == SOURCE_IN_METERS)
                     volume->source.is_converted_from_meters = metadata.value == "1";
                 else
-                    volume->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
+                    if (!external_geometry || metadata.key == "extruder")
+                        volume->config.set_deserialize(metadata.key, metadata.value, config_substitutions);
             }
 
             // Missing or unknown seam modes retain the ordinary modifier fallback.
@@ -3347,7 +3349,7 @@ static void handle_legacy_project_loaded(unsigned int version_project_file, Dyna
     }
 }
 
-bool load_3mf(const char* path, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, Model* model, bool check_version)
+bool load_3mf(const char* path, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, Model* model, bool check_version, bool external_geometry)
 {
     if (path == nullptr || model == nullptr)
         return false;
@@ -3355,9 +3357,11 @@ bool load_3mf(const char* path, DynamicPrintConfig& config, ConfigSubstitutionCo
     // All import should use "C" locales for number formatting.
     CNumericLocalesSetter locales_setter;
     _3MF_Importer         importer;
+    importer.external_geometry = external_geometry;
     bool res = importer.load_model_from_file(path, *model, config, config_substitutions, check_version);
     importer.log_errors();
-    handle_legacy_project_loaded(importer.version(), config);
+    if (!external_geometry)
+        handle_legacy_project_loaded(importer.version(), config);
     return res;
 }
 

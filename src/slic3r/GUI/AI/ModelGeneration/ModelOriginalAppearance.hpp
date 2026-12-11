@@ -158,11 +158,19 @@ inline bool load_carrier(const boost::filesystem::path& path, const std::string&
     ObjInfo appearance;
     AI::ModelArtifactTextureSurface texture;
     std::string load_error;
-    if (!AI::load_model_artifact(path, mesh, appearance, load_error, canceled, &texture) || mesh.empty()) {
+    const auto read = [&](bool preserve_mesh) {
+        return AI::load_model_artifact(path, mesh, appearance, load_error, canceled, &texture,
+            nullptr, preserve_mesh) && !mesh.empty();
+    };
+    if (!read(true)) {
         error = load_error.empty() ? "无法读取原始配色证据。" : load_error;
         return false;
     }
-    if (AI::SurfaceSelectionPersistence::topology_fingerprint(mesh.its) != expected_topology) {
+    // Older references may bind to OBJ's normalized winding. Accept only the
+    // topology the record actually binds, for either reader mode.
+    if (AI::SurfaceSelectionPersistence::topology_fingerprint(mesh.its) != expected_topology &&
+        (AI::model_artifact_format(path) != "obj" || !read(false) ||
+         AI::SurfaceSelectionPersistence::topology_fingerprint(mesh.its) != expected_topology)) {
         error = "原始配色证据与当前模型拓扑不匹配。";
         return false;
     }

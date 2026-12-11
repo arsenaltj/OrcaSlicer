@@ -8,8 +8,11 @@
 #include <wx/dcbuffer.h>
 #include <wx/dcmemory.h>
 #include <wx/dcgraph.h>
+#include <wx/graphics.h>
 #include <wx/region.h>
 #include <wx/slider.h>
+#include <wx/sizer.h>
+#include <wx/statbmp.h>
 #include <wx/stattext.h>
 #include <wx/tglbtn.h>
 #include <wx/timer.h>
@@ -24,11 +27,18 @@
 #ifdef __WXMSW__
 #include <wx/msw/dc.h>
 #include <wx/msw/wrapcctl.h>
+#include <wx/msw/wrapwin.h>
 #endif
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
 
 namespace Slic3r::GUI {
+
+inline const wxColour workbench_overview_card_fill(22, 22, 24);
+inline const wxColour workbench_overview_history_fill(17, 17, 19);
+inline constexpr int workbench_overview_settings_width = 344;
+inline constexpr int workbench_overview_panel_gap = 12;
+inline constexpr int workbench_overview_history_width = 284;
 
 // Reused result-page controls retain their original appearance after a
 // temporary workbench dialog closes. Color swatches keep their actual colors.
@@ -334,6 +344,20 @@ public:
     }
 };
 
+// A child HWND over the GL canvas must let the canvas show through its corners.
+inline void clip_workbench_corners(wxWindow* window, int radius_dip)
+{
+#ifdef __WXMSW__
+    const wxSize size = window->GetSize();
+    if (!window->GetHandle() || size.x <= 0 || size.y <= 0) return;
+    const int diameter = std::min({2 * window->FromDIP(radius_dip), size.x, size.y});
+    if (diameter <= 0) return;
+    HRGN region = ::CreateRoundRectRgn(0, 0, size.x, size.y, diameter, diameter);
+    if (region && !::SetWindowRgn(static_cast<HWND>(window->GetHandle()), region, TRUE))
+        ::DeleteObject(region);
+#endif
+}
+
 class WorkbenchPaintedPanel final : public wxPanel {
 public:
     WorkbenchPaintedPanel(wxWindow* parent, const wxColour& fill, int radius_dip = 0,
@@ -347,11 +371,12 @@ public:
         SetDoubleBuffered(true);
 #endif
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
-            const wxColour outside = m_radius_dip > 0 && GetParent()
-                ? GetParent()->GetBackgroundColour() : m_fill;
-            dc.SetBackground(wxBrush(outside));
-            dc.Clear();
+            wxAutoBufferedPaintDC buffer(this);
+            const wxColour outside = m_canvas_overlay ? wxColour(32, 32, 37) :
+                m_radius_dip > 0 && GetParent() ? GetParent()->GetBackgroundColour() : m_fill;
+            buffer.SetBackground(wxBrush(outside));
+            buffer.Clear();
+            wxGCDC dc(buffer);
             const wxRect bounds = GetClientRect();
             if (bounds.IsEmpty()) return;
             dc.SetBrush(wxBrush(m_fill));
@@ -371,8 +396,16 @@ public:
     }
     bool HasTransparentBackground() override { return false; }
     const wxColour& fill_colour() const { return m_fill; }
+    void clip_to_canvas() {
+        m_canvas_overlay = true;
+        const auto shape = [this] { clip_workbench_corners(this, m_radius_dip); };
+        Bind(wxEVT_SIZE, [shape](wxSizeEvent& event) { shape(); event.Skip(); });
+        Bind(wxEVT_DPI_CHANGED, [shape](wxDPIChangedEvent& event) { shape(); event.Skip(); });
+        shape();
+    }
 
 private:
+    bool m_canvas_overlay {false};
     wxColour m_fill;
     wxColour m_border;
     int m_radius_dip {0};
@@ -499,7 +532,8 @@ public:
             const long style = GetWindowStyleFlag();
             const int alignment = style & wxALIGN_RIGHT ? wxALIGN_RIGHT :
                 style & wxALIGN_CENTER_HORIZONTAL ? wxALIGN_CENTER_HORIZONTAL : wxALIGN_LEFT;
-            dc.DrawLabel(GetLabelText(), GetClientRect(), alignment | wxALIGN_TOP);
+            const wxString text = IsEllipsized() ? wxControl::RemoveMnemonics(GetEllipsizedLabel()) : GetLabelText();
+            dc.DrawLabel(text, GetClientRect(), alignment | wxALIGN_TOP);
         });
         Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { Refresh(false); event.Skip(); });
     }
@@ -697,7 +731,34 @@ public:
         : wxSlider(parent, id, value, minimum, maximum), m_accent(accent), m_thumb_asset(std::move(thumb_asset)) {
         SetBackgroundColour(parent->GetBackgroundColour());
     }
+    void use_beauty_size_style() {
+        // Leave room for the thumb and its focus ring at both ends of the rail.
+        const auto resize = [this] {
+            SetMinSize(FromDIP(wxSize(142, 28)));
+            Refresh(false);
+        };
+        resize();
+        Bind(wxEVT_DPI_CHANGED, [resize](wxDPIChangedEvent& event) { resize(); event.Skip(); });
+#ifdef __WXMSW__
+        m_beauty_size = true;
+        // Own the entire paint pass, including the background. The native
+        // trackbar still handles dragging, focus, keyboard and accessibility.
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(this);
+            paint_beauty_size(dc);
+        });
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { Refresh(false); event.Skip(); });
+        Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
+        Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
+#endif
+    }
     bool HasTransparentBackground() override { return false; }
+    bool Enable(bool enable = true) override {
+        const bool changed = wxSlider::Enable(enable);
+        if (changed) Refresh(false);
+        return changed;
+    }
     void SetValue(int value) override {
         wxSlider::SetValue(value);
         Refresh(false);
@@ -717,6 +778,11 @@ protected:
         auto* draw = reinterpret_cast<NMCUSTOMDRAW*>(parameter);
         if (draw->dwDrawStage == CDDS_PREPAINT) {
             wxDCTemp dc(draw->hdc, GetClientSize());
+            if (m_beauty_size) {
+                paint_beauty_size(dc);
+                *result = CDRF_SKIPDEFAULT;
+                return true;
+            }
             dc.SetPen(*wxTRANSPARENT_PEN);
             dc.SetBrush(wxBrush(GetBackgroundColour()));
             dc.DrawRectangle(GetClientRect());
@@ -768,6 +834,47 @@ protected:
     }
 #endif
 private:
+#ifdef __WXMSW__
+    void paint_beauty_size(wxDC& buffer) {
+        buffer.SetBackground(wxBrush(workbench_owned_surface(GetParent())));
+        buffer.Clear();
+        const auto size = GetClientSize();
+        const int halo = FromDIP(18), rail_height = FromDIP(6);
+        const int rail_width = std::min(FromDIP(120), size.x - halo);
+        if (rail_width <= 0 || size.y < halo) return;
+
+        const int left = (size.x - rail_width) / 2, right = left + rail_width;
+        const int top = (size.y - rail_height) / 2;
+        RECT thumb {};
+        ::SendMessage(GetHwnd(), TBM_GETTHUMBRECT, 0, reinterpret_cast<LPARAM>(&thumb));
+        const int center = std::clamp(int((thumb.left + thumb.right) / 2), left, right);
+        const bool enabled = IsEnabled();
+        const wxColour accent = enabled ? m_accent : wxColour(112, 112, 122);
+        auto* graphics = wxGraphicsContext::CreateFromNativeHDC(buffer.GetHDC());
+        if (!graphics) return;
+        wxGCDC dc(graphics);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(wxColour(255, 255, 255, enabled ? 26 : 16)));
+        dc.DrawRoundedRectangle(left, top, rail_width, rail_height, rail_height / 2.);
+        const int filled = GetValue() == GetMax() ? rail_width : center - left;
+        if (filled > 0 && GetValue() > GetMin()) {
+            dc.SetBrush(wxBrush(accent));
+            dc.DrawRoundedRectangle(left, top, filled, rail_height, std::min(filled, rail_height) / 2.);
+        }
+        dc.SetBrush(wxBrush(wxColour(accent.Red(), accent.Green(), accent.Blue(), 102)));
+        dc.DrawEllipse(center - halo / 2, (size.y - halo) / 2, halo, halo);
+        const int dot = FromDIP(10);
+        dc.SetBrush(wxBrush(accent));
+        dc.DrawEllipse(center - dot / 2, (size.y - dot) / 2, dot, dot);
+        if (enabled && HasFocus()) {
+            const int ring = FromDIP(20);
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.SetPen(wxPen(wxColour(100, 153, 255), FromDIP(1)));
+            dc.DrawEllipse(center - ring / 2, (size.y - ring) / 2, ring, ring);
+        }
+    }
+    bool m_beauty_size {false};
+#endif
     wxColour m_accent;
     std::string m_thumb_asset;
     wxBitmap m_thumb_bitmap;
@@ -789,6 +896,21 @@ inline void bind_workbench_choice_escape(ComboBox* choice)
     choice->GetDropDown().Bind(wxEVT_KEY_DOWN, dismiss);
 }
 
+inline const wxColour workbench_selector_fill(19, 19, 21);
+inline const wxColour workbench_selector_border(51, 51, 51);
+inline const wxColour workbench_focus_blue(122, 150, 255);
+inline const wxColour workbench_selected_blue(107, 159, 255);
+
+inline wxBitmap workbench_rotate_icon(wxWindow* owner, const wxBitmap& bitmap)
+{
+    if (!bitmap.IsOk()) return wxNullBitmap;
+    wxBitmap rotated(bitmap.ConvertToImage().Rotate90());
+#ifdef __WXMSW__
+    rotated.SetScaleFactor(owner->GetDPIScaleFactor());
+#endif
+    return rotated;
+}
+
 class WorkbenchChoice final : public ComboBox {
 public:
     explicit WorkbenchChoice(wxWindow* parent)
@@ -808,9 +930,13 @@ public:
             buffer.Clear();
             wxGCDC dc(buffer);
             const auto size = GetClientSize();
-            const int inset = FromDIP(10), edge = FromDIP(12);
-            dc.SetPen(HasFocus() ? wxPen(wxColour(105, 105, 112), FromDIP(1)) : *wxTRANSPARENT_PEN);
-            dc.SetBrush(wxBrush(wxColour(22, 22, 25)));
+            const int inset = FromDIP(m_outlined ? 9 : 10), edge = FromDIP(12);
+            const bool expanded = IsEnabled() && GetDropDown().IsShown();
+            const wxColour outline = (m_outlined ? expanded : HasFocus()) ? workbench_focus_blue
+                : IsEnabled() && GetScreenRect().Contains(wxGetMousePosition())
+                    ? wxColour(83, 83, 88) : workbench_selector_border;
+            dc.SetPen(m_outlined || HasFocus() ? wxPen(outline, FromDIP(1)) : *wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(m_outlined ? workbench_selector_fill : wxColour(22, 22, 25)));
             dc.DrawRoundedRectangle(0, 0, size.x - 1, size.y - 1, FromDIP(8));
             int text_x = inset;
             const int selected = GetSelection();
@@ -820,6 +946,12 @@ public:
                 const auto swatch_size = swatch.GetLogicalSize();
                 dc.DrawBitmap(swatch, inset, (size.y - swatch_size.y) / 2, true);
                 text_x += swatch_size.x + FromDIP(6);
+            } else if (m_leading_swatch) {
+                const int square = FromDIP(16);
+                dc.SetPen(*wxTRANSPARENT_PEN);
+                dc.SetBrush(wxBrush(IsEnabled() ? *wxWHITE : wxColour(105, 105, 110)));
+                dc.DrawRoundedRectangle(inset, (size.y - square) / 2, square, square, FromDIP(3));
+                text_x += square + FromDIP(6);
             }
             dc.SetFont(GetFont());
             dc.SetTextForeground(IsEnabled() ? wxColour(235, 235, 235) : wxColour(105, 105, 110));
@@ -832,10 +964,42 @@ public:
         });
         Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
         Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
+        Bind(wxEVT_ENTER_WINDOW, [this](wxMouseEvent& event) { if (m_outlined) Refresh(false); event.Skip(); });
+        Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent& event) { if (m_outlined) Refresh(false); event.Skip(); });
         Rescale();
     }
+    void use_overview_style(int minimum_width = 1, bool leading_swatch = false) {
+        m_outlined = true;
+        m_leading_swatch = leading_swatch;
+        m_minimum_width = minimum_width;
+        auto& dropdown = GetDropDown();
+        dropdown.SetUseContentWidth(false);
+        dropdown.SetBorderColor(StateColor(workbench_selector_border));
+        dropdown.SetTextColor(StateColor(
+            std::pair<wxColour, int>(wxColour(105, 105, 110), StateColor::Disabled),
+            std::pair<wxColour, int>(workbench_selected_blue, StateColor::Checked),
+            std::pair<wxColour, int>(wxColour(235, 235, 235), StateColor::Normal)));
+        for (const auto& event_type : {wxEVT_COMBOBOX_DROPDOWN, wxEVT_COMBOBOX_CLOSEUP})
+            Bind(event_type, [this](wxCommandEvent& event) { Refresh(false); event.Skip(); });
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+            if (GetDropDown().IsShown()) DismissDropdown();
+            else event.Skip();
+        });
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+            DismissDropdown();
+            GetDropDown().Invalidate();
+            event.Skip();
+        });
+        SetMinSize(wxDefaultSize);
+        Refresh(false);
+    }
+    void set_minimum_width(int dip) {
+        if (m_minimum_width == dip) return;
+        m_minimum_width = dip;
+        SetMinSize(wxDefaultSize);
+    }
     void SetMinSize(const wxSize&) override {
-        ComboBox::SetMinSize(FromDIP(wxSize(1, 32)));
+        ComboBox::SetMinSize(FromDIP(wxSize(m_minimum_width, 32)));
     }
     void Rescale() override {
         ComboBox::Rescale();
@@ -850,6 +1014,9 @@ public:
         Refresh(false);
     }
 private:
+    bool m_outlined {false};
+    bool m_leading_swatch {false};
+    int m_minimum_width {1};
     wxBitmap m_arrow, m_disabled_arrow;
 };
 
@@ -869,7 +1036,9 @@ public:
         SetBackgroundColour(wxColour(22, 22, 25));
         auto& dropdown = GetDropDown();
         dropdown.SetBackgroundColour(wxColour(32, 32, 35));
-        dropdown.SetTextColor(StateColor(wxColour(235, 235, 235)));
+        dropdown.SetTextColor(StateColor(
+            std::pair<wxColour, int>(wxColour(140, 140, 145), StateColor::Disabled),
+            std::pair<wxColour, int>(wxColour(235, 235, 235), StateColor::Normal)));
         dropdown.SetSelectorBackgroundColor(StateColor(wxColour(49, 49, 54)));
         dropdown.SetUseContentWidth(true, true);
         bind_workbench_choice_escape(this);
@@ -923,241 +1092,6 @@ private:
     wxColour m_text_colour {235, 235, 235};
 };
 
-// Compact editable integer control used below workbench sliders. The value,
-// focus and arrows share one owner-drawn surface so Windows cannot introduce
-// a native edit background or non-client border into the dark workbench.
-class WorkbenchNumberStepper final : public wxControl {
-public:
-    WorkbenchNumberStepper(wxWindow* parent, int value, int minimum, int maximum)
-        : wxControl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                    wxBORDER_NONE | wxWANTS_CHARS),
-          m_minimum(minimum), m_maximum(std::max(minimum, maximum)),
-          m_value(std::clamp(value, minimum, std::max(minimum, maximum)))
-    {
-        SetBackgroundStyle(wxBG_STYLE_PAINT);
-        // paint() uses wxAutoBufferedPaintDC, avoiding the initially empty
-        // WS_EX_COMPOSITED surface shown by Windows while restoring.
-        m_edit_text = wxString::Format("%d", m_value);
-
-        Bind(wxEVT_PAINT, &WorkbenchNumberStepper::paint, this);
-        Bind(wxEVT_ERASE_BACKGROUND, [](wxEraseEvent&) {});
-        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
-            if (!IsEnabled()) return;
-            const wxSize size = GetClientSize();
-            if (event.GetX() >= size.x - arrow_width()) {
-                step(event.GetY() < size.y / 2 ? 1 : -1);
-                return;
-            }
-            SetFocus();
-            m_editing = true;
-            m_select_all = true;
-            Refresh(false);
-        });
-        Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& event) {
-            m_editing = true;
-            m_select_all = true;
-            Refresh(false);
-            event.Skip();
-        });
-        Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) {
-            commit_input();
-            m_editing = false;
-            m_select_all = false;
-            Refresh(false);
-            event.Skip();
-        });
-        Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
-            if (event.GetKeyCode() == WXK_UP) { step(1); return; }
-            if (event.GetKeyCode() == WXK_DOWN) { step(-1); return; }
-            if (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER) {
-                commit_input();
-                m_select_all = true;
-                Refresh(false);
-                return;
-            }
-            if (event.GetKeyCode() == WXK_ESCAPE) {
-                restore_input();
-                m_select_all = true;
-                Refresh(false);
-                return;
-            }
-            if (event.CmdDown() && (event.GetKeyCode() == 'A' || event.GetKeyCode() == 'a')) {
-                m_select_all = true;
-                Refresh(false);
-                return;
-            }
-            if (event.CmdDown() && (event.GetKeyCode() == 'V' || event.GetKeyCode() == 'v')) {
-                paste_input();
-                return;
-            }
-            if (event.GetKeyCode() == WXK_BACK || event.GetKeyCode() == WXK_DELETE) {
-                if (m_select_all) m_edit_text.clear();
-                else if (!m_edit_text.empty()) m_edit_text.RemoveLast();
-                m_editing = true;
-                m_select_all = false;
-                Refresh(false);
-                return;
-            }
-            event.Skip();
-        });
-        Bind(wxEVT_CHAR, [this](wxKeyEvent& event) {
-            const int code = event.GetUnicodeKey();
-            if (code < '0' || code > '9' || event.CmdDown() || event.AltDown()) {
-                event.Skip();
-                return;
-            }
-            const size_t limit = std::max<size_t>(1, wxString::Format("%d", m_maximum).length());
-            if (m_select_all) m_edit_text.clear();
-            if (m_edit_text.length() < limit) m_edit_text += wxUniChar(code);
-            m_editing = true;
-            m_select_all = false;
-            Refresh(false);
-        });
-        rescale_workbench();
-    }
-
-    int GetValue() const { return m_value; }
-    void SetValue(int value) { set_value(value, false); }
-    void set_change_handler(std::function<void(int)> handler) { m_changed = std::move(handler); }
-
-    bool Enable(bool enable = true) override
-    {
-        const bool changed = IsEnabled() != enable;
-        if (!changed) return false;
-        if (!enable) {
-            restore_input();
-            m_editing = false;
-            m_select_all = false;
-        }
-        wxControl::Enable(enable);
-        if (changed) Refresh(false);
-        return changed;
-    }
-
-    void rescale_workbench()
-    {
-        const wxImage arrow = ScalableBitmap(this, "workbench_palette_arrow", 8).bmp().ConvertToImage();
-        m_down = wxBitmap(arrow.Rotate90());
-        m_up = wxBitmap(arrow.Rotate90().Mirror(false));
-        m_disabled_down = wxBitmap(arrow.Rotate90().ConvertToGreyscale());
-        m_disabled_up = wxBitmap(arrow.Rotate90().Mirror(false).ConvertToGreyscale());
-#ifdef __WXMSW__
-        const double scale = GetDPIScaleFactor();
-        m_down.SetScaleFactor(scale); m_up.SetScaleFactor(scale);
-        m_disabled_down.SetScaleFactor(scale); m_disabled_up.SetScaleFactor(scale);
-#endif
-        wxFont number_font = GetParent() ? GetParent()->GetFont() : GetFont();
-        if (number_font.IsOk())
-            number_font.SetPointSize(std::max(1, number_font.GetPointSize() + 1));
-        SetFont(number_font);
-        SetMinSize(FromDIP(wxSize(82, 32)));
-        SetMaxSize(FromDIP(wxSize(82, 32)));
-        Refresh(false);
-    }
-
-private:
-    int arrow_width() const { return FromDIP(24); }
-
-    void set_value(int value, bool notify)
-    {
-        value = std::clamp(value, m_minimum, m_maximum);
-        const bool changed = value != m_value;
-        m_value = value;
-        const wxString text = wxString::Format("%d", m_value);
-        const bool text_changed = m_edit_text != text;
-        m_edit_text = text;
-        if (changed || text_changed) Refresh(false);
-        if (notify && changed && m_changed) m_changed(m_value);
-    }
-
-    void restore_input() { m_edit_text = wxString::Format("%d", m_value); }
-
-    void commit_input()
-    {
-        long parsed = 0;
-        if (m_edit_text.empty() || !m_edit_text.ToLong(&parsed)) {
-            restore_input();
-            return;
-        }
-        set_value(int(std::clamp<long>(parsed, m_minimum, m_maximum)), true);
-    }
-
-    void step(int direction)
-    {
-        if (!IsEnabled()) return;
-        long parsed = m_value;
-        if (!m_edit_text.ToLong(&parsed)) parsed = m_value;
-        const int base = int(std::clamp<long>(parsed, m_minimum, m_maximum));
-        set_value(base + direction, true);
-        SetFocus();
-        m_editing = true;
-        m_select_all = true;
-    }
-
-    void paste_input()
-    {
-        if (!wxTheClipboard || !wxTheClipboard->Open()) return;
-        wxTextDataObject data;
-        const bool read = wxTheClipboard->IsSupported(wxDF_TEXT) && wxTheClipboard->GetData(data);
-        wxTheClipboard->Close();
-        if (!read) return;
-        const wxString text = data.GetText();
-        const size_t limit = std::max<size_t>(1, wxString::Format("%d", m_maximum).length());
-        const bool valid = !text.empty() && text.length() <= limit &&
-            std::all_of(text.begin(), text.end(), [](wxUniChar ch) { return ch >= '0' && ch <= '9'; });
-        if (!valid) restore_input();
-        else m_edit_text = text;
-        m_editing = true;
-        m_select_all = valid;
-        Refresh(false);
-    }
-
-    void paint(wxPaintEvent&)
-    {
-        wxAutoBufferedPaintDC buffer(this);
-        buffer.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
-        buffer.Clear();
-        wxGCDC dc(buffer);
-        const wxSize size = GetClientSize();
-        const bool focused = HasFocus();
-        dc.SetPen(wxPen(focused ? wxColour(105, 105, 112) : wxColour(58, 58, 64), FromDIP(1)));
-        dc.SetBrush(wxBrush(wxColour(22, 22, 25)));
-        dc.DrawRoundedRectangle(0, 0, std::max(0, size.x - 1), std::max(0, size.y - 1), FromDIP(7));
-        const int divider = size.x - arrow_width();
-        dc.SetFont(GetFont());
-        dc.SetTextForeground(IsEnabled() ? wxColour(235, 235, 235) : wxColour(105, 105, 110));
-        dc.DrawLabel(m_edit_text, wxRect(FromDIP(2), FromDIP(1),
-            std::max(1, divider - FromDIP(4)), std::max(1, size.y - FromDIP(2))), wxALIGN_CENTER);
-        dc.SetPen(wxPen(wxColour(58, 58, 64), FromDIP(1)));
-        dc.DrawLine(divider, FromDIP(3), divider, size.y - FromDIP(3));
-        dc.DrawLine(divider, size.y / 2, size.x - FromDIP(3), size.y / 2);
-
-        const bool can_up = IsEnabled() && m_value < m_maximum;
-        const bool can_down = IsEnabled() && m_value > m_minimum;
-        const wxBitmap& up = can_up ? m_up : m_disabled_up;
-        const wxBitmap& down = can_down ? m_down : m_disabled_down;
-        if (up.IsOk()) {
-            const wxSize edge = up.GetLogicalSize();
-            dc.DrawBitmap(up, divider + (arrow_width() - edge.x) / 2,
-                          (size.y / 2 - edge.y) / 2, true);
-        }
-        if (down.IsOk()) {
-            const wxSize edge = down.GetLogicalSize();
-            dc.DrawBitmap(down, divider + (arrow_width() - edge.x) / 2,
-                          size.y / 2 + (size.y - size.y / 2 - edge.y) / 2, true);
-        }
-    }
-
-    int m_minimum {1};
-    int m_maximum {32};
-    int m_value {1};
-    wxString m_edit_text;
-    bool m_editing {false};
-    bool m_select_all {false};
-    std::function<void(int)> m_changed;
-    wxBitmap m_up, m_down, m_disabled_up, m_disabled_down;
-};
-
 // Custom Button caches pixel metrics and bitmap-only icons. Keep the workbench's
 // source dimensions so those caches can be rebuilt after a monitor DPI change.
 class WorkbenchButton final : public Button {
@@ -1167,13 +1101,72 @@ public:
     }
     void use_parent_surface() {
         m_parent_surface = true;
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(workbench_owned_surface(GetParent()));
         SetBorderWidth(0);
         Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
         Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) { Refresh(false); event.Skip(); });
     }
+    void use_keyboard_focus_cue() {
+        m_keyboard_focus_cue = true;
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+            // Button sends a timestamp-free mouse event for Space and Enter.
+            if (event.GetTimestamp() != 0) set_keyboard_focus(false);
+            event.Skip();
+        });
+        Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
+            set_keyboard_focus(true);
+            event.Skip();
+        });
+        Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) {
+            set_keyboard_focus(true);
+            event.Skip();
+        });
+    }
+    bool keyboard_focus() const { return m_keyboard_focus; }
+    void set_keyboard_focus(bool keyboard) {
+        if (m_keyboard_focus == keyboard) return;
+        m_keyboard_focus = keyboard;
+        Refresh(false);
+    }
     bool SetBackgroundColour(const wxColour& colour) override {
-        return Button::SetBackgroundColour(m_parent_surface ? workbench_owned_surface(GetParent()) : colour);
+        return Button::SetBackgroundColour(m_canvas_overlay ? wxColour(32, 32, 37)
+            : m_parent_surface ? workbench_owned_surface(GetParent()) : colour);
+    }
+    void clip_to_canvas() {
+        m_canvas_overlay = true;
+        SetBackgroundColour(wxColour(32, 32, 37));
+        Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
+            clip_workbench_corners(this, m_radius);
+            event.Skip();
+        });
+        clip_workbench_corners(this, m_radius);
+    }
+    void use_transparent_canvas() {
+#ifdef __WXMSW__
+        m_transparent_canvas = true;
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent& event) {
+            if (!paint_transparent_canvas()) {
+                event.Skip();
+                return;
+            }
+            wxPaintDC dc(this);
+        });
+#endif
+    }
+    void set_tinted_icon(const std::string& asset, int edge, bool mirror = false) {
+        m_tint_icon = true;
+        set_scaled_icon(asset, edge, mirror);
+    }
+    void set_horizontal_gradient(const StateColor& end) {
+        m_horizontal_gradient_end = end;
+        Refresh(false);
+    }
+    bool Enable(bool enable = true) override {
+        const bool changed = Button::Enable(enable);
+        if (changed && m_tint_icon) refresh_icon();
+        return changed;
     }
     void SetLabel(const wxString& label) override {
         if (!m_multiline) { Button::SetLabel(label); return; }
@@ -1237,28 +1230,48 @@ public:
         m_asset = asset; m_edge = edge; m_mirror = mirror; m_lighten = lighten;
         refresh_icon();
     }
-    void set_navigation_assets(const std::string& leading, const std::string& trailing) {
+    void set_navigation_assets(const std::string& leading, const std::string& trailing,
+                               int edge = 18, int inset = 12, bool rotate_trailing = false,
+                               bool leading_swatch = false, bool mirror_trailing = false) {
         m_navigation_leading = leading;
         m_navigation_trailing = trailing;
+        m_navigation_edge = edge;
+        m_navigation_inset = inset;
+        m_navigation_rotate_trailing = rotate_trailing;
+        m_navigation_mirror_trailing = mirror_trailing;
         refresh_navigation_assets();
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
             wxPaintDC dc(this);
             StaticBox::render(dc);
             dc.SetFont(GetFont());
             const auto size = GetClientSize();
-            const int inset = FromDIP(12);
-            const int edge = FromDIP(18);
+            const int inset = FromDIP(m_navigation_inset);
+            const int edge = FromDIP(m_navigation_edge);
             const int arrow_x = size.x - FromDIP(9) - edge;
+            const int text_x = inset + (m_navigation_swatch ? FromDIP(22) : 0);
             const auto text = wxControl::Ellipsize(GetLabel(), dc, wxELLIPSIZE_END,
-                std::max(1, arrow_x - inset - FromDIP(6)));
-            dc.SetTextForeground(IsEnabled() ? wxColour(235, 235, 235) : wxColour(105, 105, 110));
-            dc.DrawText(text, inset, (size.y - dc.GetTextExtent(text).y) / 2);
+                std::max(1, arrow_x - text_x - FromDIP(6)));
+            auto text_color = GetTextColor();
+            dc.SetTextForeground(text_color.colorForStates(state_handler.states()));
+            dc.DrawText(text, text_x, (size.y - dc.GetTextExtent(text).y) / 2);
+            if (m_navigation_swatch) {
+                const int square = FromDIP(16);
+                dc.SetBrush(wxBrush(IsEnabled() ? *wxWHITE : wxColour(105, 105, 110)));
+                dc.SetPen(*wxTRANSPARENT_PEN);
+                dc.DrawRoundedRectangle(inset, (size.y - square) / 2, square, square, FromDIP(3));
+            }
             // The reference's transparent leading layer shares the text inset.
             if (m_navigation_leading_bitmap.IsOk())
                 dc.DrawBitmap(m_navigation_leading_bitmap, inset, (size.y - edge) / 2, true);
             if (m_navigation_trailing_bitmap.IsOk())
                 dc.DrawBitmap(m_navigation_trailing_bitmap, arrow_x, (size.y - edge) / 2, true);
         });
+        set_navigation_swatch_visible(leading_swatch);
+    }
+    void set_navigation_swatch_visible(bool show) {
+        if (m_navigation_swatch == show) return;
+        m_navigation_swatch = show;
+        Refresh(false);
     }
     void set_drawer_assets() {
         m_drawer = true;
@@ -1294,6 +1307,7 @@ public:
         Button::SetPaddingSize(FromDIP(m_padding));
         Button::SetLeftPadding(FromDIP(m_left_padding));
         Button::SetCornerRadius(FromDIP(m_radius));
+        if (m_canvas_overlay) clip_workbench_corners(this, m_radius);
         Button::SetMinSize(FromDIP(m_minimum));
         if (!m_asset.empty()) refresh_icon();
         if (!m_navigation_trailing.empty()) refresh_navigation_assets();
@@ -1302,12 +1316,26 @@ public:
     }
 protected:
     void doRender(wxDC& dc) override {
-        StaticBox::doRender(dc);
-        if (m_parent_surface && IsEnabled() && HasFocus()) {
+        if (m_horizontal_gradient_end.count()) {
+            auto* graphics_dc = dynamic_cast<wxGCDC*>(&dc);
+            std::unique_ptr<wxGraphicsContext> owned(
+                graphics_dc ? nullptr : wxGraphicsContext::CreateFromUnknownDC(dc));
+            auto* graphics = graphics_dc ? graphics_dc->GetGraphicsContext() : owned.get();
+            if (graphics) {
+                const auto size = GetClientSize();
+                const int states = state_handler.states();
+                graphics->SetPen(*wxTRANSPARENT_PEN);
+                graphics->SetBrush(graphics->CreateLinearGradientBrush(0, 0, size.x, 0,
+                    background_color.colorForStates(states), m_horizontal_gradient_end.colorForStates(states)));
+                graphics->DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(m_radius));
+            } else StaticBox::doRender(dc);
+        } else StaticBox::doRender(dc);
+        if (m_parent_surface && show_focus_cue()) {
             wxRect focus = GetClientRect();
             focus.Deflate(FromDIP(3));
             dc.SetBrush(*wxTRANSPARENT_BRUSH);
-            dc.SetPen(wxPen(wxColour(155, 124, 55), std::max(1, FromDIP(1))));
+            const wxColour colour = m_keyboard_focus_cue ? workbench_focus_blue : wxColour(155, 124, 55);
+            dc.SetPen(wxPen(colour, std::max(1, FromDIP(1))));
             dc.DrawRoundedRectangle(focus, std::max(1, FromDIP(m_radius - 2)));
         }
     }
@@ -1320,6 +1348,74 @@ protected:
     }
 #endif
 private:
+    bool show_focus_cue() const {
+        return IsEnabled() && HasFocus() && (!m_keyboard_focus_cue || m_keyboard_focus);
+    }
+
+    StateColor m_horizontal_gradient_end;
+#ifdef __WXMSW__
+    bool paint_transparent_canvas() {
+        const auto size = GetClientSize();
+        if (size.x < 1 || size.y < 1) return false;
+
+        wxImage surface(size.x, size.y);
+        surface.InitAlpha();
+        auto* alpha = surface.GetAlpha();
+        const size_t pixels = size_t(size.x) * size.y;
+        std::fill_n(alpha, pixels, 0);
+        {
+            std::unique_ptr<wxGraphicsContext> graphics(wxGraphicsContext::Create(surface));
+            if (!graphics) return false;
+            graphics->SetPen(*wxTRANSPARENT_PEN);
+            const auto draw_icon = [&graphics, size](const wxBitmap& bitmap, bool center_x) {
+                if (!bitmap.IsOk()) return;
+                const int x = center_x ? (size.x - bitmap.GetWidth()) / 2 : 0;
+                graphics->DrawBitmap(bitmap, x, (size.y - bitmap.GetHeight()) / 2,
+                    bitmap.GetWidth(), bitmap.GetHeight());
+            };
+            if (m_drawer) {
+                draw_icon(m_drawer_background, false);
+                draw_icon(m_drawer_arrow, true);
+            } else {
+                const wxColour fill = background_color.colorForStates(state_handler.states());
+                if (fill.Alpha() > 0) {
+                    graphics->SetBrush(wxBrush(fill));
+                    graphics->DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(m_radius));
+                }
+                draw_icon(m_canvas_icon, true);
+            }
+            if (show_focus_cue()) {
+                const int inset = FromDIP(2);
+                const int height = m_drawer ? FromDIP(18) : size.y - 2 * inset;
+                graphics->SetBrush(*wxTRANSPARENT_BRUSH);
+                const wxColour colour = m_keyboard_focus_cue ? workbench_focus_blue : wxColour(255, 194, 39);
+                graphics->SetPen(wxPen(colour, FromDIP(1)));
+                graphics->DrawRoundedRectangle(inset, (size.y - height) / 2,
+                    size.x - 2 * inset, height, FromDIP(4));
+            }
+        }
+
+        // Windows hit-tests the alpha channel. Keep a full button target,
+        // including the clear space inside and between the icon strokes.
+        alpha = surface.GetAlpha();
+        std::replace(alpha, alpha + pixels, static_cast<unsigned char>(0), static_cast<unsigned char>(1));
+        wxBitmap bitmap(surface, 32);
+        if (!bitmap.IsOk()) return false;
+        wxMemoryDC source(bitmap);
+        const HWND handle = GetHwnd();
+        const LONG_PTR style = ::GetWindowLongPtr(handle, GWL_EXSTYLE);
+        if (!(style & WS_EX_LAYERED))
+            ::SetWindowLongPtr(handle, GWL_EXSTYLE, style | WS_EX_LAYERED);
+        SIZE extent {size.x, size.y};
+        POINT origin {0, 0};
+        BLENDFUNCTION blend {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        if (::UpdateLayeredWindow(handle, nullptr, nullptr, &extent, (HDC)source.GetHDC(),
+                &origin, 0, &blend, ULW_ALPHA))
+            return true;
+        ::SetWindowLongPtr(handle, GWL_EXSTYLE, style & ~WS_EX_LAYERED);
+        return false;
+    }
+#endif
     void refresh_drawer_assets() {
         // Figma's rotated/flipped handle is a horizontal mirror of the source.
         auto background = ScalableBitmap(this, "workbench_drawer_handle", 98).bmp().ConvertToImage().Mirror();
@@ -1334,16 +1430,30 @@ private:
     }
     void refresh_navigation_assets() {
         m_navigation_leading_bitmap = m_navigation_leading.empty() ? wxNullBitmap
-            : ScalableBitmap(this, m_navigation_leading, 18).bmp();
-        m_navigation_trailing_bitmap = ScalableBitmap(this, m_navigation_trailing, 18).bmp();
+            : ScalableBitmap(this, m_navigation_leading, m_navigation_edge).bmp();
+        m_navigation_trailing_bitmap = ScalableBitmap(this, m_navigation_trailing, m_navigation_edge).bmp();
+        if (m_navigation_rotate_trailing)
+            m_navigation_trailing_bitmap = workbench_rotate_icon(this, m_navigation_trailing_bitmap);
+        if (m_navigation_mirror_trailing && m_navigation_trailing_bitmap.IsOk()) {
+            const double scale = m_navigation_trailing_bitmap.GetScaleFactor();
+            m_navigation_trailing_bitmap = wxBitmap(m_navigation_trailing_bitmap.ConvertToImage().Mirror());
+            m_navigation_trailing_bitmap.SetScaleFactor(scale);
+        }
     }
     void refresh_icon() {
         auto icon = ScalableBitmap(this, m_asset, m_edge).bmp().ConvertToImage();
+        if (!icon.IsOk()) return;
         if (m_lighten) icon.Replace(0, 0, 0, 255, 255, 255);
+        if (m_tint_icon) {
+            const unsigned char gray = IsEnabled() ? 244 : 108;
+            const size_t bytes = size_t(icon.GetWidth()) * icon.GetHeight() * 3;
+            std::fill_n(icon.GetData(), bytes, gray);
+        }
         if (m_mirror) icon = icon.Mirror();
         wxBitmap bitmap(icon);
 #ifdef __WXMSW__
         bitmap.SetScaleFactor(GetDPIScaleFactor());
+        if (m_transparent_canvas) m_canvas_icon = bitmap;
 #endif
         Button::SetIcon(bitmap);
     }
@@ -1356,10 +1466,23 @@ private:
     int m_edge {16};
     bool m_mirror {false};
     bool m_lighten {false};
+    bool m_tint_icon {false};
+    bool m_canvas_overlay {false};
+#ifdef __WXMSW__
+    bool m_transparent_canvas {false};
+    wxBitmap m_canvas_icon;
+#endif
     std::string m_navigation_leading, m_navigation_trailing;
+    int m_navigation_edge {18};
+    int m_navigation_inset {12};
+    bool m_navigation_rotate_trailing {false};
+    bool m_navigation_mirror_trailing {false};
+    bool m_navigation_swatch {false};
     wxBitmap m_navigation_leading_bitmap, m_navigation_trailing_bitmap;
     bool m_drawer {false};
     bool m_parent_surface {false};
+    bool m_keyboard_focus_cue {false};
+    bool m_keyboard_focus {true};
     bool m_multiline {false};
     bool m_drawer_open {true};
     wxBitmap m_drawer_background, m_drawer_arrow;
@@ -1380,6 +1503,48 @@ inline WorkbenchButton* workbench_button(wxWindow* parent, const wxString& label
     button->SetPaddingSize(parent->FromDIP(wxSize(8, 6)));
     button->SetMinSize(parent->FromDIP(wxSize(-1, 32)));
     return button;
+}
+
+inline void style_workbench_overview_action(WorkbenchButton* button, const char* image, int icon_size)
+{
+    button->SetMinSize(button->FromDIP(wxSize(-1, 32)));
+    button->SetPaddingSize(button->FromDIP(wxSize(6, 0)));
+    button->SetIconSpacing(button->FromDIP(4));
+    button->SetFont(wxFontInfo(10).FaceName("HONOR Sans Design"));
+    button->SetBackgroundColor(StateColor(
+        std::pair<wxColour, int>(wxColour(42, 42, 46), StateColor::Disabled),
+        std::pair<wxColour, int>(wxColour(66, 66, 71), StateColor::Pressed),
+        std::pair<wxColour, int>(wxColour(61, 61, 66), StateColor::Hovered),
+        std::pair<wxColour, int>(wxColour(52, 52, 55), StateColor::Normal)));
+    button->set_scaled_icon(image, icon_size);
+}
+
+inline wxStaticText* add_workbench_overview_heading(wxWindow* parent, wxSizer* sizer,
+                                                   const wxString& title, const wxString& hint, int margin_top = 12)
+{
+    auto* row = new wxBoxSizer(wxHORIZONTAL);
+    auto* text = new WorkbenchStaticText(parent, wxID_ANY, title);
+    text->SetFont(wxFontInfo(10).FaceName("HONOR Sans Design").Weight(wxFONTWEIGHT_MEDIUM));
+    text->SetForegroundColour(wxColour(230, 230, 233));
+    row->Add(text, 0, wxALIGN_CENTER_VERTICAL);
+    auto* info = new wxStaticBitmap(parent, wxID_ANY, create_scaled_bitmap("workbench_info", parent, 16));
+    info->SetToolTip(hint);
+    auto* icon = row->Add(info, 0, wxALIGN_CENTER_VERTICAL | wxLEFT);
+    auto* top = sizer->AddSpacer(0);
+    auto* heading = sizer->Add(row, 0, wxEXPAND | wxBOTTOM);
+    const auto size_heading = [info, row, icon, top, heading, margin_top] {
+        row->SetMinSize(-1, info->FromDIP(20));
+        icon->SetBorder(info->FromDIP(4));
+        top->SetMinSize(0, info->FromDIP(margin_top));
+        heading->SetBorder(info->FromDIP(12));
+    };
+    size_heading();
+    info->Bind(wxEVT_DPI_CHANGED, [info, size_heading](wxDPIChangedEvent& event) {
+        info->SetBitmap(create_scaled_bitmap("workbench_info", info, 16));
+        size_heading();
+        event.Skip();
+    });
+    return text;
 }
 
 class WorkbenchPanel final : public wxPanel {

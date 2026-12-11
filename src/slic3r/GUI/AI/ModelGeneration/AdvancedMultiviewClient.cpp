@@ -10,7 +10,8 @@
 
 namespace Slic3r::GUI {
 bool AdvancedMultiviewClient::design_plan_matches(const Json& plan, const Json& request, const std::string& group,
-                                                 const std::vector<AdvancedCreation::ViewId>& targets)
+                                                 const std::vector<AdvancedCreation::ViewId>& targets,
+                                                 const std::optional<std::array<std::string, 4>>& reference_assets)
 {
     try {
         const auto& intent = request.at("design_request");
@@ -19,7 +20,31 @@ bool AdvancedMultiviewClient::design_plan_matches(const Json& plan, const Json& 
         if (plan.at("id") != request.at("command_id") || plan.at("group_id") != group ||
             plan.at("kind") != request.at("kind") || plan.at("expected_group_revision") != request.at("expected_group_revision") ||
             plan.at("design_request") != intent || plan.at("targets") != expected) return false;
-        if (intent.at("scope") != "single_view") return intent.at("scope") == "all_inputs";
+        if (intent.at("scope") != "single_view") {
+            if (intent.at("scope") != "all_inputs") return false;
+            if (!intent.contains("input_mode")) return true;
+            const auto& mode = intent.at("input_mode");
+            const auto& frozen = plan.at("frozen");
+            const auto& uploads = frozen.at("uploads");
+            if (!uploads.is_object() || uploads.size() != AdvancedCreation::AllViews.size() ||
+                plan.at("draft").at("prompt") != request.at("prompt")) return false;
+            const bool text = mode == "text";
+            if ((!text && mode != "image" && mode != "image_text") ||
+                frozen.at("source") != (text ? "text" : "image")) return false;
+            for (auto view : AdvancedCreation::AllViews) {
+                const auto& upload = uploads.at(AdvancedCreation::view_name(view));
+                const bool included = !text && std::find(targets.begin(), targets.end(), view) != targets.end();
+                if (!included) {
+                    if (!upload.is_null()) return false;
+                    continue;
+                }
+                if (!upload.is_object()) return false;
+                const auto asset = upload.at("asset_id").get<std::string>();
+                if (!valid_id(asset) || (reference_assets && asset != (*reference_assets)[AdvancedCreation::index(view)]))
+                    return false;
+            }
+            return true;
+        }
         const auto target = intent.at("target_view").get<std::string>();
         const auto& modes = plan.at("target_modes"); const auto& bases = plan.at("base_versions");
         return expected == Json::array({target}) && plan.at("dependency_views").is_array() &&
@@ -304,6 +329,8 @@ std::optional<AdvancedCreation::GroupSnapshot> AdvancedMultiviewClient::parse_gr
         result.initial_input = parse_draft(value.at("initial_input"));
         result.saved_draft = parse_draft(value.at("saved_draft"));
         if (!value.at("latest_submitted_draft").is_null()) result.latest_submitted_draft = parse_draft(value.at("latest_submitted_draft"));
+        if (auto mode = value.find("latest_submitted_input_mode"); mode != value.end() && mode->is_string())
+            result.latest_submitted_input_mode = mode->get<std::string>();
         if (!value.at("active_operation_id").is_null()) {
             result.active_operation_id = value.at("active_operation_id").get<std::string>();
             if (!valid_id(result.active_operation_id)) return {};
@@ -350,6 +377,10 @@ std::optional<AdvancedCreation::GroupSnapshot> AdvancedMultiviewClient::parse_gr
             if (source.contains("current") && source["current"].is_object()) {
                 const auto& current = source["current"];
                 target.sha256 = current.at("sha256").get<std::string>();
+                target.version_operation_id = current.value("operation_id", std::string());
+                const auto mode = current.find("input_mode");
+                target.pure_text_version = mode != current.end() && *mode == "text" &&
+                    valid_id(target.version_operation_id) && current.value("id", std::string()) == target.version_id;
                 target.image_path = asset_path(root, result.id, target.version_id).string();
                 target.usable = target.sha256.size() == 64;
             }

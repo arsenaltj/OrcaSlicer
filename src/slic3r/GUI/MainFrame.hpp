@@ -1,6 +1,6 @@
 #ifndef slic3r_MainFrame_hpp_
 #define slic3r_MainFrame_hpp_
-
+#include "libslic3r/Format/ExternalModelFileTypes.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include <cstdint>

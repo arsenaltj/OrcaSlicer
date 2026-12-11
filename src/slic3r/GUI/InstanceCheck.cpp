@@ -1,4 +1,6 @@
 #include "GUI_App.hpp"
+#include "libslic3r/Format/ExternalModelFileTypes.hpp"
+#include <boost/nowide/convert.hpp>
 #include "InstanceCheck.hpp"
 #include "Plater.hpp"
 #include <boost/bind/bind.hpp>
@@ -77,6 +79,9 @@ namespace instance_check_internal
 	{
 		std::optional<bool>	should_send;
 		std::string    		cl_string;
+#ifdef _WIN32
+        bool opens_model = false;
+#endif
 	};
 	static CommandLineAnalysis process_command_line(int argc, char** argv)
 	{
@@ -91,8 +96,12 @@ namespace instance_check_internal
 				ret.should_send = true;
 			else if (token == "--no-single-instance")
 				ret.should_send = false;
-			else
+			else {
 				arguments.emplace_back(token);
+#ifdef _WIN32
+                ret.opens_model |= is_external_model_file(token) || is_gcode_3mf(token);
+#endif
+            }
 		} 
 		ret.cl_string = escape_strings_cstyle(arguments);
 		BOOST_LOG_TRIVIAL(debug) << "single instance: " << 
@@ -357,7 +366,11 @@ bool instance_check(int argc, char** argv, bool app_config_single_instance)
 	BOOST_LOG_TRIVIAL(debug) <<"full path: "<< lock_name;
 	instance_check_internal::CommandLineAnalysis cla = instance_check_internal::process_command_line(argc, argv);
 	if (! cla.should_send.has_value())
-		cla.should_send = app_config_single_instance;
+		cla.should_send = app_config_single_instance
+#ifdef _WIN32
+            || cla.opens_model
+#endif
+            ;
 #ifdef _WIN32
 	GUI::wxGetApp().init_single_instance_checker(lock_name + ".lock", data_dir() + "\\cache\\");
 	if (cla.should_send.value() && GUI::wxGetApp().single_instance_checker()->IsAnotherRunning()) {
@@ -486,15 +499,19 @@ namespace MessageHandlerInternal
 			BOOST_LOG_TRIVIAL(debug) << "empty";
 			return boost::filesystem::path();
 		}
-		if (boost::filesystem::exists(possible_path)) {
-			BOOST_LOG_TRIVIAL(debug) << "is path";
-			return boost::filesystem::path(possible_path);
-		} else if (possible_path[0] == '\"') {
-			if(boost::filesystem::exists(possible_path.substr(1, possible_path.size() - 2))) {
-				BOOST_LOG_TRIVIAL(debug) << "is path in quotes";
-				return boost::filesystem::path(possible_path.substr(1, possible_path.size() - 2));
-			}
-		}
+        std::string filename = possible_path;
+        if (filename.front() == '"' && filename.back() == '"')
+            filename = filename.substr(1, filename.size() - 2);
+#ifdef _WIN32
+        const boost::filesystem::path path(boost::nowide::widen(filename));
+#else
+        const boost::filesystem::path path(filename);
+#endif
+        boost::system::error_code error;
+        if (boost::filesystem::is_regular_file(path, error) ||
+            (filename.find("://") == std::string::npos &&
+             (is_external_model_file(filename) || is_gcode_3mf(filename))))
+            return path;
 		BOOST_LOG_TRIVIAL(debug) << "is NOT path";
 		return boost::filesystem::path();
 	}
@@ -519,13 +536,17 @@ void OtherInstanceMessageHandler::handle_message(const std::string& message)
 	boost::smatch results;
 
 	// Skip the first argument, it is the path to the slicer executable.
-	auto it = args.begin();
-	for (++ it; it != args.end(); ++ it) {
-		boost::filesystem::path p = MessageHandlerInternal::get_path(*it);
-		if (! p.string().empty())
-			paths.emplace_back(p);
-		else if (boost::regex_search(*it, results, re) || boost::regex_search(*it, results, re2))
-			downloads.emplace_back(*it);
+	for (size_t index = 1; index < args.size(); ++index) {
+		auto& argument = args[index];
+		if (argument.size() >= 2 && argument.front() == '"' && argument.back() == '"')
+			argument = argument.substr(1, argument.size() - 2);
+		// A download payload may end in a supported model extension.
+		if (boost::regex_search(argument, results, re) || boost::regex_search(argument, results, re2)) {
+			downloads.emplace_back(argument);
+			continue;
+		}
+		if (auto path = MessageHandlerInternal::get_path(argument); !path.empty())
+			paths.emplace_back(std::move(path));
 	}
 	if (! paths.empty()) {
 		//wxEvtHandler* evt_handler = wxGetApp().plater(); //assert here?

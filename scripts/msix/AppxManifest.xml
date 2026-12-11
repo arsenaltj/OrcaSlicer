@@ -55,6 +55,13 @@
               <uap:FileType>.stl</uap:FileType>
               <uap:FileType>.step</uap:FileType>
               <uap:FileType>.stp</uap:FileType>
+              <uap:FileType>.glb</uap:FileType>
+              <uap:FileType>.gltf</uap:FileType>
+              <uap:FileType>.obj</uap:FileType>
+              <uap:FileType>.fbx</uap:FileType>
+              <uap:FileType>.oltp</uap:FileType>
+              <uap:FileType>.amf</uap:FileType>
+              <uap:FileType>.svg</uap:FileType>
               <uap:FileType>.gcode</uap:FileType>
               <uap:FileType>.drc</uap:FileType>
             </uap:SupportedFileTypes>

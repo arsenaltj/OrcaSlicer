@@ -34,7 +34,7 @@ jobs:
     env:
       date:
       ver:
-      ver_pure:
+      product_display_version:
       ubuntu-ver: '2404'
       ubuntu-ver-str: '_Ubuntu2404'
 
@@ -117,7 +117,7 @@ jobs:
       - name: Get the version and date on Ubuntu and macOS
         if: runner.os != 'Windows'
         run: |
-          ver_pure=$(python3 scripts/product_config.py --field version)
+          product_display_version=$(python3 scripts/product_config.py --field display_version)
           echo "product_name=$(python3 scripts/product_config.py --field display_name)" >> "$GITHUB_ENV"
           echo "product_stem=$(python3 scripts/product_config.py --field package_stem)" >> "$GITHUB_ENV"
           echo "product_command=$(python3 scripts/product_config.py --field command)" >> "$GITHUB_ENV"
@@ -125,11 +125,11 @@ jobs:
             ver="PR-${{ github.event.number }}"
             git_commit_hash="${{ github.event.pull_request.head.sha }}"
           else
-            ver=V$ver_pure
+            ver=$product_display_version
             git_commit_hash=""
           fi
           echo "ver=$ver" >> $GITHUB_ENV
-          echo "ver_pure=$ver_pure" >> $GITHUB_ENV
+          echo "product_display_version=$product_display_version" >> $GITHUB_ENV
           echo "date=$(date +'%Y%m%d')" >> $GITHUB_ENV
           echo "git_commit_hash=$git_commit_hash" >> $GITHUB_ENV
           # Per-arch Linux AppImage naming: amd64 keeps the historical unsuffixed
@@ -675,7 +675,7 @@ jobs:
           ./build_linux.sh -istrlL
           ./scripts/check_appimage_libs.sh ./build/package ./build/package/bin/${{ env.product_command }}
           appimage=./build/${{ env.product_stem }}_Linux_AppImage${{ env.ubuntu-ver-str }}${{ env.arch_suffix }}_${{ env.ver }}.AppImage
-          mv -n ./build/${{ env.product_stem }}_Linux_V${{ env.ver_pure }}.AppImage "$appimage"
+          mv -n ./build/${{ env.product_stem }}_Linux_${{ env.product_display_version }}.AppImage "$appimage"
           chmod +x "$appimage"
           # CMakeFiles holds only object files and precompiled headers, which ctest never reads.
           tar -cf build_tests.tar --exclude='*/CMakeFiles' build/tests

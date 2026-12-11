@@ -44,6 +44,34 @@ struct Workbench {
 };
 }
 
+TEST_CASE("Manual beauty history stops at the open draft boundary", "[BeautyWorkbenchSession]")
+{
+    Workbench workbench;
+    auto& session = workbench.session;
+    auto& history = session.transactions();
+    history.record(workbench.accepted(0, 1));
+    history.record(workbench.accepted(1, 2));
+    REQUIRE(history.undo());
+    session.start_draft(workbench.snapshot(1));
+    CHECK_FALSE(session.can_undo_manual_edit());
+    CHECK_FALSE(session.can_redo_manual_edit());
+
+    session.record_manual_edit(workbench.accepted(1, 3));
+    REQUIRE(session.can_undo_manual_edit());
+    CHECK_FALSE(session.can_redo_manual_edit());
+    REQUIRE(history.undo());
+    CHECK(workbench.visible == 1);
+    CHECK_FALSE(session.can_undo_manual_edit());
+    REQUIRE(session.can_redo_manual_edit());
+    REQUIRE(history.redo());
+    CHECK(workbench.visible == 3);
+    REQUIRE(history.undo());
+    session.close_manual_history();
+    session.clear_draft();
+    CHECK(history.undo_count() == 1);
+    CHECK(history.redo_count() == 0);
+}
+
 TEST_CASE("Discard restores the draft before removing its candidates and retains earlier history", "[BeautyWorkbenchSession]")
 {
     Workbench workbench;

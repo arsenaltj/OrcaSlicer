@@ -10,6 +10,15 @@
 
 namespace Slic3r::AI {
 
+inline bool saved_surface_paint_matches(const nlohmann::json& record, const std::string& model_sha256)
+{
+    if (!record.is_object() || model_sha256.empty()) return false;
+    const auto finishing = record.find("finishing");
+    return finishing != record.end() && finishing->is_object() &&
+        finishing->contains("surface_paint") && (*finishing)["surface_paint"] == true &&
+        record.contains("model_sha256") && record["model_sha256"] == model_sha256;
+}
+
 // Finishing versions retain the original model's directory so their base
 // texture reference remains local. Their authoritative history record lives
 // in downloads; generated originals and external models use adjacent drafts.

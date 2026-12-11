@@ -26,9 +26,9 @@
 | 任务 | 先读 | 再沿调用链阅读 |
 |---|---|---|
 | 生成界面/结果交互 | [ModelGeneration FeatureHost](../src/slic3r/GUI/AI/ModelGeneration/ModelGenerationFeatureHost.hpp) | `ModelGenerationPanel.cpp`、`ModelGenerationPresentation*`、`ModelGenerationArtifactFlow.cpp`、`AIModelGenerationClient.cpp` |
-| AI 创作描述与润色 | [AITextFeatureHost](../src/slic3r/GUI/AI/Text/AITextFeatureHost.hpp)、[AITextClient](../src/slic3r/GUI/AI/Text/AITextClient.cpp)、[文本应用](../tools/ai/text_capability_application.py) | 两模式共用文本能力、请求序号、参考图快照与静态图归一化。智能输入归 SmartCreation panel，高级草稿归 Session。完成资产在独立工作台浏览，高级历史命令先校验目标再切换。 |
+| AI 创作描述与润色 | [AITextFeatureHost](../src/slic3r/GUI/AI/Text/AITextFeatureHost.hpp)、[AITextClient](../src/slic3r/GUI/AI/Text/AITextClient.cpp)、[文本应用](../tools/ai/text_capability_application.py) | 两模式共用文本能力与请求序号。智能模式由 `RedesignShell` 分别保留图片与文字草稿，生成只提交当前 Tab 的输入，魔法棒只润色文字。用户从智能页打开旧生成模型时，工作台先完成历史切换，创作页在可编辑返回时接收该记录的原输入。高级 Session 持有共享图文草稿和三页签选择。高级文字页只发送描述，图文页可附当前主视图。高级全局 2D 计划按本次页签冻结输入，规范化描述与编辑器原文分开，回读核对具体参考图身份。纯文任务关联的待存参考图留在本地草稿。高级 Session 按实际任务目标更新逐视图尝试状态。Sidecar 快照从生成当前版本的操作投影纯文来源。客户端用版本来源和图片校验保留可用设计，重开受影响的旧草稿时也采用同样的核对。首次提交的本地回执记录未参与提交的草稿，同一任务正常受理或核对后合并恢复。完成资产在独立工作台浏览，高级历史命令先校验目标再切换。 |
 | 高级多视角创作 | [高级独立宿主](../src/slic3r/GUI/AI/ModelGeneration/AdvancedCreationFeatureHost.hpp)、[原子能力说明](../tools/ai/README_atomic_capabilities.md) | `AdvancedCreationSession`持有全局草稿／3D偏好／确认窗候选，`AdvancedCreationWorkspace`消费投影并只在内存维护四格／单图预览及局部浮层；`advanced_multiview_application.py`区分all_inputs与严格single_view，冻结相机／单次调用及独立局部文字，局部受理／恢复不改全局提交基线，workflow／repository编排版本、失败保留和显式重试，独立Job-v2冻结主图必选的1～4图，单／多图分派；AdvancedModelTaskMonitor观察明确Job，共享产物获取后显式进入唯一编辑工作台；智能仍走原连续流程 |
-| 创作页内3D与编辑交接 | [共用展示](../src/slic3r/GUI/Redesign/InlineModelGenerationView.hpp)、[来源适配](../src/slic3r/GUI/Redesign/RedesignCreationModel.cpp)、[平台说明](architecture/PLATFORM_ARCHITECTURE.md#统一工作台与生成来源2026-11-12) | 智能／高级在各自中央显示任务及真实模型；来源／任务／成果与有效首帧控制完成动作，状态刷新不导航。显式进入工作台沿原资产校验及呈现／回滚事务，Tab直达编辑；原Host／Session仍拥有提交、资格及恢复，Plater拥有工程及下游 |
+| 创作页内3D与编辑交接 | [共用展示](../src/slic3r/GUI/Redesign/InlineModelGenerationView.hpp)、[来源适配](../src/slic3r/GUI/Redesign/RedesignCreationModel.cpp)、[平台说明](architecture/PLATFORM_ARCHITECTURE.md#统一工作台与生成来源2026-11-12) | 智能／高级在各自中央显示任务及真实模型；来源／任务／成果与有效首帧控制完成动作，状态刷新不导航。等待首帧时由创作页现有定时器请求画布消费待重绘标记，画布可见、尺寸有效且 DPI 布局就绪后异步重绘。显式进入工作台沿原资产校验及呈现／回滚事务，Tab直达编辑；原Host／Session仍拥有提交、资格及恢复，Plater拥有工程及下游 |
 | Provider/任务/质量 | [Gateway](../tools/ai/model_provider_gateway.py)、[任务应用](../tools/ai/model_job_application.py) | `model_job_lifecycle.py`、`model_job_repository.py`及对应能力/供应商模块；HTTP与界面调用应用入口 |
 | 后处理/配色/候选历史 | [BeautyWorkbenchSession](../src/slic3r/GUI/AI/ModelGeneration/BeautyWorkbenchSession.hpp) | TransactionController、`ModelGenerationBeauty*`和预览/文件Ports；候选生命周期与原生工程撤销分别定位 |
 | 账号与本机会话 | [PlatformAccountService](../src/slic3r/GUI/Redesign/PlatformAccountService.hpp)、[HonorSession](../src/slic3r/Utils/HonorAccount/HonorSession.hpp) | 账号页和模型库共享Session；HonorClient/Store保有凭据，HTML只接身份展示投影 |
@@ -38,6 +38,7 @@
 | 原生尺寸/底座与 AI 连续流程 | [原生 UX 审查、修改前后与回归表](audits/2026-09-08-native-ai-workflow-ux.md) | `GUI/AI/Orca/OrcaModelPreparation*`；几何计算先于原生快照提交，既有涂色和原件保留；实际 GUI 验收与离线引擎测试分开记录 |
 | 页面生命周期／刷新／UX 改版 | [平台架构](architecture/PLATFORM_ARCHITECTURE.md#页面生命周期后台任务与刷新2026-11-12)、[ADR-008](architecture/ADR-008-ui-lifecycle-and-refresh.md) | `GUI/Presentation/UiLifecycle`／`UiRuntime`／`WindowMountLease` → `RedesignPageCoordinator` → Shell 和工作台 Presenter；唯一工作台／3D 页不变。先构建ui_lifecycle_tests并直接运行其[UiLifecycle]用例，再重建GUI消费者；CTest共享标签可能命中旧二进制，不能替代重建。实机延迟与视觉另验 |
 | 桌面组合/运行时 | [AIDesktopFeatureHost](../src/slic3r/GUI/AI/AIDesktopFeatureHost.cpp)、集成锁的 ownership | MainFrame/Plater、AIServiceManager/AISidecarClient、network_policy；共享入口需遵守既有集成所有权 |
+| Plater 组合入口职责 | [私有状态](../src/slic3r/GUI/PlaterPrivate.ipp)、[工程生命周期](../src/slic3r/GUI/PlaterProjectLifecycle.ipp)、[桌面打开](../src/slic3r/GUI/PlaterDesktopFileOpen.ipp) | 工程导出 `PlaterProjectExport.ipp`、切片完成及动作 `PlaterSliceCompletion.ipp` / `PlaterSliceActions.ipp`、传输 `PlaterPrinterTransfer.ipp`、颜色及耗材映射 `PlaterFilamentMapping.ipp`，由 Plater.cpp 同编译单元包含。 |
 | 原生切片/配方 | [Print](../src/libslic3r/Print.cpp)、[ColorDecomposeRecipe](../src/libslic3r/ColorDecomposeRecipe.hpp) | PrintConfig、GCode、ToolOrdering、Format；先与锁定基线对照，区分继承与本地增量 |
 | CAD/原生编辑 | [DesignPanel](../src/slic3r/GUI/CAD/DesignPanel.cpp)、[几何内核](../src/libslic3r/CAD) | CAD文档/求解、Model/GLCanvas；沿用原生工程与撤销边界，兼顾上游同步 |
 | 桌面上传与打印 | [上传弹窗](../src/slic3r/GUI/SendToPrinter.cpp)、[上传并打印弹窗](../src/slic3r/GUI/SelectMachine.cpp)、[共用进度区](../src/slic3r/GUI/Redesign/PrinterTransferProgress.hpp) | `SendJob` 仅上传，`PrintJob` 沿原路径启动打印；耗材对比只读当前切片盘和已确认身份的虚拟机 `config.tools[].slot`，不按料槽顺序猜测。读取失败或差异不参与提交检查，不改写 G-code 或设备映射。定向回归用 `printer_workspace_tests` 的 `PrinterTransferFilaments` 标签；同版本虚拟机联调与 Windows 连续录屏单独验收 |
@@ -46,6 +47,7 @@
 | DFX诊断/定位/性能/可靠性 | [AI诊断](../tools/ai/ai_diagnostics.py)、[日志导出](../src/slic3r/Utils/DiagnosticLogs.hpp)、[侧车客户端](../src/slic3r/GUI/AISidecarClient.cpp) | 设置→开发者→日志级别下方“导出日志…”；仅当前log目录后台脱敏快照、清单及原子ZIP，复用故障排查写入器；回归DiagnosticLogs。按request/job/产物定位日志和版本 |
 | 已有模型质量复评 | [model-generation-evaluation Skill](../.agents/skills/model-generation-evaluation/SKILL.md) | 按 SOP 读取已有模型、报告和对应测试 |
 | 模型生成团队协作 | [团队 SOP](coordination/team-integration-sop.md) | 只在明确请求团队提交或集成时加载 |
+| Codex 会话内 PR 自动专家审查 | [审查技能](../.agents/skills/independent-pr-review/SKILL.md)、[交付流程](coordination/architecture-review.md#独立-pr-审查试点) | 创建／更新 PR 后自动委派一个只读专家，先当前会话逐条报告，再同步原 PR 并回读；模块规则按仓库共享，审查不自动代修／补测 |
 | 打包/发布 | [release runbook](../release/README.md)、根 AGENTS 发布条款 | 当前操作涉及的准确产物、授权记录、检查脚本和 CI；导航不是授权来源 |
 | 翻译 | [localization 规则](../localization/AGENTS.md) | 仅加载涉及的子项目资料 |
 
@@ -57,9 +59,13 @@ Windows 账号凭据使用当前系统用户的 DPAPI 加密，按配置档案�
 
 智能切片画布按当前视图的对象信息卡边界对齐进度浮层，并避让全部通知。布局复用 [CanvasNotificationLayout](../src/slic3r/GUI/CanvasNotificationLayout.hpp)，边界由通知管理器在渲染后发布。模型编辑页负责网格检查修复与导入资格，切片页进入后直接显示切片设置，正式切片由 Orca 原生校验当前盘与配置。
 
-新增模型经 Plater 导入时按摆放朝向测量 XYZ 尺寸。最长边上限为 100 mm，打印范围较小时进一步等比例缩小。当前盘找不到合规空位时，新模型留在盘旁，可移动或删除。打开整份 3MF 工程时恢复工程保存的尺寸和位置。
+新增模型经 Plater 导入时按摆放朝向测量 XYZ 尺寸。最长边上限为 100 mm，打印范围较小时进一步等比例缩小。当前盘找不到合规空位时，新模型留在盘旁，可移动或删除。桌面打开带受支持 Honor Forge 标记的 3MF 工程时恢复保存的尺寸和位置。无标记的外部 3MF 直接追加几何和可读颜色，沿用当前预设并保留模型尺寸和盘内相对摆放，不适用 100 mm 新模型限制。
 
 智能切片、Orca 原生切片和重试共用 [PartPlate](../src/slic3r/GUI/PartPlate.cpp) 的盘归属和越界判定。手动擦料塔交由 Orca 原生处理，工作台的额外位置检查服务于自动找位。预览和通知从当前盘的有效 G-code 结果读取诊断。警告定位在渲染回调结束后重新核对盘和结果，再使用原生选择。预览超时时优先说明已知冲突和越界情况，仍有效且没有诊断的结果可重开预览。
+
+工作台多盘准备画布通过 [新工作台适配](../src/slic3r/GUI/Redesign/RedesignModelWorkflow.cpp) 启用局部专注显示并复用原生盘位卡片。卡片回调在执行前核对页面、工程、稳定盘 ID 和正式切片状态，再调用原生选盘。局部呈现状态存于当前画布。盘网格重排后重新取景，场景同步后按盘刷新图像。
+
+重设计界面的设计稿字号用 `RedesignTheme::logical_font()` 接收 96 DPI 的逻辑像素，由 wxWidgets 按目标 DPI 绘制。尺寸、间距和图标用窗口的 `FromDIP()`。字号回归覆盖直接在高 DPI 屏打开控件和跨屏重绘两条路径。窗口位置恢复可在主窗口构造期间发出 DPI 事件，回调访问可选子控件前检查当前绑定状态。Windows 顶部创作错误提示按宿主窗口 DPI 进行定位、换行和分层绘制，离屏图形字体使用该屏换算出的物理像素。回归包含智能和高级模式在跨屏后的首个错误提示，以及提示可见时的跨屏和关闭。
 
 ## 选择验证范围
 

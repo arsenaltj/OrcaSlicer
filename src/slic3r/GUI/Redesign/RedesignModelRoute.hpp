@@ -91,6 +91,21 @@ inline RedesignPrimaryAction redesign_primary_action(const ModelGenerationUIStat
     return RedesignPrimaryAction::Design;
 }
 
+struct WorkbenchPlateRequest {
+    std::uint64_t page_epoch;
+    std::size_t project_id;
+    std::size_t plate_id;
+
+    bool matches(std::uint64_t epoch, std::size_t project, std::size_t target) const
+    { return page_epoch == epoch && project_id == project && plate_id == target; }
+};
+
+inline bool workbench_plate_switch_allowed(bool visible, bool importing, bool preparing, bool slicing)
+{ return visible && !importing && !preparing && !slicing; }
+
+inline bool workbench_plate_thumbnail_needs_refresh(bool empty, bool new_plate, bool valid, bool current)
+{ return !empty && (new_plate || !valid || current); }
+
 inline bool workbench_mode_switch_allowed(bool importing, bool native_slicing, bool official_slicing, bool editing,
     bool analyzing = false)
 {

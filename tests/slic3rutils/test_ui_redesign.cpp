@@ -24,16 +24,90 @@
 #include "slic3r/GUI/Redesign/ModelGenerationStarfield.hpp"
 #include "slic3r/GUI/Redesign/GenerationCompletionToast.hpp"
 #include "slic3r/GUI/Redesign/PrinterWorkspaceState.hpp"
+#include "slic3r/GUI/Redesign/RedesignPageCoordinator.hpp"
 #include "slic3r/GUI/CanvasNotificationLayout.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/WorkbenchImportPresentation.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstdlib>
+#include <limits>
 #include <string>
 
 using namespace Slic3r::GUI;
+
+TEST_CASE("Smart creation submits only the input selected by its tab", "[UiRedesign][SmartCreationInput]")
+{
+    ModelGenerationUIInput draft;
+    draft.image_path = "reference.png";
+    draft.prompt = "a small cat";
+    draft.style = "custom";
+    draft.custom_style = "smooth surface";
+
+    const auto picture = smart_creation_submission_input(draft, SmartCreationInputMode::Image, true);
+    CHECK(picture.image_path == draft.image_path);
+    CHECK(picture.prompt.empty());
+    CHECK(picture.style == draft.style);
+    CHECK(picture.custom_style == draft.custom_style);
+    CHECK(smart_creation_missing_input(picture, SmartCreationInputMode::Image) == nullptr);
+    CHECK_FALSE(smart_creation_has_mixed_input(picture));
+
+    const auto words = smart_creation_submission_input(draft, SmartCreationInputMode::Text, true);
+    CHECK(words.image_path.empty());
+    CHECK(words.prompt == draft.prompt);
+    CHECK(words.style == draft.style);
+    CHECK(words.custom_style == draft.custom_style);
+    CHECK(smart_creation_missing_input(words, SmartCreationInputMode::Text) == nullptr);
+    CHECK_FALSE(smart_creation_has_mixed_input(words));
+    CHECK(smart_creation_has_mixed_input(draft));
+    CHECK(smart_creation_submission_input(draft, SmartCreationInputMode::Image, true) == picture);
+    CHECK(draft.image_path == "reference.png");
+    CHECK(draft.prompt == "a small cat");
+}
+
+TEST_CASE("Smart creation validates the selected draft even if the other tab has content", "[UiRedesign][SmartCreationInput]")
+{
+    ModelGenerationUIInput draft;
+    draft.image_path = "missing.png";
+    draft.prompt = std::string(" \t\r\n") + "\xE3\x80\x80";
+    const auto picture = smart_creation_submission_input(draft, SmartCreationInputMode::Image, false);
+    const auto* picture_error = smart_creation_missing_input(picture, SmartCreationInputMode::Image);
+    REQUIRE(picture_error != nullptr);
+    CHECK(std::string(picture_error) == "smart_missing_image");
+    const auto words = smart_creation_submission_input(draft, SmartCreationInputMode::Text, true);
+    const auto* text_error = smart_creation_missing_input(words, SmartCreationInputMode::Text);
+    REQUIRE(text_error != nullptr);
+    CHECK(std::string(text_error) == "smart_missing_description");
+    CHECK(smart_creation_has_description(" \tcat "));
+    CHECK(smart_creation_has_description("\xE3\x80\x80" "cat"));
+
+    const auto max_bytes = ModelGenerationPresentation::MAX_MODEL_INPUT_BYTES;
+    for (const auto bytes : {max_bytes - 1, max_bytes, max_bytes + 1}) {
+        draft.prompt = "\xE7\x8C\xAB" + std::string(bytes - 3, 'x');
+        const auto with_image = smart_creation_submission_input(draft, SmartCreationInputMode::Image, true);
+        const auto text_only = smart_creation_submission_input(draft, SmartCreationInputMode::Text, true);
+        CHECK(smart_creation_missing_input(with_image, SmartCreationInputMode::Image) == nullptr);
+        CHECK(with_image.prompt.empty());
+        CHECK(text_only.prompt == draft.prompt);
+        CHECK(design_generation_rejection(text_only, true, false, {}, true) ==
+            (bytes > max_bytes ? "prompt_too_long" : ""));
+    }
+}
+
+TEST_CASE("Smart creation selects the original input on opening history", "[UiRedesign][SmartCreationInput]")
+{
+    ModelGenerationUIInput record;
+    CHECK(smart_creation_history_mode(record, false) == SmartCreationInputMode::Image);
+    record.image_path = "reference.png";
+    CHECK(smart_creation_history_mode(record, true) == SmartCreationInputMode::Image);
+    record.prompt = "old description";
+    CHECK(smart_creation_history_mode(record, true) == SmartCreationInputMode::Image);
+    CHECK(smart_creation_history_mode(record, false) == SmartCreationInputMode::Text);
+    record.image_path.clear();
+    CHECK(smart_creation_history_mode(record, false) == SmartCreationInputMode::Text);
+}
 
 TEST_CASE("Creation bitmaps invalidate on content size and DPI instead of file paths", "[UiRedesign][CreationPreview]")
 {
@@ -139,16 +213,14 @@ TEST_CASE("Repeated parameter visibility preserves layout while hiding and resto
 TEST_CASE("Unchanged slicing notifications neither assign parameter rows nor request a page repaint",
           "[UiRedesign][SlicingRefresh]")
 {
-    using namespace Slic3r::AI::SmartSlicing;
     SmartSlicingWorkbenchState state;
-    state.session.workspace_revision = {1, 2, 3, "plate-a"};
-    state.has_selected_goal = true;
-    SliceParameterGroup ready{{"0.20 mm", "0.28 mm", "0.12 mm"}, {{"time", "60 min", "native"}, {"material", "20 g", "native"}}};
+    state.sidebar_scope = "plate-a";
+    SliceParameterGroup ready{{"0.20 mm", "0.28 mm", "0.12 mm"}, {{"time", "60 min", "native", true}, {"material", "20 g", "native", true}}};
     SlicingParameterPresentation display;
-    REQUIRE(display.submit(state, ready, true, false));
+    REQUIRE(display.submit(state, state.selected_goal, ready, true, SliceStatistics::Estimate));
     int assignments = 0, page_paints = 0;
     for (int tick = 0; tick < 60; ++tick) {
-        if (display.submit(state, ready, true, false)) ++assignments;
+        if (display.submit(state, state.selected_goal, ready, true, SliceStatistics::Estimate)) ++assignments;
         if (slicing_surface_paint_required(Presentation::Dirty::Content | Presentation::Dirty::Overlay)) ++page_paints;
     }
     CHECK(assignments == 0);
@@ -158,66 +230,74 @@ TEST_CASE("Unchanged slicing notifications neither assign parameter rows nor req
     CHECK(slicing_surface_paint_required(Presentation::Dirty::Paint));
 }
 
-TEST_CASE("A matching completed parameter group survives analysis and is replaced atomically by complete metrics",
+TEST_CASE("After moving a model the sidebar retains its values and updates each result in place",
           "[UiRedesign][SlicingRefresh]")
 {
     SmartSlicingWorkbenchState state;
-    state.session.workspace_revision = {1, 2, 3, "plate-a"};
-    state.has_selected_goal = true;
+    state.sidebar_scope = "plate-a";
+    state.session.workspace_revision = {1, 2, 3, "before-move"};
     SlicingParameterPresentation display;
-    const SliceParameterGroup old{{"0.20", "0.28", "0.12"}, {{"layer", "0.20", {}}, {"time", "60", {}}}};
-    auto pending = old;
-    pending.layers[0] = "0.22";
-    pending.details[0].value = "0.22";
-    pending.details[1].value = "waiting";
-    REQUIRE(display.submit(state, old, true, false));
-    state.analyzing = true; // Running controls still consume this live Session value.
-    CHECK_FALSE(display.submit(state, pending, false, false));
+    const SliceParameterGroup old{{"0.20", "0.28", "0.12"},
+        {{"time", "60", {}, true}, {"material", "20", {}, true}, {"layer", "0.20", {}}, {"manual", "preserved", {}}}};
+    const auto initial = GENERATE(SliceStatistics::Pending, SliceStatistics::Estimate, SliceStatistics::Official);
+    REQUIRE(display.submit(state, state.selected_goal, old, true, initial));
+    state.session.workspace_revision = {2, 2, 3, "after-move"};
+    state.analyzing = true;
+    CHECK_FALSE(display.submit(state, state.selected_goal, {}, false, SliceStatistics::Pending));
     CHECK(display.group() == old);
+    CHECK(display.retaining_previous());
+    CHECK(display.retaining_official() == (initial == SliceStatistics::Official));
+
+    auto recommendation = old;
+    recommendation.layers[0] = "0.22";
+    recommendation.details[2].value = "0.22";
+    REQUIRE(display.submit(state, state.selected_goal, recommendation, true, SliceStatistics::Pending));
+    CHECK(display.group() == recommendation);
+
+    auto estimate = recommendation;
+    estimate.details[0].value = "55";
+    estimate.details[1].value = "18";
     state.analyzing = false;
-    pending.details[1].value = "55";
-    CHECK(display.submit(state, pending, true, false));
-    CHECK(display.group() == pending);
-    auto official = pending;
-    official.details[1] = {"time", "57", "official"};
-    CHECK(display.submit(state, official, true, false));
-    CHECK(display.group() == official);
+    REQUIRE(display.submit(state, state.selected_goal, estimate, true, SliceStatistics::Estimate));
+    CHECK(display.group() == estimate);
+    CHECK_FALSE(display.retaining_previous());
+    CHECK_FALSE(display.retaining_official());
 }
 
-TEST_CASE("Project source and goal changes cannot reuse another parameter group's display",
+TEST_CASE("Sidebar values are scoped to the plate, model, presets, source and selected goal",
           "[UiRedesign][SlicingRefresh]")
 {
     using namespace Slic3r::AI::SmartSlicing;
     SmartSlicingWorkbenchState state;
-    state.session.workspace_revision = {1, 2, 3, "plate-a"};
-    state.has_selected_goal = true;
-    const SliceParameterGroup ready{{"0.20", "0.28", "0.12"}, {{"time", "60", {}}}};
-    const SliceParameterGroup pending{{"waiting", "waiting", "waiting"}, {{"time", "waiting", {}}}};
+    state.sidebar_scope = "original";
+    const SliceParameterGroup ready{{"0.20", "0.28", "0.12"}, {{"time", "60", {}, true}}};
+    const SliceParameterGroup pending{{"waiting", "waiting", "waiting"}, {{"time", "waiting", {}, true}}};
     for (int identity = 0; identity < 3; ++identity) {
         SlicingParameterPresentation display;
         auto current = state;
-        REQUIRE(display.submit(current, ready, true, false));
-        if (identity == 0) ++current.session.workspace_revision.model_revision;
+        REQUIRE(display.submit(current, current.selected_goal, ready, true, SliceStatistics::Estimate));
+        if (identity == 0) current.sidebar_scope = "replacement";
         if (identity == 1) current.recommendation_source = SlicingRecommendationSource::Cloud;
         if (identity == 2) current.selected_goal = RecommendationGoal::Quality;
-        CHECK(display.submit(current, pending, false, false));
+        CHECK(display.submit(current, current.selected_goal, pending, false, SliceStatistics::Pending));
         CHECK(display.group() == pending);
+        CHECK_FALSE(display.retaining_previous());
     }
 }
 
-TEST_CASE("Canceled failed and unavailable parameter results terminate retained presentation immediately",
+TEST_CASE("Failed and canceled sidebar refreshes keep the last usable statistics",
           "[UiRedesign][SlicingRefresh]")
 {
     using namespace Slic3r::AI::SmartSlicing;
     SmartSlicingWorkbenchState state;
+    state.sidebar_scope = "plate-a";
     state.session.workspace_revision = {1, 2, 3, "plate-a"};
-    state.has_selected_goal = true;
-    const SliceParameterGroup ready{{"0.20", "0.28", "0.12"}, {{"time", "60", {}}}};
-    const SliceParameterGroup failed{{"unavailable", {}, {}}, {{"time", "unavailable", {}}}};
+    const SliceParameterGroup ready{{"0.20", "0.28", "0.12"}, {{"time", "60", {}, true}, {"material", "20", {}, true}}};
+    const SliceParameterGroup fallback = {{"0.20", "0.28", "0.12"}, {{"time", "70", "AI", true}, {"material", "19", "AI", true}}};
     for (int failure = 0; failure < 4; ++failure) {
         SlicingParameterPresentation display;
         auto current = state;
-        REQUIRE(display.submit(current, ready, true, false));
+        REQUIRE(display.submit(current, current.selected_goal, ready, true, SliceStatistics::Estimate));
         if (failure == 0) current.session.state = RecommendationSessionState::Canceled;
         if (failure == 1) current.cloud_recommendation.status = CloudRecommendationStatus::Failed;
         if (failure == 2) current.diagnostic = "estimate_unavailable";
@@ -227,40 +307,37 @@ TEST_CASE("Canceled failed and unavailable parameter results terminate retained 
             current.exact_estimate.goal = current.selected_goal;
         }
         REQUIRE(slicing_parameter_group_terminal(current, current.selected_goal));
-        CHECK(display.submit(current, failed, false, true));
-        CHECK(display.group() == failed);
+        CHECK_FALSE(display.submit(current, current.selected_goal, fallback, true, SliceStatistics::Approximation));
+        CHECK(display.group() == ready);
     }
 }
 
-TEST_CASE("Only estimates bound to the displayed recommendation complete its parameter group",
+TEST_CASE("Sidebar statistics require a complete estimate bound to the displayed recommendation",
           "[UiRedesign][SlicingRefresh]")
 {
     using namespace Slic3r::AI::SmartSlicing;
     SmartSlicingWorkbenchState state;
     state.session.workspace_revision = {1, 2, 3, "plate-a"};
-    state.has_selected_goal = true;
-    state.lightweight_analysis.emplace();
-    state.lightweight_analysis->completed = true;
-    auto& plan = state.lightweight_analysis->recommendations[0];
+    SliceRecommendation plan;
     plan.mode = SliceMode::BALANCED;
     plan.layer_height_mm = 0.20;
-    state.exact_estimate.status = ExactEstimateStatus::Ready;
-    state.exact_estimate.revision = state.session.workspace_revision;
-    state.exact_estimate.goal = state.selected_goal;
-    state.exact_estimate.parameters = plan;
-    CHECK(slicing_parameter_group_complete(state, state.selected_goal, false));
-    state.exact_estimate.status = ExactEstimateStatus::Running;
-    CHECK_FALSE(slicing_parameter_group_complete(state, state.selected_goal, false));
-    state.exact_estimate.status = ExactEstimateStatus::Ready;
-    ++state.exact_estimate.revision.config_revision;
-    CHECK_FALSE(slicing_parameter_group_complete(state, state.selected_goal, false));
-    state.exact_estimate.revision = state.session.workspace_revision;
-    state.exact_estimate.parameters->layer_height_mm = 0.12;
-    CHECK_FALSE(slicing_parameter_group_complete(state, state.selected_goal, false));
-    state.exact_estimate.parameters = plan;
-    state.exact_estimate.goal = RecommendationGoal::Speed;
-    CHECK_FALSE(slicing_parameter_group_complete(state, state.selected_goal, false));
-    CHECK(slicing_parameter_group_complete(state, state.selected_goal, true));
+    auto& estimate = state.exact_estimate;
+    estimate.status = ExactEstimateStatus::Ready;
+    estimate.revision = state.session.workspace_revision;
+    estimate.goal = state.selected_goal;
+    estimate.parameters = plan;
+    estimate.estimated_time_seconds = 3600;
+    const auto ready = [&] {
+        return slicing_estimate_statistics_ready(estimate, state.session.workspace_revision, state.selected_goal, plan);
+    };
+    CHECK_FALSE(ready());
+    estimate.material_grams = 20;
+    REQUIRE(ready());
+    SECTION("the trial is running") { estimate.status = ExactEstimateStatus::Running; }
+    SECTION("the result belongs to a previous placement") { ++estimate.revision.model_revision; }
+    SECTION("the result used a different process") { estimate.parameters->layer_height_mm = 0.12; }
+    SECTION("the result used a different goal") { estimate.goal = RecommendationGoal::Speed; }
+    CHECK_FALSE(ready());
 }
 
 TEST_CASE("Cancel and unavailable estimates immediately replace calculating text with the existing fallback",
@@ -567,9 +644,57 @@ TEST_CASE("A tower moved during an unfinished trial keeps its latest coordinates
     CHECK_FALSE(exact_estimate_can_apply(estimate));
 }
 
+TEST_CASE("A failed native trial shows hour and minute estimates in the existing time row", "[UiRedesign][SliceDetails]")
+{
+    Slic3r::AI::SmartSlicing::SliceRecommendation plan;
+    plan.estimated_material_grams = 262.9;
+    ExactEstimateView estimate;
+    estimate.status = ExactEstimateStatus::Failed;
+    const std::array examples {
+        std::pair{51000.0, "14小时10分钟（AI估算）"},
+        std::pair{2700.0, "45分钟（AI估算）"},
+        std::pair{3599.0, "1小时0分钟（AI估算）"},
+    };
+    for (const auto& [seconds, expected] : examples) {
+        plan.estimated_time_seconds = seconds;
+        const auto rows = exact_estimate_detail_rows(plan, estimate);
+        REQUIRE(rows.size() == 12);
+        CHECK(rows[0].label == _L("预计打印时间"));
+        CHECK(rows[0].value == wxString::FromUTF8(expected));
+        CHECK(rows[0].section == _L("辅助参考"));
+        CHECK(rows[1].label == _L("预计耗材"));
+        CHECK(rows[1].value == _L("262.9 g（AI估算）"));
+        CHECK(rows[2].label == _L("表面质量"));
+    }
+}
+
+TEST_CASE("The time row keeps native progress and results without an AI estimate label", "[UiRedesign][SliceDetails]")
+{
+    Slic3r::AI::SmartSlicing::SliceRecommendation plan;
+    ExactEstimateView estimate;
+    estimate.status = ExactEstimateStatus::Failed;
+    for (const double seconds : {0.0, -60.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        plan.estimated_time_seconds = seconds;
+        const auto rows = exact_estimate_detail_rows(plan, estimate);
+        REQUIRE(rows.size() == 12);
+        CHECK(rows[0].value == _L("暂无准确时间"));
+        CHECK(rows[1].label == _L("预计耗材"));
+    }
+
+    plan.estimated_time_seconds = 51000.0;
+    estimate.status = ExactEstimateStatus::Running;
+    CHECK(exact_estimate_detail_rows(plan, estimate).front().value == _L("计算中..."));
+    estimate.status = ExactEstimateStatus::PositionChanged;
+    CHECK(exact_estimate_detail_rows(plan, estimate).front().value == _L("待更新"));
+    estimate.status = ExactEstimateStatus::Ready;
+    estimate.estimated_time_seconds = 7200.0;
+    CHECK(exact_estimate_detail_rows(plan, estimate).front().value == _L("2 小时 0 分钟"));
+}
+
 TEST_CASE("Formal statistics update the metrics while every recommendation detail remains visible", "[UiRedesign][SliceDetails]")
 {
     Slic3r::AI::SmartSlicing::SliceRecommendation plan;
+    plan.estimated_time_seconds = 51000.0;
     plan.layer_height_mm = 0.26;
     plan.wall_loops = 2;
     plan.sparse_infill_density_percent = 10;
@@ -873,40 +998,59 @@ TEST_CASE("Leaving an import blocks late presentation and a view retry needs new
     CHECK(route.commit(*retry));
 }
 
-TEST_CASE("Model and printer pages share workbench navigation without taking the account route",
+TEST_CASE("Workspace navigation exposes Workbench, Slice and Print as separate tabs",
           "[UiRedesign][WorkbenchNavigation]")
 {
     using Page = RedesignWorkspacePage;
-    CHECK(redesign_navigation_page(Page::Model) == Page::Model);
-    CHECK(redesign_navigation_page(Page::Print) == Page::Model);
-    CHECK(redesign_navigation_page(Page::Assets) == Page::Assets);
-    CHECK(redesign_navigation_page(Page::Image) == Page::Image);
-    CHECK(redesign_navigation_page(Page::Account) == Page::Account);
-    for (const auto& entry : redesign_navigation_items) {
-        CHECK(entry.page != Page::Print);
-        CHECK(entry.page != Page::Account);
-    }
+    REQUIRE(redesign_navigation_items.size() == 5);
+    CHECK(redesign_navigation_items[0].page == Page::Assets);
+    CHECK(redesign_navigation_items[1].page == Page::Image);
+    CHECK(redesign_navigation_items[2].page == Page::Model);
+    CHECK(redesign_navigation_items[3].page == Page::Slice);
+    CHECK(redesign_navigation_items[4].page == Page::Print);
 }
 
-TEST_CASE("Reentering the workbench retains its stage and sends invalid print preparation back to slicing",
+TEST_CASE("Visiting Workbench and Print preserves the retained Slice view",
           "[UiRedesign][WorkbenchNavigation]")
 {
     using Page = RedesignWorkspacePage;
     using View = RedesignModelView;
-    for (auto view : {View::Workbench, View::Slicing, View::Preview}) {
-        const auto route = workbench_resume_route({Page::Model, view}, false, true);
-        CHECK(route.page == Page::Model);
-        CHECK(route.view == view);
-    }
-    const auto print = workbench_resume_route({Page::Print, View::Preview}, false, true);
-    CHECK(print.page == Page::Print);
-    CHECK(print.view == View::Preview);
-    const auto invalid_print = workbench_resume_route({Page::Print, View::Preview}, false, false);
-    CHECK(invalid_print.page == Page::Model);
-    CHECK(invalid_print.view == View::Slicing);
-    CHECK(workbench_resume_route({Page::Model, View::Preview}, false, false).view == View::Slicing);
-    CHECK(workbench_resume_route({Page::Model, View::Workbench}, false, false).view == View::Workbench);
-    CHECK(workbench_resume_route({Page::Print, View::Preview}, true, false).page == Page::Print);
+    RedesignPageCoordinator coordinator;
+    CHECK(retained_slice_view(coordinator.slice_view(), false) == View::Slicing);
+    coordinator.select_route(Page::Slice, View::Preview);
+    coordinator.select_route(Page::Model);
+    CHECK(coordinator.view() == View::Workbench);
+    coordinator.select_route(Page::Print);
+    CHECK(coordinator.navigation_page() == Page::Print);
+    CHECK(retained_slice_view(coordinator.slice_view(), true) == View::Preview);
+    CHECK(retained_slice_view(coordinator.slice_view(), false) == View::Slicing);
+}
+
+TEST_CASE("A staged slice handoff highlights Workbench until its first frame commits",
+          "[UiRedesign][WorkbenchNavigation]")
+{
+    using Page = RedesignWorkspacePage;
+    using View = RedesignModelView;
+    RedesignPageCoordinator coordinator;
+    coordinator.select_route(Page::Model);
+    const RedesignPageRoute source {int(Page::Model), int(View::Workbench)};
+    const RedesignPageRoute target {int(Page::Slice), int(View::Slicing)};
+    auto pending = coordinator.transition().begin(source, target);
+    REQUIRE(pending);
+    coordinator.select_route(Page::Slice, View::Slicing);
+    CHECK(coordinator.navigation_page() == Page::Model);
+    coordinator.select_route(Page::Model);
+    REQUIRE(coordinator.transition().rollback(*pending));
+    CHECK(coordinator.navigation_page() == Page::Model);
+
+    const auto retry = coordinator.transition().begin(source, target);
+    REQUIRE(retry);
+    coordinator.select_route(Page::Slice, View::Slicing);
+    CHECK_FALSE(coordinator.transition().mark_ready(*pending));
+    CHECK(coordinator.navigation_page() == Page::Model);
+    REQUIRE(coordinator.transition().mark_ready(*retry));
+    REQUIRE(coordinator.transition().commit(*retry));
+    CHECK(coordinator.navigation_page() == Page::Slice);
 }
 
 TEST_CASE("Print preparation requires a valid result and returns to the matching slicing stage",
@@ -924,8 +1068,8 @@ TEST_CASE("Print preparation waits for an active preview transition to commit or
           "[UiRedesign][WorkbenchNavigation]")
 {
     RedesignPageTransition page;
-    const RedesignPageRoute slicing {int(RedesignWorkspacePage::Model), int(RedesignModelView::Slicing)};
-    const RedesignPageRoute preview {int(RedesignWorkspacePage::Model), int(RedesignModelView::Preview)};
+    const RedesignPageRoute slicing {int(RedesignWorkspacePage::Slice), int(RedesignModelView::Slicing)};
+    const RedesignPageRoute preview {int(RedesignWorkspacePage::Slice), int(RedesignModelView::Preview)};
     const auto pending = page.begin(slicing, preview);
     REQUIRE(pending);
     CHECK_FALSE(workbench_print_preparation_allowed(true, false, page.active()));
@@ -1014,7 +1158,62 @@ TEST_CASE("Preview camera fitting requires a later frame and old route callbacks
     CHECK(page.commit(*second));
 }
 
-TEST_CASE("Workbench preparation counts visible time and resumes with its remaining budget",
+TEST_CASE("Workbench first frames can commit after a slow load notice",
+          "[UiRedesign][WorkbenchPresentation]")
+{
+    using namespace std::chrono_literals;
+    for (const auto delay : {15s, 60s}) {
+        RedesignWorkbenchFrameWait wait;
+        RedesignPageTransition page;
+        const auto token = page.begin({2, 2}, {2, 3});
+        REQUIRE(token);
+        const auto start = RedesignWorkbenchFrameWait::Clock::now();
+        wait.begin(start);
+        CHECK_FALSE(wait.show_slow_notice(start + 14s, false));
+        CHECK(wait.show_slow_notice(start + 15s, false));
+        CHECK_FALSE(wait.show_slow_notice(start + delay, false));
+        CHECK(page.active());
+        REQUIRE(page.mark_ready(*token));
+        CHECK(page.commit(*token));
+    }
+}
+
+TEST_CASE("Workbench first frame notice excludes time under a file dialog",
+          "[UiRedesign][WorkbenchPresentation]")
+{
+    using namespace std::chrono_literals;
+    RedesignWorkbenchFrameWait wait;
+    const auto start = RedesignWorkbenchFrameWait::Clock::now();
+    wait.begin(start);
+    CHECK_FALSE(wait.show_slow_notice(start, true));
+    CHECK_FALSE(wait.show_slow_notice(start + 60s, true));
+    CHECK_FALSE(wait.show_slow_notice(start + 60s, false));
+    CHECK_FALSE(wait.show_slow_notice(start + 74s, false));
+    CHECK(wait.show_slow_notice(start + 75s, false));
+}
+
+TEST_CASE("Cancelling a slow workbench frame releases the page for the next model",
+          "[UiRedesign][WorkbenchPresentation]")
+{
+    using namespace std::chrono_literals;
+    RedesignWorkbenchFrameWait wait;
+    RedesignPageTransition page;
+    const auto old = page.begin({2, 2}, {2, 3});
+    REQUIRE(old);
+    const auto start = RedesignWorkbenchFrameWait::Clock::now();
+    wait.begin(start);
+    CHECK(wait.show_slow_notice(start + 20s, false));
+    REQUIRE(page.rollback(*old));
+    const auto next = page.begin({2, 2}, {2, 3});
+    REQUIRE(next);
+    wait.begin(start + 20s);
+    CHECK_FALSE(wait.show_slow_notice(start + 21s, false));
+    CHECK_FALSE(page.mark_ready(*old));
+    REQUIRE(page.mark_ready(*next));
+    CHECK(page.commit(*next));
+}
+
+TEST_CASE("A timed page transition counts visible time and resumes with its remaining budget",
           "[UiRedesign][WorkbenchPresentation]")
 {
     using Deadline = Slic3r::GUI::RedesignPresentationDeadline;
@@ -2509,4 +2708,34 @@ TEST_CASE("Minimized slice preview pauses its deadline and demands a new restore
     CHECK(gate.observe(1,7,true,true,800,600,6,start + std::chrono::minutes(4)) == Status::Ready);
     gate.finish();
     CHECK(gate.observe(1,7,true,true,800,600,7,start + std::chrono::minutes(4)) == Status::Stale);
+}
+
+TEST_CASE("Workbench plate requests expire when their page, project or target changes", "[UiRedesign][WorkbenchPlate]")
+{
+    using namespace Slic3r::GUI;
+    const WorkbenchPlateRequest request {30, 10, 3};
+    CHECK(request.matches(30, 10, 3));
+    CHECK_FALSE(request.matches(31, 10, 3));
+    CHECK_FALSE(request.matches(30, 11, 3));
+    CHECK_FALSE(request.matches(30, 10, 4));
+}
+
+TEST_CASE("Workbench plate switching requires a visible and idle workspace", "[UiRedesign][WorkbenchPlate]")
+{
+    using namespace Slic3r::GUI;
+    CHECK(workbench_plate_switch_allowed(true, false, false, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(false, false, false, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(true, true, false, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(true, false, true, false));
+    CHECK_FALSE(workbench_plate_switch_allowed(true, false, false, true));
+}
+
+TEST_CASE("Workbench thumbnails refresh new or dirty nonempty plates", "[UiRedesign][WorkbenchPlate]")
+{
+    using namespace Slic3r::GUI;
+    CHECK(workbench_plate_thumbnail_needs_refresh(false, true, true, false));
+    CHECK(workbench_plate_thumbnail_needs_refresh(false, false, false, false));
+    CHECK(workbench_plate_thumbnail_needs_refresh(false, false, true, true));
+    CHECK_FALSE(workbench_plate_thumbnail_needs_refresh(false, false, true, false));
+    CHECK_FALSE(workbench_plate_thumbnail_needs_refresh(true, true, false, true));
 }

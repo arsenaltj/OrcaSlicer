@@ -1,4 +1,5 @@
 #include "AdvancedCreationWorkspace.hpp"
+#include "CreationIconAction.hpp"
 #include "AdvancedCreationWindowEvents.hpp"
 #include "AdvancedPreviewGesture.hpp"
 #include "AdvancedPreviewLayout.hpp"
@@ -112,18 +113,6 @@ wxColour upload_outer_colour() { return black_overlay(panel_colour(), 102); }
 wxColour upload_slot_colour() { return black_overlay(upload_outer_colour(), 38); }
 
 
-wxFont figma_font(wxWindow* window, int pixel_size, wxFontWeight weight = wxFONTWEIGHT_NORMAL)
-{
-    wxFontInfo info(10);
-    info.Family(wxFONTFAMILY_SWISS);
-    const wxString family = font_family();
-    if (!family.empty()) info.FaceName(family);
-    wxFont font(info);
-    font.SetPixelSize(wxSize(0, window->FromDIP(pixel_size)));
-    font.SetWeight(weight);
-    return font;
-}
-
 class UploadInfoPopup final : public wxPopupTransientWindow {
 public:
     explicit UploadInfoPopup(wxWindow* owner) : wxPopupTransientWindow(owner, wxBORDER_SIMPLE)
@@ -136,14 +125,14 @@ public:
 
         auto* heading = new wxStaticText(this, wxID_ANY, t("多视角图片上传"));
         heading->SetBackgroundColour(face);
-        heading->SetFont(figma_font(heading, 13, wxFONTWEIGHT_MEDIUM));
+        heading->SetFont(logical_font(13, wxFONTWEIGHT_MEDIUM));
         heading->SetForegroundColour(text);
         content->Add(heading, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(16));
 
         const auto add_text = [this, content, face](const wxString& text, const wxColour& colour, int top) {
             auto* label = new wxStaticText(this, wxID_ANY, text);
             label->SetBackgroundColour(face);
-            label->SetFont(figma_font(label, 12));
+            label->SetFont(logical_font(12));
             label->SetForegroundColour(colour);
             content->Add(label, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP,
                          FromDIP(top));
@@ -220,32 +209,6 @@ private:
     wxBitmap m_info_stem;
     wxBitmap m_info_dot;
     UploadInfoPopup* m_popup {nullptr};
-};
-
-class AdvancedTitleHeading final : public wxPanel {
-public:
-    explicit AdvancedTitleHeading(wxWindow* parent) : wxPanel(parent)
-    {
-        SetMinSize(FromDIP(wxSize(312, 20))); SetBackgroundStyle(wxBG_STYLE_PAINT);
-        SetToolTip(t("分别配置多视角2D设计图和四视角3D模型生成。"));
-        m_info_bg = create_scaled_bitmap("advanced_upload_info_bg", this, 16);
-        m_info_outline = create_scaled_bitmap("advanced_upload_info_outline", this, 12);
-        m_info_stem = create_scaled_bitmap("advanced_upload_info_stem", this, 5);
-        m_info_dot = create_scaled_bitmap("advanced_upload_info_dot", this, 1);
-        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this); dc.SetBackground(wxBrush(panel_colour())); dc.Clear();
-            dc.SetFont(figma_font(this, 14, wxFONTWEIGHT_MEDIUM));
-            dc.SetTextForeground(wxColour(255, 255, 255, 230));
-            dc.DrawText(t("生成模型"), 0, 0);
-            const int icon_x = FromDIP(60);
-            dc.DrawBitmap(m_info_bg, icon_x, FromDIP(2), true);
-            dc.DrawBitmap(m_info_outline, icon_x + FromDIP(2), FromDIP(4), true);
-            dc.DrawBitmap(m_info_stem, icon_x + FromDIP(7), FromDIP(7), true);
-            dc.DrawBitmap(m_info_dot, icon_x + FromDIP(7), FromDIP(13), true);
-        });
-    }
-private:
-    wxBitmap m_info_bg, m_info_outline, m_info_stem, m_info_dot;
 };
 
 class AdvancedPromptTextCtrl final : public wxTextCtrl {
@@ -711,9 +674,14 @@ private:
 
     void update_tooltip()
     {
-        if (!m_editable) SetToolTip(t("当前生成任务进行中，暂不可修改图片。"));
-        else if (m_path.empty()) SetToolTip(t("点击或拖入") + label());
-        else SetToolTip(t("点击替换图片；悬停后点击右上角可移除。"));
+        if (!m_editable) {
+            SetToolTip(t("当前生成任务进行中，暂不可修改图片。"));
+            return;
+        }
+        wxString tooltip = m_path.empty() ? t("点击或拖入") + label() : t("点击替换图片；悬停后点击右上角可移除。");
+        if (m_view == ViewId::Left) tooltip += t("(主视角自己的左边)");
+        if (m_view == ViewId::Right) tooltip += t("(主视角自己的右边)");
+        SetToolTip(tooltip);
     }
 
     void draw_empty(wxDC& dc, wxGraphicsContext& gc)
@@ -726,7 +694,7 @@ private:
             gc.DrawBitmap(icon, slot.x + (slot.width - FromDIP(16)) / 2.0,
                           icon_y, FromDIP(16), FromDIP(16));
         }
-        dc.SetFont(figma_font(this, 13));
+        dc.SetFont(logical_font(13));
         dc.SetTextForeground(wxColour(255, 255, 255, 204));
         const wxString caption = label();
         dc.DrawText(caption, slot.x + (slot.width - dc.GetTextExtent(caption).x) / 2,
@@ -793,7 +761,7 @@ public:
                     std::function<void(ViewId)> remove, std::function<void(ViewId, wxString)> accept)
         : wxPanel(parent)
     {
-        SetMinSize(FromDIP(wxSize(312, 240)));
+        SetMinSize(FromDIP(wxSize(296, 188)));
         SetWindowStyleFlag(GetWindowStyleFlag() | wxCLIP_CHILDREN);
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         for (auto view : AllViews) {
@@ -822,23 +790,21 @@ private:
         const auto dpi = GetDPIScaleFactor();
         if (size == m_layout_size && dpi == m_layout_dpi) return;
         m_layout_size = size; m_layout_dpi = dpi;
-        m_slots[index(ViewId::Front)]->SetSize(dip(8), dip(2), dip(150), dip(114));
-        m_slots[index(ViewId::Left)]->SetSize(dip(160), dip(3), dip(150), dip(113));
-        m_slots[index(ViewId::Back)]->SetSize(dip(8), dip(119), dip(150), dip(113));
-        m_slots[index(ViewId::Right)]->SetSize(dip(160), dip(119), dip(150), dip(113));
+        const int gap = dip(8);
+        const int left_width = std::max(0, (size.x - gap) / 2);
+        const int right_width = std::max(0, size.x - gap - left_width);
+        const int slot_height = dip(90);
+        m_slots[index(ViewId::Front)]->SetSize(0, 0, left_width, slot_height);
+        m_slots[index(ViewId::Left)]->SetSize(left_width + gap, 0, right_width, slot_height);
+        m_slots[index(ViewId::Back)]->SetSize(0, slot_height + gap, left_width, slot_height);
+        m_slots[index(ViewId::Right)]->SetSize(left_width + gap, slot_height + gap, right_width, slot_height);
     }
 
     void paint()
     {
         wxAutoBufferedPaintDC dc(this);
-        dc.SetBackground(wxBrush(panel_colour()));
+        dc.SetBackground(wxBrush(upload_outer_colour()));
         dc.Clear();
-        const auto size = GetClientSize();
-        auto gc = std::unique_ptr<wxGraphicsContext>(wxGraphicsContext::Create(dc));
-        if (!gc) return;
-        gc->SetPen(*wxTRANSPARENT_PEN);
-        gc->SetBrush(wxBrush(upload_outer_colour()));
-        gc->DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(12));
     }
 
     std::array<UploadSlot*, 4> m_slots {};
@@ -1298,11 +1264,27 @@ private:
         m_thumbnails[i]->display(data.path, data.revision, m_controls.thumbnails[i].GetSize(),
                                  GetDPI().x, FromDIP(8));
     }
+    wxRect design_picture_area() const
+    {
+        const auto size = GetClientSize();
+        const int inset = std::min(FromDIP(12), size.x / 4);
+        const int gap = FromDIP(4);
+        const int top = m_controls.title.GetBottom() + 1 + gap;
+        int bottom = std::min(m_controls.regenerate.y, size.y - FromDIP(12) - FromDIP(24) - gap);
+        if (m_thumbnail_action) {
+            // Leave room for the existing thumbnail tooltip above the strip.
+            const int tooltip_top = m_controls.thumbnails.front().y - FromDIP(2) - FromDIP(5) - FromDIP(28);
+            bottom = std::min(bottom, tooltip_top);
+        }
+        bottom -= gap;
+        if (bottom <= top) return {inset, 0, size.x - 2 * inset, size.y};
+        return {inset, top, size.x - 2 * inset, bottom - top};
+    }
     void prepare_image()
     {
         const auto size = GetClientSize();
         if (m_design_preview) {
-            m_preview.request({m_path, m_revision, size, GetDPI().x, FromDIP(16), true, Presentation::PreviewCropAlignment::Center});
+            m_preview.request({m_path, m_revision, design_picture_area().GetSize(), GetDPI().x});
         } else {
             m_preview.request({m_path, m_revision, {std::max(0, size.x - FromDIP(20)), std::max(0, size.y - FromDIP(47))},
                 int(std::lround(96 * GetDPIScaleFactor()))});
@@ -1424,9 +1406,12 @@ private:
         const wxRect whole(wxPoint(0, 0), size);
         const int radius = std::min({FromDIP(16), size.x / 2, size.y / 2});
         draw_chip(gc, whole, radius, panel_colour());
-        const auto& bitmap = m_preview.bitmap_for(m_path, m_revision, Presentation::PreviewCropAlignment::Center);
+        const auto& bitmap = m_preview.bitmap_for(m_path, m_revision, Presentation::PreviewCropAlignment::Upper);
         if (bitmap.IsOk()) {
-            gc.DrawBitmap(bitmap, 0, 0, size.x, size.y);
+            const auto area = design_picture_area();
+            const auto fitted = contain_image({area.x, area.y, area.width, area.height}, bitmap.GetWidth(), bitmap.GetHeight());
+            if (fitted.width > 0 && fitted.height > 0)
+                gc.DrawBitmap(bitmap, fitted.x, fitted.y, fitted.width, fitted.height);
             if (m_hover && !m_model_input_preview) {
                 wxGraphicsGradientStops stops(wxColour(0, 0, 0, 153), wxColour(0, 0, 0, 153));
                 stops.Add(wxColour(42, 42, 42, 85), 0.076923);
@@ -1577,7 +1562,7 @@ public:
                    std::function<void(const std::string&)> open,
                    std::function<void(const std::string&, std::uint64_t, std::string)> rename,
                    std::function<void(const std::string&, wxPoint)> context_menu)
-        : wxPanel(parent), m_preview(std::move(preview)), m_open_timer(this), m_selected(selected),
+        : wxPanel(parent), m_preview(std::move(preview)), m_front_image(this), m_open_timer(this), m_selected(selected),
           m_open(std::move(open)), m_rename(std::move(rename)), m_context_menu(std::move(context_menu))
     {
         SetName(t("advanced-history-group-") + t(m_preview.id.c_str()));
@@ -1592,13 +1577,12 @@ public:
         m_editor->SetBackgroundColour(control_colour());
         style_text(m_editor, primary_text_colour(), 10);
         m_editor->Hide();
-        for (auto& image:m_images) image=std::make_unique<Presentation::AsyncPreviewImage>(this);
         const wxString details = m_preview.caption + t("\n") +
             wxString::Format(t("%llu/4 个视角"), static_cast<unsigned long long>(m_preview.available));
         SetToolTip(details);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) { paint(); });
         Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
-            prepare_images();
+            prepare_front_image();
             layout_editor();
             event.Skip();
         });
@@ -1654,14 +1638,20 @@ public:
     ~HistorySetCard() override { m_open_timer.Stop(); }
 
 private:
-    wxRect title_rect() const
+    wxRect preview_rect() const
     {
         const auto size = GetClientSize();
         const int margin = FromDIP(8);
-        const int gap = FromDIP(4);
-        const int mosaic_edge = std::max(0, std::min(size.x - margin * 2, size.y - FromDIP(54)));
-        const int text_y = margin + mosaic_edge + FromDIP(7);
-        return {margin, text_y, std::max(0, size.x - margin * 2), FromDIP(20)};
+        const int edge = std::max(0, std::min(size.x - margin * 2, size.y - FromDIP(54)));
+        return {std::max(0, (size.x - edge) / 2), margin, edge, edge};
+    }
+
+    wxRect title_rect() const
+    {
+        const auto preview = preview_rect();
+        const int margin = FromDIP(8);
+        return {margin, preview.y + preview.height + FromDIP(7),
+                std::max(0, GetClientSize().x - margin * 2), FromDIP(20)};
     }
 
     void layout_editor()
@@ -1696,13 +1686,17 @@ private:
     }
 
 public:
-    void set_active(bool active) { for (auto& image:m_images) image->set_active(active); if (active) prepare_images(); }
+    void set_active(bool active)
+    {
+        m_front_image.set_active(active);
+        if (active) prepare_front_image();
+    }
+
 private:
-    void prepare_images() {
-        const auto size=GetClientSize();
-        const int edge=std::max(0,(std::min(size.x-FromDIP(16),size.y-FromDIP(54))-FromDIP(4))/2);
-        for (size_t i=0;i<m_images.size();++i)
-            m_images[i]->request({m_preview.images[i], m_preview.images[i], {edge,edge}, int(std::lround(96*GetDPIScaleFactor()))});
+    void prepare_front_image()
+    {
+        const auto& path = m_preview.images[index(ViewId::Front)];
+        m_front_image.request({path, path, preview_rect().GetSize(), int(std::lround(96 * GetDPIScaleFactor()))});
     }
 
     void paint()
@@ -1720,45 +1714,35 @@ private:
         gc->SetPen(wxPen(border, FromDIP(m_selected ? 2 : 1)));
         gc->DrawRoundedRectangle(FromDIP(1), FromDIP(1), size.x - FromDIP(2), size.y - FromDIP(2), FromDIP(8));
 
-        const int margin = FromDIP(8);
-        const int gap = FromDIP(4);
-        const int mosaic_edge = std::max(0, std::min(size.x - margin * 2, size.y - FromDIP(54)));
-        const int mosaic_x = std::max(0, (size.x - mosaic_edge) / 2);
-        const int cell_edge = std::max(0, (mosaic_edge - gap) / 2);
-        static const std::array<const char*, 4> placeholders {"主", "左", "后", "右"};
-        for (std::size_t i = 0; i < 4; ++i) {
-            const int col = static_cast<int>(i % 2), row = static_cast<int>(i / 2);
-            const wxRect cell(mosaic_x + col * (cell_edge + gap), margin + row * (cell_edge + gap),
-                              cell_edge, cell_edge);
-            gc->SetBrush(wxBrush(wxColour(22, 22, 25)));
-            gc->SetPen(*wxTRANSPARENT_PEN);
-            gc->DrawRoundedRectangle(cell.x, cell.y, cell.width, cell.height, FromDIP(4));
-            const auto& bitmap=m_images[i]->bitmap();
-            if (bitmap.IsOk()) {
-                const auto fitted=contain_image({cell.x,cell.y,cell.width,cell.height},bitmap.GetWidth(),bitmap.GetHeight());
-                gc->DrawBitmap(bitmap,fitted.x,fitted.y,fitted.width,fitted.height);
-            } else {
-                dc.SetFont(GetFont());
-                dc.SetTextForeground(secondary_text_colour());
-                dc.DrawLabel(t(placeholders[i]), cell, wxALIGN_CENTER);
-            }
+        const auto preview = preview_rect();
+        gc->SetBrush(wxBrush(wxColour(22, 22, 25)));
+        gc->SetPen(*wxTRANSPARENT_PEN);
+        gc->DrawRoundedRectangle(preview.x, preview.y, preview.width, preview.height, FromDIP(4));
+        const auto& bitmap = m_front_image.bitmap();
+        if (bitmap.IsOk()) {
+            const auto fitted = contain_image({preview.x, preview.y, preview.width, preview.height},
+                                              bitmap.GetWidth(), bitmap.GetHeight());
+            gc->DrawBitmap(bitmap, fitted.x, fitted.y, fitted.width, fitted.height);
+        } else {
+            dc.SetFont(GetFont());
+            dc.SetTextForeground(secondary_text_colour());
+            dc.DrawLabel(t("主"), preview, wxALIGN_CENTER);
         }
 
         dc.SetFont(GetFont());
         dc.SetTextForeground(primary_text_colour());
-        const int text_y = margin + mosaic_edge + FromDIP(7);
+        const auto title = title_rect();
         if (!m_editing)
-            dc.DrawText(wxControl::Ellipsize(m_preview.caption, dc, wxELLIPSIZE_END,
-                        std::max(0, size.x - margin * 2)), margin, text_y);
+            dc.DrawText(wxControl::Ellipsize(m_preview.caption, dc, wxELLIPSIZE_END, title.width), title.x, title.y);
         dc.SetTextForeground(m_selected ? accent_colour() : secondary_text_colour());
         const wxString state = m_selected
             ? t("当前套图")
             : wxString::Format(t("%llu/4 个视角"), static_cast<unsigned long long>(m_preview.available));
-        dc.DrawText(state, margin, text_y + FromDIP(20));
+        dc.DrawText(state, title.x, title.y + title.height);
     }
 
     HistorySetPreview m_preview;
-    std::array<std::unique_ptr<Presentation::AsyncPreviewImage>, 4> m_images;
+    Presentation::AsyncPreviewImage m_front_image;
     wxTimer m_open_timer;
     wxTextCtrl* m_editor {nullptr};
     bool m_selected {false};
@@ -1840,6 +1824,11 @@ struct AdvancedCreationWorkspace::Impl {
     std::array<SmartStyleCard*, smart_creation_styles.size()> style_cards {};
     std::array<RoundedActionButton*, 4> style_filters {};
     RoundedActionButton* polish {nullptr};
+    std::array<RoundedActionButton*, 3> input_tabs {};
+    wxPanel* reference_inputs {nullptr};
+    wxPanel* prompt_inputs {nullptr};
+    RoundedActionButton* restore_prompt {nullptr};
+    wxStaticText* polish_status {nullptr};
     wxStaticText* creation_lock_hint {nullptr};
     wxString creation_lock_hint_text;
     RoundedActionButton* fresh_button {nullptr};
@@ -1936,6 +1925,7 @@ struct AdvancedCreationWorkspace::Impl {
          std::function<void(const ModelJobEvent&)> job_event)
         : page(owner), host(feature), model_host(shared_models), text_feature(shared_text),
           model_state_changed(std::move(model_state)), model_job_event(std::move(job_event)), click_timer(&owner) {
+        host.session().select_input_mode(InputMode::Image);
         activity_owner = wxGetTopLevelParent(&page);
         refresh.configure([this] {
             auto* owner=wxDynamicCast(activity_owner.get(),wxTopLevelWindow);
@@ -1974,8 +1964,6 @@ struct AdvancedCreationWorkspace::Impl {
         sidebar->SetWindowStyleFlag(sidebar->GetWindowStyleFlag() | wxCLIP_CHILDREN);
         sidebar->SetMinSize(page.FromDIP(wxSize(344, -1))); outer->Add(sidebar, 0, wxEXPAND | wxRIGHT, page.FromDIP(16));
         auto* left = new wxBoxSizer(wxVERTICAL); sidebar->SetSizer(left);
-        auto* title_heading = new AdvancedTitleHeading(sidebar);
-        left->Add(title_heading, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
         stage_tabs = new AdvancedStageTabs(sidebar, [this](bool selected_model) { switch_stage(selected_model); });
         stage_tabs->SetName("advanced-creation-stage-tabs");
         left->Add(stage_tabs, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
@@ -1990,15 +1978,15 @@ struct AdvancedCreationWorkspace::Impl {
         model_inputs = new wxPanel(scroll); model_inputs->SetBackgroundColour(panel_colour());
         input_pages->Add(design_inputs, 0, wxEXPAND); input_pages->Add(model_inputs, 0, wxEXPAND);
         auto* inputs = new wxBoxSizer(wxVERTICAL); design_inputs->SetSizer(inputs);
-        auto* upload_header = new wxBoxSizer(wxHORIZONTAL);
-        auto* upload_title = new wxStaticText(design_inputs, wxID_ANY, t("上传多视角图片"));
-        upload_title->SetBackgroundColour(panel_colour());
-        upload_title->SetForegroundColour(wxColour(255, 255, 255, 230));
-        upload_title->SetFont(figma_font(upload_title, 14, wxFONTWEIGHT_MEDIUM));
-        upload_header->Add(upload_title, 0, wxALIGN_CENTER_VERTICAL);
+        auto* creation_header = new wxBoxSizer(wxHORIZONTAL);
+        auto* creation_title = new wxStaticText(design_inputs, wxID_ANY, t("生成模型"));
+        creation_title->SetBackgroundColour(panel_colour());
+        creation_title->SetForegroundColour(wxColour(255, 255, 255, 230));
+        creation_title->SetFont(logical_font(14, wxFONTWEIGHT_MEDIUM));
+        creation_header->Add(creation_title, 0, wxALIGN_CENTER_VERTICAL);
         auto* upload_info = new UploadInfoIcon(design_inputs);
-        upload_header->Add(upload_info, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, page.FromDIP(4));
-        upload_header->AddStretchSpacer();
+        creation_header->Add(upload_info, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, page.FromDIP(4));
+        creation_header->AddStretchSpacer();
         auto* fresh = new RoundedActionButton(design_inputs, t("新建创作"), true, 32);
         fresh_button = fresh;
         fresh->SetName("advanced-design-new-creation");
@@ -2014,51 +2002,130 @@ struct AdvancedCreationWorkspace::Impl {
             reset_preview();
             switch_stage(false, true);
         });
-        upload_header->Add(fresh, 0, wxALIGN_CENTER_VERTICAL);
-        inputs->Add(upload_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
+        creation_header->Add(fresh, 0, wxALIGN_CENTER_VERTICAL);
+        inputs->Add(creation_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
         inputs->AddSpacer(page.FromDIP(12));
-        uploads = new UploadAreaPanel(design_inputs, [this](ViewId view) { choose(view); }, [this](ViewId view) {
-            if (!input_editable()) return;
+        const auto card_face = upload_outer_colour();
+        const auto input_face = black_overlay(card_face, 77);
+        auto* input_card = new RoundedPanel(design_inputs, wxDefaultSize, card_face, panel_colour(), 10);
+        auto* card_sizer = new wxBoxSizer(wxVERTICAL);
+        input_card->SetSizer(card_sizer);
+        inputs->Add(input_card, 0, wxEXPAND | wxLEFT | wxRIGHT, page.FromDIP(16));
+        auto* tab_panel = new RoundedPanel(input_card, page.FromDIP(wxSize(296, 32)), input_face, card_face, 10);
+        auto* tab_sizer = new wxBoxSizer(wxHORIZONTAL);
+        tab_panel->SetSizer(tab_sizer);
+        const std::array<InputMode, 3> tab_modes {InputMode::Image, InputMode::Text, InputMode::ImageText};
+        const std::array<const char*, 3> names {"多视角图生3D模型", "文字生3D模型", "多视角图＋文字生3D模型"};
+        const std::array<const char*, 3> icons {"advanced_input_views", "advanced_input_text", "advanced_input_combined"};
+        for (std::size_t slot = 0; slot < tab_modes.size(); ++slot) {
+            const auto mode = tab_modes[slot];
+            auto* button = new RoundedActionButton(tab_panel, wxEmptyString, false, 28);
+            input_tabs[slot] = button;
+            button->SetName(t(names[slot]));
+            button->SetToolTip(t(names[slot]));
+            button->SetBackgroundColour(input_face);
+            button->set_corner_radius(9);
+            button->set_icon(create_scaled_bitmap(icons[slot], button, 16));
+            button->Bind(wxEVT_DPI_CHANGED, [button, icon = icons[slot]](wxDPIChangedEvent& event) {
+                button->set_icon(create_scaled_bitmap(icon, button, 16));
+                event.Skip();
+            });
+            button->show_keyboard_focus();
+#if wxUSE_ACCESSIBILITY
+            button->SetAccessible(new CreationIconActionAccessible(button, wxROLE_SYSTEM_PAGETAB, t("选择"),
+                [this, mode] { return host.session().input_mode() == mode; }));
+#endif
+            bind_creation_icon_enter(button);
+            button->Bind(wxEVT_BUTTON, [this, mode](wxCommandEvent&) {
+                if (!model_tab && input_editable() && host.session().select_input_mode(mode)) render();
+            });
+            tab_sizer->Add(button, 1, wxEXPAND | wxTOP | wxBOTTOM | wxLEFT, page.FromDIP(2));
+        }
+        tab_sizer->AddSpacer(page.FromDIP(2));
+        card_sizer->Add(tab_panel, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(8));
+        reference_inputs = new wxPanel(input_card);
+        reference_inputs->SetBackgroundColour(card_face);
+        auto* reference_sizer = new wxBoxSizer(wxVERTICAL);
+        reference_inputs->SetSizer(reference_sizer);
+        uploads = new UploadAreaPanel(reference_inputs, [this](ViewId view) { choose(view); }, [this](ViewId view) {
+            if (!input_editable() || host.session().input_mode() == InputMode::Text) return;
             host.session().set_upload(view, {});
             host.changed();
         }, [this](ViewId view, wxString path) { accept(view, path); });
-        inputs->Add(uploads, 0, wxEXPAND | wxLEFT | wxRIGHT, page.FromDIP(16));
-        inputs->AddSpacer(page.FromDIP(16));
-        auto* prompt_header = new wxBoxSizer(wxHORIZONTAL);
-        auto* prompt_heading = new wxStaticText(design_inputs, wxID_ANY, t("描述词"));
-        style_smart_creation_text(prompt_heading, 14, wxColour(255, 255, 255, 230), wxFONTWEIGHT_MEDIUM);
-        prompt_header->Add(prompt_heading, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, page.FromDIP(12));
-        polish = new RoundedActionButton(design_inputs, t("AI润色"), true, 28);
-        polish->SetMinSize(page.FromDIP(wxSize(96, 28))); polish->set_horizontal_padding(10);
-        polish->set_icon(create_scaled_bitmap("redesign_ai_polish", polish, 14)); polish->set_icon_on_left(true);
-        style_smart_creation_text(polish, 13, wxColour(20, 20, 20), wxFONTWEIGHT_MEDIUM);
-        polish->SetToolTip(t("优化当前描述"));
-        polish->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { polish_prompt(); });
-        prompt_header->Add(polish, 0, wxALIGN_CENTER_VERTICAL); prompt_header->AddStretchSpacer();
-        inputs->Add(prompt_header, 0, wxEXPAND | wxLEFT | wxRIGHT, page.FromDIP(16));
-        auto* prompt_box = new RoundedPanel(design_inputs, wxDefaultSize, wxColour(21, 21, 23), panel_colour(), 12);
-        prompt_box->SetBackgroundColour(wxColour(21, 21, 23));
-        auto* prompt_sizer = new wxBoxSizer(wxVERTICAL); prompt_box->SetSizer(prompt_sizer);
+        reference_sizer->Add(uploads, 0, wxEXPAND);
+        card_sizer->Add(reference_inputs, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(8));
+
+        prompt_inputs = new wxPanel(input_card);
+        prompt_inputs->SetBackgroundColour(card_face);
+        auto* prompt_inputs_sizer = new wxBoxSizer(wxVERTICAL);
+        prompt_inputs->SetSizer(prompt_inputs_sizer);
+        auto* prompt_box = new RoundedPanel(prompt_inputs, page.FromDIP(wxSize(296, 120)), input_face, card_face, 12);
+        prompt_box->SetMinSize(page.FromDIP(wxSize(296, 120)));
+        prompt_box->SetBackgroundColour(input_face);
+        auto* prompt_sizer = new wxBoxSizer(wxVERTICAL);
+        prompt_box->SetSizer(prompt_sizer);
         prompt = new AdvancedPromptTextCtrl(prompt_box, page.FromDIP(wxSize(-1, 48)));
-        prompt->SetName("advanced-prompt"); prompt->SetBackgroundColour(wxColour(21, 21, 23));
+        prompt->SetName("advanced-prompt");
+        prompt->SetBackgroundColour(input_face);
         style_smart_creation_text(prompt, 13, wxColour(230, 230, 233));
         static_cast<AdvancedPromptTextCtrl*>(prompt)->set_hint_colour(
-            smart_creation_opaque_colour(wxColour(255, 255, 255, 115), wxColour(21, 21, 23)));
-        prompt->SetHint(t("描述你想创建的设计图，例如一只可爱的小猫"));
+            smart_creation_opaque_colour(wxColour(255, 255, 255, 115), input_face));
         prompt_sizer->Add(prompt, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(12));
+        auto* prompt_footer = new wxBoxSizer(wxHORIZONTAL);
+        polish = new RoundedActionButton(prompt_box, wxEmptyString, false, 22);
+        polish->SetName(t("AI润色"));
+        polish->SetToolTip(t("优化当前描述"));
+        polish->SetBackgroundColour(input_face);
+        polish->set_secondary_face(input_face);
+        polish->set_icon(create_scaled_bitmap("smart_input_polish", polish, 16));
+        polish->Bind(wxEVT_DPI_CHANGED, [button = polish](wxDPIChangedEvent& event) {
+            button->set_icon(create_scaled_bitmap("smart_input_polish", button, 16));
+            event.Skip();
+        });
+        polish->SetMinSize(page.FromDIP(wxSize(22, 22)));
+        polish->show_keyboard_focus();
+#if wxUSE_ACCESSIBILITY
+        polish->SetAccessible(new CreationIconActionAccessible(polish, wxROLE_SYSTEM_PUSHBUTTON, t("优化当前描述")));
+#endif
+        bind_creation_icon_enter(polish);
+        polish->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { polish_prompt(); });
+        prompt_footer->Add(polish, 0, wxALIGN_CENTER_VERTICAL);
+        polish_status = new wxStaticText(prompt_box, wxID_ANY, wxEmptyString);
+        style_smart_creation_text(polish_status, 12, secondary_text_colour());
+        prompt_footer->Add(polish_status, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, page.FromDIP(4));
+        restore_prompt = new RoundedActionButton(prompt_box, t("恢复原文"), false, 22);
+        restore_prompt->set_horizontal_padding(4);
+        restore_prompt->SetMinSize(wxSize(restore_prompt->GetTextExtent(restore_prompt->GetLabel()).x +
+                                           page.FromDIP(12), page.FromDIP(22)));
+        restore_prompt->SetBackgroundColour(input_face);
+        restore_prompt->set_secondary_face(input_face);
+        restore_prompt->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+            if (!input_editable()) return;
+            if (auto original = polish_state.restore()) {
+                auto draft = host.session().draft().design;
+                draft.prompt = std::move(*original);
+                host.session().set_design_draft(std::move(draft));
+                host.changed();
+            }
+        });
+        prompt_footer->Add(restore_prompt, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, page.FromDIP(4));
+        prompt_footer->AddStretchSpacer();
         count = new wxStaticText(prompt_box, wxID_ANY, "0/2000");
         style_smart_creation_text(count, 12, wxColour(255, 255, 255, 115));
-        count->SetToolTip(t("上限 2000 字符，以输入框容量计数为准。"));
-        prompt_sizer->Add(count, 0, wxALIGN_RIGHT | wxRIGHT | wxBOTTOM | wxTOP, page.FromDIP(12));
-        inputs->Add(prompt_box, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
+        count->SetToolTip(t("上限 2000 UTF-8 字节。"));
+        prompt_footer->Add(count, 0, wxALIGN_CENTER_VERTICAL);
+        prompt_sizer->Add(prompt_footer, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, page.FromDIP(12));
+        prompt_inputs_sizer->Add(prompt_box, 0, wxEXPAND);
+        card_sizer->Add(prompt_inputs, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(8));
+        card_sizer->AddSpacer(page.FromDIP(8));
         prompt->Bind(wxEVT_TEXT, [this](wxCommandEvent&) {
             if (!input_editable()) return;
             auto draft = host.session().draft().design; draft.prompt = prompt->GetValue().ToUTF8().data();
             if (host.session().set_design_draft(std::move(draft))) host.changed();
         });
-        count_error = new wxStaticText(design_inputs, wxID_ANY, wxEmptyString);
+        count_error = new wxStaticText(prompt_inputs, wxID_ANY, wxEmptyString);
         style_smart_creation_text(count_error, 12, wxColour(255, 128, 112));
-        inputs->Add(count_error, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(16));
+        prompt_inputs_sizer->Add(count_error, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, page.FromDIP(8));
         auto* style_header = new wxBoxSizer(wxHORIZONTAL);
         auto* style_label = new wxStaticText(design_inputs, wxID_ANY, t("模型风格"));
         style_smart_creation_text(style_label, 14, wxColour(255, 255, 255, 230), wxFONTWEIGHT_MEDIUM);
@@ -2221,20 +2288,19 @@ struct AdvancedCreationWorkspace::Impl {
         model_inputs->Hide(); model->Hide(); stop->Hide(); reconcile->Hide();
         auto* center = new wxPanel(creation); center->SetBackgroundColour(background_colour()); center->SetMinSize(wxSize(0, 0));
         auto* center_sizer = new wxBoxSizer(wxVERTICAL); center->SetSizer(center_sizer); outer->Add(center, 1, wxEXPAND);
-        auto* modes = new wxBoxSizer(wxHORIZONTAL);
-        auto* smart = new RoundedActionButton(center, t("智能模式"), false, 40);
+        auto* smart = new RoundedActionButton(center, t("智能模式"), false, CreationModeButtonStyle::height);
+        auto* advanced = new RoundedActionButton(center, t("高级模式"), true, CreationModeButtonStyle::height);
+        smart->use_creation_mode_style();
+        advanced->use_creation_mode_style();
         smart->Bind(wxEVT_BUTTON, [show_smart](wxCommandEvent&) { if (show_smart) show_smart(); });
-        auto* advanced = new RoundedActionButton(center, t("高级模式"), true, 40);
-        smart->SetMinSize(page.FromDIP(wxSize(150, 40))); advanced->SetMinSize(page.FromDIP(wxSize(150, 40)));
-        modes->Add(smart, 0, wxRIGHT, page.FromDIP(6)); modes->Add(advanced);
-        center_sizer->Add(modes, 0, wxALIGN_CENTER | wxBOTTOM, page.FromDIP(8));
+        center_sizer->Add(CreationModeButtonStyle::layout(*center, smart, advanced),
+                          0, wxALIGN_CENTER | wxBOTTOM, page.FromDIP(8));
         status = new wxStaticText(center, wxID_ANY, wxEmptyString); style_text(status, secondary_text_colour(), 10);
-        status->SetMinSize(wxSize(0, -1)); center_sizer->Add(status, 0, wxEXPAND | wxBOTTOM, page.FromDIP(6));
+        status->SetMinSize(wxSize(0, -1)); center_sizer->Add(status, 0, wxEXPAND);
         grid = new wxPanel(center);
         grid->SetBackgroundColour(background_colour()); grid->SetMinSize(wxSize(0, 0));
         center_sizer->Add(grid, 1, wxEXPAND);
         preview_navigation = new wxPanel(center); preview_navigation->SetBackgroundColour(background_colour());
-        preview_navigation->SetMinSize(page.FromDIP(wxSize(0,52)));
         auto* preview_footer = new wxBoxSizer(wxVERTICAL); preview_navigation->SetSizer(preview_footer);
         auto* preview_modes = new RoundedPanel(preview_navigation,page.FromDIP(wxSize(68,36)),wxColour(31,31,31),background_colour(),8);
         preview_modes->SetMinSize(page.FromDIP(wxSize(68,36))); preview_modes->SetMaxSize(page.FromDIP(wxSize(68,36)));
@@ -2255,7 +2321,6 @@ struct AdvancedCreationWorkspace::Impl {
         preview_single_button->set_activation_guard(accept_preview_click);
         preview_grid_button->set_activation_guard(accept_preview_click);
         preview_footer->Add(preview_modes, 0, wxALIGN_CENTER_HORIZONTAL);
-        preview_footer->AddSpacer(page.FromDIP(16));
         center_sizer->Add(preview_navigation, 0, wxEXPAND);
         single_card = new ViewCard(grid, title(preview_view));
         single_card->SetName("advanced-design-single");
@@ -2424,6 +2489,11 @@ struct AdvancedCreationWorkspace::Impl {
         window_events.bind(page, click_timer.GetId(), [this](bool shown) { on_page_show(shown); },
             [this] { refresh.request(Presentation::Dirty::Layout | Presentation::Dirty::Content); },
             [this] { finish_grid_selection(now_ms()); });
+
+#ifdef __WXMSW__
+        // Compose sidebar updates once the native input controls have been created.
+        input_scroll->SetDoubleBuffered(true);
+#endif
     }
 
     AdvancedCreationWindowEvents window_events;
@@ -2655,13 +2725,19 @@ struct AdvancedCreationWorkspace::Impl {
         render();
     }
     void polish_prompt() {
-        if (!input_editable() || !text_feature || !text_polish_available) return;
+        const auto mode = host.session().input_mode();
+        if (!input_editable() || model_tab || mode == InputMode::Image || !text_feature || !text_polish_available) return;
         const auto context = host.session().command_context();
         AITextClient::PolishRequest request;
         request.user_description = host.session().draft().design.prompt;
         if (!AITextClient::valid_description(request.user_description)) return;
         const auto& upload = host.session().draft().uploads[0];
-        if (!upload.empty()) {
+        bool attach_reference = false;
+        if (mode == InputMode::ImageText && !upload.empty()) {
+            try { attach_reference = ModelGenerationPresentation::is_supported_image(boost::filesystem::path(upload)); }
+            catch (const boost::filesystem::filesystem_error&) {}
+        }
+        if (attach_reference) {
             request.reference_image_path = boost::filesystem::path(upload);
             request.has_reference_image = true;
         }
@@ -2688,6 +2764,7 @@ struct AdvancedCreationWorkspace::Impl {
                         if (accepted && self.polish_state.matches(sequence) &&
                             !self.model_host.creation_editing_locked() && self.host.session().matches_command(context, false)) {
                             auto draft = self.host.session().draft().design;
+                            if (!self.polish_state.finish(sequence, draft.prompt)) return;
                             draft.prompt = result.optimized_prompt;
                             self.host.session().set_design_draft(std::move(draft));
                             self.host.changed();
@@ -2963,7 +3040,7 @@ struct AdvancedCreationWorkspace::Impl {
                (!group || (group->active_operation_id.empty() && !group->model_busy));
     }
     void choose(ViewId view) {
-        if (!input_editable()) return;
+        if (!input_editable() || host.session().input_mode() == InputMode::Text) return;
         if (view != ViewId::Front && host.session().draft().uploads[0].empty()) {
             if (generation_feedback) generation_feedback("missing_front"); return;
         }
@@ -2972,7 +3049,7 @@ struct AdvancedCreationWorkspace::Impl {
         if (picker.ShowModal() == wxID_OK) accept(view, picker.GetPath());
     }
     void accept(ViewId view, const wxString& path) {
-        if (!input_editable()) return;
+        if (!input_editable() || host.session().input_mode() == InputMode::Text) return;
         const auto upload_path = boost::filesystem::path(path.ToStdWstring()).string();
         if (auto reason = host.session().upload_change_rejection(view,upload_path,true); !reason.empty()) {
             if (generation_feedback) generation_feedback(reason); return;
@@ -3002,16 +3079,14 @@ struct AdvancedCreationWorkspace::Impl {
     {
         const auto size = grid->GetClientSize();
         const bool single = preview_single;
-        // Keep the original sizing budget, then center the fitted preview in the viewport.
-        const int height_reserve = std::clamp(size.y - page.FromDIP(single ? 740 : 708), page.FromDIP(8), page.FromDIP(single ? 76 : 108));
-        const wxSize available(size.x, std::max(0, size.y - height_reserve));
+        const int vertical_inset = page.FromDIP(12);
         if (single) {
-            const auto preferred = page.FromDIP(wxSize(548, 740));
-            const auto bounds = center_design_preview(size, fit_design_preview(available, preferred));
+            const auto bounds = design_preview_single(size, {548, 740}, vertical_inset);
             if (single_card->GetRect() != bounds) single_card->SetSize(bounds);
         }
         show(single_card, single);
-        const auto design = design_preview_grid(size, available.y, page.FromDIP(wxSize(260, 350)), page.FromDIP(8));
+        const auto design = single ? std::array<wxRect, 4>{} :
+            design_preview_grid(size, {260, 350}, vertical_inset, page.FromDIP(8));
         for (auto view : AllViews) {
             const auto i = index(view);
             show(cards[i], !single);
@@ -3206,6 +3281,16 @@ struct AdvancedCreationWorkspace::Impl {
         const auto& session = host.session(); const auto& draft = session.draft(); const auto eligibility = host.eligibility();
         stage_tabs->set_model_tab(model_tab);
         show(design_inputs, !model_tab); show(model_inputs, model_tab);
+        const auto input_mode = session.input_mode().value_or(InputMode::Image);
+        show(reference_inputs, input_mode != InputMode::Text);
+        show(prompt_inputs, input_mode != InputMode::Image);
+        for (std::size_t slot = 0; slot < input_tabs.size(); ++slot) {
+            auto* button = input_tabs[slot];
+            const auto face = button->GetBackgroundColour();
+            button->set_secondary_face(static_cast<std::size_t>(input_mode) == slot ?
+                smart_creation_opaque_colour(wxColour(255, 255, 255, 51), face) : face);
+            enable(button, input_editable());
+        }
         const bool expanded = session.sidebar_expanded();
         show(history_panel, expanded); label(drawer, expanded ? t("›") : t("‹"));
         const wxString drawer_name = expanded ? "advanced-history-collapse" : "advanced-history-expand";
@@ -3278,7 +3363,16 @@ struct AdvancedCreationWorkspace::Impl {
             else { local_pending = false; local_popover->set_busy(false); }
             local_popover->Raise();
         }
-        const auto value = t(draft.design.prompt.c_str()); if (prompt->GetValue() != value) prompt->ChangeValue(value);
+        const auto value = t(draft.design.prompt.c_str());
+        const bool prompt_changed = prompt->GetValue() != value;
+        if (prompt_changed)
+            prompt->ChangeValue(value);
+        const auto hint = input_mode == InputMode::ImageText
+            ? t("结合已上传的参考图，描述希望保留或调整的细节")
+            : t("描述你想创建的3D模型，例如一只可爱的小猫");
+        // The multiline hint can be cleared by ChangeValue even if its text is unchanged.
+        if (prompt->GetHint() != hint || (prompt_changed && value.empty()))
+            prompt->SetHint(hint);
         enable(prompt, input_editable()); enable(provider, input_editable());
         const bool yoyo_image = draft.design.provider == "yoyoclaw";
         show(image_model_label, yoyo_image); show(image_model, yoyo_image);
@@ -3315,10 +3409,21 @@ struct AdvancedCreationWorkspace::Impl {
         label(texture_quality_value, draft.geometry.texture_quality == "extreme" ? t("极致") :
                                         draft.geometry.texture_quality == "detailed" ? t("精细") : t("标准"));
         label(output_format_value, t(draft.geometry.output_format == "obj" ? "OBJ" : "GLB"));
-        enable(polish, input_editable() && text_feature && text_polish_available &&
-            AITextClient::valid_description(draft.design.prompt));
-        label(polish, polish_state.active() ? t("正在润色…") : t("AI润色"));
+        const bool polishable = AITextClient::valid_description(draft.design.prompt);
+        enable(polish, input_editable() && text_feature && text_polish_available && polishable);
+        enable(restore_prompt, input_editable());
+        show(restore_prompt, polish_state.can_restore() && !polish_state.active());
+        const auto polish_message = polish_state.active() ? t("正在润色…") :
+            !text_polish_available && polishable ? t("AI 润色服务暂不可用") : wxString{};
+        label(polish_status, polish_message);
+        show(polish_status, !polish_message.empty());
         provider->set_selection(draft.design.provider == "yoyoclaw" ? 1 : 0, false);
+        std::optional<wxWindowUpdateLocker> style_updates;
+        if (applied_style_filter && *applied_style_filter != style_filter &&
+            input_scroll && input_scroll->IsShownOnScreen()) {
+            // refresh_styles() shows the cards before this snapshot lays out the sidebar.
+            style_updates.emplace(input_scroll);
+        }
         refresh_styles(); refresh_provider_status(false); refresh_provider_status(true);
         const bool over_limit = draft.design.prompt.size() > 2000;
         label(count, wxString::Format("%zu/2000", draft.design.prompt.size()));
@@ -3333,6 +3438,8 @@ struct AdvancedCreationWorkspace::Impl {
         enable(reconcile, !host.command_pending());
         wxString status_text = model_tab ? model_reason_text(eligibility.model_reason, session.effective_model_views()) :
             reason_text(eligibility.design_reason);
+        if (!model_tab && session.input_mode() && eligibility.design_reason == "invalid_input")
+            status_text = t(generation_rejection_message(session.input_rejection()));
         if (group && group->model_state == "ready" && eligibility.model_reason.empty())
             status_text = t("已有3D模型，可查看生成时的设计图版本。");
         const auto raw_model_state = host.model_state();
@@ -3382,7 +3489,10 @@ struct AdvancedCreationWorkspace::Impl {
         if (layout_changed) {
             const auto started=std::chrono::steady_clock::now();
             applying_layout=true;
-            page.Layout(); layout_inputs(); layout_grid();
+            page.Layout();
+            layout_inputs();
+            style_updates.reset();
+            layout_grid();
             if (history_layout_changed) { history_scroll->Layout(); history_scroll->FitInside(); }
             wxString trace;
             if (wxGetEnv("ORCASLICER_UI_LATENCY_TRACE",&trace) && trace=="1")

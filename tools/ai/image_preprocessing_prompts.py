@@ -124,6 +124,13 @@ COMMON_RULES = {'solid_background': 'Use one uniform opaque solid-color studio b
                         'cast shadows, reflections or highlights into geometry. Use every explicitly '
                         'requested subject and preserve their relative placement; do not merge separate '
                         'bodies for connectivity.',
+ 'print_color_lighting': ' For downstream print color matching, remove obvious lighting artifacts as fully as possible: '
+                         'specular highlights, mirror and environmental reflections, cast and contact shadows, and directional '
+                         'color casts. Use broad, even, neutral diffuse light and keep only very gentle lighting variation '
+                         'needed to read the shape. Keep the base color of each uniform material consistent across lit and '
+                         'shaded areas. Preserve the selected style, intentional color and value masses, real material '
+                         'gradients, markings, patterns, text, and structural detail. Honor explicitly requested lighting '
+                         'and intentional shading in the selected style. ',
  'source_inventory': '\n'
                      'Honor explicitly requested changes; preserve all other source structure under the '
                      'following rules. Treat the source as a closed visual inventory: preserve requested '
@@ -211,6 +218,22 @@ PORTRAIT_RULES = {'display_base': 'Portrait base policy: every generated portrai
             "wrinkle or a geometric hole. For multiple people, retain each person's own facial proportions "
             "and skin tone independently; never average their faces or swap their features. A user's "
             'explicitly requested lighting or intentional color remains controlling. ',
+ 'source_lighting': ' In a real-person reference photo, gently reduce only obvious hard cast shadows, '
+                    'strong specular glare, and color casts from illumination. Keep the underlying '
+                    'colors of skin, hair, and clothing consistent across lit and shaded areas. '
+                    'Preserve the original depth of skin tone, facial proportions, brows, beard, '
+                    'freckles, lip color, makeup, clothing patterns, and gentle three-dimensional '
+                    'shading. Preserve soft, even lighting when these artifacts are absent. Honor '
+                    'explicitly requested lighting or intentional color. ',
+ 'face_base_color': ' For a reference showing one human portrait or bust with a clearly visible face, use the '
+                    'following base-color treatment for exposed facial skin. Apply the general lighting rule to all '
+                    'other subjects and surfaces. Remove visible lighting-only color changes on skin, including cast '
+                    'shadows, glare, and color casts, using the base skin color from a clearly unaffected area of the '
+                    "same person's skin. Keep true local variation, the depth of the original skin tone, freckles, "
+                    'moles, makeup, brows, beard, and the edges of eyes, lips, hair, and glasses. Keep the source color '
+                    'where a reliable skin-color reference is unavailable or the difference could be an actual feature, '
+                    'including around glasses, stubble, or beard edges. Keep the shape readable through the original '
+                    'contours, facial structure, and occlusion. Honor explicitly requested lighting and intentional color. ',
  'source_crop': 'Apply these source-dependent framing rules: if the complete person, animal, or object is '
                 'visible, preserve the complete head-to-toe or whole-object form and its existing pose. If '
                 'a person is cropped before the knees or only the upper body is visible, create a '

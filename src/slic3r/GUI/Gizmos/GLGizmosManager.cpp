@@ -121,9 +121,7 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
     //float space_width = GLGizmosManager::Default_Icons_Size * wxGetApp().toolbar_icon_scale();;
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        const float cnv_w = (float)m_parent.get_canvas_size().get_width();
-
-        top_x = 0.5f * cnv_w + 0.5f * (m_parent.get_assembly_paint_toolbar_width());
+        top_x = m_parent.get_assemble_view_gizmos_left() + border;
     } else {
         const float separator_width = m_parent.get_effective_separator_toolbar_width();
 
@@ -1297,7 +1295,8 @@ void GLGizmosManager::do_render_overlay(bool draw_icons) const
 
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        top_x = m_parent.get_assembly_paint_toolbar_width() * inv_cnv_w;
+        // from pixels to {-1, 1}
+        top_x = 2.0f * m_parent.get_assemble_view_gizmos_left() * inv_cnv_w - 1.0f;
     }
     else {
         //BBS: GUI refactor: GLToolbar&&Gizmo adjust

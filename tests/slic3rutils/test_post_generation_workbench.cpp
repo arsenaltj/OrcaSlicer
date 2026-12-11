@@ -84,6 +84,25 @@ TEST_CASE("People six shows portrait progress through partition, cached continua
     CHECK(workbench_check_status_line(check) == "高级修复进行中");
 }
 
+TEST_CASE("Workbench cancellation follows the active stage and skips a retired continuation",
+    "[PostGenerationWorkbench][HonorFilamentSuite][Regression]")
+{
+    using Target = WorkbenchCheckCancelTarget;
+    CHECK(workbench_check_cancel_target(true, false, false, false, false) == Target::NativePartition);
+    CHECK(workbench_check_cancel_target(false, true, false, false, false) == Target::HonorContinuation);
+    CHECK(workbench_check_cancel_target(false, false, true, false, false) == Target::HonorRecognition);
+    CHECK(workbench_check_cancel_target(false, false, false, true, false) == Target::RepairSave);
+    CHECK(workbench_check_cancel_target(false, false, false, false, true) == Target::Check);
+    CHECK(workbench_check_cancel_target(false, false, false, false, false) == Target::None);
+
+    Presentation::TaskScope continuation;
+    const auto canceled = continuation.begin("same-model");
+    continuation.cancel();
+    const auto retry = continuation.begin("same-model");
+    CHECK_FALSE(continuation.matches(canceled));
+    CHECK(continuation.matches(retry));
+}
+
 TEST_CASE("A refined default palette only replaces the matching untouched initial palette",
     "[PostGenerationWorkbench][ModelPreviewPalette][Regression]")
 {
@@ -492,11 +511,16 @@ TEST_CASE("Automatic portrait entry requires a real native six-color AI palette"
     CHECK_FALSE(workbench_default_ai_palette_ready(true, 0, 6, false, false));
 }
 
-TEST_CASE("Honor people suite waits for the shared native partition",
+TEST_CASE("Only the people suite waits for portrait partitioning",
           "[PostGenerationWorkbench][HonorFilamentSuite][PortraitNativePartition][Regression]")
 {
-    CHECK(workbench_honor_suite_requires_native_partition(false));
-    CHECK_FALSE(workbench_honor_suite_requires_native_partition(true));
+    const auto& people = honor_people_suite();
+    const auto* pets = find_honor_filament_suite("honor.pets.six");
+    REQUIRE(pets);
+    CHECK(workbench_honor_suite_requires_native_partition(people.id, false));
+    CHECK_FALSE(workbench_honor_suite_requires_native_partition(people.id, true));
+    CHECK_FALSE(workbench_honor_suite_requires_native_partition(pets->id, false));
+    CHECK_FALSE(workbench_honor_suite_requires_native_partition(pets->id, true));
 }
 
 TEST_CASE("Round base preview is reversible and bound to one geometry identity",
@@ -1838,6 +1862,29 @@ TEST_CASE("every pending model operation blocks replacement even outside the edi
         blocker == 3, blocker == 4, blocker == 5) == (blocker == -1));
 }
 
+TEST_CASE("native slicing retains its failure after a verified rollback", "[SmartSlicing][UiRedesign]")
+{
+    using namespace Slic3r::AI::SmartSlicing;
+    NativeSliceSession session;
+    const WorkspaceRevision applied {1, 2, 3, "applied"};
+    const WorkspaceRevision restored {2, 3, 3, "restored"};
+    const WorkspaceRevision edited {3, 3, 3, "edited"};
+    const std::string diagnostic = GENERATE("official_slice_canceled", "official_slice_failed");
+    session.start(applied);
+    CHECK_FALSE(session.restore_failure(restored, {OfficialSlicePhase::Failed, diagnostic}));
+    session.complete(false, applied, diagnostic);
+    const auto failure = session.result();
+    session.refresh(restored);
+    CHECK(session.result().diagnostic_code == "workspace_changed");
+    REQUIRE(session.restore_failure(restored, failure));
+    session.refresh(restored);
+    CHECK(session.result().diagnostic_code == diagnostic);
+    CHECK_FALSE(session.result().can_print);
+    CHECK_FALSE(session.completed_for(restored));
+    session.refresh(edited);
+    CHECK(session.result().diagnostic_code == "workspace_changed");
+}
+
 TEST_CASE("native slicing rejects late completions and retains an active run until its callback", "[SmartSlicing][UiRedesign]")
 {
     using namespace Slic3r::AI::SmartSlicing;
@@ -1867,6 +1914,22 @@ TEST_CASE("native slicing rejects late completions and retains an active run unt
     CHECK_FALSE(session.completed_for(changed));
     CHECK(session.result().phase == OfficialSlicePhase::Failed);
     CHECK_FALSE(session.result().can_print);
+}
+
+TEST_CASE("replayed native completion does not replace the current successful result", "[SmartSlicing][UiRedesign]")
+{
+    using namespace Slic3r::AI::SmartSlicing;
+    NativeSliceSession session;
+    const WorkspaceRevision current {1, 2, 3, "current"};
+    session.start(current);
+    session.complete(true, current, {});
+    REQUIRE(session.completed_for(current));
+
+    session.complete(true, current, {});
+    session.complete(false, current, "official_slice_canceled");
+    CHECK_FALSE(session.pending());
+    CHECK(session.completed_for(current));
+    CHECK(session.result().diagnostic_code.empty());
 }
 
 TEST_CASE("Returning to AI waits for native slicing to drain after a workspace change", "[SmartSlicing][UiRedesign]")
@@ -2272,6 +2335,17 @@ TEST_CASE("Beauty color gate covers every face and subface without merging dupli
     CHECK(result.matched->face_slots == std::vector<size_t>{7, 9});
     REQUIRE(result.matched->subface_slots.size() == 1);
     CHECK(result.matched->subface_slots.front().slot == 2);
+    CHECK(Slic3r::AI::matched_model_default_slot(result.matched->face_slots) == 7);
+    CHECK(matched_model_default_color(*result.matched) == red);
+
+    const auto remapped = [&] {
+        auto different = request;
+        different.faces[0] = {blue, 9};
+        return match_beauty_workbench_colors(different);
+    }();
+    REQUIRE(remapped.compatible());
+    CHECK(Slic3r::AI::matched_model_default_slot(remapped.matched->face_slots) == 9);
+    CHECK(matched_model_default_color(*remapped.matched) == blue);
 
     request.faces.front().preferred_slot.reset();
     const auto ambiguous = match_beauty_workbench_colors(request);
@@ -2361,8 +2435,12 @@ TEST_CASE("Import color comparison reports exact slots and keeps distinct swatch
     CHECK_FALSE(match_only.can_show_import_comparison());
     request.faces[1].preferred_slot.reset();
     const auto ambiguous = match_beauty_workbench_colors(request, nullptr, true);
-    CHECK_FALSE(ambiguous.can_show_import_comparison());
+    REQUIRE(ambiguous.can_show_import_comparison());
     CHECK(ambiguous.ambiguous_colors == std::vector<std::string>{"#D52833"});
+    CHECK(ambiguous.import_comparison.ambiguous == std::vector<uint32_t>{0xD52833});
+    REQUIRE(ambiguous.import_comparison.unused.size() == 3);
+    CHECK(ambiguous.import_comparison.unused[0].slot == 0);
+    CHECK(ambiguous.import_comparison.unused[1].slot == 3);
 }
 
 TEST_CASE("Import comparison with superseded results stays hidden",
@@ -2408,6 +2486,25 @@ TEST_CASE("Beauty color gate cache identity changes with model colors and filame
     changed = request;
     changed.configuration_signature = "printer-B";
     CHECK(changed.cache_key() != original);
+}
+
+TEST_CASE("Beauty sampling retains distinct slot identities on nested surface leaves", "[BeautyColorGate]")
+{
+    Slic3r::AI::ModelMatchedColors matched;
+    matched.face_slots = {1, 4};
+    matched.subface_slots = {{0, 1, 2, 4}, {0, 2, 9, 6}, {1, 1, 0, 6}};
+
+    CHECK(beauty_surface_slot(matched, 0) == 1);
+    CHECK(beauty_surface_slot(matched, 0, 2, 9) == 6);
+    CHECK(beauty_surface_slot(matched, 0, 2, 8) == 4);
+    CHECK(beauty_surface_slot(matched, 0, 2, 0) == 1);
+    CHECK(beauty_surface_slot(matched, 1, 1, 0) == 6);
+    CHECK_FALSE(beauty_surface_slot(matched, 2));
+    CHECK_FALSE(beauty_surface_slot(matched, 0, 1, 4));
+    auto restored = matched;
+    CHECK(same_beauty_surface_slots(matched, restored));
+    restored.subface_slots[1].slot = 4;
+    CHECK_FALSE(same_beauty_surface_slots(matched, restored));
 }
 
 TEST_CASE("Beauty paint slot changes update roots and leaves atomically",
@@ -5248,5 +5345,22 @@ TEST_CASE("Legacy risk and deferred repair requests cannot bypass current strict
     if (blocker == 9) state.actions.can_import = false;
     if (blocker == 10) state.can_import_for_slicing = false;
     if (blocker == 11) state.check.model_sha256.clear();
+    CHECK_FALSE(workbench_import_request_allowed(state, request));
+}
+
+TEST_CASE("External geometry can be handed off while topology inspection is advisory", "[PostGenerationWorkbench][ExternalModelImport]")
+{
+    using namespace Slic3r::GUI;
+    PostGenerationWorkbenchState state;
+    state.actions.can_import = true;
+    state.can_import_for_slicing = true;
+    state.model_path = "preview.glb";
+    state.external_model = true;
+    state.check.status = GENERATE(WorkbenchCheckStatus::Running, WorkbenchCheckStatus::Attention, WorkbenchCheckStatus::Failed);
+    Slic3r::AI::ModelImportRequest request;
+    request.artifact.local_path = state.model_path;
+    request.external_workbench_source = nlohmann::json::object();
+    CHECK(workbench_import_request_allowed(state, request));
+    request.native_repair_before_slice = true;
     CHECK_FALSE(workbench_import_request_allowed(state, request));
 }

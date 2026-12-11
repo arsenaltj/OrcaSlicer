@@ -131,11 +131,21 @@ bool ModelGenerationPanel::request_library_action(ModelLibraryCommand command, c
     return false;
 }
 
-void ModelGenerationPanel::request_library_local_import()
+void ModelGenerationPanel::request_library_local_import(const boost::filesystem::path& source)
 {
-    if (!can_replace_model_asset()) return;
+    if (!can_replace_model_asset()) {
+        raise_workbench_modal();
+        if (!source.empty())
+            wxMessageBox(_L("请结束当前工作台操作后再导入模型。"), _L("导入模型"),
+                wxOK | wxICON_INFORMATION, wxGetTopLevelParent(this));
+        return;
+    }
     initialize_for_shell_host();
-    if (m_page_initialized && can_replace_model_asset()) choose_local_model();
+    if (!m_page_initialized) return;
+    if (source.empty())
+        choose_local_model();
+    else
+        import_local_model(source);
 }
 
 void ModelGenerationPanel::mount_assets(wxWindow* parent)

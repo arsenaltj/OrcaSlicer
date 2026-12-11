@@ -4,7 +4,7 @@
 
 namespace Slic3r::GUI {
 
-enum class RedesignWorkspacePage { Assets, Image, Model, Print, Account };
+enum class RedesignWorkspacePage { Assets, Image, Model, Slice, Print, Account, Count };
 enum class RedesignModelView { Workbench, Slicing, Preview };
 
 inline bool creation_history_sidebar_active(RedesignWorkspacePage page, bool smart_creation, bool advanced)
@@ -26,16 +26,13 @@ struct RedesignNavigationItem
 };
 
 // Visual navigation is independent of the retained pages and legacy tab IDs.
-inline constexpr std::array<RedesignNavigationItem, 3> redesign_navigation_items {{
-    {RedesignWorkspacePage::Assets, "资产", "redesign_nav_assets.png"},
-    {RedesignWorkspacePage::Image, "图像", "redesign_nav_image.png"},
-    {RedesignWorkspacePage::Model, "工作台", "redesign_nav_model.png"}
+inline constexpr std::array<RedesignNavigationItem, 5> redesign_navigation_items {{
+    {RedesignWorkspacePage::Assets, "模型库", "figma-ux/honor_navigation_library.svg"},
+    {RedesignWorkspacePage::Image, "AI创作", "figma-ux/honor_navigation_creation.png"},
+    {RedesignWorkspacePage::Model, "工作台", "figma-ux/honor_navigation_workbench.svg"},
+    {RedesignWorkspacePage::Slice, "切片", "figma-ux/honor_navigation_slice.svg"},
+    {RedesignWorkspacePage::Print, "打印", "figma-ux/honor_navigation_print.svg"}
 }};
-
-inline RedesignWorkspacePage redesign_navigation_page(RedesignWorkspacePage page)
-{
-    return page == RedesignWorkspacePage::Print ? RedesignWorkspacePage::Model : page;
-}
 
 inline bool workbench_print_preparation_allowed(bool gcode_ready, bool busy, bool transition_active)
 {
@@ -48,14 +45,9 @@ inline RedesignModelView workbench_return_view(bool gcode_ready)
     return gcode_ready ? RedesignModelView::Preview : RedesignModelView::Slicing;
 }
 
-inline RedesignWorkbenchRoute workbench_resume_route(RedesignWorkbenchRoute retained,
-                                                    bool monitoring, bool gcode_ready)
+inline RedesignModelView retained_slice_view(RedesignModelView view, bool gcode_ready)
 {
-    if (!gcode_ready &&
-        ((retained.page == RedesignWorkspacePage::Print && !monitoring) ||
-         (retained.page == RedesignWorkspacePage::Model && retained.view == RedesignModelView::Preview)))
-        return {RedesignWorkspacePage::Model, RedesignModelView::Slicing};
-    return retained;
+    return view == RedesignModelView::Preview && gcode_ready ? view : RedesignModelView::Slicing;
 }
 
 } // namespace Slic3r::GUI

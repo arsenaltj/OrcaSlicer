@@ -252,6 +252,45 @@ TEST_CASE("A newer Honor Forge request cancels the previous generation", "[Honor
     REQUIRE(emitted == 1);
 }
 
+TEST_CASE("Read-only Honor Forge discovery replaces its snapshot without publishing to the live device callback",
+          "[HonorForgeDiscovery]")
+{
+    auto provider = std::make_shared<SupersededProvider>();
+    ProbeAgent agent({provider});
+    std::atomic<unsigned> emitted{0};
+    agent.set_on_ssdp_msg_fn([&](std::string) { ++emitted; });
+
+    const auto first = agent.start_read_only_discovery();
+    REQUIRE(first != 0);
+    const auto start_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (!provider->first_started && std::chrono::steady_clock::now() < start_deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(provider->first_started);
+
+    const auto second = agent.start_read_only_discovery();
+    REQUIRE(second > first);
+    CHECK(wait_for_terminal(agent).result == PrinterDiscoveryBackendResult::DevicesFound);
+    const auto scan = agent.discovery_snapshot();
+    CHECK(scan.status.request_id == second);
+    REQUIRE(scan.devices.size() == 1);
+    CHECK(scan.devices.front().id == "192.0.2.22:7125");
+    CHECK(scan.devices.front().name == "Workshop Printer");
+    CHECK(emitted.load() == 0);
+
+    REQUIRE(agent.start_discovery(false, false));
+    const auto cancelled = agent.discovery_snapshot();
+    CHECK(cancelled.status.request_id > second);
+    CHECK(cancelled.status.phase == PrinterDiscoveryBackendPhase::Cancelled);
+    CHECK(cancelled.devices.empty());
+
+    REQUIRE(agent.start_discovery(true, false));
+    CHECK(wait_for_terminal(agent).result == PrinterDiscoveryBackendResult::DevicesFound);
+    const auto live = agent.discovery_snapshot();
+    REQUIRE(live.devices.size() == 1);
+    CHECK(live.devices.front().id == scan.devices.front().id);
+    CHECK(emitted.load() == 1);
+}
+
 TEST_CASE("Honor Forge probe work stops at the discovery deadline", "[HonorForgeDiscovery]")
 {
     class DeadlineProbeAgent final : public HonorForgePrinterAgent

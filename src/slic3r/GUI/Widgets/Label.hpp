@@ -20,6 +20,7 @@ public:
 	Label(wxWindow *parent, wxFont const &font, wxString const &text = {}, long style = 0, wxSize size = wxDefaultSize);
 
     void SetLabel(const wxString& label) override;
+    const wxString& GetUnwrappedLabel() const { return m_text; }
 
     void SetWindowStyleFlag(long style) override;
 

@@ -19,6 +19,49 @@
 using namespace Slic3r;
 using namespace Slic3r::GUI;
 
+TEST_CASE("History loading preserves its terminal result while workbench presentation is deferred", "[ModelHistoryOpen][WorkbenchPresentation]")
+{
+    using Phase = ModelHistoryOpenEvent::Phase;
+    using Stage = ModelHistoryOpenEvent::Stage;
+    std::optional<ModelHistoryOpenEvent> pending;
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Progress, Stage::Preview}, 7, "asset"));
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Loaded, Stage::Displaying, "resolved"}, 7, "asset"));
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Progress, Stage::Reading}, 7, "asset"));
+    REQUIRE(pending);
+    CHECK(pending->phase == Phase::Loaded);
+    CHECK(pending->resolved_asset == "resolved");
+
+    CHECK_FALSE(defer_model_history_open_event(pending, {6, "asset", Phase::Failed}, 7, "asset"));
+    CHECK_FALSE(defer_model_history_open_event(pending, {7, "old-asset", Phase::Failed}, 7, "asset"));
+    CHECK(pending->phase == Phase::Loaded);
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Failed, Stage::Preview, {}, "read failed"}, 7, "asset"));
+    REQUIRE(defer_model_history_open_event(pending, {7, "asset", Phase::Loaded, Stage::Displaying, "resolved"}, 7, "asset"));
+    CHECK(pending->phase == Phase::Failed);
+    CHECK(pending->error == "read failed");
+}
+
+TEST_CASE("Only the installed history request can hand its draft back to creation", "[ModelHistoryOpen][SmartCreationInput]")
+{
+    ModelHistoryOpenRequest request;
+    request.generation = 41;
+    request.selected_asset = "original-model";
+    request.selection.job_id = request.selected_asset;
+    request.entry.job_id = "resolved-repair";
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "resolved-repair"));
+    request.installed = true;
+    const auto* selection = request.original_selection_for_installed_asset(41, "resolved-repair");
+    REQUIRE(selection);
+    CHECK(selection->job_id == "original-model");
+    CHECK_FALSE(request.original_selection_for_installed_asset(0, "resolved-repair"));
+    CHECK_FALSE(request.original_selection_for_installed_asset(40, "resolved-repair"));
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "original-model"));
+    request.selection.job_id = "other-original";
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "resolved-repair"));
+    request.selection.job_id = request.selected_asset;
+    request.canceled = true;
+    CHECK_FALSE(request.original_selection_for_installed_asset(41, "resolved-repair"));
+}
+
 TEST_CASE("A prepared file proof rejects a changed optional companion and stays failed after a bad digest", "[ModelHistoryOpen][UiLifecycle]")
 {
     ScopedTemporaryDir temporary {"orca-prepared-file-proof"};
@@ -284,6 +327,25 @@ TEST_CASE("The first workbench palette preserves legacy color cards and derives 
         CHECK(opened.prepared->history_colors->size() == 2);
         CHECK_FALSE(opened.prepared->default_workbench_palette);
     }
+}
+
+TEST_CASE("A new generation prepares its preview without a history record", "[ModelHistoryOpen][ModelPreviewLoad]")
+{
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    HistoryFixture fixture;
+    const auto entry = fixture.model("first-preview", nullptr, false, false);
+    REQUIRE(boost::filesystem::remove(fixture.record(entry)));
+    const bool workbench_entry = GENERATE(false, true);
+    const auto result = prepare_model_preview_load(entry.model_path, {}, {}, {},
+        [] { return false; }, false, workbench_entry);
+    INFO(result.error);
+    REQUIRE(result.error.empty());
+    CHECK(std::string(result.stage) == "prepared");
+    REQUIRE(result.prepared->render_preparation == ModelPreview3D::PreparedModel::RenderPreparation::Ready);
+    CHECK_FALSE(result.prepared->render_data().vertices.empty());
+    CHECK_FALSE(result.prepared->render_data().indices.empty());
+    CHECK(bool(result.prepared->default_workbench_palette) == workbench_entry);
 }
 
 TEST_CASE("A frozen preview keeps its geometry and surface attributes across duplicate completion", "[ModelHistoryOpen][ModelPreviewLoad][PreviewFreeze]")

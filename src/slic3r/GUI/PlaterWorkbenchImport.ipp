@@ -1,6 +1,251 @@
 // Included by Plater.cpp after the private loader and native color helpers.
+WorkbenchImportSession::ProjectCompletion Plater::capture_workbench_project_import(bool replaces_project,
+    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot)
+{
+    const auto filename = get_project_filename();
+    const auto name = get_project_name();
+    const bool dirty = is_project_dirty();
+    const bool only_gcode = m_only_gcode;
+    const bool exported = m_exported_file;
+    const auto source_time = undo_redo_stack_main().active_snapshot_time();
+    const auto saved_time = p->project_saved_timestamp();
+    auto presets = replaces_project ? std::make_shared<PresetBundle>(*wxGetApp().preset_bundle) : nullptr;
+    return [this, filename, name, dirty, only_gcode, exported, source_time, saved_time,
+            presets = std::move(presets), import_snapshot = std::move(import_snapshot)](
+                WorkbenchProjectImportResolution resolution, std::string& error) {
+        const bool accept = resolution == WorkbenchProjectImportResolution::Accept;
+        if (!import_snapshot || !import_snapshot->valid()) {
+            if (accept) error = "The import has no project history entry.";
+            return !accept;
+        }
+        if (!main_snapshot_identity_is_current(*import_snapshot)) {
+            error = "The active project no longer matches the import transaction.";
+            return false;
+        }
+        if (accept) {
+            if (presets) {
+                take_snapshot("Load Project", UndoRedo::SnapshotType::ProjectSeparator);
+                up_to_date(true, false);
+                up_to_date(true, true);
+                reset_project_dirty_after_save();
+            }
+            return true;
+        }
+        ProjectDirtyStateManager::NotificationSuppressor dirty_notifications(p->dirty_state);
+        SuppressSnapshots suppress(this);
+        if (presets) {
+            auto& bundle = *wxGetApp().preset_bundle;
+            p->sidebar->obj_list()->unselect_objects();
+            bundle = *presets;
+            bundle.export_selections(*wxGetApp().app_config);
+            wxGetApp().load_current_presets();
+            m_only_gcode = only_gcode;
+            m_exported_file = exported;
+        }
+        if (!rollback_main_snapshot_exact(*import_snapshot, error)) return false;
+        if (presets) {
+            if (filename.empty()) p->set_project_name(name);
+            else set_project_filename(filename);
+            p->set_project_saved_timestamp(saved_time == source_time ? import_snapshot->action_snapshot_time : saved_time);
+            enable_sidebar(!m_only_gcode);
+            wxGetApp().app_config->update_last_backup_dir(model().get_backup_path());
+        }
+        *import_snapshot = {};
+        if (!dirty) reset_project_dirty_after_save();
+        else if (!is_project_dirty()) set_plater_dirty(true);
+        update_project_dirty_from_presets();
+        return true;
+    };
+}
+
+namespace {
+struct ProjectOpenCancelled {};
+}
+
+struct Plater::priv::ExternalWorkbenchSource {
+    fs::path path;
+    std::unique_ptr<StagedGeometryFile> file;
+    bool is_3mf = false;
+    bool restore_project = false;
+};
+
+Plater::priv::Workbench3mfChoice Plater::priv::choose_workbench_3mf(
+    Desktop3mfIdentity identity, const StagedGeometryFile* file, const std::string& read_error)
+{
+    wxString reason = desktop_3mf_version_error(identity);
+    if (identity == Desktop3mfIdentity::Supported) {
+        if (file) {
+            reason = desktop_3mf_restore_error(*file, *wxGetApp().preset_bundle);
+            if (reason.empty()) return Workbench3mfChoice::Restore;
+        } else {
+            reason = from_u8(read_error);
+            if (reason.empty()) return Workbench3mfChoice::Cancel;
+        }
+    }
+    if (reason.empty() || confirm_external_3mf_geometry(find_toplevel_parent(q), reason))
+        return Workbench3mfChoice::Geometry;
+    return Workbench3mfChoice::Cancel;
+}
+
+std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_external_workbench_source(
+    const AI::ModelImportRequest& request, const fs::path& root, const std::vector<std::string>& colors,
+    const Vec2d& position, const std::function<bool()>& canceled,
+    const std::function<Workbench3mfChoice(Desktop3mfIdentity, const StagedGeometryFile*, const std::string&)>& choose)
+{
+    const auto& document = request.external_workbench_source;
+    if (!external_workbench_model(document))
+        throw std::runtime_error("The archived model reference is invalid.");
+    auto prepared = std::make_unique<ExternalWorkbenchSource>();
+    prepared->path = external_workbench_path(root, document.at("source").get<std::string>());
+    prepared->is_3mf = external_workbench_is_3mf(document);
+    const auto source_hash = document.at("sha256").get<std::string>();
+    const auto verify_source = [&] {
+        const auto hash = AI::model_artifact_sha256(prepared->path, canceled);
+        if (canceled()) throw ProjectOpenCancelled{};
+        if (source_hash.empty() || hash != source_hash)
+            throw std::runtime_error("The archived model changed or could not be read.");
+    };
+    verify_source();
+
+    const auto reading = [&](int) { return !canceled(); };
+    const auto base_plate = request.apply_round_base_preparation
+        ? std::optional<size_t>(document.value("selected_plate", size_t(0))) : std::nullopt;
+    const auto& recorded_plates = document.at("plates");
+    const bool edited = std::any_of(recorded_plates.begin(), recorded_plates.end(), [](const auto& plate) {
+        return !plate.value("edited", std::string{}).empty();
+    });
+
+    if (prepared->is_3mf) {
+        // Reidentify old history from the archived original, including entries saved as projects.
+        const auto identity = probe_desktop_3mf_identity(AI::model_io_string(prepared->path));
+        if (canceled()) return {};
+        if (identity == Desktop3mfIdentity::Supported) {
+            prepared->file = std::make_unique<StagedGeometryFile>();
+            try {
+                prepared->file->read_preserved(prepared->path, LoadStrategy::LoadConfig | LoadStrategy::DesktopProject, reading);
+            } catch (const std::exception& error) {
+                prepared->file.reset();
+                if (canceled() || choose(identity, nullptr, error.what()) == Workbench3mfChoice::Cancel)
+                    return {};
+            }
+            if (prepared->file) {
+                if (canceled()) return {};
+                const auto choice = choose(identity, prepared->file.get(), {});
+                if (choice == Workbench3mfChoice::Cancel) return {};
+                prepared->restore_project = choice == Workbench3mfChoice::Restore;
+            }
+        } else if (!document.value("geometry_fallback_confirmed", false) &&
+            choose(identity, nullptr, {}) == Workbench3mfChoice::Cancel) {
+            return {};
+        }
+        if (!prepared->restore_project) {
+            if (canceled()) return {};
+            prepared->file = std::make_unique<StagedGeometryFile>();
+            auto& file = *prepared->file;
+            file.file_type = En3mfType::From_Other;
+            file.substitutions = ConfigSubstitutionContext{ForwardCompatibilitySubstitutionRule::Disable};
+            file.read_preserved(prepared->path, LoadStrategy::External3mfGeometry, reading);
+            if (canceled()) return {};
+            keep_external_3mf_geometry(file.model);
+            if (edited) {
+                auto geometry = document;
+                geometry["project"] = false;
+                apply_external_workbench_edits(file.model, geometry, root, colors, canceled, file.plates, base_plate);
+            } else {
+                prepare_external_3mf_colors(file, colors, canceled);
+                if (!canceled() && base_plate)
+                    apply_external_workbench_base(file.model, document, *base_plate, file.plates, canceled);
+            }
+            prepare_external_3mf_groups(file, true, canceled);
+        } else if (edited || base_plate) {
+            auto& file = *prepared->file;
+            auto project = document;
+            project["project"] = true;
+            const auto* palette = file.config.option<ConfigOptionStrings>("filament_colour");
+            apply_external_workbench_edits(file.model, project, root,
+                palette ? palette->values : std::vector<std::string>{}, canceled, file.plates, base_plate);
+        }
+    } else {
+        prepared->file = std::make_unique<StagedGeometryFile>();
+        auto& file = *prepared->file;
+        file.read_preserved(prepared->path, LoadStrategy::Silence, reading);
+        if (canceled()) return {};
+        apply_external_workbench_edits(file.model, document, root, colors, canceled, file.plates, base_plate);
+        file.model.center_instances_around_point(position);
+    }
+    verify_source();
+    return prepared;
+}
+
+AI::ModelImportResult Plater::priv::commit_external_workbench_source(ExternalWorkbenchSource& prepared,
+    const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot)
+{
+    AI::ModelImportResult result;
+    try {
+        auto& file = *prepared.file;
+        if (prepared.restore_project) {
+            wxString error;
+            if (q->load_project_impl(from_path(prepared.path), "<desktop>", &file, progress, &error, import_snapshot))
+                result.outcome = AI::ModelImportOutcome::Imported;
+            else if (!error.empty())
+                result.error = into_u8(error);
+            else
+                result.outcome = AI::ModelImportOutcome::Cancelled;
+        } else if (prepared.is_3mf) {
+            wxString error;
+            if (commit_external_3mf(file, progress, &error, import_snapshot))
+                result.outcome = AI::ModelImportOutcome::Imported;
+            else if (!error.empty())
+                result.error = into_u8(error);
+            else
+                result.outcome = AI::ModelImportOutcome::Cancelled;
+        } else {
+            std::optional<Plater::TakeSnapshot> snapshot;
+            const auto publish = [&] {
+                const auto before = undo_redo_stack_main().active_snapshot_time();
+                snapshot.emplace(q, "Import Objects");
+                if (import_snapshot && (undo_redo_stack_main().active_snapshot_time() == before ||
+                    !q->latest_main_snapshot_identity("Import Objects", *import_snapshot)))
+                    throw std::runtime_error("Unable to identify the model import history entry.");
+            };
+            if (!load_files({prepared.path}, LoadStrategy::LoadModel | LoadStrategy::PreserveMesh | LoadStrategy::Silence,
+                false, {}, nullptr, nullptr, nullptr, nullptr, publish, progress, nullptr, &file).empty())
+                result.outcome = AI::ModelImportOutcome::Imported;
+            else if (progress && !progress(98))
+                result.outcome = AI::ModelImportOutcome::Cancelled;
+            else
+                result.error = "模型未导入切片页。请检查源文件、工程设置和耗材配置。";
+        }
+    } catch (const std::exception& error) {
+        result.error = error.what();
+    }
+    return result;
+}
+
 AI::ModelImportResult Plater::import_workbench_model(const AI::ModelImportRequest& request)
 {
+    if (request.external_workbench_source.is_object()) {
+        AI::ModelImportResult result;
+        if (!wxGetApp().preset_bundle || !p->can_begin_project_config_change() || is_background_process_slicing()) {
+            result.error = "Finish the active operation before importing the working copy.";
+            return result;
+        }
+        try {
+            const auto full = wxGetApp().preset_bundle->full_config();
+            const auto* colors = full.option<ConfigOptionStrings>("filament_colour");
+            auto prepared = p->prepare_external_workbench_source(request,
+                ModelGenerationPresentation::generated_models_root(),
+                colors ? colors->values : std::vector<std::string>{}, p->model_import_target().preferred_position,
+                [] { return false; }, [&](auto identity, const auto* file, const auto& error) {
+                    return p->choose_workbench_3mf(identity, file, error);
+                });
+            if (prepared) return p->commit_external_workbench_source(*prepared, [](int) { return true; });
+            result.outcome = AI::ModelImportOutcome::Cancelled;
+        } catch (const std::exception& error) {
+            result.error = error.what();
+        }
+        return result;
+    }
     AI::ModelImportResult result;
     result.color_mode = request.color_mode;
     auto fail = [&](const std::string& error, AI::ModelImportOutcome outcome = AI::ModelImportOutcome::ImportFailed) {
@@ -117,8 +362,8 @@ AI::ModelImportResult Plater::import_workbench_model(const AI::ModelImportReques
         std::unique_ptr<Model> prepared;
         size_t index = 0;
         if (!capture_local_print_placement(placement, result.error) ||
-            !LocalPrintModelImport::prepare_model(object, placement, prepared, result.error, request.apply_round_base_preparation,
-                request.base_binding, LocalPrintModelImport::workbench_front_yaw) ||
+            !LocalPrintModelImport::prepare_model(object, placement, prepared, result.error,
+                request.apply_round_base_preparation, LocalPrintModelImport::workbench_front_yaw) ||
             !commit_local_print_model(*prepared->objects.front(), staged.get(), index, result.error))
             return fail(result.error);
         result.outcome = AI::ModelImportOutcome::Imported;

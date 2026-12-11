@@ -5,7 +5,6 @@
 #include "NativeRepairGeometry.hpp"
 #include "libslic3r/MeshResourceBudget.hpp"
 #include "slic3r/GUI/AI/Model/BeautyLeafDomain.hpp"
-#include "slic3r/AI/Contracts/ModelBaseBinding.hpp"
 #include <array>
 #include <cstdint>
 #include <string>

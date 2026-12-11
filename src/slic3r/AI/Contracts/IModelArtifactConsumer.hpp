@@ -1,7 +1,5 @@
 #pragma once
 
-#include "ModelBaseBinding.hpp"
-
 #include "slic3r/AI/Contracts/GeneratedModelArtifact.hpp"
 #include "slic3r/AI/Contracts/ColorIntent.hpp"
 
@@ -62,6 +60,14 @@ struct ModelSubfaceSlot {
     uint8_t depth {0}, path {0};
     size_t slot {0};
 };
+
+inline std::optional<size_t> matched_model_default_slot(const std::vector<size_t>& face_slots)
+{
+    const auto first_used = std::min_element(face_slots.begin(), face_slots.end());
+    if (first_used == face_slots.end()) return std::nullopt;
+    return *first_used;
+}
+
 struct ModelMatchedColors {
     std::string source_sha256, geometry_id;
     std::vector<PhysicalFilamentChannel> palette;
@@ -216,7 +222,6 @@ struct ModelImportRequest
     // Desktop workbench-only intent. Apply the fixed 3 mm round-base
     // preparation to the detached import copy before it enters the project.
     bool apply_round_base_preparation {false};
-    std::optional<ModelBaseBinding> base_binding;
     // Portrait one-click: repair the detached painted import with Orca's core.
     // Bound to this saved source; unchecked manual imports retain their gates.
     bool native_repair_before_slice {false};
@@ -226,6 +231,8 @@ struct ModelImportRequest
     bool topology_risk_confirmed {false};
     std::string topology_risk_reason;
     std::string topology_check_sha256;
+    // Verified native source and per-plate workbench version references.
+    nlohmann::json external_workbench_source;
 };
 
 enum class ModelImportOutcome
