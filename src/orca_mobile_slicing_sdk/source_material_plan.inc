@@ -52,27 +52,53 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
         if(ratios.size()==1)ratios.resize(count,ratios.front());
     }
     const Json logical=detail::source_logical_materials(colors->values,mixed,components,ratios);
-    // Local model assignments retain the source domain. Extending the palette
-    // must not accidentally turn an invalid old local selector into a new spool.
-    const auto checkLocal=[&](const auto& config){
-        for(const auto* key:{"extruder","support_filament","support_interface_filament"})if(config.has(key)){
-            const int selector=config.opt_int(key);
-            if(selector<0 || size_t(selector)>count)throw std::runtime_error("SOURCE_PLAN_LOCAL_MATERIAL_REBUILD_REQUIRED");
-            if(std::string(key)!="extruder" && selector>0 && mixed[size_t(selector)-1])
-                throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
+    const bool descriptorOnly=request.value("descriptorOnly",false);
+    const bool explicitSupportReplacement=version==2 && !descriptorOnly &&
+        request.contains("supportRoutes") && !request.at("supportRoutes").is_null();
+    const auto checkSourceConfig=[&](const DynamicPrintConfig& config,const char* scope){
+        for(const auto* key:detail::material_selector_keys){
+            detail::validate_source_material_selector(config.option(key),key,count,scope,
+                explicitSupportReplacement || descriptorOnly);
+            if(std::string_view(scope)!="global" && detail::support_selector(key)){
+                const auto* selector=config.option<ConfigOptionInt>(key);
+                if(selector && selector->value>0 && mixed[size_t(selector->value)-1])
+                    throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
+            }
         }
     };
+    // Check immutable source plus replayed commands before adding any physical
+    // row. A later override must not legalize an invalid original model ID.
+    checkSourceConfig(original,"global");
+    checkSourceConfig(source.config,"global");
     for(const auto* object:source.model.objects){
-        checkLocal(object->config);
-        for(const auto* volume:object->volumes)checkLocal(volume->config);
-        for(const auto& range:object->layer_config_ranges)checkLocal(range.second);
+        checkSourceConfig(object->config.get(),"object");
+        for(const auto* volume:object->volumes){
+            checkSourceConfig(volume->config.get(),"part");
+            detail::validate_source_paint_data(volume->mmu_segmentation_facets.get_data(),count);
+        }
+        for(const auto& range:object->layer_config_ranges)checkSourceConfig(range.second.get(),"height-range");
     }
-    if(request.value("descriptorOnly",false)){
+    for(const auto& assignment:source.metadata.value("materialAssignments",Json::array())){
+        const auto id=detail::source_plan_index(assignment.at("filamentIndex"),"SOURCE_PLAN_SOURCE_MATERIAL_REBUILD_REQUIRED");
+        if(id>=count)throw std::runtime_error("SOURCE_PLAN_SOURCE_MATERIAL_REBUILD_REQUIRED:assignment");
+    }
+    if(descriptorOnly){
+        // Inspection cannot manufacture. Preserve the UI's ability to discover
+        // source direct IDs and obtain explicit support confirmation for an old
+        // global selector; all model/local/paint references were checked above.
+        bool supportConfirmation=false;
+        for(const DynamicPrintConfig* config:std::array<const DynamicPrintConfig*,2>{{&original,&source.config}})
+          for(const auto* key:{"support_filament","support_interface_filament"}){
+            const auto* selector=config->option<ConfigOptionInt>(key);
+            if(selector && (selector->value<0 || size_t(selector->value)>count ||
+                (selector->value>0 && size_t(selector->value)<=count && mixed[size_t(selector->value)-1])))supportConfirmation=true;
+        }
         Json required=Json::array();for(const auto& material:logical)if(!material.at("isMixed").get<bool>())required.push_back(material.at("logicalId"));
         return Json{{"schemaVersion",1},{"kind","source-material-descriptor-v1"},
             {"sourceIdentity",{{"inputSha256",source.inputSha256},{"sourceConfigSha256",json_sha256(source.sourceConfig)},
                 {"selectedPlateId",source.metadata.value("selectedPlateId",Json())}}},
-            {"logicalMaterials",logical},{"requiredPhysicalLogicalIds",required}};
+            {"logicalMaterials",logical},{"requiredPhysicalLogicalIds",required},
+            {"supportRouteConfirmationRequired",supportConfirmation}};
     }
     const Json capabilities=source_plan_capabilities();
     detail::validate_source_plan_overrides(request,capabilities);
@@ -81,6 +107,7 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
     // physical/global config is never applied over the source palette.
     if(!request.value("processOverrides",Json::object()).empty())
         apply_parameter_patch(staged.config,request.at("processOverrides"),"project");
+    checkSourceConfig(staged.config,"global");
     if(!request.value("machineOverrides",Json::object()).empty()){
         auto checked=staged.config;
         apply_parameter_patch(checked,request.at("machineOverrides"),"project");

@@ -9,6 +9,7 @@
 #include "material_variant_layout.hpp"
 #include "source_material_plan_contract.hpp"
 #include "source_execution_config.hpp"
+#include "material_selector_domain.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"

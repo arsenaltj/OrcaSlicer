@@ -2,6 +2,8 @@
 
 用户实际失败MATERIAL_ROUTE_OUT_OF_RANGE与“参考桌面端，实体槽位与叠色逻辑”由关联task-20261211-source-support-execution-palette处理。保原五逻辑与paint，确认库存六实体与两虚拟混色各保身份；显式v2执行域及supportRoutes闭合预设/温度/flush/恢复/usage/ORCAPV，禁止按物理tool猜逻辑ID。[契约](../../docs/mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。生产函数主机测试与TU、完整新SDK编译、真实C ABI切片、用户原件真机分别验证；Mobile配套与新runtime审批由父流协调，旧失败历史不清零。
 
+同R-SDK-SOURCE-SELECTOR-DOMAIN-001初次检视round0后，round1补统一九selector全作用域与真实MMU paint原材料域检查；仅全局支撑允许显式v2替换，descriptor只提示待确认不授制造许可。主机边界/编译与完整runtime继续分列，待原review复检后才QA/build。
+
 ---
 
 <a id="sdk-source-dependency-boundary-20261211"></a>

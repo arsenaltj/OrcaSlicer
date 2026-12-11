@@ -33,6 +33,42 @@ def fixture(path,with_support=False):
   z.writestr('Metadata/model_settings.config','<config><plate><metadata key="plater_id" value="1"/><model_instance><metadata key="object_id" value="1"/><metadata key="instance_id" value="0"/></model_instance></plate></config>')
   z.writestr('Metadata/project_settings.config',json.dumps(profile))
 
+# Real source archives for the public C ABI path; fixture generation alone is
+# never counted as execution. Every request retains five source/eight execution
+# materials and the independently confirmed support route to ID7/tool5.
+def source_domain_fixtures(output,request):
+ cases=[]
+ with zipfile.ZipFile(request['inputPath']) as z:original={name:z.read(name) for name in z.namelist()}
+ keys=['extruder','support_filament','support_interface_filament','sparse_infill_filament_id','internal_solid_filament_id',
+       'top_surface_filament_id','bottom_surface_filament_id','outer_wall_filament_id','inner_wall_filament_id']
+ def emit(label,files,patch=None,accept=False):
+  path=output/(label+'.3mf')
+  with zipfile.ZipFile(path,'x',zipfile.ZIP_DEFLATED) as z:
+   for name,data in files.items():z.writestr(name,data)
+  value={**request,'inputPath':str(path.resolve()),'inputSha256':hashlib.sha256(path.read_bytes()).hexdigest(),**(patch or {})}
+  cases.append((label,value,accept))
+ for key in keys:
+  for scope in ['global','object','part','height-range']:
+   if scope=='global' and key.startswith('support_'):continue # explicitly replaced by the valid v2 routes
+   files=dict(original)
+   if scope=='global':
+    profile=json.loads(files['Metadata/project_settings.config']);profile[key]='6';files['Metadata/project_settings.config']=json.dumps(profile).encode()
+   elif scope=='height-range':files['Metadata/layer_config_ranges.xml']=f'<objects><object id="1"><range min_z="0" max_z="3"><option opt_key="{key}">6</option></range></object></objects>'.encode()
+   else:
+    metadata=f'<metadata key="{key}" value="6"/>'
+    entry=metadata if scope=='object' else '<part id="1" subtype="normal_part">'+metadata+'</part>'
+    settings=files['Metadata/model_settings.config'].decode().replace('<config>','<config><object id="1">'+entry+'</object>',1)
+    files['Metadata/model_settings.config']=settings.encode()
+   emit('source-domain-'+scope+'-'+key,files)
+ for state,paint in [(5,'2C'),(6,'3C')]:
+  files=dict(original);files['3D/3dmodel.model']=files['3D/3dmodel.model'].decode().replace('<triangle v1=',f'<triangle paint_color="{paint}" v1=',1).encode()
+  emit('source-domain-paint-'+str(state),files,accept=state==5)
+ emit('source-domain-process-override',original,{'processOverrides':{**request['processOverrides'],'outer_wall_filament_id':6}})
+ emit('source-domain-command',original,{'projectCommands':request['projectCommands']+[{'type':'setParameters','scope':'project','values':{'outer_wall_filament_id':6}}]})
+ emit('source-domain-assignment',original,{'projectCommands':request['projectCommands']+[{'type':'assignMaterial','objectIndex':0,'volumeIndex':0,'filamentIndex':5}]})
+ (output/'source-domain-cases.json').write_text(json.dumps(cases,indent=2),encoding='utf8')
+ return cases
+
 def main():
  p=argparse.ArgumentParser();p.add_argument('output',type=Path);p.add_argument('--library',type=Path);p.add_argument('--fixtures-only',action='store_true');p.add_argument('--support-execution',action='store_true');args=p.parse_args()
  if not args.fixtures_only and not args.library:p.error('--library or --fixtures-only required')
@@ -51,6 +87,7 @@ def main():
   request['supportRoutes']={'bodyMaterialId':7,'interfaceMaterialId':7}
   request['physicalOverrides']=[{'materialId':7,'values':{'nozzle_temperature':[213]}}]
  (args.output/'prepare.request.json').write_text(json.dumps(request,indent=2),encoding='utf8')
+ domain_cases=source_domain_fixtures(args.output,request) if args.support_execution else []
  if args.fixtures_only:print('Fixtures only; no SDK executed.');return
  runtime=os.add_dll_directory(str(args.library.resolve().parent)) if os.name=='nt' else None
  lib=C.CDLL(str(args.library.resolve()));event=C.CFUNCTYPE(None,C.c_char_p,C.c_void_p)
@@ -65,8 +102,16 @@ def main():
   finally:lib.orca_mobile_slicing_free_string(result)
   (args.output/(label+'.result.json')).write_text(json.dumps(envelope,indent=2),encoding='utf8')
   assert (status==0 and envelope.get('ok')) if accept else (status!=0 and not envelope.get('ok')),envelope
+  if not accept and label.startswith('source-domain-'):
+   expected='MATERIAL_REMAP_REQUIRED' if label=='source-domain-assignment' else 'SOURCE_PLAN_SOURCE_'
+   assert expected in json.dumps(envelope),envelope
   return envelope.get('result',{})
  try:
+  for label,value,accept in domain_cases:execute(label,value,accept)
+  if args.support_execution:
+   descriptor=execute('source-domain-descriptor',{**request,'operation':'inspectSourceMaterials'})
+   assert descriptor['supportRouteConfirmationRequired'] is True and len(descriptor['logicalMaterials'])==5
+   assert descriptor.get('routingVerified',False) is False
   plan=execute('prepare',request);config=plan['manufacturingConfig']
   assert len(plan['logicalMaterials'])==5 and len(plan['physicalBindings'])==(6 if args.support_execution else 3) and sum(r['isMixed'] for r in plan['logicalMaterials'])==2
   if args.support_execution:

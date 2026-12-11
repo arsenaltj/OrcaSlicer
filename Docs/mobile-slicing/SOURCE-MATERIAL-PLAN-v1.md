@@ -41,6 +41,39 @@ object/part/height-range IDs stay within the original source domain; invalid
 local IDs require explicit source reconstruction rather than accidental admission
 by palette growth. Global explicit routes do not overwrite local settings.
 
+Before expansion, the same canonical selector list used by ordinary execution
+is checked against the original source count: `extruder`, `support_filament`,
+`support_interface_filament`, `sparse_infill_filament_id`,
+`internal_solid_filament_id`, `top_surface_filament_id`,
+`bottom_surface_filament_id`, `outer_wall_filament_id`,
+`inner_wall_filament_id`. This applies separately to immutable source globals,
+replayed current globals, globals after processOverrides, and every object,
+part and height range. Ordinary overrides/commands cannot select appended
+execution materials. Invalid original model/feature IDs require source
+reconstruction; an ordinary override cannot hide them. Explicit per-part
+assignMaterial IDs also stay source-bound. Actual MMU paint state storage from
+Native import is checked against the source count even if a later per-part
+assignment would override the slicing copy. Source mixed paint remains valid.
+No expanded count is used to admit these source references.
+
+Only the **global two support selectors** may be replaced by valid explicit v2
+supportRoutes. The read-only source descriptor defers these two globals when
+necessary and returns `supportRouteConfirmationRequired:true`, allowing the
+operator to inspect/map the original direct materials and confirm new support
+routes. The descriptor grants no manufacturing/routing approval. Its model,
+feature/local and paint checks remain strict. A formal prepare without explicit
+replacement still rejects invalid original global support selectors; malformed
+routes are rejected before any plan can be returned. Thus old global support6
+with five source materials can be repaired through explicit routes, while old
+wall6/paint6 cannot silently become execution material5.
+
+R-SDK-SOURCE-SELECTOR-DOMAIN-001 round1 adds production ConfigOption and Native
+TriangleSplittingData source domain tests, and public C ABI fixtures for all nine
+selectors/four scopes, process/command/assignment and encoded paint5/paint6.
+The optional ORCA_SOURCE_DOMAIN_NATIVE_PAINT test branch needs full Core linkage;
+its presence is not a run result. Exact executed scopes and remaining runtime
+linkage limitations are recorded in the task's dev report.
+
 The result has `schemaVersion:2`, `kind:source-material-plan-v2` and adds:
 
 - `logicalMaterials`: original source materials, recipes, strings and paint IDs.
