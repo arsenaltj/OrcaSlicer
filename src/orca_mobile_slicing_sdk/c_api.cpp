@@ -1,5 +1,8 @@
 #include "include/orca/mobile/slicing_sdk_c.h"
 #include "engine.hpp"
+#include "geometry_tools_support.hpp"
+#include "resource_limits.hpp"
+#include "parameter_contract.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include <atomic>
 #include <cstdlib>
@@ -23,7 +26,8 @@ int failure(int code,const char* name,const std::string& message,char** result){
 extern "C" {
 const char* orca_mobile_slicing_version(){return "orca-mobile-slicing-sdk/1.0.0";}
 const char* orca_mobile_slicing_capabilities(){
- static const std::string value=orca::mobile::slicing::Json{{"available",true},{"schemaVersion",2},{"abiVersion","1.0"},
+ static const std::string value=[] {
+ auto metadata=orca::mobile::slicing::Json{{"available",true},{"schemaVersion",2},{"abiVersion","1.0"},
   {"engineVersion","orca-mobile-slicing-sdk/1.0.0"},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
   {"sourceIdentityRequiresManifest",true},{"formats",{"stl","obj","3mf"}},{"qualities",{"standard","fine","fast","smart"}},
   {"nativeSlicing",true},{"nativeRecommendation",true},{"nativeProjectExport",true},{"nativeColorDocumentExport",true},
@@ -33,7 +37,19 @@ const char* orca_mobile_slicing_capabilities(){
 #else
   {"nativeColorDocumentRebind",false},{"materialPlanValidationVersions",{1}},
 #endif
-  {"fullParameterSchema",true},{"remoteAI",false}}.dump();
+  {"fullParameterSchema",true},{"nativePrintValidationVersion",1},{"remoteAI",false}};
+ metadata.update(orca::mobile::slicing::geometry_tools_capabilities());
+ metadata.update(orca::mobile::slicing::detail::resource_limit_capabilities());
+ metadata.update(orca::mobile::slicing::parameter_command_capabilities());
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+ metadata["sourceMaterialPlan"]=orca::mobile::slicing::source_material_plan_capabilities();
+#endif
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+ metadata["texturedSourceModel"]=orca::mobile::slicing::textured_source_model_capabilities();
+ metadata["formats"].push_back("glb");
+#endif
+ return metadata.dump();
+ }();
  return value.c_str();
 }
 
@@ -56,7 +72,8 @@ int orca_mobile_slicing_execute(orca_mobile_slicing_context* handle,const char* 
    answer["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
    *result=copy(answer.dump()); return *result?ORCA_MOBILE_SLICING_INTERNAL:ORCA_MOBILE_SLICING_RESOURCE;
   }
-  answer["schemaVersion"]=2; answer["engineVersion"]=orca_mobile_slicing_version();
+  if(!answer.contains("schemaVersion"))answer["schemaVersion"]=2;
+  answer["engineVersion"]=orca_mobile_slicing_version();
   answer["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
   auto payload=std::move(answer);
   answer=orca::mobile::slicing::Json{{"ok",true},{"schemaVersion",2},{"engineVersion",orca_mobile_slicing_version()},
@@ -70,6 +87,8 @@ int orca_mobile_slicing_execute(orca_mobile_slicing_context* handle,const char* 
  catch(const std::exception& e){const std::string msg=e.what();if(msg=="SLICING_CANCELED")return failure(ORCA_MOBILE_SLICING_CANCELED,"CANCELED",msg,result);
  if(msg=="RECOMMENDATION_TIMEOUT")return failure(ORCA_MOBILE_SLICING_RESOURCE,"TIMEOUT",msg,result);
  if(msg=="MEMORY_LIMIT")return failure(ORCA_MOBILE_SLICING_RESOURCE,"MEMORY_LIMIT",msg,result);
+ if(msg=="MEMORY_USAGE_UNAVAILABLE")return failure(ORCA_MOBILE_SLICING_RESOURCE,"MEMORY_USAGE_UNAVAILABLE",msg,result);
+ if(msg.rfind("INVALID_RESOURCE_LIMIT:",0)==0)return failure(ORCA_MOBILE_SLICING_INVALID,"INVALID_RESOURCE_LIMIT",msg,result);
  if(msg.rfind("BUSY:",0)==0)return failure(ORCA_MOBILE_SLICING_BUSY,"BUSY",msg,result);return failure(ORCA_MOBILE_SLICING_INTERNAL,"SLICING_FAILED",msg,result);}
  catch(...){return failure(ORCA_MOBILE_SLICING_INTERNAL,"NATIVE_FAILURE","Unknown native slicing failure",result);}
 }

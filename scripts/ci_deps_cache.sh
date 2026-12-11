@@ -23,11 +23,11 @@ deps_job_name="$job / Build Deps / Build Deps"
 
 out() { echo "$1" >> "${GITHUB_OUTPUT:-/dev/stdout}"; }
 
-# The cache key depends on deps/ and on the workflows under .github/.
-local_key_inputs() { echo "$(git rev-parse "$1:.github") $(git rev-parse "$1:deps")"; }
+# Match dependency recipes, external-input declarations and workflow consumers.
+local_key_inputs() { echo "$(git rev-parse "$1:.github") $(git rev-parse "$1:deps") $(git rev-parse "$1:cmake") $(git rev-parse "$1:scripts")"; }
 remote_key_inputs() {
   gh api "repos/$REPO/git/trees/$1" < /dev/null \
-    --jq '[.tree[] | select(.path == ".github" or .path == "deps") | {key: .path, value: .sha}] | from_entries | "\(.[".github"]) \(.deps)"'
+    --jq '[.tree[] | select(.path == ".github" or .path == "deps" or .path == "cmake" or .path == "scripts") | {key: .path, value: .sha}] | from_entries | "\(.[".github"]) \(.deps) \(.cmake) \(.scripts)"'
 }
 
 # Prints the id of a push build of the base branch that has not finished, is not

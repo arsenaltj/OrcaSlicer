@@ -8,7 +8,10 @@ on:
      - belt-printer
     paths:
      - 'deps/**'
-     - 'deps_src/**'
+     - 'scripts/prepare_sdk_ci.py'
+     - 'scripts/resolve_sdk_dependencies.py'
+     - 'scripts/prepare_flatpak_sdk_inputs.py'
+     - '.github/actions/prepare-sdk-inputs/**'
      - 'cmake/**'
      - 'src/**'
      - '**/CMakeLists.txt'
@@ -48,7 +51,10 @@ on:
      - release/*
     paths:
      - 'deps/**'
-     - 'deps_src/**'
+     - 'scripts/prepare_sdk_ci.py'
+     - 'scripts/resolve_sdk_dependencies.py'
+     - 'scripts/prepare_flatpak_sdk_inputs.py'
+     - '.github/actions/prepare-sdk-inputs/**'
      - 'cmake/**'
      - 'src/**'
      - '**/CMakeLists.txt'

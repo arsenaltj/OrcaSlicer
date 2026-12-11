@@ -46,6 +46,8 @@ jobs:
         with:
           lfs: 'false'
 
+      - uses: ./.github/actions/prepare-sdk-inputs
+
       - name: load cached deps
         uses: actions/cache@v6
         with:
@@ -73,7 +75,7 @@ jobs:
         shell: pwsh
 
 
-      - name: Set up MSYS2 for Windows FFmpeg and ARM64 dependencies
+      - name: Set up MSYS2 for Windows FFmpeg
         if: runner.os == 'Windows'
         id: windows-msys2
         uses: msys2/setup-msys2@v2
@@ -82,41 +84,10 @@ jobs:
           update: true
           install: >-
             make perl
-            ${{ inputs.arch == 'arm64' && 'mingw-w64-clang-aarch64-gmp mingw-w64-clang-aarch64-mpfr mingw-w64-clang-aarch64-llvm' || 'mingw-w64-x86_64-nasm' }}
+            ${{ inputs.arch != 'arm64' && 'mingw-w64-x86_64-nasm' || '' }}
 
-      - name: Stage ARM64 GMP/MPFR (no prebuilt blobs exist for win-arm64)
-        # GMP/MPFR ship prebuilt x64/x86 blobs in-tree but none for ARM64.
-        # Pull them from MSYS2 clangarm64 and generate MSVC import libs via
-        # llvm-dlltool, then stage into deps/{GMP,MPFR}/.../win-arm64 where the
-        # MSVC branch of GMP.cmake/MPFR.cmake copies them into the dep prefix.
-        if: runner.os == 'Windows' && inputs.arch == 'arm64'
-        shell: msys2 {0}
-        run: |
-          set -euo pipefail
-          BIN=/clangarm64/bin
-          REPO=$(cygpath -u "$GITHUB_WORKSPACE")
-
-          make_import_lib() {
-            local dll="$1"; local lib="$2"; local def="/tmp/${dll%.dll}.def"
-            echo "EXPORTS" > "$def"
-            llvm-readobj --coff-exports "$BIN/$dll" | awk '/Name: /{print $2}' >> "$def"
-            llvm-dlltool -m arm64 -D "$dll" -d "$def" -l "$BIN/$lib"
-          }
-
-          make_import_lib libgmp-10.dll libgmp-10.lib
-
-          # MPFR 4.x ships as libmpfr-6.dll; rename to libmpfr-4 BEFORE generating
-          # the import lib so the baked-in runtime DLL name is correct.
-          MPFR_DLL=$(ls $BIN/libmpfr-*.dll | head -1 | xargs basename)
-          if [ "$MPFR_DLL" != "libmpfr-4.dll" ]; then cp "$BIN/$MPFR_DLL" "$BIN/libmpfr-4.dll"; fi
-          make_import_lib libmpfr-4.dll libmpfr-4.lib
-
-          mkdir -p $REPO/deps/GMP/gmp/lib/win-arm64 $REPO/deps/MPFR/mpfr/lib/win-arm64
-          cp $BIN/libgmp-10.dll $BIN/libgmp-10.lib $REPO/deps/GMP/gmp/lib/win-arm64/
-          cp $BIN/libmpfr-4.dll $BIN/libmpfr-4.lib $REPO/deps/MPFR/mpfr/lib/win-arm64/
-          cp /clangarm64/include/gmp.h  $REPO/deps/GMP/gmp/include/
-          cp /clangarm64/include/mpfr.h $REPO/deps/MPFR/mpfr/include/ || true
-
+      # GMP/MPFR (including ARM64) come only from the immutable windows component.
+      # Do not overwrite pinned inputs with unversioned MSYS2 binaries or rename DLL ABIs.
       # Build Dependencies
       - name: Build on Windows
         if: runner.os == 'Windows'

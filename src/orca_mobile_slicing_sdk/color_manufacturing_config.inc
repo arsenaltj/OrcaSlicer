@@ -1,4 +1,4 @@
-Json prepare_color_config(const LoadedProject& source,const Json& request)
+Json prepare_color_config(const LoadedProject& source,const Json& request,const Json& machineOverrides=Json::object())
 {
     using namespace Slic3r;
     const auto presetId=request.at("devicePresetId").get<std::string>();
@@ -10,6 +10,7 @@ Json prepare_color_config(const LoadedProject& source,const Json& request)
     // Keep the authoritative project's native process, including support and
     // quality. Machine/nozzle/macro fields still come from the native device.
     staged.config.apply_only(source.config,Preset::print_options(),true);
+    apply_config_overrides(staged.config,machineOverrides);
     if(presetId=="honor/forge-6-head-0.4"){
         const auto sourceTemplate=device->at("config").at("machine_start_gcode").get<std::string>();
         if(sourceTemplate!=HonorForgeToolRouting::source_start_template())

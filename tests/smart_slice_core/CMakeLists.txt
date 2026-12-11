@@ -30,6 +30,7 @@ if(ORCA_BRIDGE_REFERENCE_CONFIG)
     add_executable(smart_slice_bridge_tests bridge_contract.cpp
         ${ORCA_ROOT}/src/orca_mobile_slicing_sdk/smart_slice_bridge.cpp
         ${ORCA_ROOT}/src/orca_mobile_slicing_sdk/project_support.cpp
+        ${ORCA_ROOT}/src/orca_mobile_slicing_sdk/geometry_tools_support.cpp
         ${ORCA_ROOT}/src/slic3r/GUI/AI/Orca/OrcaModelPreparation.cpp
         ${ORCA_ROOT}/src/slic3r/AI/SmartSlicing/Application/SmartSlicingEngine.cpp
         ${ORCA_ROOT}/src/slic3r/AI/SmartSlicing/Domain/SmartSliceTypes.cpp)

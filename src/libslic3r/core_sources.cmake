@@ -352,6 +352,8 @@ set(ORCA_SLIC3R_CORE_SOURCES
     "${ORCA_SLIC3R_CORE_SOURCE_DIR}/ModelArrange.hpp"
     "${ORCA_SLIC3R_CORE_SOURCE_DIR}/Model.cpp"
     "${ORCA_SLIC3R_CORE_SOURCE_DIR}/Model.hpp"
+    "${ORCA_SLIC3R_CORE_SOURCE_DIR}/ModelPreparation.cpp"
+    "${ORCA_SLIC3R_CORE_SOURCE_DIR}/ModelPreparation.hpp"
     "${ORCA_SLIC3R_CORE_SOURCE_DIR}/MTUtils.hpp"
     "${ORCA_SLIC3R_CORE_SOURCE_DIR}/MultiMaterialSegmentation.cpp"
     "${ORCA_SLIC3R_CORE_SOURCE_DIR}/MultiMaterialSegmentation.hpp"

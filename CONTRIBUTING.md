@@ -104,3 +104,7 @@ Please don't report security problems in a public issue. See [SECURITY.md](SECUR
 ## Thank you
 
 Thanks again for helping. We're glad you're here.
+
+## SDK source delivery prerequisite
+
+SDK build inputs are resolved outside this checkout, with fixed Git content and SHA validation. Before configuring, follow [SDK source delivery](Docs/sdk-source-delivery.md) and pass `ORCA_EXTERNAL_DEPS_ROOT`. Do not add downloaded dependency trees, binary toolchains or build-process files to source delivery. Run `python scripts/check_sdk_source_delivery.py` before SDK commits.

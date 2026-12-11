@@ -3,6 +3,7 @@
 
 #include "../ExtrusionEntity.hpp"
 #include "../PrintConfig.hpp"
+#include "../HonorForgeToolRouting.hpp"
 #include <string>
 #include <cstddef>
 #include <vector>
@@ -37,7 +38,7 @@ public:
     void set_tool_routing(const PrintConfig &config,const std::vector<unsigned> &active,unsigned initial_logical);
 private:
     bool m_honor_tools=false;
-    std::vector<int> m_tool_map;
+    HonorForgeToolRouting::Routing m_tool_routing;
     std::vector<unsigned> m_active_materials;
 
     void process_layer(const std::string &gcode);

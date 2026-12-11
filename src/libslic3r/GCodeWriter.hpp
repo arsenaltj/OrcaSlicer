@@ -16,6 +16,7 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "PrintConfig.hpp"
+#include "HonorForgeToolRouting.hpp"
 #include "Config.hpp"
 #include "GCode/MachineKinematics.hpp"
 #include <memory>
@@ -27,6 +28,7 @@ class GCodeWriter {
 public:
     GCodeConfig config;
     bool honor_forge_physical_tools = false;
+    HonorForgeToolRouting::Routing honor_tool_routing;
     bool multiple_extruders;
 
     GCodeWriter() :

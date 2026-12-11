@@ -8,11 +8,11 @@ add_executable(${_TEST_NAME}_tests
     )
 
 target_link_libraries(${_TEST_NAME}_tests test_common libslic3r nlohmann_json Catch2::Catch2WithMain)
-# ${CMAKE_SOURCE_DIR}/deps_src puts <nlohmann/json.hpp> on the include path the same way the
+# ${ORCA_DEPS_SOURCE} puts <nlohmann/json.hpp> on the include path the same way the
 # libslic3r translation units resolve it (via the admesh/.. system include); nlohmann_json's own
 # interface dir only exposes <json.hpp>, so the source-tree include is required for the <nlohmann/…>
 # spelling the serializers use.
-target_include_directories(${_TEST_NAME}_tests PRIVATE ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/deps_src)
+target_include_directories(${_TEST_NAME}_tests PRIVATE ${CMAKE_SOURCE_DIR}/src ${ORCA_DEPS_SOURCE})
 target_compile_definitions(${_TEST_NAME}_tests PRIVATE
     FG_TEST_GOLDEN_DIR=R"\(${FG_GOLDEN_DIR}\)"
     )

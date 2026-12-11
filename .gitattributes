@@ -15,3 +15,8 @@ release/server/* text eol=lf
 # Keep original Figma exports byte-for-byte across checkouts.
 resources/images/figma-ux/* -text
 resources/images/figma_ux_0929_*.svg -text
+
+# Fixed dependency pins and patches use canonical Git bytes on every host.
+cmake/patches/sdk-local-dependency-changes.patch -text whitespace=-trailing-space,-blank-at-eof
+cmake/sdk-external-inputs.lock.json text eol=lf
+LICENSES/sdk-external-inputs/** text eol=lf

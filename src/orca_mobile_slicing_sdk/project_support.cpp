@@ -1,10 +1,20 @@
 #include "project_support.hpp"
 #include "preset_catalog.generated.hpp"
 #include "three_mf_inspection.hpp"
+#include "parameter_tokens.hpp"
+#include "typed_config_restore.hpp"
+#include "parameter_contract.hpp"
+#include "textured_source_contract.hpp"
+#include "geometry_tools_support.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MeshRepair.hpp"
-#include "slic3r/GUI/AI/Orca/OrcaModelPreparation.hpp"
+#include "libslic3r/ModelPreparation.hpp"
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+#include "libslic3r/Format/AssimpImport.hpp"
+#include "libslic3r/TexturePainting.hpp"
+#include "libslic3r/TriangleSelector.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -33,6 +43,7 @@ namespace orca::mobile::slicing {
 namespace {
 
 using namespace Slic3r;
+#include "textured_source_model.inc"
 void orient_instance(ModelObject& object,size_t ii,const Json& command,const DynamicPrintConfig& config);
 const std::array<Vec3d,6>& cardinal_rotations();
 
@@ -248,8 +259,9 @@ Json inspect_three_mf(const std::string& inputPath) {return detail::inspect_arch
 
 LoadedProject load_project(const std::string& inputPath, const Json& configOverrides,
                            const Json& transforms, const std::string& workspaceRoot, const Json& projectCommands,
-                           const std::string& selectedPlateId)
+                           const std::string& selectedPlateId, const std::function<void()>& check,const Json& texturedSource)
 {
+    if(check) check();
     if (inputPath.empty())
         throw std::invalid_argument("inputPath is empty");
     if (!std::filesystem::is_regular_file(std::filesystem::u8path(inputPath)))
@@ -260,6 +272,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     Model model;
     Json unsupported=Json::array();
     Json inspection;
+    Json texturedEvidence;
     PlateDataPtrs plates;std::vector<Preset*> presets;
     struct SourceData {PlateDataPtrs& plates;std::vector<Preset*>& presets;
         ~SourceData(){release_PlateData_list(plates);for(auto* preset:presets) delete preset;}
@@ -291,10 +304,16 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     if (!workspaceRoot.empty())
         set_temporary_dir((std::filesystem::u8path(workspaceRoot) / "native-temp").u8string());
     try {
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+        if(sourceExtension==".glb"){
+            auto policy=texturedSource;
+            policy["placementContext"]=Json{{"transforms",transforms},{"projectCommands",projectCommands}};
+            model=load_textured_source_model(inputPath,policy,config,texturedEvidence,check);
+        }
+        else
+#endif
 #ifdef ORCA_MOBILE_ANDROID
-        std::string extension=std::filesystem::u8path(inputPath).extension().u8string();
-        std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-        if (extension==".obj") model=load_mobile_obj(inputPath,unsupported);
+        if (sourceExtension==".obj") model=load_mobile_obj(inputPath,unsupported);
         else
 #endif
         model = Model::read_from_file(inputPath, &config, &substitutions,
@@ -407,7 +426,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     DynamicPrintConfig complete = DynamicPrintConfig::full_print_config();
     std::string extension=std::filesystem::u8path(inputPath).extension().u8string();
     std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-    const bool offlinePreset=extension==".stl" || extension==".obj";
+    const bool offlinePreset=extension==".stl" || extension==".obj" || extension==".glb";
     if (offlinePreset) {
         // The generated bundle and catalog metadata have identical versioned sources.
         apply_config_overrides(complete, offline_presets()["devices"][1]["config"]);
@@ -421,6 +440,10 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
 
     LoadedProject project{std::move(model), std::move(config), inputPath, sha256_file(inputPath), Json::object()};
     project.sourceConfig=sourceConfig;
+    if(!texturedEvidence.is_null()){
+        project.metadata["texturedSourceCandidate"]=texturedEvidence;
+        project.metadata["texturedSource"]=texturedSource;
+    }
     if (offlinePreset) {
         const Json catalog=offline_presets();
         project.metadata["basePreset"]=catalog["devices"][1];
@@ -457,7 +480,16 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     project.metadata["sourceFormat"] = sourceExtension;
     project.metadata["colors"] = colors_json(project.config);
     project.metadata["filamentMap"] = filament_map_json(project.config);
-    apply_project_commands(project, projectCommands);
+    apply_project_commands(project, projectCommands, check);
+    if(project.metadata.contains("texturedSourceCandidate")){
+        auto& candidate=project.metadata["texturedSourceCandidate"];
+        candidate.erase("candidateSha256");candidate.erase("accepted");
+        // Include actual final world bounds after every explicit placement,
+        // scale and command. A previous acceptance cannot approve stale sizes.
+        candidate["boundsMm"]=bounds_json(project.model.bounding_box_exact());
+        candidate["candidateSha256"]=json_sha256(candidate);
+        candidate["accepted"]=texturedSource.value("acceptedCandidateSha256",std::string())==candidate.at("candidateSha256");
+    }
     for(const char* key:{"post_process","plugins","slicing_pipeline_plugin","print_plugin_config_overrides","printer_plugin_config_overrides","filament_plugin_config_overrides"}) {
         bool active=false;
         const ConfigOption* rawOption=project.config.option(key);
@@ -563,6 +595,7 @@ namespace {
 Json common_parameter_metadata(bool full=false)
 {
     Json result{{"version",full?"native-full-v1":"p1-common-v1"},{"parameters",Json::object()}};
+    result.update(parameter_command_capabilities());
 #ifdef ORCA_MOBILE_SLICING_SOURCE_COMMIT
     result["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
 #endif
@@ -575,7 +608,9 @@ Json common_parameter_metadata(bool full=false)
         case coFloat:return "coFloat";case coFloats:return "coFloats";case coInt:return "coInt";case coInts:return "coInts";
         case coPercent:return "coPercent";case coPercents:return "coPercents";case coBool:return "coBool";case coBools:return "coBools";
         case coString:return "coString";case coStrings:return "coStrings";case coEnum:return "coEnum";case coEnums:return "coEnums";
-        case coFloatOrPercent:return "coFloatOrPercent";case coFloatsOrPercents:return "coFloatsOrPercents";default:return "nativeSerialized";
+        case coFloatOrPercent:return "coFloatOrPercent";case coFloatsOrPercents:return "coFloatsOrPercents";
+        case coPoint:return "coPoint";case coPoints:return "coPoints";case coPoint3:return "coPoint3";
+        case coPointsGroups:return "coPointsGroups";case coIntsGroups:return "coIntsGroups";default:return "nativeSerialized";
         }
     };
     DynamicPrintConfig schema; // Definition lookup only, no full-config clone or worker state.
@@ -583,13 +618,36 @@ Json common_parameter_metadata(bool full=false)
         "support_type","support_threshold_angle","nozzle_diameter","nozzle_temperature","nozzle_temperature_initial_layer",
         "filament_density","filament_flow_ratio","inner_wall_acceleration","machine_max_acceleration_extruding","outer_wall_acceleration"};
     if(full) { keys.clear();for(const auto& definition:print_config_def.options) keys.push_back(definition.first); }
+    static const auto objectKeys=PrintObjectConfig().keys(),partKeys=PrintRegionConfig().keys();
     for(const auto& key:keys) {
         const auto* definition=print_config_def.get(key);if(!definition) continue;
         const char* type=type_name(definition->type);if(!type) continue;
         Json item{{"key",key},{"type",type},{"typeId",int(definition->type)},{"nullable",definition->nullable},
             {"vector",!definition->is_scalar()},{"readonly",definition->readonly},{"sidetext",definition->sidetext},
             {"mode",int(definition->mode)},{"isCode",definition->is_code},
-            {"editable",!definition->readonly&&!definition->is_code},{"nativeValidationRequired",true}};
+            {"editable",!definition->readonly},{"nativeValidationRequired",true},
+            {"category",definition->category},{"tooltip",definition->tooltip},
+            {"serialization","native"},{"multiline",definition->multiline||definition->is_code},
+            {"dependencies",definition->ratio_over.empty()?Json::array():Json::array({definition->ratio_over})},
+            {"dependencyCoverage","ratio_over_only"}};
+        item["scopes"]=Json::array({"project"});
+        if(std::find(objectKeys.begin(),objectKeys.end(),key)!=objectKeys.end() ||
+           std::find(partKeys.begin(),partKeys.end(),key)!=partKeys.end()) item["scopes"].push_back("object");
+        if(std::find(partKeys.begin(),partKeys.end(),key)!=partKeys.end()) item["scopes"].push_back("part");
+        item["sdkWriteScopes"]=definition->readonly?Json::array():item["scopes"];
+        if(std::set<std::string>{"curr_bed_type","print_sequence","first_layer_print_sequence","other_layers_print_sequence",
+            "other_layers_print_sequence_nums","spiral_mode","imex_parallel_mode","imex_head_filament_map",
+            "filament_map_mode","filament_map","filament_volume_map"}.count(key)) item["scopes"].push_back("plate");
+        if(definition->is_code) item["validationPhase"]="native-slice";
+        // Same explicit-mm rule as desktop Field.cpp. Percentage values use
+        // the ordinary min/max; max_literal is not a percent limit.
+        if((definition->type==coFloatOrPercent || definition->type==coFloatsOrPercents) &&
+           definition->sidetext.rfind("mm ")!=std::string::npos) item["literalMax"]=definition->max_literal;
+        if(std::set<std::string>{"post_process","plugins","slicing_pipeline_plugin","print_plugin_config_overrides",
+            "printer_plugin_config_overrides","filament_plugin_config_overrides"}.count(key)) {
+            item["platformWritePolicy"]="clear-only";
+            item["platformRestriction"]="PORTABLE_EXTERNAL_PROCESSING_UNAVAILABLE";
+        }
         if(!definition->label.empty()) item["label"]=definition->label;
         if(!definition->sidetext.empty()) item["unit"]=definition->sidetext;
         // FLT_MAX is the schema's unset-limit sentinel, not an invented edit limit.
@@ -794,6 +852,33 @@ Json config_json(const DynamicPrintConfig& config)
     return result;
 }
 
+DynamicPrintConfig restore_effective_config(const Json& serialized)
+{
+    if(!serialized.is_object() || serialized.empty())throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_REQUIRED");
+    // A source-plan receipt is a complete config_json output. Missing static
+    // fields cannot turn a partial patch into an authoritative execution image.
+    for(const auto& key:DynamicPrintConfig::full_print_config().keys())
+        if(!serialized.contains(key))throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_INCOMPLETE:"+key);
+    DynamicPrintConfig restored;
+    for(auto it=serialized.begin();it!=serialized.end();++it) {
+        if(!it.value().is_string())throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_NOT_SERIALIZED:"+it.key());
+        const auto* definition=print_config_def.get(it.key());
+        if(!definition || !definition->shortcut.empty())throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_KEY_INVALID:"+it.key());
+        ConfigOption* option=restored.option(it.key(),true);
+        if(!option)throw std::invalid_argument("SOURCE_EFFECTIVE_CONFIG_KEY_INVALID:"+it.key());
+        if(option->type()==coEnum || option->type()==coEnums) {
+            restored.set_key_value(it.key(),enum_option_with_definition(restored,it.key(),*option).release());
+            option=restored.option(it.key());
+        }
+        // deserialize() is the actual concrete ConfigOption parser. Calling
+        // ConfigBase::set_deserialize here would migrate canonical option text
+        // a second time (for example Normal -> Standard inside variant names).
+        detail::restore_typed_option(*option,it.value().get<std::string>());
+    }
+    if(config_json(restored)!=serialized)throw std::runtime_error("SOURCE_EFFECTIVE_CONFIG_READBACK_MISMATCH");
+    return restored;
+}
+
 Json describe_project(const LoadedProject& project)
 {
     size_t vertices = 0;
@@ -822,11 +907,11 @@ Json describe_project(const LoadedProject& project)
         const auto* object = project.model.objects[oi];
         Json item{{"objectId", "object-" + std::to_string(oi)}, {"objectIndex", oi},
                   {"name", object->name}, {"bounds", bounds_json(object->bounding_box_exact())},
-                  {"parts", Json::array()}, {"instances", Json::array()}};
+                  {"parts", Json::array()}, {"instances", Json::array()}, {"config",config_json(object->config.get())}};
         for (size_t vi = 0; vi < object->volumes.size(); ++vi) {
             const auto* volume = object->volumes[vi];
             item["parts"].push_back(Json{{"volumeIndex", vi}, {"name", volume->name},
-                {"material", volume->extruder_id()}, {"isModelPart", volume->is_model_part()},
+                {"material", volume->extruder_id()}, {"isModelPart", volume->is_model_part()}, {"config",config_json(volume->config.get())},
                 {"painted", !volume->mmu_segmentation_facets.empty()},
                 {"bounds", bounds_json(volume->mesh().transformed_bounding_box(volume->get_matrix()))},{"boundsSpace","object"}});
         }
@@ -1127,15 +1212,117 @@ void arrange_project(LoadedProject& project, double gap)
 }
 }
 
-void apply_project_commands(LoadedProject& project, const Json& commands)
+void apply_parameter_patch(DynamicPrintConfig& config, const Json& input, const std::string& scope)
 {
+    if(!input.is_object() || input.empty()) throw std::invalid_argument("EMPTY_PARAMETER_PATCH");
+    Json values=input;
+    const auto metadata=common_parameter_metadata(true).at("parameters");
+    for(auto i=values.begin();i!=values.end();++i) {
+        if(!metadata.contains(i.key())) throw std::invalid_argument("UNKNOWN_CONFIG:"+i.key());
+        const auto& item=metadata.at(i.key());
+        if(item.at("readonly").get<bool>()) throw std::invalid_argument("PARAMETER_READ_ONLY:"+i.key());
+        const auto& scopes=item.at("sdkWriteScopes");
+        if(std::find(scopes.begin(),scopes.end(),scope)==scopes.end()) throw std::invalid_argument("PARAMETER_SCOPE_INVALID:"+i.key());
+        if(item.value("platformWritePolicy",std::string())=="clear-only" && detail::ThreeMfScan::active(i.value()))
+            throw std::invalid_argument("PORTABLE_EXTERNAL_PROCESSING_UNAVAILABLE:"+i.key());
+        {
+            const auto type=item.at("type").get<std::string>();
+            if(type=="coString" || type=="coEnum") {
+                if(!i.value().is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+            } else if(type=="coStrings" || type=="coEnums") {
+                if(!i.value().is_string() && !i.value().is_array()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+                if(i.value().is_array()) for(const auto& v:i.value()) if(!v.is_string()) throw std::invalid_argument("PARAMETER_VALUE_INVALID:"+i.key());
+            } else i.value()=detail::parameter_tokens(i.value(),type,item.value("nullable",false));
+        }
+    }
+    DynamicPrintConfig candidate=config;
+    apply_config_overrides(candidate,values);
+    for(auto i=values.begin();i!=values.end();++i) {
+        const auto& item=metadata.at(i.key());
+        const auto check=[&](double value) {
+            if(std::isnan(value) && item.value("nullable",false)) return;
+            if(!std::isfinite(value) || (item.contains("min") && value<item["min"].get<double>()) ||
+               (item.contains("max") && value>item["max"].get<double>())) throw std::invalid_argument("PARAMETER_RANGE_INVALID:"+i.key());
+        };
+        const auto* option=candidate.option(i.key());
+        const auto check_ratio=[&](double value,bool percent) {
+            check(value);
+            if(!percent && item.contains("literalMax") && value>item["literalMax"].get<double>())
+                throw std::invalid_argument("PARAMETER_LITERAL_RANGE_INVALID:"+i.key());
+        };
+        if(const auto* n=dynamic_cast<const ConfigOptionFloatOrPercent*>(option)) check_ratio(n->value,n->percent);
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<double>*>(option)) check(n->value);
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<int>*>(option)) check(n->value);
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<double>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<int>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check(n->values[k]);}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<FloatOrPercent>*>(option)) {for(size_t k=0;k<n->values.size();++k) if(!n->is_nil(k)) check_ratio(n->values[k].value,n->values[k].percent);}
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec2d>*>(option)) {check(n->value.x());check(n->value.y());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionSingle<Vec3d>*>(option)) {check(n->value.x());check(n->value.y());check(n->value.z());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2d>*>(option)) for(const auto& v:n->values) {check(v.x());check(v.y());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<Vec2ds>*>(option)) for(const auto& group:n->values) for(const auto& v:group) {check(v.x());check(v.y());}
+        else if(const auto* n=dynamic_cast<const ConfigOptionVector<std::vector<int>>*>(option)) for(const auto& group:n->values) for(const auto v:group) check(v);
+    }
+    config=std::move(candidate);
+}
+
+void apply_project_commands(LoadedProject& project, const Json& commands, const std::function<void()>& check)
+{
+    const auto checkpoint=[&]{if(check)check();};
+    checkpoint();
     if (!commands.is_array()) throw std::invalid_argument("PROJECT_COMMANDS_MUST_BE_ARRAY");
     project.metadata["projectCommands"] = commands;
     project.metadata["materialAssignments"] = Json::array();
     for (const auto& raw : commands) {
+        checkpoint();
         const Json cmd = raw.is_string() ? Json{{"type",raw}} : raw;
         if (!cmd.is_object()) throw std::invalid_argument("INVALID_PROJECT_COMMAND");
         const std::string type = cmd.value("type", std::string());
+        if(type=="geometryTool") {apply_geometry_tool(project,cmd,checkpoint);continue;}
+        if(type=="setParameters" || type=="resetParameters") {
+            const auto scope=cmd.value("scope",std::string("project"));
+            // Validate against the actual Core catalog. Do not synthesize defaults
+            // into sparse object/part configs: absence carries inheritance.
+            const auto metadata=common_parameter_metadata(true).at("parameters");
+            const bool reset=type=="resetParameters";
+            if(reset && scope=="project") throw std::invalid_argument("PARAMETER_RESET_REQUIRES_OVERRIDE_SCOPE");
+            if(scope!="project" && scope!="object" && scope!="part") throw std::invalid_argument("PARAMETER_SCOPE_INVALID");
+            Json values=Json::object();
+            if(reset) {
+                const auto& keys=cmd.at("keys");
+                if(!keys.is_array() || keys.empty()) throw std::invalid_argument("EMPTY_PARAMETER_PATCH");
+                for(const auto& key:keys) {
+                    if(!key.is_string()) throw std::invalid_argument("PARAMETER_KEY_INVALID");
+                    values[key.get<std::string>()]="";
+                }
+            } else {
+                values=cmd.at("values");
+                if(!values.is_object() || values.empty()) throw std::invalid_argument("EMPTY_PARAMETER_PATCH");
+            }
+            if(reset) for(auto i=values.begin();i!=values.end();++i) {
+                if(!metadata.contains(i.key())) throw std::invalid_argument("UNKNOWN_CONFIG:"+i.key());
+                const auto& item=metadata.at(i.key());
+                if(item.at("readonly").get<bool>()) throw std::invalid_argument("PARAMETER_READ_ONLY:"+i.key());
+                const auto& scopes=item.at("sdkWriteScopes");
+                if(std::find(scopes.begin(),scopes.end(),scope)==scopes.end()) throw std::invalid_argument("PARAMETER_SCOPE_INVALID:"+i.key());
+            }
+            const auto index=[](const Json& value,size_t count,const char* error)->size_t {
+                if(!value.is_number_integer()) throw std::invalid_argument(error);
+                if(value.is_number_unsigned()) {
+                    const auto n=value.get<uint64_t>();if(n>=count) throw std::out_of_range(error);return size_t(n);
+                }
+                const auto n=value.get<int64_t>();if(n<0 || uint64_t(n)>=count) throw std::out_of_range(error);return size_t(n);
+            };
+            Slic3r::ModelConfig* target=nullptr;
+            if(scope!="project") {
+                auto* object=project.model.objects[index(cmd.at("objectIndex"),project.model.objects.size(),"COMMAND_OBJECT_NOT_FOUND")];
+                target=scope=="object"?&object->config:&object->volumes[index(cmd.at("volumeIndex"),object->volumes.size(),"COMMAND_VOLUME_NOT_FOUND")]->config;
+            }
+            DynamicPrintConfig candidate=target?target->get():project.config;
+            if(reset) for(auto i=values.begin();i!=values.end();++i) candidate.erase(i.key());
+            else apply_parameter_patch(candidate,values,scope);
+            if(target) target->assign_config(candidate);else project.config=std::move(candidate);
+            continue;
+        }
         if (type == "arrange") { arrange_project(project,cmd.value("gapMm",5.0)); continue; }
         if (type == "singleMaterial") {
             const int filament=cmd.value("filamentIndex",-1);
@@ -1209,20 +1396,17 @@ void apply_project_commands(LoadedProject& project, const Json& commands)
             const auto vi=cmd.value("volumeIndex",0);
             if(vi<0 || size_t(vi)>=object.volumes.size())throw std::runtime_error("COMMAND_VOLUME_NOT_FOUND");
             auto* volume=object.volumes[size_t(vi)];
-            if((!volume->mmu_segmentation_facets.empty() || !volume->supported_facets.empty()) && !cmd.value("acceptAppearanceLoss",false))
-                throw std::runtime_error("REPAIR_ANNOTATION_REMAP_REQUIRED:Topology-changing repair needs explicit acknowledgement for painted/support regions");
+            require_geometry_topology_permission(*volume,cmd,
+                "REPAIR_ANNOTATION_REMAP_REQUIRED:Topology-changing repair needs explicit acknowledgement for native annotations/UV");
             TriangleMesh candidate(volume->mesh());MeshRepairStats stats;std::string error;
             if(!repair_mesh(candidate,&stats,&error))throw std::runtime_error("NATIVE_REPAIR_FAILED:"+error);
-            volume->set_mesh(std::move(candidate));
-            volume->mmu_segmentation_facets.reset();volume->supported_facets.reset();
-            // The source manifest remains in the durable command history, but
-            // no face/region identity survives a topology-changing operation.
-            for(const char* key:{"appearanceManifestPath","appearanceManifestSha256","appearanceGeometrySha256"})
-                project.metadata.erase(key);
-            project.metadata["appearanceInvalidatedByTopologyChange"]=true;
+            if(stats.modified) {
+                volume->set_mesh(std::move(candidate));
+                invalidate_geometry_topology_data(project,*volume);
+            }
             project.metadata["repairReports"].push_back(Json{{"objectIndex",oi},{"volumeIndex",vi},{"modified",stats.modified},
                 {"weldedVertices",stats.welded_vertices},{"removedTriangles",stats.removed_triangles},{"filledHoles",stats.filled_holes},
-                {"selfIntersections",stats.self_intersections},{"topologyChanged",true},{"sourcePreserved",true}});
+                {"selfIntersections",stats.self_intersections},{"topologyChanged",stats.modified},{"sourcePreserved",true}});
 #else
             throw std::runtime_error("NATIVE_REPAIR_UNAVAILABLE");
 #endif

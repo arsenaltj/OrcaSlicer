@@ -40,6 +40,53 @@
 
 ---
 
+# SDK-SOURCE-DELIVERY｜构建依赖外置（2026-12-11）
+
+**主线** 关联任务 task-20261211-sdk-source-dependency-boundary，正常源码供给与固定外部依赖分开。
+
+**本轮** 正常合入最新团队目标 `ac75460b0085` 为 `9ced6ddfc57f`；修复 PR112 三项 CI 外部输入准备、两 CAD 容器 verifier 挂载及源码 ZIP Git 执行权限。Flatpak 的离线沙箱通过仓外构建归档供给，最终运行包清除输入目录。[源码交付](../../Docs/sdk-source-delivery.md)。
+
+**未结** 本组合独立 review、QA 与受合并影响的 SDK 编译待执行。旧 `c4a7` 完整 Slicing 编译属于旧源码；真实 Windows/macOS/Linux/Flatpak CI 及 Unix 解压后直接执行未验，不能由 Windows 元数据测试替代。
+
+**下一步** 冻结三项修复交独立检视，通过后由协调者安排针对新源码的验收及必要 SDK 编译；沿原 PR112 更新，不改移动端运行字节。
+
+**计划变更** 用户明确源码不随带构建依赖或过程证据，保必要源码、配方、补丁及许可证。既有 SDK 行为任务和失败历史继续保留。
+
+---
+
+# SOURCE-PLAN-CONFIG-REPLAY｜完整有效配置恢复（2026-12-10）
+
+**主线**　关联任务 task-20261210-source-plan-config-replay，基准SDK2280241a；原Mobile/SDK现场保留。
+
+**本轮**　源计划执行以真实ConfigOption恢复完整canonical配置，独立重算plan/config身份；普通patch仍沿原merge。保原sourceConfig、paint、配方及对象/几何命令。[契约](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md#complete-effective-configuration-replay)。
+
+**未结**　完整链接与真实Native prepare/update/inspect/slice链、正式新ARM64制品与原模型G-code未验证。
+
+**下一步**　冻结源码后独立review→QA；正式构建与用户真机按任务控制面协调。
+
+**计划变更**　用户诊断source-only动态字段回流的新证据恢复；历史失败不清零，当前宿主类型/TU证据不冒真实切片通过。
+
+---
+
+# SOURCE-MODEL-SLICING｜源3MF混色与GLB纹理制造（2026-12-08）
+
+独立 task-20261208-source-model-slicing-sdk，自当前移动批准 SDK 的 b1a96fce 基准实现 source logical/recipe 与 physical inventory 分域、原生重算证据和普通GLB纹理制造候选。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。当前源码/定向边界验证阶段，尚无完整链接、正式新SDK摄入及两个原模型的真实G-code通过声明。总体状态以控制面task.json为准。
+
+---
+
+# SDK-DESKTOP-PARITY-001｜桌面切片 SDK 基础（2026-12-03）
+
+**主线**　独立 task-20261203-sdk-desktop-slicing-parity，分支 task/task-20261203-sdk-desktop-slicing-parity；不接管历史主线或旧 producer 恢复。
+
+**本轮**　逐项能力族/契约、作用域参数编辑、共享 Core 模型准备与几何候选接缝；显式命令信号、真实Print预检与新source producer守卫/组包；独立检视反馈持续修复。只有词法与源码子集有有限结论，完整 Native/Core/平台未验。
+
+**未结**　新制品、租约、完整参数/多盘/3MF/制造/移动组合及允许的运行环境。旧保存/GLB hold 不因本任务解除。
+
+**下一步**　按控制面保存的固定代码版本继续串行 dev→review→第三 QA，先推进独立项；正式构建保内存与磁盘守卫。
+
+**计划变更**　用户明确新增独立目标。实际状态唯一源为 [task.json](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)；本页只作工程入口，完整范围和证据见主计划新任务段。
+---
+
 # PR #106｜外部 3MF 美颜保存
 
 **主线**　`task/upstream-backport-followups-20261205@d65fe33b30` 的本地修复。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-pr106-external-3mf-paint-20261209)

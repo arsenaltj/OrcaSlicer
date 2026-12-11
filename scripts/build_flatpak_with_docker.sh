@@ -122,8 +122,13 @@ sed "/name: OrcaSlicer/{
 \1    git_commit_hash: \"$GIT_COMMIT_HASH\"|
 }" > "$MANIFEST_DOCKER"
 
-# ---------- pack deps/ ----------
-./scripts/flatpak/make_deps_tar.sh
+# ---------- resolve and prepare offline sources outside the checkout ----------
+export ORCA_EXTERNAL_DEPS_ROOT
+ORCA_EXTERNAL_DEPS_ROOT=$(python3 scripts/prepare_sdk_ci.py --runner-os Linux \
+    --cache-dir "${ORCA_SDK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/orca-sdk-inputs}")
+SDK_FLATPAK_WORK=$(mktemp -d "${TMPDIR:-/tmp}/orca-flatpak-sdk.XXXXXX")
+python3 scripts/prepare_flatpak_sdk_inputs.py --template "$MANIFEST_DOCKER" \
+    --output "$SDK_FLATPAK_WORK/manifest.yml"
 
 # ---------- run build in Docker ----------
 DOCKER="${DOCKER:-docker}"
@@ -159,11 +164,13 @@ fi
 # variable expansion from the outer shell (avoids quoting issues).
 echo "=== Starting Flatpak build inside container ==="
 "$DOCKER" "${DOCKER_RUN_ARGS[@]}" \
-    -v "$PROJECT_ROOT":/src:Z \
-    -w /src \
+    -v "$PROJECT_ROOT":"$PROJECT_ROOT":Z \
+    -v "$SDK_FLATPAK_WORK":"$SDK_FLATPAK_WORK":ro \
+    -w "$PROJECT_ROOT" \
     -e "BUILD_ARCH=$ARCH" \
     -e "BUNDLE_NAME=$BUNDLE_NAME" \
     -e "FORCE_CLEAN_FLAG=$FORCE_CLEAN_FLAG" \
+    -e "SDK_FLATPAK_MANIFEST=$SDK_FLATPAK_WORK/manifest.yml" \
     "$CONTAINER_IMAGE" \
     bash -s <<'EOF'
 set -euo pipefail
@@ -204,7 +211,7 @@ flatpak-builder $FORCE_CLEAN_FLAG \
     --arch="$BUILD_ARCH" \
     --repo=flatpak-repo \
     flatpak-build \
-    scripts/flatpak/com.orcaslicer.OrcaSlicer.docker.yml
+    "$SDK_FLATPAK_MANIFEST"
 builder_end=$(date +%s)
 builder_duration=$((builder_end - builder_start))
 
