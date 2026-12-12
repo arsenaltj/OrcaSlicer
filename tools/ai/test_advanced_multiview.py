@@ -2150,7 +2150,7 @@ class MultiviewTests(unittest.TestCase):
                 self.assertIn("Use the target camera for this slot", prompt)
                 self.assertIn("Keep red", prompt)
                 self.assertEqual(prompt.count(PORTRAIT_RULES["material_base_color"].format(
-                    general_lighting=COMMON_RULES["print_color_lighting"].strip())), int(style == "realistic"))
+                    general_lighting=COMMON_RULES["print_color_lighting"].strip(), skin_highlights="")), int(style == "realistic"))
                 self.assertNotIn("Preserve its exact viewpoint", prompt)
                 self.assertNotIn("camera view unchanged", prompt)
                 self.assertNotIn("nose points", prompt)
@@ -2224,7 +2224,7 @@ class MultiviewTests(unittest.TestCase):
                 self.assertIn(description, prompt)
                 self.assertIn("Show that feature only when its physical side is visible", prompt)
                 self.assertNotIn(PORTRAIT_RULES["material_base_color"].format(
-                    general_lighting=COMMON_RULES["print_color_lighting"].strip()), prompt)
+                    general_lighting=COMMON_RULES["print_color_lighting"].strip(), skin_highlights=""), prompt)
                 self.assertNotIn("Preserve its exact viewpoint", prompt)
                 if view != "front":
                     self.assertLess(prompt.index("Use the target camera above"), prompt.index(description))
@@ -2260,7 +2260,7 @@ class MultiviewTests(unittest.TestCase):
         side_prompt = design_prompt(portrait_side)
         self.assertIn(COMMON_RULES["print_color_lighting"], side_prompt)
         self.assertNotIn(PORTRAIT_RULES["material_base_color"].format(
-            general_lighting=COMMON_RULES["print_color_lighting"].strip()), side_prompt)
+            general_lighting=COMMON_RULES["print_color_lighting"].strip(), skin_highlights=""), side_prompt)
 
     def test_edit_prompt_preserves_current_target_view_and_only_applies_requested_change(self):
         from advanced_multiview_design_workflow import DesignImageRequest
@@ -2280,7 +2280,7 @@ class MultiviewTests(unittest.TestCase):
             "Change the jacket color", "realistic", apply_print_color_lighting=False), prompt)
         self.assertNotIn(COMMON_RULES["print_color_lighting"], prompt)
         self.assertNotIn(PORTRAIT_RULES["material_base_color"].format(
-            general_lighting=COMMON_RULES["print_color_lighting"].strip()), prompt)
+            general_lighting=COMMON_RULES["print_color_lighting"].strip(), skin_highlights=""), prompt)
         self.assertIn("uniform opaque solid-color studio background", prompt)
         self.assertNotIn("signed yaw", prompt)
 

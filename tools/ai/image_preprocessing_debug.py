@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.semantic_review and not policy["specialized"]:
             parser.error("This semantic reviewer requires an identified non-portrait subject")
         layers = build_geometry_reference_prompt_layers(args.instruction, args.style, args.custom_style, print_settings=settings,
-                                                         preprocessing_options=options)
+                                                         preprocessing_options=options, source_image=args.input)
         prompt = "".join(layer["text"] for layer in layers)
         original_quality = assess_model_input_image(args.input)
         views = {}

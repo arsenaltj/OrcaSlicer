@@ -39,8 +39,8 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
 
     def test_whole_portrait_base_color_reaches_new_realistic_image_requests(self):
         general_lighting = rules.COMMON_RULES["print_color_lighting"]
-        base_color = rules.PORTRAIT_RULES["material_base_color"].format(
-            general_lighting=general_lighting.strip())
+        base_template = rules.PORTRAIT_RULES["material_base_color"]
+        highlights = rules.PORTRAIT_RULES["skin_highlights"]
         source_lighting = rules.PORTRAIT_RULES["source_lighting"]
         cases = (
             ("adult portrait", "realistic", True),
@@ -56,7 +56,9 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / "reference.png"
             destination = Path(temp) / "prepared.png"
-            Image.new("RGB", (160, 160), "gray").save(source)
+            photo = Image.new("RGB", (160, 160), (176, 116, 86))
+            photo.paste((251, 190, 160), (70, 35, 80, 45))
+            photo.save(source)
             with mock.patch.object(api, "edit_image", return_value=destination) as edit:
                 for instruction, style, applies in cases:
                     with self.subTest(instruction=instruction, style=style):
@@ -64,7 +66,11 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
                         api.preprocess_image(source, instruction, destination, (), style)
                         edit.assert_called_once()
                         prompt = edit.call_args.args[1]
+                        refine_skin = applies and instruction.startswith("adult portrait")
+                        base_color = base_template.format(general_lighting=general_lighting.strip(),
+                                                         skin_highlights=highlights if refine_skin else "")
                         self.assertEqual(prompt.count(base_color), int(applies))
+                        self.assertEqual(prompt.count(highlights), int(refine_skin))
                         self.assertNotIn(source_lighting, prompt)
                         if applies:
                             self.assertNotIn(general_lighting, prompt)
@@ -73,6 +79,7 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
                             self.assertIn("clothing, collars", prompt)
                             self.assertIn("stubble and glasses", prompt)
                             self.assertIn("under the chin", prompt)
+                            self.assertEqual(rules.PORTRAIT_RULES["skin_variation"] in prompt, not refine_skin)
                             self.assertNotIn(rules.PORTRAIT_RULES["surface_lighting"], prompt)
                             self.assertNotIn(rules.MATERIAL_RULES["legacy_preview_colors"], prompt)
                             self.assertNotIn(rules.COMMON_RULES["legacy_geometry_lighting"], prompt)
@@ -80,8 +87,54 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
         existing_view = api.build_geometry_reference_prompt(
             "adult portrait", "realistic", apply_print_color_lighting=False)
         self.assertIn(source_lighting, existing_view)
-        self.assertNotIn(base_color, existing_view)
-        self.assertNotIn(base_color, api.build_text_geometry_reference_prompt("adult portrait", "realistic"))
+        for prompt in (existing_view, api.build_text_geometry_reference_prompt("adult portrait", "realistic")):
+            self.assertNotIn("Choose exactly one lighting treatment", prompt)
+            self.assertNotIn(highlights, prompt)
+
+    def test_highlight_prompt_needs_both_portrait_evidence_and_local_glare(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "input.png"
+            photo = Image.new("RGB", (160, 160), (176, 116, 86))
+            photo.paste((251, 190, 160), (70, 35, 80, 45))
+            photo.save(source)
+            original = source.read_bytes()
+            with mock.patch.object(api, "edit_image", return_value=source) as edit:
+                for filename, applies in (("portrait.jpg", True), ("IMG_1234.jpg", False), ("rabbit.jpg", False)):
+                    with self.subTest(filename=filename):
+                        edit.reset_mock()
+                        api.preprocess_image(source, "preserve the subject", Path(temp) / "result.png",
+                                             (), "realistic", preprocessing_options={"filename": filename})
+                        edit.assert_called_once()
+                        prompt = edit.call_args.args[1]
+                        self.assertEqual("even soft highlights" in prompt, applies)
+                        self.assertEqual("knuckles with adjacent skin" in prompt, applies)
+                        self.assertNotIn("{skin_", prompt)
+                        if applies:
+                            self.assertIn("freckles, moles", prompt)
+                            self.assertIn("stubble and glasses", prompt)
+                            self.assertIn("Honor explicitly requested lighting", prompt)
+            self.assertEqual(source.read_bytes(), original)
+
+    def test_missing_soft_or_isolated_highlights_keep_the_default_prompt(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "portrait.png"
+            default = api.build_geometry_reference_prompt("portrait", "realistic")
+            for name, box, color in (
+                ("missing", None, None),
+                ("uniform", (0, 0, 160, 160), (250, 190, 160)),
+                ("glint", (70, 35, 72, 37), (251, 190, 160)),
+                ("soft", (70, 35, 80, 45), (212, 153, 118)),
+                ("white", (70, 35, 80, 45), (255, 255, 255)),
+                ("lower", (70, 115, 80, 125), (251, 190, 160)),
+            ):
+                with self.subTest(name=name):
+                    if box:
+                        photo = Image.new("RGB", (160, 160), (176, 116, 86))
+                        photo.paste(color, box)
+                        photo.save(source)
+                    prompt = api.build_geometry_reference_prompt("portrait", "realistic", source_image=source)
+                    self.assertEqual(default, prompt)
+                    self.assertIn(rules.PORTRAIT_RULES["skin_variation"], prompt)
 
     def test_existing_or_generated_references_keep_the_original_lighting(self):
         for prompt in (
@@ -92,6 +145,8 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
         ):
             with self.subTest(prompt=prompt[:80]):
                 self.assertIn(rules.PORTRAIT_RULES["surface_lighting"], prompt)
+                self.assertIn(rules.PORTRAIT_RULES["skin_variation"], prompt)
+                self.assertNotIn("even soft highlights", prompt)
                 self.assertIn(rules.MATERIAL_RULES["unrestricted_creation"], prompt)
                 self.assertNotIn(rules.MATERIAL_RULES["intrinsic_colors"], prompt)
 

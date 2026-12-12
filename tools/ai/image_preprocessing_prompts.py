@@ -215,11 +215,12 @@ PORTRAIT_RULES = {'display_base': 'Portrait base policy: every generated portrai
                      'oily highlight or beauty-filter whitening. ',
  'complexion': 'Keep the '
             "person's natural skin hue consistent across face, ears, neck and visible hands, including "
-            'shaded areas; preserve natural local variation rather than making skin one flat swatch. '
+            'shaded areas{skin_variation}. '
             'Lighting darkness must not be interpreted as a different skin material, painted dirt, a deep '
             "wrinkle or a geometric hole. For multiple people, retain each person's own facial proportions "
             "and skin tone independently; never average their faces or swap their features. A user's "
             'explicitly requested lighting or intentional color remains controlling. ',
+ 'skin_variation': '; preserve natural local variation rather than making skin one flat swatch',
  'source_lighting': ' In a real-person reference photo, gently reduce only obvious hard cast shadows, '
                     'strong specular glare, and color casts from illumination. Keep the underlying '
                     'colors of skin, hair, and clothing consistent across lit and shaded areas. '
@@ -227,13 +228,19 @@ PORTRAIT_RULES = {'display_base': 'Portrait base policy: every generated portrai
                     'freckles, lip color, makeup, clothing patterns, and gentle three-dimensional '
                     'shading. Preserve soft, even lighting when these artifacts are absent. Honor '
                     'explicitly requested lighting or intentional color. ',
+ 'skin_highlights': 'Use the same diffuse midtone on exposed hands and fingers of the same skin color. '
+                    'Think of a flat, unlit texture pass: even soft highlights are light, not pigment. '
+                    'Before returning the image compare the forehead, bridge of the nose, cheekbones and '
+                    'knuckles with adjacent skin. Replace pale glossy patches and gradual light falloff '
+                    'with the surrounding base color, without whitening or darkening the person. ',
  'material_base_color': '\nChoose exactly one lighting treatment from the uploaded image. '
                         'If it is NOT a single portrait or bust with a clearly visible human face, '
                         'use this treatment only: {general_lighting}\n'
                         'For a single clear human portrait or bust, return an unlit material base-color (albedo) '
                         'geometry reference for the entire visible subject. Sample unaffected skin of this person '
                         'and carry its true complexion across forehead, temples, cheeks, nose, ears, jawline, chin '
-                        'and neck wherever the skin is naturally the same. Remove illumination from both sides of '
+                        'and neck wherever the skin is naturally the same. {skin_highlights}'
+                        'Remove illumination from both sides of '
                         'the face, under glasses, under the chin and inside the ears. Leave no painted highlight, '
                         'shadow band, reflected tint or ambient occlusion in the skin color. Keep the original '
                         'silhouette, facial planes, wrinkles and folds readable through shape and contours. '
