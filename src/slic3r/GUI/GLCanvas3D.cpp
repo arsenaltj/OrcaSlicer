@@ -439,10 +439,13 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     if (!m_enabled)
         return;
 
+    GLToolbarItem* item = canvas.m_main_toolbar.get_item("layersediting");
+    if (!item)
+        return;
+
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     const Size& cnv_size = canvas.get_canvas_size();
-    float left_pos = canvas.m_main_toolbar.get_item("layersediting")->render_left_pos;
-    float x = (1 + left_pos) * cnv_size.get_width() / 2;
+    float x = (1 + item->render_left_pos) * cnv_size.get_width() / 2;
 
     const float canvas_width = canvas.m_native_slicing_tools ? canvas.native_slicing_toolbar_available_width() : float(cnv_size.get_width());
     if (abs(GLCanvas3D::LayersEditing::s_overlay_window_width) > 0.01f) {
@@ -570,8 +573,6 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     GLGizmoUtils::begin_right_aligned_buttons({_L("Done")});
     if (imgui.button(_L("Done"))) {
         m_enabled = false;
-
-        GLToolbarItem* item = canvas.m_main_toolbar.get_item("layersediting");
         item->set_state(GLToolbarItem::Normal);
 
         canvas.set_as_dirty();
@@ -12051,13 +12052,30 @@ void GLCanvas3D::_render_return_toolbar() const
 void GLCanvas3D::show_native_slicing_tools(bool show)
 {
     if (m_native_slicing_tools == show) return;
+    if (!show) {
+        // Exit the editor synchronously while its toolbar item is still available.
+        if (m_layers_editing.is_enabled()) {
+            if (m_layers_editing.state != LayersEditing::Unknown) {
+                _stop_timer();
+                m_layers_editing.state = LayersEditing::Unknown;
+            }
+            enable_layers_editing(false);
+            _update_layers_editing_objects(false);
+        }
+        if (auto* item = m_main_toolbar.get_item("layersediting"); item && item->is_pressed())
+            item->set_state(GLToolbarItem::Normal);
+        if (m_canvas_type == CanvasView3D) {
+            if (auto* plater = wxGetApp().plater())
+                if (auto* notifications = plater->get_notification_manager())
+                    notifications->set_move_from_overlay(false);
+        }
+        m_section_view->panel_open = false;
+        set_section_view_ratio(0.);
+        m_main_toolbar.clear_mouse_interaction();
+    }
     m_native_slicing_tools = show;
     m_native_slicing_toolbar_wrapped = false;
     if (m_compact_slicing_tools) m_main_toolbar.set_enabled(show && m_saved_slicing_tools[0]);
-    if (!show) {
-        m_section_view->panel_open = false;
-        m_main_toolbar.clear_mouse_interaction();
-    }
     set_as_dirty();
 }
 

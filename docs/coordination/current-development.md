@@ -1,10 +1,10 @@
 # WORKSPACE-TABS｜单盘切片与工作台交接
 
-**焦点**　`HANDOFF-06` 多盘擦料塔恢复已完成本地实施。Windows Release 构建、39 项 C++ 定向测试与 `TOWER-01` 至 `TOWER-05` 实窗验收通过。 [实窗报告](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-slice-restore-wipe-tower-20261212)
+**焦点**　`PR111-002` 本地修复通过 Windows Release、22 项定向测试和层高及剖切实窗复验。智能与原生双向重切主流程通过。 [复验报告](../../.tmp/dev/evidence/pr111-native-tools-fix-20261212/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#pr111-native-tool-exit-20261212)
 
-**返回点**　`PR111-002`、取景、目标笔记本显示条件及 PR #106 的剩余项保留在各自记录。
+**返回点**　`SLICE-03` 的独立对象场景通过。共享实例 Z 同步与刀路失效已在 [OrcaSlicer 2.5.3 原版实窗](../../.tmp/dev/evidence/orca-253-shared-instance-20261212/index.html) 复现。原生导出后立即切回智能的组合、`PR111-003`、目标笔记本及跨屏 DPI、团队基线 CMake 问题保留在各自记录。
 
-**下一步**　将本地修复 `8b0dae7324` 与团队基线 `57ee8082df` 集成后验证，再更新原 PR #111。
+**下一步**　按用户决定沿用 Orca 原生的共享实例 Z 同步。将 `PR111-002` 修复提交到原 PR #111。
 
 ---
 

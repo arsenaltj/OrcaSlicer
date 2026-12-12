@@ -283,6 +283,50 @@ Windows Release 构建及 8 项定向测试通过。四档 DPI 冷启动的实�
 
 本轮按用户授权将本地修复 `8b0dae7324` 纳入 PR #111。团队基线 `57ee8082df` 已集成外部 3MF 原生按盘追加和荣耀套装叠色事务。冲突收口保留原生追加、耗材回滚及提交时的项目身份检查，复用继续以这次交接实际新增的对象为准。基线变化后的验证随同一 PR 记录。
 
+#### PR #111 已更新，合并候选待验证
+
+本地修复 `8b0dae7324` 随普通合并提交 `f7f1fe6b83` 推送至原 [PR #111](https://github.com/arsenaltj/OrcaSlicer/pull/111)，目标基线 `57ee8082df`，PR 为草稿。文档同步、SDK 源码交付边界、diff 检查及 GUI 运行器 8 项离线测试通过。AI 集成检查在团队基线现有的 CMake 加行预算失败。Windows 默认配置停止在依赖告警目录查询，启用 `SLIC3R_BUNDLED_WARNINGS` 后编译停止在 MCUT 头文件查找。合并候选的定向 C++ 与实窗复验等待基线修复。 [配置日志](../../.tmp/dev/logs/20261212-112201-509/configure.log) · [编译日志](../../.tmp/dev/logs/20261212-112409-226/build.log)
+
+独立审查已同步并回读。`PR111-001` 的缺件静默复用机制已在合并候选源码修正，留待实窗复验。`PR111-002` 的画布工具状态残留待决定。`PR111-003` 为新增发现，智能切片同档位更换实际参数时可能仍可导出上一份正式刀路。此项待实窗验证及决定。 [独立审查](https://github.com/arsenaltj/OrcaSlicer/pull/111#issuecomment-7643465910)
+
+
+<a id="pr111-merged-acceptance-20261212"></a>
+
+#### 2026-12-12 PR #111 合并候选 Windows 续验
+
+`f7f1fe6b83` / 团队基线 `57ee8082df`。复用当前 checkout 的 Windows 构建目录。清除本机过期的 `MCUT_INCLUDE_DIR` 缓存后，CMake 从已校验的外部依赖目录恢复头文件路径。使用现有 `SLIC3R_BUNDLED_WARNINGS=ON` 完成 Windows Release 构建。运行 DLL SHA-256 为 `c0aa62dfb32652e2ceee0a8b95515b8367ccbd1d987f16d7949569e2f5c54e9c`，59 项定向 C++ 测试通过。默认第三方告警目录问题和团队基线 CMake 行数预算失败仍待处理。 [构建及测试证据](../../.tmp/dev/evidence/pr111-merged-acceptance-20261212/index.html)
+
+`TOWER-01` 至 `TOWER-05` 在合并候选实窗全部通过，包含逐盘坐标、手动塔位、工程配置和刀路回读。`PR111-001` 复验确认同源完整成员直接继续，缺件显式确认。删除非末尾对象后可继续当前工程，也可重新交接并按盘追加。追加后回读为 6 盘、11 对象、11 实例。来源读取失败、提交后首帧前取消与视口超时均完整回滚并可重试。继续与回滚证据包含实际保存的前后 3MF。原生和智能切片的重复启动、原生改首层层高后重切、长样本取消后重切、双盘输出、项目另存、空状态和打印确认导出已复测。第一次长样本重切触发预览超时，隔离重试完成。 [实窗验收报告](../../.tmp/dev/evidence/pr111-merged-acceptance-20261212/index.html)
+
+`PR111-002` 实窗失败。可变层高编辑切到智能后，面板与编辑条残留。随后同一实例异常退出，Windows 记录 `0xc0000005` 和 `0xc000041d`，具体位置待符号定位。独立剖切步骤也复现面板关闭后画布仍保持剖切。`SLICE-03` 在共享对象的双盘工程中失败，移动第 2 盘实例后切回第 1 盘，原有效结果被重新应用流程判为失效。独立对象对照样本打开时有弹窗阻塞。`PR111-003` / `SLICE-05` 仍需构造合法的同档位不同实际参数对照。旧工程替换用例需走当前有效的原生打开入口，目标 14 寸硬件与其它剩余变体按报告逐项跟踪。 [失败与未决用例](../../.tmp/dev/evidence/pr111-merged-acceptance-20261212/index.html)
+
+
+<a id="pr111-crash-and-plate-cause-20261212"></a>
+
+#### 2026-12-12 PR111-002 崩溃定位与 SLICE-03 双盘对照
+
+同一 Windows Release 候选 `f7f1fe6b83`，运行 DLL SHA-256 `c0aa62dfb32652e2ceee0a8b95515b8367ccbd1d987f16d7949569e2f5c54e9c`，19,666 个运行文件匹配。 [诊断报告](../../.tmp/dev/evidence/pr111-root-cause-20261212/index.html)
+
+`PR111-002` 的崩溃根因已确认。打开可变层高后直接切到智能切片，Windows 再次记录 `0xc0000005` 与同一模块偏移 `0x2cf3663`。匹配 PDB 和机器指令定位到可变层高浮层的 `get_item("layersediting")->render_left_pos`。新 UX 切换模式禁用原生主工具栏，`get_item()` 在禁用时返回空，浮层仍按编辑对象状态绘制并解引用。先退出层高工具再切换、切回及关闭窗口均通过。剖切残留同样源自模式退出，入口只清除 `panel_open`，剖切仍读取非零 `ratio`。受影响状态由画布持有，模式适配器调用退出路径。 [符号解析](../../.tmp/dev/evidence/pr111-root-cause-20261212/fault-symbols.txt) · [发生异常的指令](../../.tmp/dev/evidence/pr111-root-cause-20261212/fault-instruction.txt) · [复测 Windows 事件](../../.tmp/dev/evidence/pr111-root-cause-20261212/layer-crash-repeat/windows-application-error.txt)
+
+`SLICE-03` 的独立对象用例通过。用同一网格、缩放、初始摆放和工艺建立对照，两组只改变两盘是否共享同一个对象。独立对象只改变第 2 盘实例的 X/Y，第 1 盘 100 层 G-code 可再导出且 SHA-256 一致。共享对象的两个不同缩放实例分别位于两盘。拖动第 2 盘后 3MF 回读确认第 1 盘实例的 Z 从 10 mm 改为 5 mm。既有 `Selection::synchronize_unselected_instances()` 对 FFF 兄弟实例同步 Z 平移分量，`GLCanvas3D::do_move()` 提交画布中的实例变换。第 1 盘按变更后的 Z 重新应用，原生切片层确认打印对象已变并使旧结果失效。两组的第 2 盘均需重切并导出不同的 50 层刀路。共享实例行为按其既有同步语义另行跟踪。 [3MF 与 G-code 对照](../../.tmp/dev/evidence/pr111-root-cause-20261212/comparison.json) · [独立对象盘 1 应用](../../.tmp/dev/evidence/pr111-root-cause-20261212/capture-native-independent/plate-1-apply.log) · [共享实例盘 1 应用](../../.tmp/dev/evidence/pr111-root-cause-20261212/capture-native-shared/plate-1-apply.log)
+
+
+<a id="pr111-native-tool-exit-20261212"></a>
+
+#### 2026-12-12 PR111-002 修复与模式隔离评估
+
+`PR111-002` 已在本地修复。`GLCanvas3D::show_native_slicing_tools()` 在禁用工具栏前结束层高编辑、恢复通知位置并把剖切比例归零。层高浮层绘制先确认工具栏项可用。已提交到模型的层高曲线随项目保存。候选基于 PR #111 的 `f7f1fe6b83` 加本地修复，Windows Release 和 22 项 C++ 定向回归通过。实窗连续切换、重开层高工具及剖切均成功，切换前后 3MF 的层高曲线 SHA-256 一致。 [实窗复验](../../.tmp/dev/evidence/pr111-native-tools-fix-20261212/index.html)
+
+用户提出智能切片和 Orca 原生切片跨模式重切。实窗核对同一盘经过智能、原生、智能，换模式后两次均需要显式重切。待切期间 G-code 和打印资格禁用，工程可另存，目标模式切片后恢复输出。一次包含原生导出后立即切回智能的组合在禁用检查通过后出现智能预览等待超时，后续独立双向用例通过，原组合留待复核。跨模式重切无法避免 `SLICE-03` 共享实例的摆放变化，后者在原生模式内已发生。建议保留当前模式刀路资格规则，若产品要求纯 XY 平移保持另一盘的 Z，单独评审实例变换同步、撤销重做及逐盘失效语义。 [模式隔离证据](../../.tmp/dev/evidence/pr111-native-tools-fix-20261212/capture-smart-isolated/result.json)
+
+
+#### 2026-12-12 SLICE-03 原版 OrcaSlicer 2.5.3 对照
+
+使用同一双盘工程和 Windows 原版 OrcaSlicer 2.5.3。在「准备」只拖动第 2 盘实例，第 1 盘实例 Z 从 10 mm 变到 5 mm，撤销恢复到 10 mm。两盘归属一致。另一次先切第 1 盘再拖第 2 盘，原版日志记录第 1 盘旧结果从有效变为失效。进入「预览」时，原版启动新一轮切片，第 1 盘预览由 100 层变为 75 层。
+
+原版 `Selection.cpp` 的实例平移同样调用实例同步，并将选中实例的 Z 平移分量写给同对象的其他实例。`SLICE-03` 共享实例分支归入 Orca 原生摆放行为。PR #111 沿用该规则。用户确认该场景沿用 Orca 原生规则，暂缓修改共享实例的 Z 同步。 [原版实窗、源码及回读](../../.tmp/dev/evidence/orca-253-shared-instance-20261212/index.html)
+
 <a id="workbench-3mf-policy-20261208"></a>
 
 ## 2026-12-08 工作台与原生打开共用 3MF 导入规则
