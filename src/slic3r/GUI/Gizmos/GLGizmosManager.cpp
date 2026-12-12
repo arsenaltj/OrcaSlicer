@@ -129,6 +129,11 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
         top_x += m_parent.get_effective_main_toolbar_width() + separator_width / 2 + border;
     }
     float top_y = 0;
+    if (m_parent.native_slicing_toolbar_wrapped()) {
+        const auto origin = m_parent.wrapped_gizmo_toolbar_origin();
+        top_x = origin.x() + border;
+        top_y = origin.y();
+    }
     float stride_x = m_layout.scaled_stride_x();
 
     // is mouse vertically in the area?
@@ -1311,6 +1316,11 @@ void GLGizmosManager::do_render_overlay(bool draw_icons) const
         top_x = top_x * inv_cnv_w;
     }
     float top_y = 1.0f;
+    if (m_parent.native_slicing_toolbar_wrapped()) {
+        const auto origin = m_parent.wrapped_gizmo_toolbar_origin();
+        top_x = -1.0f + origin.x() * 2.0f * inv_cnv_w;
+        top_y -= origin.y() * 2.0f * inv_cnv_h;
+    }
 
     if (draw_icons)
         render_background(top_x, top_y, top_x + width, top_y - height, border_w, border_h);

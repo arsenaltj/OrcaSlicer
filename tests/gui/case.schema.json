@@ -46,6 +46,9 @@
         }
       }
     },
+    "execution": {
+      "const": "supervised"
+    },
     "profile": {
       "enum": [
         "offline"

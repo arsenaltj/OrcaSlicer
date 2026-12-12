@@ -44,7 +44,9 @@ static bool uses_workbench_process_theme(const OG_CustomCtrl& control)
     if (control.GetName() != "ai_content_color")
         return false;
     const auto* group = dynamic_cast<const ConfigOptionsGroup*>(control.opt_group);
-    return group && group->config_type() == Preset::TYPE_PRINT;
+    if (!group) return false;
+    const auto type = group->config_type();
+    return type == Preset::TYPE_PRINT || type == Preset::TYPE_MODEL || type == Preset::TYPE_PLATE;
 }
 
 static size_t display_label_width(const OG_CustomCtrl& control)
@@ -543,37 +545,30 @@ void OG_CustomCtrl::OnLeaveWin(wxMouseEvent& event)
     event.Skip();
 }
 
+void OG_CustomCtrl::update_layout_min_size()
+{
+    const int title_width = get_title_width() * m_em_unit;
+    const int control_width = (ctrlWidth + get_title_width() - titleWidth) * m_em_unit;
+    int lines_height = 0;
+    for (const CtrlLine& line : ctrl_lines) {
+        if (line.is_visible) lines_height += line.height;
+    }
+
+    SetFont(Label::Head_16);
+    const wxSize title_size = GetTextExtent(GetLabel());
+    SetFont(m_font);
+    const int title_lines = std::max(1, (title_size.x + title_width - 1) / title_width);
+    SetMinSize(wxSize(control_width, std::max(lines_height, title_lines * title_size.y)));
+}
+
 bool OG_CustomCtrl::update_visibility(ConfigOptionMode mode)
 {
-    // BBS: new layout
-    wxCoord    h_pos = (ctrlWidth + get_title_width() - titleWidth) * m_em_unit;
-    wxCoord    h_pos2 = get_title_width() * m_em_unit;
-    wxCoord    v_pos = 0;
-
     bool has_visible_lines = false;
     for (CtrlLine& line : ctrl_lines) {
         line.update_visibility(mode);
-        if (line.is_visible) {
-            v_pos += (wxCoord)line.height;
-
-            if (!line.is_separator()) { // Ignore separators
-                has_visible_lines = true;
-            }
-        }
+        has_visible_lines |= line.is_visible && !line.is_separator();
     }
-    // BBS: multi-line title
-    SetFont(Label::Head_16);
-    wxSize label_sz = GetTextExtent(GetLabel());
-    SetFont(m_font);
-    auto lineHeight = label_sz.y;
-    while (label_sz.x > h_pos2) {
-        label_sz.x -= h_pos2;
-        label_sz.y += lineHeight;
-    }
-    if (v_pos < label_sz.y) v_pos = label_sz.y;
-
-    this->SetMinSize(wxSize(h_pos, v_pos));
-
+    update_layout_min_size();
     return has_visible_lines;
 }
 
@@ -583,8 +578,12 @@ void OG_CustomCtrl::fixup_items_positions(bool force)
     if (GetParent() == nullptr || (!force && GetPosition().y + GetSize().y < GetParent()->GetSize().y))
         return;
     for (CtrlLine& line : ctrl_lines) {
-        line.correct_items_positions();
+        if (force)
+            line.msw_rescale(); // Mounting changes label wrapping even when the DPI stays the same.
+        else
+            line.correct_items_positions();
     }
+    if (force) update_layout_min_size();
 }
 
 void OG_CustomCtrl::correct_window_position(wxWindow* win, const Line& line, Field* field/* = nullptr*/)
@@ -665,26 +664,9 @@ void OG_CustomCtrl::msw_rescale()
 
     m_max_win_width = 0;
 
-    wxCoord    h_pos = (ctrlWidth + get_title_width() - titleWidth) * m_em_unit;
-    wxCoord    h_pos2 = get_title_width() * m_em_unit;
-    wxCoord    v_pos = 0;
-    for (CtrlLine& line : ctrl_lines) {
+    for (CtrlLine& line : ctrl_lines)
         line.msw_rescale();
-        if (line.is_visible)
-            v_pos += (wxCoord)line.height;
-    }
-    // BBS: multi-line title
-    SetFont(Label::Head_16);
-    wxSize label_sz = GetTextExtent(GetLabel());
-    SetFont(m_font);
-    auto lineHeight = label_sz.y;
-    while (label_sz.x > h_pos2) {
-        label_sz.x -= h_pos2;
-        label_sz.y += lineHeight;
-    }
-    if (v_pos < label_sz.y) v_pos = label_sz.y;
-    // BBS: new layout
-    this->SetMinSize(wxSize(h_pos, v_pos));
+    update_layout_min_size();
 
     GetParent()->Layout();
 }

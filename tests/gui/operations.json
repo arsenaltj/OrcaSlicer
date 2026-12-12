@@ -9,7 +9,17 @@
     "workbench.run_model_check": "等待进入工作台后的自动检查完成。如工作台显示「通过」，点击该检查控件复检；其余状态点击「检查」，等待结果。",
     "slicing.open_project": "从文件菜单打开多色 3MF 的测试副本。",
     "slicing.slice_plate": "保留样本配置，显式切到「Orca 原生切片」，点击「开始切片」。",
-    "slicing.export_gcode": "切片完成后依次点击「去打印」「开始打印」，在打印确认中选择「导出到电脑」，将 G-code 保存到本轮证据目录。"
+    "slicing.export_gcode": "切片完成后依次点击「去打印」「开始打印」，在打印确认中选择「导出到电脑」，将 G-code 保存到本轮证据目录。",
+    "workspace_slice.empty_start": "在隔离的主窗口首次点击「切片」。",
+    "workspace_slice.empty_again": "导入测试模型再删除最后一个模型，并切换两种切片模式。",
+    "workspace_slice.switch_and_resize": "从智能和原生切片通过左侧 Tab 往返工作台，在 100%、125%、200% 和窄窗口检查布局。用 Tab 聚焦导出按钮，分别用 Enter 和 Space 打开菜单，用方向键和 Esc 操作。",
+    "workspace_slice.save_3mf": "切片前用「导出文件 → 另存工程（3MF）…」保存双盘工程，再切到空盘另存。",
+    "workspace_slice.save_3mf_overwrite": "指定已有同名文件，先取消再确认覆盖。",
+    "workspace_slice.direct_export_both": "设备未连接且尚未切片时展开「导出文件」。分别以智能和原生模式正式切片，从同一菜单选择「导出当前盘 G-code…」。",
+    "workspace_slice.export_two_plates": "分别完成两盘预览，经「导出文件 → 导出当前盘 G-code…」逐盘保存并核对对话框盘号。",
+    "workspace_slice.invalidate_and_recover": "修改第 2 盘摆放，切回仍有效的第 1 盘，最后重切第 2 盘。",
+    "workspace_slice.export_retry": "先用 Esc 取消导出菜单，再取消 G-code 保存对话框。向受控只读目标保存，随后换可写目录重试。",
+    "workspace_slice.check_print_export": "切片完成后从「去打印」进入打印确认，选择「导出到电脑」后返回切片。"
   },
   "assertions": {
     "creation.smart_input_ready": "智能模式为当前页，描述输入和模式切换可用。",
@@ -22,6 +32,16 @@
     "creation.no_new_generation": "本轮日志或历史显示新增生成任务数为 0。",
     "slicing.project_matches_fixture": "打开的对象数、活动盘和槽位与样本预期一致。",
     "slicing.preview_matches_fixture": "原生层预览可操作，已用颜色和挤出顺序满足样本预期。",
-    "slicing.gcode_matches_fixture": "写出非空的 G-code，层和换色相关命令满足样本预期。"
+    "slicing.gcode_matches_fixture": "写出非空的 G-code，层和换色相关命令满足样本预期。",
+    "workspace_slice.empty_clean": "空打印盘可见，画布顶部没有右上角菜单或空条。左下角没有方案提示或导出入口，画布下方没有空工程面板。",
+    "workspace_slice.empty_after_delete": "恢复相同空状态，画布原底栏区域可用。",
+    "workspace_slice.nav_dpi_ready": "画布工具栏可操作。导出按钮约占操作行 45%，窄窗不足时两按钮上下排列。菜单完整可达，Esc 关闭菜单后焦点回到导出按钮。",
+    "workspace_slice.saved_3mf_all_plates": "重新打开后核对盘组、对象摆放、耗材颜色和打印参数。",
+    "workspace_slice.saved_3mf_overwrite": "取消时原文件哈希相同，确认后文件可回读。",
+    "workspace_slice.direct_gcode_ready": "切片前可选 3MF，G-code 项置灰。正式预览后两种模式均可离线保存当前盘 G-code，层数和刀路符合预览，完成后留在切片页。",
+    "workspace_slice.exported_current_plate": "文件各自匹配所选盘的刀路和层数。",
+    "workspace_slice.export_recovers": "失效结果的 G-code 项置灰，3MF 仍按整份工程判断。切回有效盘或重切后 G-code 项恢复。",
+    "workspace_slice.export_retry_ready": "取消不创建文件，失败有反馈，重试后生成文件且留在当前预览。",
+    "workspace_slice.print_export_return": "输出对应盘文件，回到相同的有效预览。"
   }
 }

@@ -1,3 +1,13 @@
+# WORKSPACE-TABS｜单盘切片与工作台交接
+
+**焦点**　`PR111-002` 本地修复通过 Windows Release、22 项定向测试和层高及剖切实窗复验。智能与原生双向重切主流程通过。 [复验报告](../../.tmp/dev/evidence/pr111-native-tools-fix-20261212/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#pr111-native-tool-exit-20261212)
+
+**返回点**　`SLICE-03` 的独立对象场景通过。共享实例 Z 同步与刀路失效已在 [OrcaSlicer 2.5.3 原版实窗](../../.tmp/dev/evidence/orca-253-shared-instance-20261212/index.html) 复现。原生导出后立即切回智能的组合、`PR111-003`、目标笔记本及跨屏 DPI、团队基线 CMake 问题保留在各自记录。
+
+**下一步**　按用户决定沿用 Orca 原生的共享实例 Z 同步。将 `PR111-002` 修复提交到原 PR #111。
+
+---
+
 # 648202｜Windows 恢复绘制
 
 **主线**　`task/workbench-ai-color-mixing@8e009e977d` 本地补丁。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-648202-restore-paint)
@@ -187,12 +197,23 @@
 
 ---
 
+# 工作台原生切片三处控件接入（2026-12-09）
+
+**主线**　[原生控件可行性与拟验收范围](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-native-controls-20261209)。
+**本轮**　24 项 Windows 用例通过，16 双槽回读、19 热切 DPI、21 同一工程往返和正常关闭均已补验。最终 Release 同步到 `.tmp/dev/run`，系统缩放已恢复 200%。[逐项证据](../../.tmp/dev/evidence/workbench-native-controls-20261209/index.html)。
+**未结**　本轮计划用例已结清。高级创作审查沿原记录跟踪。
+**下一步**　以完成验收的 Windows Release 运行树为交接版本。
+**计划变更**　主计划记录最终构建、实窗及集成检查。
+
+---
+
 # UX/ADVANCED-MULTIVIEW-20261107｜智能与高级创作 PR #104（2026-12-08）
 
 **主线**　[同步、验证和审查状态](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-pr-104-20261208)。
 **本轮**　`PR105-001` 已修复并通过 Windows 实窗验收。旧主图在重开历史、新尝试及停止后均可见，3D 计划引用原版本。C++ 125 项、Sidecar 118 项通过。[验收证据](../../.tmp/dev/evidence/pr105-pure-text-fix-20261209/index.html)。
-**未结**　当前修复候选待提交，其他原审查条目继续按主计划跟踪。
-**下一步**　需要提交时复核当前工作区差异及验收版本。
+**未结**　`PR105-002` 和 `PR105-003` 沿原处置跟踪。
+**下一步**　使用本地 `.tmp/dev/run` 运行已合入版本。
+**计划变更**　PR #107 已合入。Windows Release 运行树已更新到远端集成 `7cca436b80`，启动和 Python 环境检查通过。[构建记录](../../.tmp/dev/logs/20261209-113507-303/result.json)。
 
 ---
 

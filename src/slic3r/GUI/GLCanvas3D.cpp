@@ -100,6 +100,7 @@
 #include "AI/SmartSlicing/SmartSlicingFeatureHost.hpp"
 #include "MainFrame.hpp"
 #include "Redesign/RedesignFeatureFlags.hpp"
+#include "Redesign/NativeSlicingControls.hpp"
 #include "WipeTowerDialog.hpp"
 #include "GUI_App.hpp"
 #include "Shortcuts.hpp"
@@ -438,12 +439,15 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     if (!m_enabled)
         return;
 
+    GLToolbarItem* item = canvas.m_main_toolbar.get_item("layersediting");
+    if (!item)
+        return;
+
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     const Size& cnv_size = canvas.get_canvas_size();
-    float left_pos = canvas.m_main_toolbar.get_item("layersediting")->render_left_pos;
-    float x = (1 + left_pos) * cnv_size.get_width() / 2;
+    float x = (1 + item->render_left_pos) * cnv_size.get_width() / 2;
 
-    const auto canvas_width = cnv_size.get_width();
+    const float canvas_width = canvas.m_native_slicing_tools ? canvas.native_slicing_toolbar_available_width() : float(cnv_size.get_width());
     if (abs(GLCanvas3D::LayersEditing::s_overlay_window_width) > 0.01f) {
         if (x + GLCanvas3D::LayersEditing::s_overlay_window_width > canvas_width) {
             if (GLCanvas3D::LayersEditing::s_overlay_window_width > canvas_width)
@@ -454,7 +458,9 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     }
     x = std::max(x, 0.0f);
 
-    imgui.set_next_window_pos(x, canvas.m_main_toolbar.get_height(), ImGuiCond_Always, 0.0f, 0.0f);
+    // In a narrow workbench both native tool groups must stay above the editor.
+    const float toolbar_bottom = canvas.native_slicing_toolbar_wrapped() ? canvas.get_top_toolbar_height() : canvas.m_main_toolbar.get_height();
+    imgui.set_next_window_pos(x, toolbar_bottom, ImGuiCond_Always, 0.0f, 0.0f);
 
     imgui.push_toolbar_style(canvas.get_scale());
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f * canvas.get_scale(), 4.0f * canvas.get_scale()));
@@ -567,8 +573,6 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
     GLGizmoUtils::begin_right_aligned_buttons({_L("Done")});
     if (imgui.button(_L("Done"))) {
         m_enabled = false;
-
-        GLToolbarItem* item = canvas.m_main_toolbar.get_item("layersediting");
         item->set_state(GLToolbarItem::Normal);
 
         canvas.set_as_dirty();
@@ -615,7 +619,7 @@ void GLCanvas3D::LayersEditing::render_variable_layer_height_dialog(GLCanvas3D& 
         if (canvas.m_main_toolbar.is_enabled())
             toolbar_end = ImVec2(float(canvas.get_main_toolbar_offset()) + canvas.m_main_toolbar.get_width() + canvas.m_separator_toolbar.get_width() +
                                      canvas.m_gizmos.get_scaled_total_width() + canvas.m_assemble_view_toolbar.get_width(),
-                                 std::max(canvas.m_main_toolbar.get_height(), canvas.m_gizmos.get_scaled_total_height()));
+                                 canvas.get_top_toolbar_height());
         for (const TopMark& mark : marks)
             label_bottom = render_object_top_mark(object_top_mark_label(mark.names), cnv_width - thickness_bar_width(canvas), cnv_width,
                 cnv_height * (1.0f - float(mark.z) / m_object_max_z), label_bottom, cnv_height, toolbar_end);
@@ -650,6 +654,12 @@ bool GLCanvas3D::LayersEditing::bar_rect_contains(const GLCanvas3D& canvas, floa
     return bar_at(canvas, x, y) >= 0;
 }
 
+float GLCanvas3D::LayersEditing::bars_screen_width(const GLCanvas3D& canvas)
+{
+    const size_t count = std::max(size_t(1), canvas.m_layers_editing.m_bar_object_ids.size());
+    return float(count) * thickness_bar_width(canvas);
+}
+
 int GLCanvas3D::LayersEditing::bar_at(const GLCanvas3D& canvas, float x, float y)
 {
     const Size& cnv_size = canvas.get_canvas_size();
@@ -657,7 +667,7 @@ int GLCanvas3D::LayersEditing::bar_at(const GLCanvas3D& canvas, float x, float y
     const float h        = (float)cnv_size.get_height();
     const float bar_w    = thickness_bar_width(canvas);
     const int   bars     = std::max(1, int(canvas.m_layers_editing.m_bar_object_ids.size()));
-    if (x < w - float(bars) * bar_w || x > w || y < 0.0f || y > h)
+    if (x < w - bars_screen_width(canvas) || x > w || y < 0.0f || y > h)
         return -1;
     const int bar = std::min(bars - 1, int((w - x) / bar_w));
     // Above a lower bar the scene shows through, and the mouse belongs to it.
@@ -10938,6 +10948,8 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
     }
 
     float scale = wxGetApp().toolbar_icon_scale() * get_scale();
+    if (m_native_slicing_tools)
+        scale = float(wxGetApp().em_unit()) * 0.1f * get_scale();
     Size cnv_size = get_canvas_size();
 
     //BBS: GUI refactor: GLToolbar
@@ -10954,6 +10966,22 @@ void GLCanvas3D::_check_and_update_toolbar_icon_scale()
     m_separator_toolbar.set_icons_size(size);
     collapse_toolbar.set_icons_size(size / 2.0);
     m_gizmos.set_overlay_icon_size(size);
+
+    if (m_native_slicing_tools && m_main_toolbar.is_enabled()) {
+        const float main = m_main_toolbar.get_width();
+        const float gizmos = m_gizmos.get_scaled_total_width();
+        const auto fit = fit_native_slicing_toolbars(native_slicing_toolbar_available_width(), main, gizmos,
+            main - size * m_main_toolbar.get_visible_items_cnt(),
+            gizmos - size * m_gizmos.get_selectable_icons_cnt());
+        m_native_slicing_toolbar_wrapped = fit.separate_rows;
+        if (fit.icon_scale < 1.0f) {
+            const float fitted_size = 2.0f * std::max(1, int(size * fit.icon_scale * 0.5f));
+            m_main_toolbar.set_icons_size(fitted_size);
+            m_gizmos.set_overlay_icon_size(fitted_size);
+        }
+        return;
+    }
+    m_native_slicing_toolbar_wrapped = false;
 
     //BBS: GUI refactor: GLToolbar
 #if BBS_TOOLBAR_ON_TOP
@@ -11047,7 +11075,7 @@ void GLCanvas3D::_render_overlays()
 
     _render_3d_navigator();
 
-    if (!m_compact_slicing_tools)
+    if (!m_compact_slicing_tools || m_native_slicing_tools)
         _render_canvas_toolbar();
 
     // Recorded by the scene pass, which a reused frame skips.
@@ -11276,17 +11304,37 @@ void GLCanvas3D::_render_gizmos_overlay()
 
 float GLCanvas3D::get_top_toolbar_width() const
 {
+    if (m_native_slicing_toolbar_wrapped)
+        return std::max(get_effective_main_toolbar_width(), m_gizmos.get_scaled_total_width());
     return get_effective_main_toolbar_width() + get_effective_separator_toolbar_width() + m_gizmos.get_scaled_total_width() + get_effective_assemble_view_toolbar_width();
 }
 
 float GLCanvas3D::get_top_toolbar_height() const
 {
+    if (m_native_slicing_toolbar_wrapped)
+        return m_main_toolbar.get_height() + m_gizmos.get_scaled_total_height();
     return std::max({ m_main_toolbar.get_height(), m_gizmos.get_scaled_total_height(), m_assemble_view_toolbar.get_height() });
+}
+
+float GLCanvas3D::native_slicing_toolbar_available_width() const
+{
+    const float width = float(get_canvas_size().get_width());
+    const float reserved = is_layers_editing_enabled() ? LayersEditing::bars_screen_width(*this) : 0.0f;
+    return std::max(0.0f, width - reserved);
+}
+
+Vec2f GLCanvas3D::wrapped_gizmo_toolbar_origin() const
+{
+    const auto row = native_slicing_toolbar_row(native_slicing_toolbar_available_width(),
+        m_gizmos.get_scaled_total_width(), m_gizmos.get_scaled_total_height(), m_main_toolbar.get_height());
+    return {row.x, row.y};
 }
 
 int GLCanvas3D::get_main_toolbar_offset() const
 {
-    const float cnv_width              = get_canvas_size().get_width();
+    const float cnv_width = m_native_slicing_tools ? native_slicing_toolbar_available_width() : float(get_canvas_size().get_width());
+    if (m_native_slicing_toolbar_wrapped)
+        return int(native_slicing_toolbar_row(cnv_width, m_main_toolbar.get_width(), m_main_toolbar.get_height(), 0.0f).x);
     const float collapse_toolbar_width = get_collapse_toolbar_width() * 2;
     const float toolbar_total_width    = get_top_toolbar_width() + collapse_toolbar_width;
 
@@ -11831,7 +11879,9 @@ void GLCanvas3D::_render_plate_switcher()
     const float   spacing   = 8.f * sc;
     const float   rounding  = 4.f * sc;
     const float   scrollbar = PLATE_TOOLBAR_SCROLLBAR * sc;
-    const float   top       = std::max(m_main_toolbar.get_height(), m_gizmos.get_scaled_total_height()) + CANVAS_TOOLBAR_MARGIN * sc;
+    const float   toolbar_bottom = m_native_slicing_toolbar_wrapped ? get_top_toolbar_height() :
+        std::max(m_main_toolbar.get_height(), m_gizmos.get_scaled_total_height());
+    const float   top       = toolbar_bottom + CANVAS_TOOLBAR_MARGIN * sc;
     const float   content_h = plate_count * (btn_size.y + spacing) - spacing + 2.f * padding.y;
     const float   max_h     = std::max(btn_size.y + 2.f * padding.y, float(get_canvas_size().get_height()) - top - (canvas_corner_height() + CANVAS_TOOLBAR_MARGIN) * sc);
     // As in the Preview plate toolbar, the scrollbar shows only while the mouse is over the column.
@@ -11999,6 +12049,36 @@ void GLCanvas3D::_render_return_toolbar() const
     imgui.end();
 }
 
+void GLCanvas3D::show_native_slicing_tools(bool show)
+{
+    if (m_native_slicing_tools == show) return;
+    if (!show) {
+        // Exit the editor synchronously while its toolbar item is still available.
+        if (m_layers_editing.is_enabled()) {
+            if (m_layers_editing.state != LayersEditing::Unknown) {
+                _stop_timer();
+                m_layers_editing.state = LayersEditing::Unknown;
+            }
+            enable_layers_editing(false);
+            _update_layers_editing_objects(false);
+        }
+        if (auto* item = m_main_toolbar.get_item("layersediting"); item && item->is_pressed())
+            item->set_state(GLToolbarItem::Normal);
+        if (m_canvas_type == CanvasView3D) {
+            if (auto* plater = wxGetApp().plater())
+                if (auto* notifications = plater->get_notification_manager())
+                    notifications->set_move_from_overlay(false);
+        }
+        m_section_view->panel_open = false;
+        set_section_view_ratio(0.);
+        m_main_toolbar.clear_mouse_interaction();
+    }
+    m_native_slicing_tools = show;
+    m_native_slicing_toolbar_wrapped = false;
+    if (m_compact_slicing_tools) m_main_toolbar.set_enabled(show && m_saved_slicing_tools[0]);
+    set_as_dirty();
+}
+
 void GLCanvas3D::_render_canvas_toolbar() 
 {
     ImGuiWrapper &imgui    = *wxGetApp().imgui();
@@ -12027,6 +12107,14 @@ void GLCanvas3D::_render_canvas_toolbar()
     const bool    toolbar_dark = m_is_dark || m_workspace_background.has_value();
 
     imgui.set_next_window_pos(pos[0], pos[1], ImGuiCond_Always, 0, 1); // pivot bottom-left
+    if (m_native_slicing_tools) {
+        // The compact workspace has no prior frame of this ImGui window to
+        // size a bottom-anchored layout. Reserve the actual stack on entry.
+        const int buttons = zoom_btn ? 3 : 2;
+        imgui.set_next_window_size(std::ceil(btn_size.x + 2.f * padding.x),
+                                   std::ceil(buttons * btn_size.y + (buttons - 1) * spacing.y + 2.f * padding.y),
+                                   ImGuiCond_Always);
+    }
 
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0    );
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding   , {0,0});
@@ -12034,7 +12122,7 @@ void GLCanvas3D::_render_canvas_toolbar()
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding  , padding); // without padding images clipping
 
     imgui.begin(_L("Canvas Toolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
-                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse);//
+                                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse);
 
     // Section view, on top so its panel opens above the toolbar.
     const bool  section_view = is_section_view_active();
@@ -12284,8 +12372,10 @@ void GLCanvas3D::_render_section_view_panel(const ImVec2& bottom_left)
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     const float   sc    = get_scale();
 
-    ImGuiWrapper::push_toolbar_style(sc);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, m_is_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG);
+    const bool toolbar_dark = m_is_dark || (m_native_slicing_tools && m_workspace_background.has_value());
+    // The shared ImGui style may follow the application theme while the workbench canvas uses a dark surface.
+    ImGuiWrapper::push_toolbar_style(sc, m_native_slicing_tools ? std::optional<bool>(toolbar_dark) : std::nullopt);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, toolbar_dark ? ImGuiWrapper::COL_TOOLBAR_BG_DARK : ImGuiWrapper::COL_TOOLBAR_BG);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f * sc);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f) * sc);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f, 4.f) * sc);
@@ -12397,8 +12487,15 @@ bool GLCanvas3D::_is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const
     } else {
         if (!m_main_toolbar.is_enabled())
             return false;
-        left   = (float)get_main_toolbar_offset();
-        width  = get_top_toolbar_width();
+        if (m_native_slicing_toolbar_wrapped) {
+            const auto gizmo = wrapped_gizmo_toolbar_origin();
+            return mouse_in_wrapped_native_slicing_toolbar(
+                {float(get_main_toolbar_offset()), 0.0f, m_main_toolbar.get_width(), m_main_toolbar.get_height()},
+                {gizmo.x(), gizmo.y(), m_gizmos.get_scaled_total_width(), m_gizmos.get_scaled_total_height()},
+                float(mouse_pos.x()), float(mouse_pos.y()));
+        }
+        left = float(get_main_toolbar_offset());
+        width = get_top_toolbar_width();
         height = get_top_toolbar_height();
     }
 

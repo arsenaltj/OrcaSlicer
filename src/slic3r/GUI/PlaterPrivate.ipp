@@ -465,7 +465,8 @@ struct Plater::priv
             GUI::show_error(this->q, msg);
         }
     }
-    void export_gcode(fs::path output_path, bool output_path_on_removable_media);
+    bool export_gcode(fs::path output_path, bool output_path_on_removable_media,
+                      const std::function<bool()>& result_is_current);
     void export_gcode(fs::path output_path, bool output_path_on_removable_media, PrintHostJob upload_job);
 
     void reload_from_disk();

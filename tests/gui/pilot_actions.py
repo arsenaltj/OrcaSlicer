@@ -230,7 +230,7 @@ class Pilot:
         dialog = self.app.dialog(("选择一个文件", "Open Project"))
         project = qa.contained_file(self.sample, self.fixture["project"])
         self.app.filename(dialog, project, "项目打开")
-        self.app.locate("保存工程（3MF）", seconds=45)
+        self.app.locate("导出文件 ▾", seconds=45)
         from windows_driver import win32gui
         if project.stem not in win32gui.GetWindowText(self.app.main):
             raise Failed("主窗口未显示指定项目名")

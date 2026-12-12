@@ -148,7 +148,8 @@ def export_index(catalog: dict, directory: Path = HERE, root: Path = ROOT) -> st
             actions.append(f"{number}. {cell(step['action_text'])}")
             checks.append(f"{number}. " + " / ".join(cell(v) for v in step["expect"].values()))
         values = [f"`{case_id}`", cell(case["title"]), f"[{cell(case['source']['label'])}]({link})",
-                  f"`{case['fixture']}`", "<br>".join(actions), "<br>".join(checks), "离线实窗"]
+                  f"`{case['fixture']}`", "<br>".join(actions), "<br>".join(checks),
+                  "监督实窗" if case.get("execution") == "supervised" else "离线实窗"]
         rows.append("| " + " | ".join(values) + " |")
     return "\n".join(rows) + "\n"
 

@@ -1545,6 +1545,10 @@ TEST_CASE("AI slicing requires a candidate and native slicing requires its expli
     CHECK(workbench_slice_route(true, false, false, true, true, true) == WorkbenchSliceRoute::Unavailable);
     CHECK(workbench_slice_route(false, false, false, true, true, true) == WorkbenchSliceRoute::Unavailable);
     CHECK(workbench_slice_route(false, false, true, true, true, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(true, false, false, false, true, false, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(false, false, false, true, true, false, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(false, false, true, false, true, false, true) == WorkbenchSliceRoute::Unavailable);
+    CHECK(workbench_slice_route(true, false, false, false, true, false, false) == WorkbenchSliceRoute::Native);
 }
 
 TEST_CASE("native background slicing keeps the workbench running through a stale phase", "[SmartSlicing][UiRedesign]")
@@ -5572,4 +5576,37 @@ TEST_CASE("External geometry can be handed off while topology inspection is advi
     CHECK(workbench_import_request_allowed(state, request));
     request.native_repair_before_slice = true;
     CHECK_FALSE(workbench_import_request_allowed(state, request));
+}
+
+TEST_CASE("A workbench handoff resumes when each accepted instance is on its original plate",
+          "[PostGenerationWorkbench][WorkbenchImportUiGuard]")
+{
+    using namespace Slic3r::GUI;
+    const WorkbenchSlicingProjectMembers accepted{42, {{11, 21, 101}, {13, 22, 101}, {13, 23, 102}}};
+    CHECK(can_reuse_workbench_handoff(accepted, accepted));
+    CHECK_FALSE(can_reuse_workbench_handoff({}, {}));
+    CHECK_FALSE(can_reuse_workbench_handoff({42, {}}, accepted));
+    const WorkbenchSlicingProjectMembers unassigned{42, {{11, 21, 0}}};
+    CHECK_FALSE(can_reuse_workbench_handoff(unassigned, unassigned));
+    const WorkbenchSlicingProjectMembers missing_instance{42, {{11, 0, 0}}};
+    CHECK_FALSE(can_reuse_workbench_handoff(missing_instance, missing_instance));
+
+    auto current = accepted;
+    current.instances.insert({12, 24, 103});
+    CHECK(can_reuse_workbench_handoff(accepted, current));
+    current.instances.erase({12, 24, 103});
+    CHECK(can_reuse_workbench_handoff(accepted, current));
+
+    SECTION("A non-final object was removed while the final object survived") { current.instances.erase({11, 21, 101}); }
+    SECTION("One of several instances was removed") { current.instances.erase({13, 23, 102}); }
+    SECTION("An original instance moved to a different plate") {
+        current.instances.erase({13, 23, 102});
+        current.instances.insert({13, 23, 101});
+    }
+    SECTION("The position of an original instance is no longer associated with a plate") {
+        current.instances.erase({13, 23, 102});
+        current.instances.insert({13, 23, 0});
+    }
+    SECTION("A different project was loaded") { ++current.project_id; }
+    CHECK_FALSE(can_reuse_workbench_handoff(accepted, current));
 }

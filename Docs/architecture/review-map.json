@@ -326,8 +326,8 @@
     },
     {
       "id": "native_output",
-      "path": "src/slic3r/GUI/Plater.cpp",
-      "needle": "void Plater::priv::export_gcode("
+      "path": "src/slic3r/GUI/PlaterSliceActions.ipp",
+      "needle": "bool Plater::priv::export_gcode("
     },
     {
       "id": "plater_private_state",

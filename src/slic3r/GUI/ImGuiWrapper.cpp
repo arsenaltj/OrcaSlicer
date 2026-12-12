@@ -2706,9 +2706,9 @@ void ImGuiWrapper::on_change_color_mode(bool is_dark)
     m_is_dark_mode = is_dark;
 }
 
-void ImGuiWrapper::push_toolbar_style(const float scale)
+void ImGuiWrapper::push_toolbar_style(const float scale, std::optional<bool> dark_mode)
 {
-    if (m_is_dark_mode) {
+    if (dark_mode.value_or(m_is_dark_mode)) {
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * scale);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 10.0f) * scale);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 3.0f * scale);

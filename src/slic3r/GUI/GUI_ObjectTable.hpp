@@ -47,6 +47,7 @@ namespace Slic3r {
 
 namespace GUI {
 
+class NativeWorkspaceTheme;
 class ObjectTablePanel;
 
 class GridCellIconRenderer : public wxGridCellRenderer
@@ -87,6 +88,8 @@ protected:
 
 private:
     wxString m_value;
+    bool m_grid_events_bound {false};
+    bool m_cancel_edit {false};
 };
 
 
@@ -615,6 +618,8 @@ private:
     int                 m_cur_row { -1 };
     int                 m_cur_col { -1 };
 
+    void refresh_workbench_theme();
+    std::unique_ptr<NativeWorkspaceTheme> m_workbench_theme;
     int init_bitmap();
     int init_filaments_and_colors();
 

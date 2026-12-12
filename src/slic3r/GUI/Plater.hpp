@@ -288,6 +288,9 @@ public:
     void                    update_searcher();
     void                    update_ui_from_settings();
 	bool                    show_object_list(bool show) const;
+    wxWindow*               process_controls() const;
+    void                    use_workbench_process_layout(bool mounted);
+    void                    dismiss_object_search();
     void                    finish_param_edit();
 
     /**
@@ -609,6 +612,7 @@ public:
     bool request_printer_transfer_shutdown();
     bool poll_printer_transfer_shutdown();
     void export_gcode(bool prefer_removable);
+    void export_gcode(bool prefer_removable, const wxString& title, const std::function<bool()>& result_is_current);
     void export_gcode_3mf(bool export_all = false);
     void send_gcode_finish(wxString name);
     void export_core_3mf();
