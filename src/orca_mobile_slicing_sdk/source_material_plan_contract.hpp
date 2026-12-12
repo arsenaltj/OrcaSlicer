@@ -127,9 +127,15 @@ inline void validate_source_support_routes(const SourcePlanJson& routes,const So
     if(!routes.is_object() || routes.size()!=2 || !routes.contains("bodyMaterialId") || !routes.contains("interfaceMaterialId"))
         throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
     for(const auto& item:routes.items()){
+        // Explicit current-material inheritance is distinct from direct ID0.
+        if(item.value().is_null())continue;
         const auto id=source_plan_index(item.value(),"SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
         if(id>=execution.size() || execution.at(id).at("isMixed").get<bool>())
             throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
     }
+}
+inline int source_support_native_selector(const SourcePlanJson& route)
+{
+    return route.is_null()?0:int(source_plan_index(route,"SOURCE_PLAN_SUPPORT_ROUTES_INVALID"))+1;
 }
 }

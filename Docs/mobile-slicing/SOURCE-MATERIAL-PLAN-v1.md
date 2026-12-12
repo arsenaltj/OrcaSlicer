@@ -33,6 +33,13 @@ even when unused. Original direct bindings retain `purpose:model`.
 
 `supportRoutes:{bodyMaterialId,interfaceMaterialId}` selects zero-based **execution
 direct** IDs independently, including explicit reuse of an existing model spool.
+Each field may explicitly be `null` to retain desktop current-material behavior
+(Native selector 0); direct ID0 maps to Native selector 1. Body and interface
+inherit independently, including when support is disabled. The complete object
+with both fields is required for appended inventory even for current/current;
+an absent/null whole object is not explicit confirmation. V1 rejects explicit
+routes and appended inventory. Null fields remain in plan/fingerprint identity
+and independently recomputed configuration/replay checks.
 Mixed IDs, missing IDs, malformed routes and unsupported purposes are rejected.
 Any appended inventory requires explicit routes. Thus a legacy source selector
 6 does not silently acquire the identity of the newly appended material ID 5.
@@ -80,7 +87,8 @@ The result has `schemaVersion:2`, `kind:source-material-plan-v2` and adds:
 - `executionMaterials`: the exact source prefix plus appended direct materials.
 - `sourceLogicalMaterialCount` and `sourceToExecutionIds`: explicit identity
   mapping from source paint IDs to execution IDs; no source repaint/remapping.
-- `supportRoutes`: confirmed explicit routes, or null for inherited source routes.
+- `supportRoutes`: confirmed two-field routes (each direct ID or null/current),
+  or a whole null only for unchanged source routes without appended inventory.
 
 For source 3 direct + 2 mixed and a confirmed six-spool suite, the execution
 palette has **8** entries, not six: original IDs 0..4 plus direct IDs 5..7.

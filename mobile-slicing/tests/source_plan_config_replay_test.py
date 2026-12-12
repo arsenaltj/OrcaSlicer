@@ -88,6 +88,13 @@ def main():
   request['physicalOverrides']=[{'materialId':7,'values':{'nozzle_temperature':[213]}}]
  (args.output/'prepare.request.json').write_text(json.dumps(request,indent=2),encoding='utf8')
  domain_cases=source_domain_fixtures(args.output,request) if args.support_execution else []
+ inherit_cases=[]
+ if args.support_execution:
+  for body in [None,0]:
+   for interface in [None,7]:
+    routes={'bodyMaterialId':body,'interfaceMaterialId':interface}
+    inherit_cases.append((f'inherit-{body}-{interface}',{**request,'supportRoutes':routes}))
+  (args.output/'support-inherit-cases.json').write_text(json.dumps(inherit_cases,indent=2),encoding='utf8')
  if args.fixtures_only:print('Fixtures only; no SDK executed.');return
  runtime=os.add_dll_directory(str(args.library.resolve().parent)) if os.name=='nt' else None
  lib=C.CDLL(str(args.library.resolve()));event=C.CFUNCTYPE(None,C.c_char_p,C.c_void_p)
@@ -119,6 +126,30 @@ def main():
    assert config['support_filament']=='8' and config['support_interface_filament']=='8'
    assert config['nozzle_temperature'].split(',')[7]=='213'
    assert plan['executionMaterials'][:5]==plan['logicalMaterials']
+   hashes=set()
+   for label,value in inherit_cases:
+    candidate=execute(label,value);routes=value['supportRoutes'];cfg=candidate['manufacturingConfig']
+    assert candidate['supportRoutes']==routes
+    assert cfg['support_filament']==str(0 if routes['bodyMaterialId'] is None else routes['bodyMaterialId']+1)
+    assert cfg['support_interface_filament']==str(0 if routes['interfaceMaterialId'] is None else routes['interfaceMaterialId']+1)
+    assert candidate['logicalMaterials']==plan['logicalMaterials'] and candidate['executionMaterials']==plan['executionMaterials']
+    hashes.add((candidate['planSha256'],candidate['configSha256'],candidate['materialFingerprint']))
+    current={**value,'config':cfg,'expectedPlanSha256':candidate['planSha256'],'executeEffectiveConfig':True,'confirmMaterialMapping':True}
+    restored=execute(label+'-update',{**current,'operation':'update'})
+    assert restored['project']['config']==cfg
+    execute(label+'-stale',{**current,'operation':'update','expectedPlanSha256':plan['planSha256']},False)
+    execute(label+'-wrong-config',{**current,'operation':'update','config':config},False)
+    result=execute(label+'-slice',{**current,'operation':'slice','outputDir':str((args.output/(label+'-slice')).resolve())})
+    actual=result['actualSourceMaterialEvidence']
+    assert actual['supportRoutes']==routes and actual['planSha256']==candidate['planSha256']
+    assert actual['configSha256']==candidate['configSha256']==actual['requestedConfigSha256']
+    assert result['effectiveConfig']==cfg
+   for index in range(3):assert len({row[index] for row in hashes})==4
+   for key in ['bodyMaterialId','interfaceMaterialId']:
+    for n,bad in enumerate([-1,1.0,True,'0',[],{},3,4,8]):
+     execute(f'invalid-{key}-{n}',{**request,'supportRoutes':{'bodyMaterialId':None,'interfaceMaterialId':None,key:bad}},False)
+   for n,bad in enumerate([None,{},[],{'bodyMaterialId':None},{'interfaceMaterialId':None},{'bodyMaterialId':None,'interfaceMaterialId':None,'extra':None}]):
+    execute(f'invalid-routes-{n}',{**request,'supportRoutes':bad},False)
    missing={k:v for k,v in request.items() if k!='supportRoutes'}
    execute('missing-support-routes',missing,False)
    execute('legacy-plan',{**request,'sourceMaterialPlanVersion':1},False)
@@ -140,6 +171,7 @@ def main():
   if args.support_execution:
    evidence=sliced['actualSourceMaterialEvidence']
    assert evidence['schemaVersion']==2 and sliced['previewMaterialIdDomain']=='source-execution-logical'
+   assert evidence['supportRoutes']==plan['supportRoutes']
    assert any(row['materialId']==7 and row['toolId']==5 and row['volumeMm3']>0 for row in evidence['actualPhysicalUsage'])
    assert 7 in evidence['logicalUsedIds']
    assert any(row['materialId']==7 and row['purpose']=='support' for row in sliced['activeMaterialRoutes'])

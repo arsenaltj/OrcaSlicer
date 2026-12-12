@@ -490,6 +490,8 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
             {"globalSnapshotSha256",actualMaterialEvidence.at("globalSnapshotSha256")},{"logicalUsedIds",logicalMaterials},
             {"logicalUsageEvidenceSource","validated-print-plan"},{"actualPhysicalMaterialRoutes",activeMaterialRoutes},
             {"actualPhysicalUsage",usage},{"evidenceSource",physicalToolReadback?"gcode-processor-physical-tool-readback":"gcode-processor-logical-filament"}};
+        if(request.at("sourceMaterialPlanVersion")==2)
+            sourceEvidence["supportRoutes"]=actualMaterialEvidence.at("supportRoutes");
     }
     description["applyQualityPreset"]=false;
     Json out=preview;

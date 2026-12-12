@@ -35,6 +35,19 @@ int main()
     check(output.option<ConfigOptionInts>("filament_map")->values==std::vector<int>({1,2,3,2,3,4,5,6}));
     check(output.option<ConfigOptionInt>("support_filament")->value==8);
     check(output.option<ConfigOptionInt>("support_interface_filament")->value==1);
+    // The full six-physical/eight-execution assembly keeps each current choice,
+    // even when support is disabled and an old global selector was six.
+    for(bool enabled:{false,true}){
+      physical.set_key_value("enable_support",new ConfigOptionBool(enabled));
+      for(const auto& body:SourcePlanJson::array({nullptr,0}))
+        for(const auto& interface:SourcePlanJson::array({nullptr,7})){
+          const SourcePlanJson r{{"bodyMaterialId",body},{"interfaceMaterialId",interface}};
+          auto configured=source_execution_config(original,physical,logical,execution,rows,keys,r,2);
+          check(configured.option<ConfigOptionInt>("support_filament")->value==(body.is_null()?0:1));
+          check(configured.option<ConfigOptionInt>("support_interface_filament")->value==(interface.is_null()?0:8));
+          check(configured.option<ConfigOptionBool>("enable_support")->value==enabled);
+        }
+    }
     const auto routing=HonorForgeToolRouting::from_config(output);
     check(routing.physical(7)==5);check(routing.logical(5)==7);
     check(source_physical_closure(execution,{3,4,7})==std::set<unsigned int>({0,1,2,7}));
@@ -65,5 +78,10 @@ int main()
     auto noSupport=source_execution_config(original,physical,logical,plain,{{0,0},{1,1},{2,2}},keys,nullptr,1);
     check(noSupport.option<ConfigOptionFloats>("filament_density")->size()==5);
     check(noSupport.option<ConfigOptionInt>("support_filament")->value==0);
+    bool v1RoutesDenied=false;
+    try{source_execution_config(original,physical,logical,plain,{{0,0},{1,1},{2,2}},keys,
+        {{"bodyMaterialId",nullptr},{"interfaceMaterialId",nullptr}},1);}
+    catch(const std::runtime_error& e){v1RoutesDenied=std::string(e.what())=="SOURCE_PLAN_SUPPORT_VERSION_REQUIRED";}
+    check(v1RoutesDenied);
     std::cout<<checks<<" actual Native option/recipe/flush/routing/typed replay checks passed; no slice executed\n";
 }

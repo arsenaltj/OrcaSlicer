@@ -1,5 +1,7 @@
 # SOURCE-SUPPORT-EXECUTION｜实体槽与叠色执行域（2026-12-11）
 
+R-SDK-SUPPORT-INHERIT-002 round1：v2完整supportRoutes两字段各自可null/current（Native0），direct ID0仍Native1；完整库存仍要求显式对象，旧原域/v1门禁保留。prepare/配置/plan指纹与actual evidence绑定相同routes。主机生产helper与Native选项验证、完整装配链接及实际SDK/runtime分别记录，待独立review→QA。
+
 关联 task-20261211-source-support-execution-palette，自63712ce保原3MF逻辑/paint/配方，按桌面六实体与虚拟混色分别计数；v2保全部确认实体库存，显式supportRoutes，原3direct+2mixed可执行为6direct+2mixed。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。主机生产函数与定向TU验证、完整SDK构建/实际C ABI切片/目标设备分列；独立review→QA→冻结后协调者正式构建，尚无原件制造通过结论。
 
 同R-SDK-SOURCE-SELECTOR-DOMAIN-001初次检视round0后，round1补统一九selector全作用域与真实MMU paint原材料域检查；仅全局支撑允许显式v2替换，descriptor只提示待确认不授制造许可。主机边界/编译与完整runtime继续分列，待原review复检后才QA/build。

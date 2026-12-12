@@ -1,4 +1,5 @@
 #include "orca_mobile_slicing_sdk/material_selector_domain.hpp"
+#include "orca_mobile_slicing_sdk/source_material_plan_contract.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include <iostream>
 #include <vector>
@@ -50,5 +51,24 @@ int main()
         check(denied==(state==6));
     }
 #endif
+    for(const auto& body:SourcePlanJson::array({nullptr,0}))
+      for(const auto& interface:SourcePlanJson::array({nullptr,7})){
+        SourcePlanJson materials=SourcePlanJson::array();
+        for(int id=0;id<8;++id)materials.push_back({{"isMixed",id==3 || id==4}});
+        const SourcePlanJson routes{{"bodyMaterialId",body},{"interfaceMaterialId",interface}};
+        validate_source_support_routes(routes,materials);
+        // The old global six needs explicit replacement; local/model six stays
+        // rejected even with valid null/current routes and a larger inventory.
+        for(const auto* key:{"support_filament","support_interface_filament"}){
+          check(rejects(&invalid,key,"global",false));
+          validate_source_material_selector(&invalid,key,5,"global",true);check(true);
+          check(rejects(&invalid,key,"part",true));
+        }
+        check(rejects(&invalid,"outer_wall_filament_id","global",true));
+        const Slic3r::ConfigOptionInt nativeBody(source_support_native_selector(body));
+        const Slic3r::ConfigOptionInt nativeInterface(source_support_native_selector(interface));
+        check(nativeBody.value==(body.is_null()?0:1));
+        check(nativeInterface.value==(interface.is_null()?0:8));
+    }
     std::cout<<checks<<" real ConfigOption source domain checks passed; no model import/slice executed\n";
 }

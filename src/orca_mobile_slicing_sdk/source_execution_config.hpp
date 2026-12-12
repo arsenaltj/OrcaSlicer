@@ -59,8 +59,8 @@ inline Slic3r::DynamicPrintConfig source_execution_config(
     if(!supportRoutes.is_null()){
         if(version!=2)throw std::runtime_error("SOURCE_PLAN_SUPPORT_VERSION_REQUIRED");
         detail::validate_source_support_routes(supportRoutes,execution);
-        output.set_key_value("support_filament",new ConfigOptionInt(supportRoutes.at("bodyMaterialId").get<int>()+1));
-        output.set_key_value("support_interface_filament",new ConfigOptionInt(supportRoutes.at("interfaceMaterialId").get<int>()+1));
+        output.set_key_value("support_filament",new ConfigOptionInt(detail::source_support_native_selector(supportRoutes.at("bodyMaterialId"))));
+        output.set_key_value("support_interface_filament",new ConfigOptionInt(detail::source_support_native_selector(supportRoutes.at("interfaceMaterialId"))));
     }else if(executionCount>count){
         throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_REQUIRED");
     }

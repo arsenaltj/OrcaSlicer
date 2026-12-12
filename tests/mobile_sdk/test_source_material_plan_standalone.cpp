@@ -35,6 +35,25 @@ int main(int argc,char** argv)
     check(execution.size()==8);check(SourcePlanJson(execution.begin(),execution.begin()+5)==plan);
     check(source_physical_closure(execution,{3,4,7})==std::set<unsigned int>({0,1,2,7}));
     validate_source_support_routes({{"bodyMaterialId",0},{"interfaceMaterialId",7}},execution);check(true);
+    // Exercise the exact production selector conversion used by assembly.
+    for(const auto& body:SourcePlanJson::array({nullptr,0}))
+      for(const auto& interface:SourcePlanJson::array({nullptr,7})){
+        const SourcePlanJson routes{{"bodyMaterialId",body},{"interfaceMaterialId",interface}};
+        validate_source_support_routes(routes,execution);
+        check(source_support_native_selector(body)==(body.is_null()?0:1));
+        check(source_support_native_selector(interface)==(interface.is_null()?0:8));
+        check(SourcePlanJson::parse(routes.dump())==routes);
+    }
+    for(const auto* key:{"bodyMaterialId","interfaceMaterialId"})
+      for(const auto& value:SourcePlanJson::array({-1,1.0,true,"0",SourcePlanJson::array(),SourcePlanJson::object(),3,4,8,33})){
+        SourcePlanJson routes{{"bodyMaterialId",nullptr},{"interfaceMaterialId",nullptr}};routes[key]=value;
+        bool denied=false;try{validate_source_support_routes(routes,execution);}catch(const std::exception&){denied=true;}check(denied);
+    }
+    for(const auto& routes:SourcePlanJson::array({nullptr,SourcePlanJson::array(),SourcePlanJson::object(),
+        {{"bodyMaterialId",nullptr}},{{"interfaceMaterialId",nullptr}},
+        {{"bodyMaterialId",nullptr},{"interfaceMaterialId",nullptr},{"extra",nullptr}}})){
+        bool denied=false;try{validate_source_support_routes(routes,execution);}catch(const std::exception&){denied=true;}check(denied);
+    }
     auto reverse=expanded;std::reverse(reverse.begin(),reverse.end());check(source_execution_materials(plan,reverse,2)==execution);
     for(int variant=0;variant<8;++variant){
         auto invalid=expanded;int version=2;
