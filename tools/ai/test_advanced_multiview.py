@@ -2132,7 +2132,7 @@ class MultiviewTests(unittest.TestCase):
     def test_missing_side_prompt_uses_target_side_and_allows_only_newly_visible_surfaces(self):
         from advanced_multiview_design_workflow import DesignImageRequest
         from advanced_multiview_image_gateway import design_prompt
-        from image_preprocessing_prompts import PORTRAIT_RULES
+        from image_preprocessing_prompts import COMMON_RULES, PORTRAIT_RULES
         path = Path(self.temporary.name) / "reference.png"
         path.write_bytes(png())
         for style in ("realistic", "sculpture", "relief"):
@@ -2149,7 +2149,8 @@ class MultiviewTests(unittest.TestCase):
                 self.assertIn("uniform opaque solid-color studio background", prompt)
                 self.assertIn("Use the target camera for this slot", prompt)
                 self.assertIn("Keep red", prompt)
-                self.assertEqual(prompt.count(PORTRAIT_RULES["face_base_color"]), int(style == "realistic"))
+                self.assertEqual(prompt.count(PORTRAIT_RULES["material_base_color"].format(
+                    general_lighting=COMMON_RULES["print_color_lighting"].strip())), int(style == "realistic"))
                 self.assertNotIn("Preserve its exact viewpoint", prompt)
                 self.assertNotIn("camera view unchanged", prompt)
                 self.assertNotIn("nose points", prompt)
@@ -2203,7 +2204,7 @@ class MultiviewTests(unittest.TestCase):
 
     def test_text_designs_keep_asymmetry_and_apply_the_camera_requested_by_each_slot(self):
         from advanced_multiview_image_gateway import design_prompt
-        from image_preprocessing_prompts import PORTRAIT_RULES
+        from image_preprocessing_prompts import COMMON_RULES, PORTRAIT_RULES
         description = ("A mouse with two blue buttons on its own left only. Its right has no side buttons. "
                        "Use a straight-on camera from the front for the reference image.")
         group = self.create(prompt=description)
@@ -2222,7 +2223,8 @@ class MultiviewTests(unittest.TestCase):
             with self.subTest(view=view):
                 self.assertIn(description, prompt)
                 self.assertIn("Show that feature only when its physical side is visible", prompt)
-                self.assertNotIn(PORTRAIT_RULES["face_base_color"], prompt)
+                self.assertNotIn(PORTRAIT_RULES["material_base_color"].format(
+                    general_lighting=COMMON_RULES["print_color_lighting"].strip()), prompt)
                 self.assertNotIn("Preserve its exact viewpoint", prompt)
                 if view != "front":
                     self.assertLess(prompt.index("Use the target camera above"), prompt.index(description))
@@ -2242,7 +2244,7 @@ class MultiviewTests(unittest.TestCase):
     def test_text_only_first_view_becomes_the_main_reference_camera(self):
         from advanced_multiview_design_workflow import DesignImageRequest
         from advanced_multiview_image_gateway import design_prompt
-        from image_preprocessing_prompts import PORTRAIT_RULES
+        from image_preprocessing_prompts import COMMON_RULES, PORTRAIT_RULES
         from openai_preprocessor import build_text_geometry_reference_prompt
         request = DesignImageRequest("front", True, "A small building", "realistic", "", "gpt", "gpt-image-2",
                                      new_id(), ())
@@ -2255,7 +2257,10 @@ class MultiviewTests(unittest.TestCase):
         portrait_side = DesignImageRequest(
             "left", True, "Adult portrait", "realistic", "", "gpt", "gpt-image-2",
             new_id(), (("front_design", Path("generated-front.png")),))
-        self.assertNotIn(PORTRAIT_RULES["face_base_color"], design_prompt(portrait_side))
+        side_prompt = design_prompt(portrait_side)
+        self.assertIn(COMMON_RULES["print_color_lighting"], side_prompt)
+        self.assertNotIn(PORTRAIT_RULES["material_base_color"].format(
+            general_lighting=COMMON_RULES["print_color_lighting"].strip()), side_prompt)
 
     def test_edit_prompt_preserves_current_target_view_and_only_applies_requested_change(self):
         from advanced_multiview_design_workflow import DesignImageRequest
@@ -2274,7 +2279,8 @@ class MultiviewTests(unittest.TestCase):
         self.assertIn(build_geometry_reference_prompt(
             "Change the jacket color", "realistic", apply_print_color_lighting=False), prompt)
         self.assertNotIn(COMMON_RULES["print_color_lighting"], prompt)
-        self.assertNotIn(PORTRAIT_RULES["face_base_color"], prompt)
+        self.assertNotIn(PORTRAIT_RULES["material_base_color"].format(
+            general_lighting=COMMON_RULES["print_color_lighting"].strip()), prompt)
         self.assertIn("uniform opaque solid-color studio background", prompt)
         self.assertNotIn("signed yaw", prompt)
 
