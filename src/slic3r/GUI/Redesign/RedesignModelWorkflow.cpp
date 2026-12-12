@@ -33,6 +33,7 @@
 #include "../ImGuiWrapper.hpp"
 #include "../MainFrame.hpp"
 #include "../Shortcuts.hpp"
+#include "slic3r/Utils/UndoRedo.hpp"
 #include "../BBLTopbar.hpp"
 #include "../Plater.hpp"
 #include "../ParamsPanel.hpp"
@@ -77,6 +78,66 @@ namespace {
 
 constexpr int slicing_sidebar_width_dip = 372;
 using namespace AI::SmartSlicing;
+
+WorkbenchSlicingProjectMembers capture_slicing_project_members(Plater& plater,
+    const std::set<std::size_t>* imported_objects = nullptr)
+{
+    const auto& model = plater.model();
+    auto& plates = plater.get_partplate_list();
+    WorkbenchSlicingProjectMembers members{model.id().id, {}};
+    std::size_t found = 0;
+    for (size_t object_index = 0; object_index < model.objects.size(); ++object_index) {
+        const auto& object = *model.objects[object_index];
+        if (imported_objects && imported_objects->count(object.id().id) == 0) continue;
+        ++found;
+        if (object.instances.empty()) members.instances.insert({object.id().id, 0, 0});
+        for (size_t instance_index = 0; instance_index < object.instances.size(); ++instance_index) {
+            const int plate_index = plates.find_instance_belongs(static_cast<int>(object_index), static_cast<int>(instance_index));
+            const auto* plate = plate_index >= 0 ? plates.get_plate(plate_index) : nullptr;
+            members.instances.insert({object.id().id, object.instances[instance_index]->id().id,
+                                      plate ? plate->id().id : 0});
+        }
+    }
+    if (imported_objects && found != imported_objects->size()) members.instances.clear();
+    return members;
+}
+
+// The confirmation still checks the whole project for changes while the dialog is open.
+struct SlicingProjectConfirmationState
+{
+    WorkbenchSlicingProjectMembers members;
+    std::size_t undo_position;
+    std::vector<std::size_t> plates;
+    std::vector<std::string> settings;
+
+    bool operator==(const SlicingProjectConfirmationState& other) const
+    {
+        return members == other.members && undo_position == other.undo_position &&
+            plates == other.plates && settings == other.settings;
+    }
+};
+
+SlicingProjectConfirmationState capture_slicing_confirmation_state(Plater& plater, WorkbenchSlicingProjectMembers members)
+{
+    SlicingProjectConfirmationState revision{std::move(members), plater.undo_redo_stack_main().active_snapshot_time(), {}, {}};
+    const auto* presets = wxGetApp().preset_bundle;
+    if (!presets) return revision;
+    auto& plates = plater.get_partplate_list();
+    auto append_config = [&revision](const DynamicPrintConfig& config) {
+        auto keys = config.keys();
+        std::sort(keys.begin(), keys.end());
+        revision.settings.emplace_back(std::to_string(keys.size()));
+        for (const auto& key : keys)
+            revision.settings.emplace_back(key + "=" + config.opt_serialize(key));
+    };
+    append_config(presets->full_config());
+    for (auto* plate : plates.get_plate_list()) {
+        revision.plates.push_back(plate->id().id);
+        revision.settings.push_back(plate->is_locked() ? "locked" : "unlocked");
+        append_config(*plate->config());
+    }
+    return revision;
+}
 
 std::optional<SlicePreviewIdentity> current_preview_result(Plater* plater)
 {
@@ -1118,15 +1179,7 @@ bool RedesignShell::block_workbench_navigation(bool leaves_workbench, std::funct
 bool RedesignShell::navigate_to_workbench()
 {
     const bool from_slice = owns_model_workflow() && m_page_coordinator.page() == Page::Slice;
-    if (from_slice) {
-        m_workbench_slicing_return_guard = native_workspace_visible() && m_workbench_slicing_handoff &&
-            m_workbench_slicing_handoff->project_id == m_plater->model().id().id
-            ? OrcaWorkspaceAdapter(m_plater, {}).capture_import_guard() : std::function<bool()>{};
-    }
-    if (!show_model_view(ModelView::Workbench)) {
-        if (from_slice) m_workbench_slicing_return_guard = {};
-        return false;
-    }
+    if (!show_model_view(ModelView::Workbench)) return false;
     if (from_slice) m_model_generation_host->request_return_overview();
     return true;
 }
@@ -1755,25 +1808,42 @@ void RedesignShell::confirm_workbench_import(const AI::ModelImportRequest& reque
         return;
     }
     m_workbench_state = *current;
-    const auto return_guard = std::exchange(m_workbench_slicing_return_guard, {});
     const auto& handoff = m_workbench_slicing_handoff;
-    const auto& project = m_plater->model();
-    if (handoff && return_guard && handoff->project_id == project.id().id &&
+    if (handoff && handoff->project.project_id == m_plater->model().id().id &&
         handoff->asset_path == request.artifact.local_path && handoff->asset_id == request.artifact.job_id &&
         !handoff->checked_sha256.empty() && handoff->checked_sha256 == request.topology_check_sha256 &&
-        handoff->appearance_id == current->appearance_id && handoff->round_base == request.apply_round_base_preparation &&
-        std::any_of(project.objects.begin(), project.objects.end(), [&handoff](const auto* object) {
-            return object && object->id().id == handoff->object_id;
-        }) && return_guard() && m_import_session->advance(WorkbenchImportPhase::UpdatingView)) {
-        m_import_project_committed = true;
-        m_import_committed_object_id = handoff->object_id;
-        m_import_committed_model_path = handoff->asset_path;
-        m_import_committed_model_sha256 = handoff->checked_sha256;
-        BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] resumed current project object=" << handoff->object_id;
-        update_import_loading(WorkbenchImportPhase::UpdatingView);
-        request_initial_slicing_camera();
-        stage_import_target_view();
-        return;
+        handoff->appearance_id == current->appearance_id && handoff->round_base == request.apply_round_base_preparation) {
+        const auto members = capture_slicing_project_members(*m_plater);
+        int choice = wxID_YES;
+        if (!can_reuse_workbench_handoff(handoff->project, members)) {
+            const auto project = capture_slicing_confirmation_state(*m_plater, members);
+            const auto session = m_import_session;
+            const auto token = *m_import_transition;
+            RedesignConfirmationOptions options;
+            options.style = wxYES_NO | wxCANCEL;
+            options.dismiss_result = wxID_CANCEL;
+            options.actions = {{wxID_CANCEL, _L("取消")}, {wxID_NO, _L("重新交接")},
+                               {wxID_YES, _L("继续当前工程"), true}};
+            choice = show_redesign_confirmation(m_import_loading,
+                _L("当前切片工程已编辑。继续可保留这些编辑。重新交接将再次读取原模型，并按文件类型追加对象或确认替换工程。"),
+                _L("去切片"), options);
+            if (m_import_session != session || m_import_transition != token) return;
+            const auto live = current_workbench_import_source(request,
+                [this] { return m_model_generation_host->workbench_snapshot(); });
+            if (session->cancelled() || !m_page_coordinator.transition().current(token) ||
+                !live || live->appearance_id != current->appearance_id ||
+                !(capture_slicing_confirmation_state(*m_plater, capture_slicing_project_members(*m_plater)) == project) ||
+                (choice != wxID_YES && choice != wxID_NO)) {
+                finish_import_loading();
+                return;
+            }
+        }
+        if (choice == wxID_YES) {
+            BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] resumed current project id=" << members.project_id;
+            finish_import_loading();
+            navigate_to_slice();
+            return;
+        }
     }
     m_import_session->advance(WorkbenchImportPhase::Reading);
     update_import_loading(WorkbenchImportPhase::Reading);
@@ -1803,12 +1873,8 @@ void RedesignShell::confirm_workbench_import(const AI::ModelImportRequest& reque
                         return;
                     }
                     weak->m_import_project_committed = true;
-                    weak->m_import_committed_object_id = weak->m_plater->model().objects.back()->id().id;
-                    weak->m_import_committed_model_path = request.artifact.local_path;
-                    weak->m_import_committed_model_sha256 = request.topology_check_sha256;
-                    weak->m_workbench_slicing_handoff = WorkbenchSlicingHandoff{
-                        weak->m_plater->model().id().id, weak->m_import_committed_object_id,
-                        request.artifact.local_path, request.artifact.job_id, request.topology_check_sha256,
+                    weak->m_pending_slicing_handoff = WorkbenchSlicingHandoff{
+                        {}, request.artifact.local_path, request.artifact.job_id, request.topology_check_sha256,
                         appearance_id, request.apply_round_base_preparation};
                     BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] project committed token=" << token;
                     weak->update_import_loading(WorkbenchImportPhase::UpdatingView);
@@ -2008,6 +2074,12 @@ void RedesignShell::commit_import_target_view()
         finish_import_loading();
         return;
     }
+    if (auto handoff = std::exchange(m_pending_slicing_handoff, std::nullopt)) {
+        const std::set<std::size_t> empty;
+        const auto& accepted = m_import_session ? m_import_session->accepted_objects() : empty;
+        handoff->project = capture_slicing_project_members(*m_plater, &accepted);
+        m_workbench_slicing_handoff = std::move(handoff);
+    }
     m_import_timer.Stop();
     m_import_in_progress = false;
     m_import_target_staged = false;
@@ -2057,6 +2129,7 @@ void RedesignShell::finish_import_loading()
     BOOST_LOG_TRIVIAL(info) << "[WorkbenchImport] total_ms=" <<
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_import_started).count();
     m_import_timer.Stop();
+    m_pending_slicing_handoff.reset();
     rollback_import_target_view();
     std::string restore_error;
     if (m_import_session) {
@@ -3217,8 +3290,7 @@ void RedesignShell::apply_slicing_snapshot()
         _L("重新请求综合最优、速度优先、质量优先三种方案。") :
         _L("重新计算当前选中的方案及其原生预估。"));
     layout_changed = m_slice_keep_mesh->Show(state.can_keep_current_mesh && !state.analyzing && !running) || layout_changed;
-    const auto route = workbench_slice_route(m_native_slicing, running || preparing || m_import_in_progress || m_slice_tools->busy(),
-        state.can_retry, state.can_start, plate && plate->has_printable_instances(), state.placement_blocked);
+    const auto route = current_workbench_slice_route(state);
     m_slice_start->Enable(route != WorkbenchSliceRoute::Unavailable);
     m_slice_start->SetLabel(state.can_retry && !m_native_slicing ? _L("重试切片") : _L("开始切片"));
     if (placement_blocked) {
@@ -3308,20 +3380,30 @@ void RedesignShell::save_print_project()
     refresh_project_save_actions();
 }
 
+WorkbenchSliceRoute RedesignShell::current_workbench_slice_route(const SmartSlicingWorkbenchState& state) const
+{
+    if (!m_plater || !m_slice_tools || m_plater->only_gcode_mode() || m_plater->using_exported_file())
+        return WorkbenchSliceRoute::Unavailable;
+    const bool busy = m_import_in_progress || m_slice_tools->busy() || state.waiting_for_trial_exit ||
+        state.preparing_official_process || workbench_slice_running(m_plater->is_background_process_slicing(), state.official.phase);
+    const auto* plate = m_plater->get_partplate_list().get_curr_plate();
+    const bool matching_result = m_native_slicing
+        ? plate && plate->is_slice_result_valid() && !plate->uses_workbench_smart_process()
+        : state.matching_smart_result;
+    return workbench_slice_route(m_native_slicing, busy, state.can_retry, state.can_start,
+        state.can_start_native, state.placement_blocked, matching_result);
+}
+
 void RedesignShell::start_workbench_slice()
 {
-    if (m_plater && m_plater->has_pending_external_3mf_colors()) {
+    if (!m_slicing_host) return;
+    const auto reviewed = m_slicing_host->workbench_snapshot();
+    const auto route = current_workbench_slice_route(reviewed);
+    if (route == WorkbenchSliceRoute::Unavailable) { apply_slicing_state(reviewed); return; }
+    if (m_plater->has_pending_external_3mf_colors()) {
         m_plater->resolve_external_3mf_colors();
         return;
     }
-    if (m_import_in_progress || !m_slicing_host || !m_slice_tools || m_slice_tools->busy()) return;
-    const auto reviewed = m_slicing_host->workbench_snapshot();
-    auto* plate = m_plater->get_partplate_list().get_curr_plate();
-    const auto route = workbench_slice_route(m_native_slicing,
-        reviewed.waiting_for_trial_exit || reviewed.preparing_official_process ||
-        workbench_slice_running(m_plater && m_plater->is_background_process_slicing(), reviewed.official.phase),
-        reviewed.can_retry, reviewed.can_start, plate && plate->has_printable_instances(), reviewed.placement_blocked);
-    if (route == WorkbenchSliceRoute::Unavailable) { apply_slicing_state(reviewed); return; }
     if (route == WorkbenchSliceRoute::Native) {
         BOOST_LOG_TRIVIAL(info) << "[WorkbenchSlice] native=" << m_native_slicing << " fallback_reason=" << reviewed.diagnostic;
         m_slicing_host->start_custom_slice();

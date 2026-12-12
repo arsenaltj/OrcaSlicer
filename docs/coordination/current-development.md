@@ -1,10 +1,10 @@
-# WORKSPACE-TABS｜切片侧栏同宽
+# WORKSPACE-TABS｜单盘切片与工作台交接
 
-**焦点**　智能切片与 Orca 原生切片侧栏均为 372 DIP。Windows Release、8 项定向测试及 3120 × 2080／200% 最大化单行、窄窗回退、热切 150% → 200% 和单双盘导出已实测。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-sidebar-width-20261211) · [实窗报告](../../.tmp/dev/evidence/workspace-sidebar-width-20261211/index.html)
+**焦点**　`HANDOFF-06` 多盘擦料塔恢复已完成本地实施。Windows Release 构建、39 项 C++ 定向测试与 `TOWER-01` 至 `TOWER-05` 实窗验收通过。 [实窗报告](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-slice-restore-wipe-tower-20261212)
 
-**返回点**　切片导出入口的 100%／125% 与 U 盘回归、初始取景两机对照和 PR #106 剩余项保留在各自记录。 [导出](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210) · [取景](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-camera-audit-20261211)
+**返回点**　`PR111-002`、取景、目标笔记本显示条件及 PR #106 的剩余项保留在各自记录。
 
-**下一步**　用目标笔记本的日常缩放复核单行条件、长名称和热切 DPI 后的搜索及滚动。改动已合入 `codex/team/integration` 最后一笔本地提交。 [Windows 验收程序](<../../.tmp/dev/run/Honor Forge Studio.exe>)
+**下一步**　从本机运行目录试用修复候选。PR #111 远端候选为 `741f644faa`。 [Windows 验收程序](<../../.tmp/dev/run/Honor Forge Studio.exe>)
 
 ---
 

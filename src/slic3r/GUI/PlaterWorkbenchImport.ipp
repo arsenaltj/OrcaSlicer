@@ -1,6 +1,6 @@
 // Included by Plater.cpp after the private loader and native color helpers.
 WorkbenchImportSession::ProjectCompletion Plater::capture_workbench_project_import(bool replaces_project,
-    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot)
+    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot, const std::shared_ptr<WorkbenchImportSession>& session)
 {
     const auto filename = get_project_filename();
     const auto name = get_project_name();
@@ -10,8 +10,13 @@ WorkbenchImportSession::ProjectCompletion Plater::capture_workbench_project_impo
     const auto source_time = undo_redo_stack_main().active_snapshot_time();
     const auto saved_time = p->project_saved_timestamp();
     auto presets = replaces_project ? std::make_shared<PresetBundle>(*wxGetApp().preset_bundle) : nullptr;
+    std::set<std::size_t> existing_objects;
+    if (!replaces_project)
+        for (const auto* object : model().objects)
+            existing_objects.insert(object->id().id);
     return [this, filename, name, dirty, only_gcode, exported, source_time, saved_time,
-            presets = std::move(presets), import_snapshot = std::move(import_snapshot)](
+            presets = std::move(presets), import_snapshot = std::move(import_snapshot),
+            existing_objects = std::move(existing_objects), owner = std::weak_ptr<WorkbenchImportSession>(session)](
                 WorkbenchProjectImportResolution resolution, std::string& error) {
         const bool accept = resolution == WorkbenchProjectImportResolution::Accept;
         if (!import_snapshot || !import_snapshot->valid()) {
@@ -23,12 +28,18 @@ WorkbenchImportSession::ProjectCompletion Plater::capture_workbench_project_impo
             return false;
         }
         if (accept) {
+            std::set<std::size_t> accepted_objects;
+            for (const auto* object : model().objects)
+                if (existing_objects.count(object->id().id) == 0)
+                    accepted_objects.insert(object->id().id);
             if (presets) {
                 take_snapshot("Load Project", UndoRedo::SnapshotType::ProjectSeparator);
                 up_to_date(true, false);
                 up_to_date(true, true);
                 reset_project_dirty_after_save();
             }
+            if (const auto import_session = owner.lock())
+                import_session->set_accepted_objects(std::move(accepted_objects));
             return true;
         }
         ProjectDirtyStateManager::NotificationSuppressor dirty_notifications(p->dirty_state);

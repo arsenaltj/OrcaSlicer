@@ -19,7 +19,7 @@ bool load_project_impl(const wxString& filename, const wxString& originfile,
 void open_files_from_other_instance(const std::vector<boost::filesystem::path>& paths);
 AI::ModelImportResult import_workbench_model(const AI::ModelImportRequest& request);
 WorkbenchImportSession::ProjectCompletion capture_workbench_project_import(bool replaces_project,
-    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot);
+    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot, const std::shared_ptr<WorkbenchImportSession>& session);
 bool capture_local_print_placement(ModelImportPlacement::Target& placement, std::string& error);
 bool commit_local_print_model(const ModelObject& object, const PresetBundle* staged,
     size_t& index, std::string& error, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr);

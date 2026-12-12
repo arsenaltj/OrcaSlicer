@@ -20,6 +20,7 @@
 #include "../AI/ModelGeneration/WorkbenchImportPresentation.hpp"
 #include "../AI/ModelGeneration/WorkbenchImportSession.hpp"
 #include "../AI/SmartSlicing/SmartSlicingWorkbenchState.hpp"
+#include "../AI/ModelGeneration/WorkbenchImportUiGuard.hpp"
 #include "../AI/Text/AITextClient.hpp"
 #include "../AI/Text/AITextPolishState.hpp"
 #include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
@@ -244,6 +245,7 @@ private:
     void confirm_workbench_import(const AI::ModelImportRequest& request);
     void select_slicing_tab(bool native);
     void start_workbench_slice();
+    WorkbenchSliceRoute current_workbench_slice_route(const SmartSlicingWorkbenchState& state) const;
     void update_import_loading(WorkbenchImportPhase phase, const std::string& message = {});
     void show_import_loading();
     void stage_import_target_view();
@@ -412,7 +414,6 @@ private:
     bool m_import_source_retained {false};
     bool m_import_frame_paused {false};
     bool m_import_project_committed {false};
-    std::size_t m_import_committed_object_id {0};
     std::uint64_t m_import_layout_generation {0};
     WorkbenchImportFrameGate m_import_frame_gate;
     std::size_t m_plate_image_project {0};
@@ -434,20 +435,17 @@ private:
     std::chrono::steady_clock::time_point m_import_started;
     RedesignPresentationDeadline m_import_presentation_deadline;
     bool m_restoring_import_project {false};
-    boost::filesystem::path m_import_committed_model_path;
-    std::string m_import_committed_model_sha256;
-    // Session-only route back to an object already placed in the live project.
+    // The pending receipt is promoted only after the native transaction and its first frame are accepted.
     struct WorkbenchSlicingHandoff {
-        std::size_t project_id;
-        std::size_t object_id;
+        WorkbenchSlicingProjectMembers project;
         boost::filesystem::path asset_path;
         std::string asset_id;
         std::string checked_sha256;
         std::string appearance_id;
         bool round_base;
     };
+    std::optional<WorkbenchSlicingHandoff> m_pending_slicing_handoff;
     std::optional<WorkbenchSlicingHandoff> m_workbench_slicing_handoff;
-    std::function<bool()> m_workbench_slicing_return_guard;
     RedesignPageCoordinator m_page_coordinator;
     Presentation::RefreshScheduler m_surface_refresh;
     bool m_presentation_stopping {false};

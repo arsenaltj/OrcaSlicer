@@ -2,9 +2,11 @@
 
 #include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
 #include <atomic>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -44,9 +46,12 @@ public:
     // Main-thread only. The native import owns the project snapshot until the view is ready.
     using ProjectCompletion = std::function<bool(WorkbenchProjectImportResolution, std::string&)>;
     void set_project_completion(ProjectCompletion completion) { m_project_completion = std::move(completion); }
+    void set_accepted_objects(std::set<std::size_t> objects) { m_accepted_objects = std::move(objects); }
+    const std::set<std::size_t>& accepted_objects() const { return m_accepted_objects; }
     bool complete_project(WorkbenchProjectImportResolution resolution, std::string& error)
     {
         if (resolution == WorkbenchProjectImportResolution::Rollback) {
+            m_accepted_objects.clear();
             auto completion = std::exchange(m_project_completion, {});
             return !completion || completion(resolution, error);
         }
@@ -59,6 +64,7 @@ private:
     std::atomic<WorkbenchImportPhase> m_phase;
     std::atomic<bool> m_valid {true};
     ProjectCompletion m_project_completion;
+    std::set<std::size_t> m_accepted_objects;
 };
 
 using WorkbenchImportProgress = std::function<void(WorkbenchImportPhase, const std::string&)>;
