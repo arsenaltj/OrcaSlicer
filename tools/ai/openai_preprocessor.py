@@ -1386,6 +1386,49 @@ def build_style_preview_prompt(
                                           print_settings=print_settings, preprocessing_options=preprocessing_options)
 
 
+def _has_warm_highlights(source: Path) -> bool:
+    """Look for near-clipped, locally brighter warm patches, not faces or a target skin tone."""
+    try:
+        from PIL import Image, ImageOps
+    except ImportError:
+        return False
+    try:
+        with Image.open(source) as opened:
+            if opened.mode != "RGB" or "transparency" in opened.info:
+                return False
+            opened.thumbnail((192, 192), Image.Resampling.BILINEAR)
+            sample = ImageOps.exif_transpose(opened)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return False
+    width, height = sample.size
+    radius = min(width, height) // 16
+    if radius < 2:
+        return False
+
+    # A reflection adds light across channels. Require similar channel gains against
+    # at least half the surroundings to reject most one-sided material boundaries.
+    pixels = sample.load()
+    offsets = [(dx, dy) for dx in (-radius, 0, radius) for dy in (-radius, 0, radius) if dx or dy]
+    bright = 0
+    for y in range(radius, height // 2):
+        for x in range(radius, width - radius):
+            r, g, b = pixels[x, y]
+            if not (r >= 245 and r > g > b >= 96):
+                continue
+            votes = 0
+            for dx, dy in offsets:
+                nr, ng, nb = pixels[x + dx, y + dy]
+                if not nr > ng > nb:
+                    continue
+                gains = (r - nr, g - ng, b - nb)
+                if min(gains) >= 32 and max(gains) - min(gains) <= 32:
+                    votes += 1
+            if votes >= 4:
+                bright += 1
+    # Conservative area floor (~0.2% of the frame) excludes isolated glints.
+    return bright * 512 >= width * height
+
+
 def build_geometry_reference_prompt(
     instruction: str,
     style: str = "sculpture",
@@ -1395,11 +1438,13 @@ def build_geometry_reference_prompt(
     preprocessing_options: Mapping[str, Any] | None = None,
     apply_print_color_lighting: bool = True,
     source_is_upload: bool = True,
+    source_image: Path | None = None,
 ) -> str:
     """Return the unrestricted creation prompt used by the production path."""
     return "".join(layer["text"] for layer in build_geometry_reference_prompt_layers(
         instruction, style, custom_style, print_settings=print_settings, preprocessing_options=preprocessing_options,
-        apply_print_color_lighting=apply_print_color_lighting, source_is_upload=source_is_upload))
+        apply_print_color_lighting=apply_print_color_lighting, source_is_upload=source_is_upload,
+        source_image=source_image))
 
 
 def build_geometry_reference_prompt_layers(
@@ -1411,6 +1456,7 @@ def build_geometry_reference_prompt_layers(
     preprocessing_options: Mapping[str, Any] | None = None,
     apply_print_color_lighting: bool = True,
     source_is_upload: bool = True,
+    source_image: Path | None = None,
 ) -> list[dict[str, str]]:
     """Expose exact ordered production prompt parts and their editable rule keys.
 
@@ -1425,6 +1471,9 @@ def build_geometry_reference_prompt_layers(
     lighting = _print_color_lighting(canonical) if apply_print_color_lighting and not policy["material_proxy"] else ""
     # The image model checks for a clear, single portrait. Text alone is often missing on uploads.
     portrait_candidate = bool(lighting and source_is_upload and canonical == "realistic" and not policy["specialized"])
+    # Unknown subjects keep the existing conditional treatment, including its skin variation rule.
+    refine_skin = (portrait_candidate and policy["subject"] == "portrait"
+                   and source_image is not None and _has_warm_highlights(source_image))
     if policy["material_proxy"] and not policy["specialized"]:
         raise OpenAIPreprocessorError("Matte geometry mode requires an explicitly identified non-portrait subject.")
     if policy["specialized"]:
@@ -1438,7 +1487,7 @@ def build_geometry_reference_prompt_layers(
                                     prompt_rules.PORTRAIT_RULES["surface_lighting"]
                                     if canonical in IDENTITY_FIRST_PORTRAIT_STYLES and not portrait_candidate else ""))
         layers.append(_prompt_layer("portrait.complexion", "PORTRAIT_RULES.complexion",
-                                    prompt_rules.PORTRAIT_RULES["complexion"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
+                                    _complexion_direction(refine_skin) if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
         layers.append(_prompt_layer("portrait.source_lighting", "PORTRAIT_RULES.source_lighting",
                                     prompt_rules.PORTRAIT_RULES["source_lighting"]
                                     if not lighting and canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
@@ -1449,7 +1498,8 @@ def build_geometry_reference_prompt_layers(
                                     prompt_rules.MATERIAL_RULES["sculpture_tonal"] if canonical == "sculpture" else ""))
     if portrait_candidate:
         portrait_lighting = prompt_rules.PORTRAIT_RULES["material_base_color"].format(
-            general_lighting=lighting.strip())
+            general_lighting=lighting.strip(),
+            skin_highlights=prompt_rules.PORTRAIT_RULES["skin_highlights"] if refine_skin else "")
         layers.append(_prompt_layer("portrait.material_base_color", "PORTRAIT_RULES.material_base_color", portrait_lighting))
     else:
         layers.append(_prompt_layer("common.print_color_lighting", "COMMON_RULES.print_color_lighting", lighting))
@@ -1510,6 +1560,11 @@ def _print_color_lighting(canonical_style: str) -> str:
     return prompt_rules.COMMON_RULES["print_color_lighting"] if canonical_style != "sculpture" else ""
 
 
+def _complexion_direction(refine_skin: bool = False) -> str:
+    rules = prompt_rules.PORTRAIT_RULES
+    return rules["complexion"].format(skin_variation="" if refine_skin else rules["skin_variation"])
+
+
 def _unrestricted_creation_prompt(
     instruction: str, style: str, custom_style: str, *, from_image: bool,
     print_settings: Mapping[str, Any] | None = None,
@@ -1528,7 +1583,7 @@ def _unrestricted_creation_prompt(
     canonical = LEGACY_STYLE_ALIASES.get(style, style)
     portrait_surface = (
         prompt_rules.PORTRAIT_RULES['surface'] + prompt_rules.PORTRAIT_RULES['surface_lighting']
-        + prompt_rules.PORTRAIT_RULES['complexion']
+        + _complexion_direction()
         if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""
     )
     return prompt + portrait_surface + (
@@ -1737,7 +1792,8 @@ def preprocess_image(
     result = edit_image(
         input_path,
         build_geometry_reference_prompt(instruction, style, custom_style,
-                                       print_settings=print_settings, preprocessing_options=options),
+                                       print_settings=print_settings, preprocessing_options=options,
+                                       source_image=Path(input_path)),
         output_path,
         # Match the solid-backdrop prompt at the transport boundary so a
         # compatible provider is never asked to simulate transparency.
