@@ -11,18 +11,23 @@
 #include <nlohmann/json.hpp>
 
 namespace Slic3r { class DynamicPrintConfig; }
+namespace Slic3r::UndoRedo { struct ActionSnapshotIdentity; }
 namespace Slic3r::GUI {
 struct SemanticRegionEvidence;
 struct SecondaryRegionEvidence;
 struct BeautyPartitionSnapshot;
 struct PortraitShapeDetails;
+struct HonorSuiteMix;
 struct BeautyCandidateSnapshot {
+    std::shared_ptr<const HonorSuiteMix> applied_honor_mix;
     std::shared_ptr<const PortraitColorBlocks::Result> color_blocks;
     std::shared_ptr<const NativePortrait::NativePortraitPartition> native_portrait_partition;
     std::optional<PrinterFilamentRestoreSnapshot> printer_restore;
     std::optional<AI::ModelMatchedColors> matched_colors;
     std::string matched_configuration_signature;
     std::shared_ptr<DynamicPrintConfig> project_config;
+    std::shared_ptr<const UndoRedo::ActionSnapshotIdentity> project_filament_action;
+    bool project_filament_after {false};
     // Project materials are scoped to the machine that authored this undo entry.
     std::string project_printer;
     bool can_restore_project_config(const std::string& printer) const

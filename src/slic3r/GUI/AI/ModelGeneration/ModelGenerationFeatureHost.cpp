@@ -92,13 +92,15 @@ struct ModelGenerationFeatureHost::Impl
                     _L("打印机耗材"), wxOK | wxICON_WARNING, owner);
                 return;
             }
-            if (show_orca_filament_selection(owner, *wxGetApp().plater(), slot, false,
-                workbench->project_filament_color_sources()))
+            if (!workbench->warn_about_filament_edit(slot) &&
+                show_orca_filament_selection(owner, *wxGetApp().plater(), slot, false,
+                    workbench->project_filament_color_sources()))
                 workbench->synchronize_workbench_project_palette(true);
         }, [this] { return workspace->project_filament_channels(); });
         workbench->set_project_filament_edit_handler([this](size_t slot) {
             auto* owner = wxGetTopLevelParent(workbench);
-            if (!workbench->workbench_snapshot().can_edit_project_colors) return;
+            if (!workbench->workbench_snapshot().can_edit_project_colors ||
+                workbench->warn_about_filament_edit(slot)) return;
             if (show_orca_filament_selection(owner, *wxGetApp().plater(), slot, false,
                 workbench->project_filament_color_sources()))
                 workbench->synchronize_workbench_project_palette(true);

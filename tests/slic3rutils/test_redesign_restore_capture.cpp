@@ -174,6 +174,26 @@ RedesignRestoreSurface& restore_surface(wxWindow* window)
         reinterpret_cast<UINT_PTR>(redesign_restore_background_proc), &context));
     return *reinterpret_cast<RedesignRestoreSurface*>(context);
 }
+
+constexpr LRESULT interrupted_paint_result = 23;
+
+LRESULT CALLBACK destroy_window_during_paint(HWND hwnd, UINT message, WPARAM parameter,
+                                            LPARAM data, UINT_PTR, DWORD_PTR context)
+{
+    if (message != WM_PAINT)
+        return ::DefSubclassProc(hwnd, message, parameter, data);
+
+    DWORD_PTR restore_context = 0;
+    const auto restore_id = reinterpret_cast<UINT_PTR>(redesign_restore_background_proc);
+    if (::GetWindowSubclass(hwnd, redesign_restore_background_proc, restore_id, &restore_context) &&
+        ::RemoveWindowSubclass(hwnd, redesign_restore_background_proc, restore_id)) {
+        // Keep the retired state observable so the test detects a write even in Release.
+        auto& retired = *reinterpret_cast<std::unique_ptr<RedesignRestoreSurface>*>(context);
+        retired.reset(reinterpret_cast<RedesignRestoreSurface*>(restore_context));
+    }
+    ::DestroyWindow(hwnd);
+    return interrupted_paint_result;
+}
 }
 
 TEST_CASE("Native snapshot hosts invalidate after reparenting resizing and destruction", "[RestoreCapture][UiLifecycle]")
@@ -218,6 +238,24 @@ TEST_CASE("Hiding a page discards its descendants while minimizing preserves the
     state.pixels = {1, 2, 3, 4};
     ::SendMessage(child->GetHandle(), WM_PAINT, 0, 0);
     CHECK(state.pixels.empty());
+}
+
+TEST_CASE("Destroying a window during paint leaves its retired snapshot untouched", "[RestoreCapture][UiLifecycle]")
+{
+    wxInitializer init; REQUIRE(init.IsOk());
+    std::unique_ptr<RedesignRestoreSurface> retired;
+    auto frame = std::make_unique<wxFrame>(nullptr, wxID_ANY, "capture-interrupted-paint");
+    auto* child = new wxPanel(frame.get(), wxID_ANY, wxDefaultPosition, {40, 30});
+    const HWND hwnd = child->GetHandle();
+    REQUIRE(::SetWindowSubclass(hwnd, destroy_window_during_paint,
+        reinterpret_cast<UINT_PTR>(destroy_window_during_paint), reinterpret_cast<DWORD_PTR>(&retired)));
+
+    const std::vector<unsigned char> pixels {1, 2, 3, 4};
+    restore_surface(child).pixels = pixels;
+    CHECK(::SendMessageW(hwnd, WM_PAINT, 0, 0) == interrupted_paint_result);
+    CHECK_FALSE(::IsWindow(hwnd));
+    REQUIRE(retired);
+    CHECK(retired->pixels == pixels);
 }
 
 TEST_CASE("Caption and system entry share one snapshot admission until presentation releases it", "[RestoreCapture][UiLifecycle]")

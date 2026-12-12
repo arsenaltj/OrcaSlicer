@@ -287,12 +287,22 @@ inline LRESULT CALLBACK redesign_restore_background_proc(HWND hwnd, UINT message
         !::GetPropW(::GetAncestor(hwnd, GA_ROOT), L"HonorForge.Iconized"))
         discard_redesign_native_frames(surface);
     if (message == WM_PAINT) {
+        const wxWeakRef<wxWindow> painted_window(surface);
         const auto result = ::DefSubclassProc(hwnd, message, parameter, data);
+        // Forwarded paint can destroy the window and free its subclass state.
+        auto* window = painted_window.get();
+        DWORD_PTR current_context = 0;
+        if (!window || window->IsBeingDeleted() || window->GetHandle() != hwnd ||
+            !::GetWindowSubclass(hwnd, redesign_restore_background_proc, id, &current_context) ||
+            current_context != context)
+            return result;
+
         // A restore snapshot is only a bridge to this first real control paint.
         // Replaying it on later erases can resurrect a clipped handle or text.
-        state->pixels.clear();
-        if (state->is_viewport() && ::WindowFromDC(::wglGetCurrentDC()) == hwnd)
-            state->context = ::wglGetCurrentContext();
+        auto* current_state = reinterpret_cast<RedesignRestoreSurface*>(current_context);
+        current_state->pixels.clear();
+        if (current_state->is_viewport() && ::WindowFromDC(::wglGetCurrentDC()) == hwnd)
+            current_state->context = ::wglGetCurrentContext();
         return result;
     }
     if ((message == WM_ERASEBKGND || message == WM_PRINTCLIENT) && parameter &&

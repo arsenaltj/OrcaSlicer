@@ -117,6 +117,21 @@ inline GUI::WorkbenchPrinterFilaments capture(const PresetBundle& bundle)
     return state;
 }
 
+// Preserve explicit project assignments and inherit from the process preset
+// when a moved slot was selected there. Keep the shared preset itself intact.
+inline void remap_project_assignments(PresetBundle& draft, const PrinterFilamentSlotRemap::Change& change)
+{
+    const auto& process = draft.prints.get_edited_preset().config;
+    for (const auto* key : PrinterFilamentSlotRemap::assignment_keys) {
+        const auto* option = draft.project_config.option<ConfigOptionInt>(key);
+        if (!option) option = process.option<ConfigOptionInt>(key);
+        if (!option) continue;
+        const int replacement = PrinterFilamentSlotRemap::remap(option->value, change);
+        if (replacement != option->value)
+            draft.project_config.set_key_value(key, new ConfigOptionInt(replacement));
+    }
+}
+
 // Use native sizing/purge normalization, preserving metadata on existing slots.
 inline void resize(PresetBundle& staged, size_t count)
 {
@@ -171,6 +186,7 @@ inline size_t add(PresetBundle& staged)
     }
     staged.filament_presets[at].clear();
     staged.project_config.option<ConfigOptionStrings>("filament_colour")->values[at].clear();
+    remap_project_assignments(staged, {{at}, -1, -1});
     return at;
 }
 
@@ -201,6 +217,7 @@ inline bool remove(PresetBundle& staged, size_t slot, size_t replacement, std::s
         components[i] = std::move(text);
     }
     candidate.update_num_filaments(unsigned(slot));
+    remap_project_assignments(candidate, {{}, int(slot), int(replacement)});
     // Drafts may still have pending material choices. Validate array sizes
     // and mixed references with installed names, without filling those
     // choices in the actual draft. Completion separately requires readiness.
@@ -277,111 +294,36 @@ inline bool trim_unused_physical_slots(PresetBundle& staged, std::vector<size_t>
     }
 }
 
-// Keep a color-card draft bounded to its physical slots plus the recipes used
-// by the logical card. Mixed slots are native suffix entries, so removing from
-// the tail preserves every physical nozzle slot and lets the existing remap
-// transaction update model, painting, and plate references atomically.
+// Remove unused virtual slots in descending order. Preserving the relative
+// order of retained slots lets the native project transaction remap existing
+// painting and plate references along with the preview bindings.
 inline bool trim_unused_mixed_slots(PresetBundle& staged, std::vector<size_t>& bindings,
     size_t logical_target_count, std::vector<PrinterFilamentSlotRemap::Change>& changes, std::string& error)
 {
-    std::set<size_t> retained(bindings.begin(), bindings.end());
-    if (!bindings.empty() && bindings.size() != logical_target_count) {
-        error = "色卡目标与槽位绑定数量不一致，配置草稿保持原状";
+    const size_t count = staged.filament_presets.size();
+    if ((!bindings.empty() && bindings.size() != logical_target_count) ||
+        std::any_of(bindings.begin(), bindings.end(), [count](size_t slot) { return slot >= count; })) {
+        error = "色卡包含无效槽位绑定，配置草稿保持原状";
         return false;
     }
-    size_t physical_count = 0;
-    size_t retained_mixed_count = 0;
-    for (size_t i = 0; i < staged.filament_presets.size(); ++i)
-        if (!staged.is_mixed_filament(i)) ++physical_count;
-    for (const size_t slot : retained) {
-        if (slot >= staged.filament_presets.size()) {
-            error = "色卡包含无效槽位绑定，配置草稿保持原状";
-            return false;
-        }
-        if (staged.is_mixed_filament(slot)) ++retained_mixed_count;
-    }
-    // Color-pack import leaves bindings empty when every target is a physical
-    // slot. In that case retain its historical exact-card-size cleanup.
-    const size_t desired_total = bindings.empty()
-        ? logical_target_count : physical_count + retained_mixed_count;
-    while (staged.filament_presets.size() > desired_total) {
-        const size_t at = staged.filament_presets.size() - 1;
-        if (!staged.is_mixed_filament(at)) {
-            error = "色卡切换后存在无法安全清理的实体或叠色槽位";
-            return false;
-        }
-        // Recipes are native suffix slots, but reusing an older recipe can
-        // leave an unused mixed slot before a recipe needed by the new card.
-        // Native deletion is tail-only, so move the retained recipe into the
-        // first unretained mixed slot before deleting the old tail.  The
-        // model/painting reference is recorded as a normal removal remap;
-        // geometry and physical slot identities are unchanged.
-        if (retained.count(at)) {
-            const auto destination = [&]() -> size_t {
-                for (size_t i = 0; i < at; ++i)
-                    if (staged.is_mixed_filament(i) && !retained.count(i)) return i;
-                return size_t(-1);
-            }();
-            if (destination == size_t(-1)) {
-                error = "色卡切换后存在无法安全清理的实体或叠色槽位";
-                return false;
-            }
-            auto copy_string = [&](const char* key) {
-                auto* option = staged.project_config.option<ConfigOptionStrings>(key);
-                if (option && at < option->values.size() && destination < option->values.size())
-                    option->values[destination] = option->values[at];
-            };
-            auto copy_bool = [&](const char* key) {
-                auto* option = staged.project_config.option<ConfigOptionBools>(key);
-                if (option && at < option->values.size() && destination < option->values.size())
-                    option->values[destination] = option->values[at];
-            };
-            auto copy_int = [&](const char* key) {
-                auto* option = staged.project_config.option<ConfigOptionInts>(key);
-                if (option && at < option->values.size() && destination < option->values.size())
-                    option->values[destination] = option->values[at];
-            };
-            staged.filament_presets[destination] = staged.filament_presets[at];
-            for (const auto* key : {"filament_colour", "filament_multi_colour", "filament_colour_type",
-                "filament_mixed_components", "filament_mixed_sublayer_ratios", "filament_mixed_gradient_range",
-                "filament_mixed_gradient_curve"}) copy_string(key);
-            for (const auto* key : {"filament_is_mixed", "filament_mixed_gradient", "filament_mixed_gradient_per_part"})
-                copy_bool(key);
-            for (const auto* key : {"filament_map", "filament_nozzle_map", "filament_volume_map"}) copy_int(key);
-            if (at < staged.ams_multi_color_filment.size() && destination < staged.ams_multi_color_filment.size())
-                staged.ams_multi_color_filment[destination] = staged.ams_multi_color_filment[at];
-            retained.erase(at);
-            retained.insert(destination);
-            for (auto& binding : bindings) if (binding == at) binding = destination;
-            // Delete the old tail and remap any references to the retained
-            // recipe into its compacted slot.
-            staged.update_num_filaments(unsigned(at));
-            changes.push_back({{}, int(at), int(destination)});
-            continue;
-        }
-        std::vector<WorkbenchFilamentSlot> replacements;
-        const auto current = capture(staged);
-        for (const auto& slot : current.slots)
-            if (slot.exists && slot.configured && slot.compatible) replacements.push_back(slot);
-        const auto source = std::find_if(current.mixed.begin(), current.mixed.end(),
-            [at](const auto& item) { return item.slot == at; });
-        const auto replacement = nearest_replacement_slot(
-            source == current.mixed.end() ? std::string{} : source->color, replacements);
-        if (!replacement) {
+    const std::set<size_t> retained(bindings.begin(), bindings.end());
+    const auto state = capture(staged);
+    std::vector<WorkbenchFilamentSlot> replacements;
+    for (const auto& slot : state.slots)
+        if (slot.exists && slot.configured && slot.compatible) replacements.push_back(slot);
+    for (auto it = state.mixed.rbegin(); it != state.mixed.rend(); ++it) {
+        const size_t slot = it->slot;
+        if (retained.count(slot)) continue;
+        const auto replacement = nearest_replacement_slot(it->color, replacements);
+        if (!replacement || *replacement >= slot) {
             error = "色卡切换缺少可用替代槽位，配置草稿保持原状";
             return false;
         }
-        staged.update_num_filaments(unsigned(at));
-        changes.push_back({{}, int(at), int(*replacement)});
-        std::set<size_t> shifted;
-        for (const size_t slot : retained)
-            if (slot != at) shifted.insert(slot > at ? slot - 1 : slot);
-        retained.swap(shifted);
-        for (auto& binding : bindings) if (binding > at) --binding;
-    }
-    if (staged.filament_presets.size() != desired_total) {
-        error = "色卡切换后槽位数量无法与色卡保持一致，配置草稿保持原状";
-        return false;
+        staged.update_num_filaments(unsigned(slot));
+        const PrinterFilamentSlotRemap::Change change {{}, int(slot), int(*replacement)};
+        changes.push_back(change);
+        for (auto& binding : bindings) if (binding > slot) --binding;
+        remap_project_assignments(staged, change);
     }
     return true;
 }
@@ -429,7 +371,7 @@ using ChooseReplacement = std::function<std::optional<size_t>(const WorkbenchFil
 inline bool import_color_pack(PresetBundle& staged, const FilamentColorPack& pack,
     std::vector<SlotChange>& changes, std::string& error, const ChooseReplacement& choose = {},
     std::vector<size_t>* imported_bindings = nullptr,
-    std::optional<size_t> physical_capacity_override = {})
+    std::optional<size_t> physical_capacity_override = {}, const std::set<size_t>* project_references = nullptr)
 {
     error.clear();
     const size_t limit = size_t(EnforcerBlockerType::ExtruderMax);
@@ -451,18 +393,38 @@ inline bool import_color_pack(PresetBundle& staged, const FilamentColorPack& pac
     }
     auto pending_changes = changes;
     auto state = capture(candidate);
-    // Retire old virtual recipes before growing physical slots. Otherwise a
-    // stale recipe can consume the 32nd native slot and reject a valid card.
-    if (!state.mixed.empty()) {
-        std::vector<size_t> unused;
-        if (!trim_unused_mixed_slots(candidate, unused, state.physical_count,
-                pending_changes, error)) return false;
-        state = capture(candidate);
-    }
     const size_t physical_capacity = std::min(limit,
         physical_capacity_override.value_or(state.physical_capacity));
     const auto bases = WorkbenchFilamentRecipes::select_bases(pack.colors, physical_capacity);
     const size_t target = bases.size();
+    std::vector<size_t> project_mixes;
+    size_t physical_target = target;
+    if (project_references) for (const size_t slot : *project_references) {
+        if (slot >= candidate.filament_presets.size()) {
+            error = "工程包含无效槽位引用，未导入色卡";
+            return false;
+        }
+        if (!candidate.is_mixed_filament(slot)) continue;
+        project_mixes.push_back(slot);
+        const auto components = parse_mixed_components(
+            candidate.project_config.opt_string("filament_mixed_components", unsigned(slot)));
+        for (const auto id : components) {
+            const auto physical = std::find_if(state.slots.begin(), state.slots.end(),
+                [id](const auto& entry) { return entry.slot + 1 == id; });
+            if (physical == state.slots.end()) {
+                error = "工程正在使用的叠色引用了无效实体槽，未导入色卡";
+                return false;
+            }
+            physical_target = std::max(physical_target, size_t(physical - state.slots.begin() + 1));
+        }
+    }
+    // Keep reusable recipes when the physical table can stay in place. If
+    // physical slots must change, free unreferenced entries before resizing.
+    if (!project_references || state.physical_count != physical_target) {
+        if (!trim_unused_mixed_slots(candidate, project_mixes, project_mixes.size(),
+                pending_changes, error)) return false;
+        state = capture(candidate);
+    }
     if (!state.nozzles || target > limit || candidate.filament_presets.size() > limit ||
         (target > state.physical_count && target - state.physical_count > limit - candidate.filament_presets.size())) {
         error = "实体与混色槽位总数无法容纳此色卡，未导入"; return false;
@@ -479,6 +441,7 @@ inline bool import_color_pack(PresetBundle& staged, const FilamentColorPack& pac
             error = "无法增加实体耗材槽位，配置草稿保持原状"; return false;
         }
         pending_changes.push_back({{at}, -1, -1});
+        for (auto& slot : project_mixes) if (slot >= at) ++slot;
     }
     std::vector<size_t> preferred_bindings(pack.colors.size(), size_t(-1));
     for (size_t i = 0; i < bases.size(); ++i) {
@@ -495,7 +458,7 @@ inline bool import_color_pack(PresetBundle& staged, const FilamentColorPack& pac
         candidate.project_config.option<ConfigOptionStrings>("filament_colour_type")->values[at] =
             pack.color_types.empty() ? "1" : pack.color_types[source_index];
     }
-    while ((state = capture(candidate)).physical_count > target) {
+    while ((state = capture(candidate)).physical_count > physical_target) {
         const auto& source = state.slots.back();
         if (!source.exists || !source.removable) {
             error = "无法安全减少实体耗材槽位，请先处理额外槽位的引用"; return false;
@@ -525,19 +488,24 @@ inline bool import_color_pack(PresetBundle& staged, const FilamentColorPack& pac
             error = "无法减少实体耗材槽位，配置草稿保持原状"; return false;
         }
         pending_changes.push_back({{}, int(source.slot), int(*replacement)});
+        for (auto& slot : project_mixes) if (slot > source.slot) --slot;
     }
+    WorkbenchFilamentRecipes::refresh_mixed_colors(candidate);
     std::vector<size_t> bindings = pack.colors.size() == target
         ? preferred_bindings : std::vector<size_t>{};
     if (pack.colors.size() > target && capture(candidate).ready) {
         const size_t old_count = candidate.filament_presets.size();
+        const std::set<size_t> reserved(project_mixes.begin(), project_mixes.end());
         if (!WorkbenchFilamentRecipes::stage_targets(candidate, pack.colors, bindings, error,
-                preferred_bindings)) return false;
+                preferred_bindings, project_references ? &reserved : nullptr)) return false;
         for (size_t at = old_count; at < candidate.filament_presets.size(); ++at)
             pending_changes.push_back({{at}, -1, -1});
     }
-    if (candidate.filament_presets.size() > pack.colors.size() &&
-        !trim_unused_mixed_slots(candidate, bindings, pack.colors.size(), pending_changes, error)) return false;
-    if (candidate.filament_presets.size() != pack.colors.size()) {
+    auto retained = bindings;
+    retained.insert(retained.end(), project_mixes.begin(), project_mixes.end());
+    if (!trim_unused_mixed_slots(candidate, retained, retained.size(), pending_changes, error)) return false;
+    std::copy_n(retained.begin(), bindings.size(), bindings.begin());
+    if (!project_references && candidate.filament_presets.size() != pack.colors.size()) {
         error = "色卡切换后槽位数量无法与色卡保持一致，配置草稿保持原状"; return false;
     }
     if (bindings.size() != pack.colors.size() ||
@@ -617,38 +585,51 @@ inline HonorSuiteCompatibility honor_suite_compatibility(const PresetBundle& bun
     return result;
 }
 
-// Capture actual model references, including painted leaves rather than the
-// historical used_states cache. Print-order lists alone do not use a color;
-// their entries follow the normal slot-remap transaction during cleanup.
-inline std::set<size_t> honor_suite_referenced_slots(const Model& model,
-    const std::vector<const DynamicPrintConfig*>& plates = {})
+template<class Config>
+void collect_filament_assignments(const Config& config, std::set<size_t>& slots)
+{
+    for (const auto* key : PrinterFilamentSlotRemap::assignment_keys)
+        if (config.has(key) && config.opt_int(key) > 0) slots.insert(size_t(config.opt_int(key) - 1));
+}
+
+inline std::set<size_t> object_filament_references(const ModelObject& object)
 {
     std::set<size_t> slots;
-    const auto retain = [&](int slot) { if (slot > 0) slots.insert(size_t(slot - 1)); };
-    const auto retain_config = [&](const auto& config) {
-        for (const char* key : {"extruder", "support_filament", "support_interface_filament"})
-            if (config.has(key)) retain(config.opt_int(key));
-    };
-    for (const auto* object : model.objects) {
-        retain_config(object->config);
-        for (const auto& range : object->layer_config_ranges) retain_config(range.second);
-        for (const auto* volume : object->volumes) {
-            retain_config(volume->config);
-            for (int slot : volume->get_extruders()) retain(slot);
-        }
+    collect_filament_assignments(object.config, slots);
+    for (const auto& range : object.layer_config_ranges) collect_filament_assignments(range.second, slots);
+    for (const auto* volume : object.volumes) {
+        collect_filament_assignments(volume->config, slots);
+        for (int slot : volume->get_extruders()) if (slot > 0) slots.insert(size_t(slot - 1));
     }
-    for (const auto& plate : model.plates_custom_gcodes)
-        for (const auto& code : plate.second.gcodes)
-            if (code.type == CustomGCode::Type::ToolChange || code.type == CustomGCode::Type::ColorChange)
-                retain(code.extruder);
-    for (const auto* plate : plates) if (plate) retain_config(*plate);
     return slots;
 }
 
-// Honor suites bind six physical nozzle identities. Only the people suite
-// removes unused old recipes when the caller supplies a complete reference
-// snapshot. Missing context conservatively preserves recipes, as do pet suites.
-// All changes remain staged for the caller's atomic undo transaction.
+inline void collect_tool_change_filaments(const CustomGCode::Info& changes, std::set<size_t>& slots)
+{
+    for (const auto& code : changes.gcodes)
+        if ((code.type == CustomGCode::Type::ToolChange || code.type == CustomGCode::Type::ColorChange) &&
+            code.extruder > 0) slots.insert(size_t(code.extruder - 1));
+}
+
+// Print-order lists are ordering preferences. Explicit process assignments,
+// tool changes and painted leaves can actually use a material.
+inline std::set<size_t> honor_suite_referenced_slots(const Model& model,
+    const std::vector<const DynamicPrintConfig*>& plates = {},
+    const DynamicPrintConfig* project = nullptr)
+{
+    std::set<size_t> slots;
+    for (const auto* object : model.objects) {
+        auto referenced = object_filament_references(*object);
+        slots.merge(referenced);
+    }
+    for (const auto& plate : model.plates_custom_gcodes) collect_tool_change_filaments(plate.second, slots);
+    for (const auto* plate : plates) if (plate) collect_filament_assignments(*plate, slots);
+    if (project) collect_filament_assignments(*project, slots);
+    return slots;
+}
+
+// Both Honor suites use the same reference-aware cleanup. Missing project
+// context conservatively preserves existing recipes.
 inline bool stage_honor_physical_suite_import(const PresetBundle& live,
     const HonorFilamentSuite& suite, StagedColorPackImport& result, std::string& error,
     const std::set<size_t>* referenced_slots = nullptr)
@@ -687,6 +668,18 @@ inline bool stage_honor_physical_suite_import(const PresetBundle& live,
         return found == source.slots.end() ? std::string{} : found->preset;
     };
 
+    if (referenced_slots) {
+        std::vector<size_t> retained;
+        for (const size_t slot : *referenced_slots) {
+            if (slot >= live.filament_presets.size()) {
+                error = "工程中存在无效耗材引用，无法安全清理旧叠色配方";
+                return false;
+            }
+            if (live.is_mixed_filament(slot)) retained.push_back(slot);
+        }
+        if (!trim_unused_mixed_slots(*staged, retained, retained.size(), changes, error)) return false;
+    }
+
     auto staged_state = capture(*staged);
     auto bindings = collect_bindings(staged_state);
     while (std::find(bindings.begin(), bindings.end(), missing_slot) != bindings.end()) {
@@ -722,21 +715,6 @@ inline bool stage_honor_physical_suite_import(const PresetBundle& live,
         bindings = collect_bindings(staged_state);
     }
 
-    if (suite.id == "honor.people.six" && referenced_slots) {
-        auto retained = bindings;
-        for (size_t original : *referenced_slots) {
-            if (original >= live.filament_presets.size()) {
-                error = "工程中存在无效耗材引用，无法安全清理旧叠色配方；工程保持原状";
-                return false;
-            }
-            int shifted = int(original + 1);
-            for (const auto& change : changes) shifted = PrinterFilamentSlotRemap::remap(shifted, change);
-            if (staged->is_mixed_filament(size_t(shifted - 1))) retained.push_back(size_t(shifted - 1));
-        }
-        if (!trim_unused_mixed_slots(*staged, retained, retained.size(), changes, error)) return false;
-        staged_state = capture(*staged);
-    }
-
     auto& colors = staged->project_config.option<ConfigOptionStrings>("filament_colour")->values;
     auto& multi = staged->project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
     auto& types = staged->project_config.option<ConfigOptionStrings>("filament_colour_type")->values;
@@ -762,6 +740,7 @@ inline bool stage_honor_physical_suite_import(const PresetBundle& live,
             staged->project_config.set_key_value(key, new ConfigOptionInt(int(bindings[*support] + 1)));
     }
 
+    WorkbenchFilamentRecipes::refresh_mixed_colors(*staged);
     const auto imported = capture(*staged);
     if (!imported.ready || imported.physical_count < required ||
         !ProjectConfigRestore::validate(staged->project_config, staged->filament_presets, *staged, error) ||
@@ -793,7 +772,8 @@ inline bool stage_honor_physical_suite_import(const PresetBundle& live,
 }
 
 inline bool stage_workbench_color_pack_import(const PresetBundle& live,
-    const FilamentColorPack& pack, StagedColorPackImport& result, std::string& error)
+    const FilamentColorPack& pack, StagedColorPackImport& result, std::string& error,
+    const std::set<size_t>* project_references = nullptr)
 {
     result = {};
     if (!pack.valid_for_workbench_import()) {
@@ -814,11 +794,13 @@ inline bool stage_workbench_color_pack_import(const PresetBundle& live,
         const std::vector<WorkbenchFilamentSlot>& targets) {
         return nearest_replacement_slot(slot.color, targets);
     };
-    if (!import_color_pack(*staged, pack, changes, error, choose, &bindings, physical_capacity)) return false;
+    if (!import_color_pack(*staged, pack, changes, error, choose, &bindings, physical_capacity, project_references))
+        return false;
     const auto imported = capture(*staged);
     const size_t expected_physical = std::min(pack.colors.size(), physical_capacity);
-    if (!imported.ready || imported.physical_count != expected_physical ||
-        imported.mixed.size() != pack.colors.size() - expected_physical ||
+    if (!imported.ready || imported.physical_count < expected_physical ||
+        (!project_references && (imported.physical_count != expected_physical ||
+            imported.mixed.size() != pack.colors.size() - expected_physical)) ||
         bindings.size() != pack.colors.size() ||
         std::set<size_t>(bindings.begin(), bindings.end()).size() != bindings.size() ||
         !PrinterFilamentSlotRemap::validate(changes, live.filament_presets.size(), staged->filament_presets.size())) {

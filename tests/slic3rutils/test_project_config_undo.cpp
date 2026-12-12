@@ -3,6 +3,7 @@
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "slic3r/GUI/ProjectConfigRestore.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/WorkbenchImportSession.hpp"
+#include "slic3r/GUI/AI/ModelGeneration/HonorSuiteMix.hpp"
 #include "local_print_recipe_fixture.hpp"
 
 using namespace Slic3r;
@@ -110,6 +111,47 @@ TEST_CASE("failed newest import rollback preserves earlier undo history without 
     CHECK_FALSE(steps.back().is_topmost_captured());
     CHECK_FALSE(UndoRedo::detail::has_redo_action(steps, active));
     CHECK(UndoRedo::detail::has_redo_action(steps, 10));
+}
+
+TEST_CASE("Honor mixing settles with its workbench import",
+          "[ProjectConfigUndo][ExternalModelImport]")
+{
+    using GUI::WorkbenchImportPhase;
+    using GUI::WorkbenchImportSession;
+    using GUI::WorkbenchProjectImportResolution;
+    const int completion = GENERATE(0, 1, 2);
+    CAPTURE(completion);
+    WorkbenchImportSession session;
+    auto mix = std::make_shared<GUI::HonorSuiteMix>();
+    bool current = true;
+    bool published = false;
+    std::vector<bool> accepted;
+    session.set_honor_mix(mix, [&] { return current; }, [&](bool accept) {
+        CHECK(published == accept);
+        accepted.push_back(accept);
+    });
+    CHECK(session.honor_mix() == mix);
+    CHECK(session.honor_mix_current());
+    std::string error;
+    if (completion == 0) {
+        current = false;
+        CHECK_FALSE(session.honor_mix_current());
+        REQUIRE(session.cancel());
+        REQUIRE_FALSE(session.advance(WorkbenchImportPhase::Committing));
+    } else {
+        REQUIRE(session.advance(WorkbenchImportPhase::Committing));
+        session.set_project_completion([&](WorkbenchProjectImportResolution resolution, std::string&) {
+            if (resolution == WorkbenchProjectImportResolution::Rollback) published = false;
+            return true;
+        });
+        published = true;
+    }
+    CHECK(accepted.empty());
+    REQUIRE(session.complete_project(completion == 2 ? WorkbenchProjectImportResolution::Accept :
+        WorkbenchProjectImportResolution::Rollback, error));
+    CHECK(accepted == std::vector<bool>{completion == 2});
+    REQUIRE(session.complete_project(WorkbenchProjectImportResolution::Rollback, error));
+    CHECK(accepted.size() == 1);
 }
 
 TEST_CASE("A workbench import settles the native project once the frame succeeds or fails", "[ProjectConfigUndo][ExternalModelImport]")
