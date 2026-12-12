@@ -1325,6 +1325,8 @@ def _style_preview_layers(
     palette_roles: Mapping[str, str] | None = None,
     custom_style: str = "",
     geometry_reference: bool = False,
+    *,
+    separate_lighting: bool = False,
 ) -> list[dict[str, str]]:
     canonical_style = LEGACY_STYLE_ALIASES.get(style, style)
     style_profile = (
@@ -1358,8 +1360,8 @@ def _style_preview_layers(
         _prompt_layer('common.inventory', 'COMMON_RULES.legacy_source_inventory', (prompt_rules.COMMON_RULES['legacy_source_inventory'])),
         _prompt_layer('legacy.subject_preservation', 'LEGACY_RULES.subject_preservation', (prompt_rules.LEGACY_RULES['subject_preservation'])),
         _prompt_layer('portrait.identity_geometry', 'PORTRAIT_RULES.identity_geometry', (_portrait_identity_geometry_direction())),
-        _prompt_layer('material.preview_colors', 'MATERIAL_RULES.legacy_preview_colors', (color_direction)),
-        _prompt_layer('common.geometry_lighting', 'COMMON_RULES.legacy_geometry_lighting', (prompt_rules.COMMON_RULES['legacy_geometry_lighting'] if geometry_reference else '')),
+        _prompt_layer('material.preview_colors', 'MATERIAL_RULES.legacy_preview_colors', '' if separate_lighting else color_direction),
+        _prompt_layer('common.geometry_lighting', 'COMMON_RULES.legacy_geometry_lighting', prompt_rules.COMMON_RULES['legacy_geometry_lighting'] if geometry_reference and not separate_lighting else ''),
         _prompt_layer('portrait.no_photo_overlay', 'PORTRAIT_RULES.no_photo_overlay', (prompt_rules.PORTRAIT_RULES['no_photo_overlay'])),
     ]
 
@@ -1421,26 +1423,36 @@ def build_geometry_reference_prompt_layers(
                                         print_settings=print_settings, preprocessing_options=preprocessing_options)
     canonical = LEGACY_STYLE_ALIASES.get(style, style)
     lighting = _print_color_lighting(canonical) if apply_print_color_lighting and not policy["material_proxy"] else ""
+    # The image model checks for a clear, single portrait. Text alone is often missing on uploads.
+    portrait_candidate = bool(lighting and source_is_upload and canonical == "realistic" and not policy["specialized"])
     if policy["material_proxy"] and not policy["specialized"]:
         raise OpenAIPreprocessorError("Matte geometry mode requires an explicitly identified non-portrait subject.")
     if policy["specialized"]:
         layers = _nonportrait_creation_layers(instruction, style, custom_style, policy)
     else:
-        layers = _style_preview_layers(instruction, (), style, custom_style=custom_style, geometry_reference=True)
+        layers = _style_preview_layers(instruction, (), style, custom_style=custom_style,
+                                       geometry_reference=True, separate_lighting=portrait_candidate)
         layers.append(_prompt_layer("portrait.surface", "PORTRAIT_RULES.surface",
                                     prompt_rules.PORTRAIT_RULES["surface"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
+        layers.append(_prompt_layer("portrait.surface_lighting", "PORTRAIT_RULES.surface_lighting",
+                                    prompt_rules.PORTRAIT_RULES["surface_lighting"]
+                                    if canonical in IDENTITY_FIRST_PORTRAIT_STYLES and not portrait_candidate else ""))
+        layers.append(_prompt_layer("portrait.complexion", "PORTRAIT_RULES.complexion",
+                                    prompt_rules.PORTRAIT_RULES["complexion"] if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
         layers.append(_prompt_layer("portrait.source_lighting", "PORTRAIT_RULES.source_lighting",
                                     prompt_rules.PORTRAIT_RULES["source_lighting"]
                                     if not lighting and canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""))
-        layers.append(_prompt_layer("material.unrestricted", "MATERIAL_RULES.unrestricted_creation",
-                                    prompt_rules.MATERIAL_RULES["unrestricted_creation"]))
+        material = "intrinsic_colors" if portrait_candidate else "unrestricted_creation"
+        layers.append(_prompt_layer("material.unrestricted", f"MATERIAL_RULES.{material}",
+                                    prompt_rules.MATERIAL_RULES[material]))
         layers.append(_prompt_layer("style.sculpture_tonal", "MATERIAL_RULES.sculpture_tonal",
                                     prompt_rules.MATERIAL_RULES["sculpture_tonal"] if canonical == "sculpture" else ""))
-    layers.append(_prompt_layer("common.print_color_lighting", "COMMON_RULES.print_color_lighting", lighting))
-    face_base_color = prompt_rules.PORTRAIT_RULES["face_base_color"] if (
-        lighting and source_is_upload and canonical == "realistic" and not policy["specialized"]
-    ) else ""
-    layers.append(_prompt_layer("portrait.face_base_color", "PORTRAIT_RULES.face_base_color", face_base_color))
+    if portrait_candidate:
+        portrait_lighting = prompt_rules.PORTRAIT_RULES["material_base_color"].format(
+            general_lighting=lighting.strip())
+        layers.append(_prompt_layer("portrait.material_base_color", "PORTRAIT_RULES.material_base_color", portrait_lighting))
+    else:
+        layers.append(_prompt_layer("common.print_color_lighting", "COMMON_RULES.print_color_lighting", lighting))
     return layers
 
 
@@ -1515,7 +1527,8 @@ def _unrestricted_creation_prompt(
     )
     canonical = LEGACY_STYLE_ALIASES.get(style, style)
     portrait_surface = (
-        prompt_rules.PORTRAIT_RULES['surface']
+        prompt_rules.PORTRAIT_RULES['surface'] + prompt_rules.PORTRAIT_RULES['surface_lighting']
+        + prompt_rules.PORTRAIT_RULES['complexion']
         if canonical in IDENTITY_FIRST_PORTRAIT_STYLES else ""
     )
     return prompt + portrait_surface + (

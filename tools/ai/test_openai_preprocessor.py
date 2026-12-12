@@ -243,7 +243,11 @@ class StylePreviewPromptTests(unittest.TestCase):
                     self.assertIn("locked facial geometry", prompt)
                     self.assertIn("moles, freckles and deliberate makeup", prompt)
                     self.assertIn("lip edge", prompt)
-                    self.assertIn("neutral white-balanced", prompt)
+                    if builder is preprocessor.build_geometry_reference_prompt and style == "realistic":
+                        self.assertIn("unlit material base-color", prompt)
+                        self.assertNotIn("gentle shading to read facial planes", prompt)
+                    else:
+                        self.assertIn("neutral white-balanced", prompt)
                     self.assertIn("face, ears, neck and visible hands", prompt)
                     self.assertIn("never average their faces", prompt)
                     self.assertIn("no printer color palette or color-count limit", prompt)
@@ -269,14 +273,16 @@ class StylePreviewPromptTests(unittest.TestCase):
                     self.assertIn("Do not copy source-background shadows, gray halos", prompt)
                     self.assertNotIn("protected face is allowed and preferred to remain unchanged", prompt)
 
-    def test_geometry_reference_keeps_continuous_tone_without_selected_filament_colors(self):
+    def test_uploaded_portrait_keeps_material_gradients_without_painted_shading(self):
         prompt = preprocessor.build_geometry_reference_prompt(
             "preserve this person's identity",
             "realistic",
         )
 
-        self.assertIn("continuous tonal modeling", prompt)
-        self.assertIn("soft broad diffuse", prompt)
+        self.assertNotIn("continuous tonal modeling", prompt)
+        self.assertNotIn("soft broad diffuse", prompt)
+        self.assertNotIn("gentle shading to read facial planes", prompt)
+        self.assertIn("unlit material base-color", prompt)
         self.assertIn("geometry reference", prompt)
         self.assertNotIn("selected filament palette is applied later", prompt)
         self.assertIn("Preserve natural colors, continuous gradients", prompt)
@@ -974,7 +980,8 @@ class ExactImageEditTests(unittest.TestCase):
         self.assertEqual(result, destination)
         self.assertEqual(edit.call_args.kwargs.get("background"), "opaque")
         self.assertIn("IDENTITY-FIRST PORTRAIT LOCK", edit.call_args.args[1])
-        self.assertIn("continuous tonal modeling", edit.call_args.args[1])
+        self.assertIn("unlit material base-color", edit.call_args.args[1])
+        self.assertNotIn("continuous tonal modeling", edit.call_args.args[1])
         for color in ("#FFFFFF", "#111111", "#F0C8AA", "#315B48"):
             self.assertNotIn(color, edit.call_args.args[1])
         self.assertIn("There is no printer color palette or color-count limit", edit.call_args.args[1])
