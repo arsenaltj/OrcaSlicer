@@ -1,5 +1,7 @@
 # SOURCE-SUPPORT-EXECUTION｜实体槽与叠色执行域（2026-12-11）
 
+R-SDK-SOURCE-READBACK-DOMAIN-003 fix1：r4真实slice在Native回读后失败；统计和预览move已是logical filament域，SDK二次按tool逆映是源缺陷。统一生产helper保逻辑ID，严核direct/已验证物理闭包/唯一绑定/CoreRouting双向一致，实际G-code物理T不变。旧001/002及r4失败保留；主机helper、原125/296与新SDK制品/目标制造分列，待独立review→QA→新source构建/审批/运行。
+
 R-SDK-SUPPORT-INHERIT-002 round1：v2完整supportRoutes两字段各自可null/current（Native0），direct ID0仍Native1；完整库存仍要求显式对象，旧原域/v1门禁保留。prepare/配置/plan指纹与actual evidence绑定相同routes。主机生产helper与Native选项验证、完整装配链接及实际SDK/runtime分别记录，待独立review→QA。
 
 关联 task-20261211-source-support-execution-palette，自63712ce保原3MF逻辑/paint/配方，按桌面六实体与虚拟混色分别计数；v2保全部确认实体库存，显式supportRoutes，原3direct+2mixed可执行为6direct+2mixed。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。主机生产函数与定向TU验证、完整SDK构建/实际C ABI切片/目标设备分列；独立review→QA→冻结后协调者正式构建，尚无原件制造通过结论。

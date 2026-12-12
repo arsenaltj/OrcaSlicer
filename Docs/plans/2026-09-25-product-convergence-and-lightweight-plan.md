@@ -1,5 +1,7 @@
 # 源材料支撑执行域（2026-12-11）
 
+R-SDK-SOURCE-READBACK-DOMAIN-003初反馈round0→fix1：实际r4第10调用slice报SOURCE_PLAN_ACTUAL_TOOL_UNBOUND，源码证明Native统计/move已逻辑域，engine两次消费却又按physical tool逆映。修复由统一生产helper在原域保留ID并核direct/Print physical closure/唯一实体绑定/CoreRouting，不改工具期望、Native温度映射或G-code物理T。task-20261211-source-support-execution-palette同worktree；原001/002关闭和d67旧制品审批仅限原字节保留，新提交需独立review/QA、新source增量构建身份与shipping审批后再隔离目标运行。r4没有offending ID观测，7/tool5只作为源码反例，不冒真实新slice/usage通过。
+
 R-SDK-SUPPORT-INHERIT-002 round1补桌面body/interface独立current：v2显式两字段对象内null映射Native0，direct0映射Native1，extras不接受缺整体对象。保001原域保护与全部实体/叠色；plan/config/指纹和actual evidence均绑定routes。主机helper、Native选项/装配编译、完整链接/SDK/runtime分别验；源码修后重新独立review→QA再构建，不以子集自测冒完成。
 
 用户实际失败MATERIAL_ROUTE_OUT_OF_RANGE与“参考桌面端，实体槽位与叠色逻辑”由关联task-20261211-source-support-execution-palette处理。保原五逻辑与paint，确认库存六实体与两虚拟混色各保身份；显式v2执行域及supportRoutes闭合预设/温度/flush/恢复/usage/ORCAPV，禁止按物理tool猜逻辑ID。[契约](../../docs/mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。生产函数主机测试与TU、完整新SDK编译、真实C ABI切片、用户原件真机分别验证；Mobile配套与新runtime审批由父流协调，旧失败历史不清零。

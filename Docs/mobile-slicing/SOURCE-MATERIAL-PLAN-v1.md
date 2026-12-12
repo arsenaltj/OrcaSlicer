@@ -265,3 +265,24 @@ subsequent execution requests. Consumers must not replace actual Native readback
 with plan bytes or ignore difference keys. Host type tests, translation-unit
 checks, exact target artifact execution and original-model G-code qualification
 are separate evidence.
+
+### Native G-code readback material identity
+
+Final Honor Forge G-code retains physical `Tn` commands. The Native
+`GCodeProcessor` decodes those commands through Core routing before it records
+usage or preview moves. Its historical `total_volumes_per_extruder` keys and
+`MoveVertex::extruder_id` therefore contain logical filament IDs, including
+v2 direct execution IDs such as material7 on physical tool5. SDK consumers must
+not invert either result a second time using `physicalBindings.tool`.
+
+The SDK uses one readback-domain validator for statistics and extrusion moves:
+the logical ID must have a unique direct physical binding and belong to the
+validated Print plan's physical component closure. Honor routing must agree
+with that binding in both directions. Virtual mixtures cannot appear as direct
+readback outputs; their actual components retain their own IDs. Present but
+unused inventory cannot become a planned output merely because it is bound.
+Unknown IDs, invalid bindings and nonfinite/negative volumes remain errors.
+The preview keeps the Native logical ID, while route evidence obtains the
+physical tool from its checked binding. The evidence-source label describing
+physical-tool readback refers to the G-code input, not a second physical ID
+domain in the resulting statistics. Ordinary non-source behavior is preserved.

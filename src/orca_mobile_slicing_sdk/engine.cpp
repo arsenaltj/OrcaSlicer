@@ -9,6 +9,7 @@
 #include "material_variant_layout.hpp"
 #include "source_material_plan_contract.hpp"
 #include "source_execution_config.hpp"
+#include "source_readback_domain.hpp"
 #include "material_selector_domain.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Exception.hpp"
@@ -415,16 +416,14 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     }
     std::vector<unsigned int> activeMaterialIds;
     const bool sourcePlan=detail::source_plan_execution(request);
+    const auto logicalMaterials=print.extruders(true);
+    const auto routing=physicalToolReadback?Slic3r::HonorForgeToolRouting::from_config(print.config()):Slic3r::HonorForgeToolRouting::Routing();
+    const detail::SourceReadbackDomain readbackDomain(sourcePlan,
+        sourcePlan?actualMaterialEvidence.at(request.at("sourceMaterialPlanVersion")==2?"executionMaterials":"logicalMaterials"):Json(),
+        sourcePlan?actualMaterialEvidence.at("physicalBindings"):Json(),logicalMaterials,physicalToolReadback?&routing:nullptr);
     std::map<unsigned int,double> physicalUsage;
     for(const auto& usage:gcode.print_statistics.total_volumes_per_extruder){
-        if(sourcePlan && (!std::isfinite(usage.second) || usage.second<0))throw std::runtime_error("SOURCE_PLAN_ACTUAL_USAGE_INVALID");
-        unsigned int id=usage.first;
-        if(sourcePlan && physicalToolReadback){
-            const auto& bindings=actualMaterialEvidence.at("physicalBindings");
-            const auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& row){return row.at("tool")==id;});
-            if(binding==bindings.end())throw std::runtime_error("SOURCE_PLAN_ACTUAL_TOOL_UNBOUND");
-            id=binding->at("materialId").get<unsigned int>();
-        }
+        const unsigned int id=unsigned(readbackDomain.usage_id(usage.first,usage.second));
         physicalUsage[id]+=usage.second;
     }
     for(const auto& usage:physicalUsage)
@@ -446,7 +445,6 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
                 {"family",material->at("family")},{"color",binding->at("color")},{"purpose",binding->at("purpose")}});
         }
     }
-    const auto logicalMaterials=print.extruders(true);
     auto plannedMaterials=logicalMaterials;
     if(sourcePlan){
         const auto closure=detail::source_physical_closure(actualMaterialEvidence.at(request.value("sourceMaterialPlanVersion",0)==2?"executionMaterials":"logicalMaterials"),logicalMaterials);
@@ -455,16 +453,10 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
     for(const auto actual:activeMaterialIds)
         if(std::find(plannedMaterials.begin(),plannedMaterials.end(),actual)==plannedMaterials.end())
             throw std::runtime_error("UNPLANNED_EXTRUSION_MATERIAL:Actual output uses a logical material absent from the validated Print plan");
-    if(sourcePlan && physicalToolReadback){
-        // ORCAPV colors are source logical palette indices. The final G-code
-        // remains physical Tn, and all usage evidence above remains readback.
-        for(auto& move:gcode.moves)if(move.type==Slic3r::EMoveType::Extrude){
-            const auto& bindings=actualMaterialEvidence.at("physicalBindings");
-            const auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& row){return row.at("tool")==move.extruder_id;});
-            if(binding==bindings.end())throw std::runtime_error("SOURCE_PLAN_PREVIEW_TOOL_UNBOUND");
-            move.extruder_id=binding->at("materialId").get<unsigned char>();
-        }
-    }
+    // Native preview moves already carry the same logical filament domain as
+    // usage. Preserve IDs and validate the same direct/plan/binding constraints.
+    for(const auto& move:gcode.moves)if(move.type==Slic3r::EMoveType::Extrude)
+        readbackDomain.material_id(move.extruder_id);
     Json preview=write_preview(gcode,previewPartial.u8string());
     budget.check();
     commit_file(stdfs::u8path(generated),gcodeFinal);
