@@ -29,7 +29,7 @@ int main()
     physical.set_key_value("support_filament",new ConfigOptionInt(6));
     const std::vector<std::string> keys{"filament_density","nozzle_temperature"};
     const SourcePlanJson routes{{"bodyMaterialId",7},{"interfaceMaterialId",0}};
-    auto output=source_execution_config(original,physical,logical,execution,rows,keys,routes,2);
+    auto output=source_execution_config(original,physical,logical,execution,rows,keys,routes,2,bindings);
     check(output.option<ConfigOptionFloats>("filament_density")->values==std::vector<double>({1.1,1.2,1.3,1.2,1.3,1.4,1.5,1.6}));
     check(output.option<ConfigOptionInts>("nozzle_temperature")->values==std::vector<int>({201,202,203,202,203,204,205,206}));
     check(output.option<ConfigOptionInts>("filament_map")->values==std::vector<int>({1,2,3,2,3,4,5,6}));
@@ -42,7 +42,7 @@ int main()
       for(const auto& body:SourcePlanJson::array({nullptr,0}))
         for(const auto& interface:SourcePlanJson::array({nullptr,7})){
           const SourcePlanJson r{{"bodyMaterialId",body},{"interfaceMaterialId",interface}};
-          auto configured=source_execution_config(original,physical,logical,execution,rows,keys,r,2);
+          auto configured=source_execution_config(original,physical,logical,execution,rows,keys,r,2,bindings);
           check(configured.option<ConfigOptionInt>("support_filament")->value==(body.is_null()?0:1));
           check(configured.option<ConfigOptionInt>("support_interface_filament")->value==(interface.is_null()?0:8));
           check(configured.option<ConfigOptionBool>("enable_support")->value==enabled);
@@ -67,7 +67,7 @@ int main()
     for(const auto& key:output.keys()){restore_typed_option(*restored.option(key,true),output.option(key)->serialize());check(*restored.option(key)==*output.option(key));}
     for(int variant=0;variant<4;++variant){bool denied=false;try{
         auto r=routes;if(variant==0)r=nullptr;if(variant==1)r["bodyMaterialId"]=3;if(variant==2)r["bodyMaterialId"]=8;
-        source_execution_config(original,physical,logical,execution,rows,keys,r,variant==3?1:2);
+        source_execution_config(original,physical,logical,execution,rows,keys,r,variant==3?1:2,bindings);
     }catch(const std::exception&){denied=true;}check(denied);}
     auto direct=SourcePlanJson(bindings.begin(),bindings.begin()+3);
     const auto plain=source_execution_materials(logical,direct,1);check(plain==logical);
@@ -75,12 +75,17 @@ int main()
     physical.set_key_value("nozzle_temperature",new ConfigOptionInts({201,202,203}));
     physical.set_key_value("support_filament",new ConfigOptionInt(0));
     physical.set_key_value("support_interface_filament",new ConfigOptionInt(0));
-    auto noSupport=source_execution_config(original,physical,logical,plain,{{0,0},{1,1},{2,2}},keys,nullptr,1);
+    auto noSupport=source_execution_config(original,physical,logical,plain,{{0,0},{1,1},{2,2}},keys,nullptr,1,direct);
     check(noSupport.option<ConfigOptionFloats>("filament_density")->size()==5);
     check(noSupport.option<ConfigOptionInt>("support_filament")->value==0);
+    direct[2]["purpose"]="support";
+    const auto legacySupport=source_execution_materials(logical,direct,1);
+    auto supportOutput=source_execution_config(original,physical,logical,legacySupport,{{0,0},{1,1},{2,2}},keys,nullptr,1,direct);
+    check(supportOutput.option<ConfigOptionInt>("support_filament")->value==3);
+    check(supportOutput.option<ConfigOptionInt>("support_interface_filament")->value==3);
     bool v1RoutesDenied=false;
     try{source_execution_config(original,physical,logical,plain,{{0,0},{1,1},{2,2}},keys,
-        {{"bodyMaterialId",nullptr},{"interfaceMaterialId",nullptr}},1);}
+        {{"bodyMaterialId",nullptr},{"interfaceMaterialId",nullptr}},1,direct);}
     catch(const std::runtime_error& e){v1RoutesDenied=std::string(e.what())=="SOURCE_PLAN_SUPPORT_VERSION_REQUIRED";}
     check(v1RoutesDenied);
     std::cout<<checks<<" actual Native option/recipe/flush/routing/typed replay checks passed; no slice executed\n";

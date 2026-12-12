@@ -29,6 +29,20 @@ int main(int argc,char** argv)
     SourcePlanJson bindings=SourcePlanJson::array();
     for(size_t id=0;id<3;++id)bindings.push_back({{"materialId",id},{"slot",id},{"tool",id},{"color",colors[id]},{"purpose","model"}});
     check(source_execution_materials(plan,bindings,1)==plan);
+    auto legacySupport=bindings;legacySupport[2]["purpose"]="support";
+    check(source_execution_materials(plan,legacySupport,1)==plan);
+    bool v2LegacyDenied=false;try{source_execution_materials(plan,legacySupport,2);}catch(const std::runtime_error&){v2LegacyDenied=true;}check(v2LegacyDenied);
+    check(source_plan_version(SourcePlanJson::object())==0);check(!source_plan_execution(SourcePlanJson::object()));
+    for(const auto& version:std::vector<SourcePlanJson>{1,2,uint64_t(1),uint64_t(2)}){
+        const SourcePlanJson request{{"sourceMaterialPlanVersion",version}};
+        check(source_plan_version(request)==version.get<int>());check(source_plan_execution(request));
+    }
+    for(const auto& version:std::vector<SourcePlanJson>{0,-1,3,1.0,2.0,1.5,2.5,true,false,"1","2",nullptr,
+            SourcePlanJson::array(),SourcePlanJson::object(),uint64_t(-1),int64_t(9223372036854775807LL),
+            std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()}){
+        bool denied=false;try{source_plan_version({{"sourceMaterialPlanVersion",version}});}
+        catch(const std::runtime_error& e){denied=std::string(e.what())=="SOURCE_MATERIAL_PLAN_VERSION_REQUIRED";}check(denied);
+    }
     auto expanded=bindings;
     for(size_t i=0;i<3;++i)expanded.push_back({{"materialId",5+i},{"slot",3+i},{"tool",3+i},{"color","#FFFFFF"},{"purpose",i==2?"support":"model"}});
     const auto execution=source_execution_materials(plan,expanded,2);

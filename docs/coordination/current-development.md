@@ -1,5 +1,7 @@
 # SOURCE-SUPPORT-EXECUTION｜实体槽与叠色执行域（2026-12-11）
 
+当前PR114兼容fix1：001同R114-V1-SUPPORT-001恢复v1 support目的及原逻辑ID双selector；002统一整数版本门禁，浮点2.0拒，ordinary缺字段不晋级。最新integration57ee已正式merge8656ab1，双方GUI/source事项保留。14/155/296/51主机检查通过；完整配置helper TU编译过而链接仍缺原38符号未执行。新source制品和新增v1公开CABI链待独立review/QA后构建验证；旧82e的145/6slice与61f九库资格仅限旧source/字节，不冒新源码已制造成功。
+
 R-SDK-SOURCE-READBACK-DOMAIN-003 fix1：r4真实slice在Native回读后失败；统计和预览move已是logical filament域，SDK二次按tool逆映是源缺陷。统一生产helper保逻辑ID，严核direct/已验证物理闭包/唯一绑定/CoreRouting双向一致，实际G-code物理T不变。旧001/002及r4失败保留；主机helper、原125/296与新SDK制品/目标制造分列，待独立review→QA→新source构建/审批/运行。
 
 R-SDK-SUPPORT-INHERIT-002 round1：v2完整supportRoutes两字段各自可null/current（Native0），direct ID0仍Native1；完整库存仍要求显式对象，旧原域/v1门禁保留。prepare/配置/plan指纹与actual evidence绑定相同routes。主机生产helper与Native选项验证、完整装配链接及实际SDK/runtime分别记录，待独立review→QA。

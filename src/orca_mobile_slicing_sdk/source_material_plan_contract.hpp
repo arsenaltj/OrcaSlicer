@@ -11,11 +11,19 @@
 
 namespace orca::mobile::slicing::detail {
 using SourcePlanJson = nlohmann::json;
-inline bool source_plan_execution(const SourcePlanJson& request)
+// Zero means the ordinary, non-source-plan path. A present version must be
+// an actual JSON integer, never a lossy conversion from float/bool/text.
+inline int source_plan_version(const SourcePlanJson& request)
 {
-    const auto version=request.value("sourceMaterialPlanVersion",0);
-    return version==1 || version==2;
+    if(!request.contains("sourceMaterialPlanVersion"))return 0;
+    const auto& version=request.at("sourceMaterialPlanVersion");
+    if(!version.is_number_integer() || (!version.is_number_unsigned() && version.get<int64_t>()<0))
+        throw std::runtime_error("SOURCE_MATERIAL_PLAN_VERSION_REQUIRED");
+    const auto value=version.get<uint64_t>();
+    if(value!=1 && value!=2)throw std::runtime_error("SOURCE_MATERIAL_PLAN_VERSION_REQUIRED");
+    return int(value);
 }
+inline bool source_plan_execution(const SourcePlanJson& request){return source_plan_version(request)!=0;}
 inline size_t source_plan_index(const SourcePlanJson& value,const char* error)
 {
     if(!value.is_number_integer() || (value.is_number_integer() && !value.is_number_unsigned() && value.get<int64_t>()<0))
@@ -105,7 +113,7 @@ inline SourcePlanJson source_execution_materials(const SourcePlanJson& logical,c
         const auto purpose=binding.at("purpose");
         if(purpose!="model" && purpose!="support")throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
         if(id<logical.size()){
-            if(logical.at(id).at("isMixed").get<bool>() || purpose!="model")throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+            if(logical.at(id).at("isMixed").get<bool>() || (version==2 && purpose!="model"))throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
         }else{
             if(version!=2)throw std::runtime_error("SOURCE_PLAN_SUPPORT_VERSION_REQUIRED");
             if(id>=32)throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");

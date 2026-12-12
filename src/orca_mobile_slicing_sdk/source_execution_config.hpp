@@ -4,13 +4,22 @@
 #include "libslic3r/FilamentFlushLayout.hpp"
 
 namespace orca::mobile::slicing::detail {
+inline void source_legacy_support_selectors(Slic3r::ConfigOptionInt& body,Slic3r::ConfigOptionInt& interface,
+    const SourcePlanJson& bindings,int version)
+{
+    if(version!=1)return;
+    for(const auto& binding:bindings)if(binding.at("purpose")=="support"){
+        const int selector=int(source_plan_index(binding.at("materialId"),"SOURCE_PLAN_PHYSICAL_BINDING_INVALID"))+1;
+        body.value=interface.value=selector;
+    }
+}
 // Shared producer implementation; testable against actual Native option types
 // without constructing a model or substituting a slicing engine.
 inline Slic3r::DynamicPrintConfig source_execution_config(
     const Slic3r::DynamicPrintConfig& original,const Slic3r::DynamicPrintConfig& physicalConfig,
     const SourcePlanJson& logical,const SourcePlanJson& execution,
     const std::map<size_t,size_t>& physicalRows,const std::vector<std::string>& filamentKeys,
-    const SourcePlanJson& supportRoutes,int version)
+    const SourcePlanJson& supportRoutes,int version,const SourcePlanJson& bindings)
 {
     using namespace Slic3r;
     const size_t count=logical.size(),executionCount=execution.size();
@@ -56,6 +65,12 @@ inline Slic3r::DynamicPrintConfig source_execution_config(
     normalize_filament_flush_layout(output.option<ConfigOptionFloats>("flush_volumes_matrix")->values,
         output.option<ConfigOptionFloats>("flush_multiplier")->values,output.option<ConfigOptionFloats>("flush_volumes_vector")->values,
         executionCount,output.option<ConfigOptionFloats>("nozzle_diameter")->size(),executionCount);
+    // prepare_color_config addresses its dense physical rows. Legacy v1
+    // support purpose instead selects the original source logical ID, even
+    // when binding order, slots or tools differ. Preserve the old last-row
+    // behavior for multiple explicitly selected support rows.
+    source_legacy_support_selectors(*output.option<ConfigOptionInt>("support_filament"),
+        *output.option<ConfigOptionInt>("support_interface_filament"),bindings,version);
     if(!supportRoutes.is_null()){
         if(version!=2)throw std::runtime_error("SOURCE_PLAN_SUPPORT_VERSION_REQUIRED");
         detail::validate_source_support_routes(supportRoutes,execution);

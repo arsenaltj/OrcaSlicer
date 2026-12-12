@@ -1,5 +1,7 @@
 # 源材料支撑执行域（2026-12-11）
 
+PR114-001／R114-V1-SUPPORT-001为同一兼容问题，本次fix1保v1原direct support目的及原materialId+1双selector；PR114-002 fix1统一严格JSON整数1/2版本，浮点2.0亦拒，缺字段ordinary不提升source，prepare仍显式版本。R114-MERGE-001通过正式merge57ee（8656ab1）保双方有效源任务与GUI事项。14真实Native选项/路由、155契约、296原域、51回读主机检查通过；完整配置helper仅TU编译通过，host完整链接仍缺原38符号未执行，不替代SDK制造。新合成public v1/reordered/tool5与版本边界输入待最终新source review→host QA→实际SDK构建/派生/审批→公开CABI验证。旧82e已有145/6slice及原九库61f批准仅适用82e，不借给本次新源码；用户原件/正式App/组合SDK未验，旧失败与001～003历史保留。
+
 R-SDK-SOURCE-READBACK-DOMAIN-003初反馈round0→fix1：实际r4第10调用slice报SOURCE_PLAN_ACTUAL_TOOL_UNBOUND，源码证明Native统计/move已逻辑域，engine两次消费却又按physical tool逆映。修复由统一生产helper在原域保留ID并核direct/Print physical closure/唯一实体绑定/CoreRouting，不改工具期望、Native温度映射或G-code物理T。task-20261211-source-support-execution-palette同worktree；原001/002关闭和d67旧制品审批仅限原字节保留，新提交需独立review/QA、新source增量构建身份与shipping审批后再隔离目标运行。r4没有offending ID观测，7/tool5只作为源码反例，不冒真实新slice/usage通过。
 
 R-SDK-SUPPORT-INHERIT-002 round1补桌面body/interface独立current：v2显式两字段对象内null映射Native0，direct0映射Native1，extras不接受缺整体对象。保001原域保护与全部实体/叠色；plan/config/指纹和actual evidence均绑定routes。主机helper、Native选项/装配编译、完整链接/SDK/runtime分别验；源码修后重新独立review→QA再构建，不以子集自测冒完成。

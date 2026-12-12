@@ -10,6 +10,26 @@ Existing v1 requests remain supported for the original source-only layout.
 Extras and explicit support routes require v2; old plan hashes/approvals cannot
 approve new SDK bytes or an expanded plan.
 
+An explicitly supplied `sourceMaterialPlanVersion` must be a JSON signed or
+unsigned integer with value 1 or 2. Floating point values (including `1.0` and
+`2.0`), fractions, booleans, strings, null and unsupported integers are rejected
+with `SOURCE_MATERIAL_PLAN_VERSION_REQUIRED` before source import/manufacturing.
+An ordinary request without the field remains outside the source-plan path;
+`prepareSourceMaterialPlan` still requires an explicit supported version.
+Preparation, replay, actual readback domain, evidence schema and preview domain
+all use that same validated integer.
+
+V1 retains its existing original-source direct `purpose:model|support`
+bindings. A support-purpose binding sets **both** Native support selectors to
+the original source `materialId + 1`, independently of binding array position,
+physical slot or tool. If several support rows are explicit, the last one
+retains the legacy choice. With no support row, existing selectors remain.
+V1 still rejects mixed physical bindings, extras and explicit supportRoutes;
+v2 keeps original direct bindings at purpose:model and routes independently.
+`source_plan_v1_support_public_fixtures.py` emits synthetic public-CABI cases for
+the legacy prepare/replay/validate/slice/tool regression; fixture generation or
+host helper checks are not a public SDK manufacturing result.
+
 Desktop semantics are authoritative: `WorkbenchPrinterFilaments.hpp` capture
 counts direct slots separately from mixed recipes; `stage_honor_physical_suite_import`
 retains all six suite physical nozzle identities, including duplicate white,

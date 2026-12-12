@@ -28,9 +28,9 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
 #ifndef ORCA_MOBILE_REAL_TRIANGULATION
     throw std::runtime_error("SOURCE_MATERIAL_PLAN_REAL_TRIANGULATION_REQUIRED");
 #endif
-    if(!detail::source_plan_execution(request))
+    const int version=detail::source_plan_version(request);
+    if(!version)
         throw std::runtime_error("SOURCE_MATERIAL_PLAN_VERSION_REQUIRED");
-    const int version=request.at("sourceMaterialPlanVersion").get<int>();
     const auto format=source.metadata.value("sourceFormat",std::string());
     if(format!=".3mf"
 #ifdef ORCA_MOBILE_TEXTURE_IMPORT
@@ -153,7 +153,7 @@ Json prepare_source_material_plan(const LoadedProject& source,const Json& reques
         }
     }
     const auto output=detail::source_execution_config(original,physicalConfig,logical,execution,physicalRows,
-        Preset::filament_options(),request.value("supportRoutes",Json()),version);
+        Preset::filament_options(),request.value("supportRoutes",Json()),version,bindings);
     auto resolved=physical.at("resolvedMaterialPresets");
     for(auto& row:resolved)row["materialId"]=bindings.at(row.at("materialId").get<size_t>()).at("materialId");
     const Json global=request.value("globalSnapshot",Json::object());
