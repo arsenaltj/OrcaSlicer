@@ -87,6 +87,49 @@ TEST_CASE("Honor Forge slices extrusion on all six physical tools", "[MultiFilam
     CHECK(extruding_tools == std::set<int>{0, 1, 2, 3, 4, 5});
 }
 
+TEST_CASE("Honor Forge slices a virtual model color on its two component toolheads", "[MultiFilament][HonorForge][MixedFilament]")
+{
+    const auto profiles = boost::filesystem::path(TEST_DATA_DIR).parent_path().parent_path() / "resources/profiles";
+    PresetBundle library, vendor;
+    library.load_vendor_configs_from_json(profiles.string(), PresetBundle::ORCA_FILAMENT_LIBRARY,
+        PresetBundle::LoadSystem, ForwardCompatibilitySubstitutionRule::EnableSilent);
+    vendor.load_vendor_configs_from_json(profiles.string(), "WonderMaker", PresetBundle::LoadSystem,
+        ForwardCompatibilitySubstitutionRule::EnableSilent, &library);
+    const auto* printer = vendor.printers.find_preset("Honor Forge 0.4 nozzle", false);
+    const auto* process = vendor.prints.find_preset("0.20mm Standard @Honor Forge", false);
+    REQUIRE(printer != nullptr);
+    REQUIRE(process != nullptr);
+    auto config = multifilament_config(7);
+    config.apply(printer->config);
+    config.apply(process->config);
+    config.set_deserialize_strict({{"filament_map_mode", "Manual"}, {"filament_map", "1,2,3,4,5,6,2"},
+        {"enable_prime_tower", "0"}, {"skirt_loops", "0"}, {"brim_type", "no_brim"},
+        {"filament_is_mixed", "0,0,0,0,0,0,1"}, {"filament_mixed_components", ";;;;;;2,5"},
+        {"filament_mixed_sublayer_ratios", ";;;;;;0.5,0.5"}, {"enable_mixed_color_sublayer", "0"},
+        {"support_filament", "6"}, {"support_interface_filament", "6"}});
+    size_flush_to_nozzles(config);
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides {{{"extruder", "7"}}};
+    Print print;
+    Model model;
+    init_print({make_cube(10, 10, 3)}, print, model, config, &overrides);
+    const auto output = gcode(print);
+    CHECK(print.get_slice_used_mixed_filaments() == std::vector<unsigned int>{6});
+    CHECK(print.get_slice_used_filaments(false) == std::vector<unsigned int>{1, 4});
+
+    int tool = -1;
+    std::set<int> extruding_tools;
+    GCodeReader reader;
+    reader.parse_buffer(output, [&](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        const std::string command(line.cmd());
+        if (command.size() > 1 && command[0] == 'T' && std::isdigit(static_cast<unsigned char>(command[1])))
+            tool = std::stoi(command.substr(1));
+        if (line.extruding(self)) extruding_tools.insert(tool);
+    });
+    CHECK(extruding_tools.count(1) == 1);
+    CHECK(extruding_tools.count(4) == 1);
+    CHECK(extruding_tools.count(6) == 0);
+}
+
 TEST_CASE("Restoring an automatic filament assignment invalidates cached toolpaths", "[MultiFilament][AutoMapRestore]")
 {
     auto config = multifilament_config(2, {

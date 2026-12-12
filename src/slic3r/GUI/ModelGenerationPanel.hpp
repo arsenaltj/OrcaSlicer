@@ -345,6 +345,7 @@ private:
     void queue_workbench_surface_refresh(bool barrier = false, Presentation::Dirty flags =
         Presentation::Dirty::Layout | Presentation::Dirty::Overlay | Presentation::Dirty::Viewport | Presentation::Dirty::Paint);
     void apply_workbench_snapshot();
+    void refresh_workbench_filament_rows(const PostGenerationWorkbenchState& snapshot);
     void commit_workbench_surface(Presentation::Dirty flags);
     Presentation::RefreshScheduler m_workbench_surface_refresh;
     Presentation::TaskScope m_workbench_evidence_scope;
@@ -375,6 +376,7 @@ private:
     AI::PrintablePaletteSnapshot m_workbench_project_palette;
     std::vector<AI::PhysicalFilamentChannel> m_workbench_project_channels;
     std::string m_workbench_filament_signature;
+    std::string m_workbench_filament_display_signature;
     std::optional<std::tuple<std::uint64_t, std::uint64_t, std::uint64_t, std::string, std::string, bool, bool>>
         m_workbench_round_base_color_key;
     std::string m_workbench_filament_layout;
@@ -409,7 +411,7 @@ private:
     bool request_beauty_color_gate(bool enter_after_success);
     bool request_workbench_filament_match(std::function<void(BeautyColorGateResult)> complete,
         std::function<void()> discard = {}, std::shared_ptr<WorkbenchImportSession> import = {});
-    bool finish_workbench_color_matching(const BeautyColorGateResult* match, WorkbenchImportPrepared prepared);
+    bool finish_workbench_color_matching(const BeautyColorGateResult* match, WorkbenchImportPrepared prepared, bool staged_honor_mix = false);
     void finish_beauty_color_gate(std::uint64_t request_id, std::uint64_t model_sequence,
                                   boost::filesystem::path source, BeautyColorGateIdentity identity,
                                   BeautyColorGateResult result);
@@ -420,9 +422,12 @@ private:
     bool beauty_session_has_changes() const;
     void complete_return_overview();
     void toggle_printer_filament_trial();
-    void apply_model_palette_to_filaments(std::function<void(bool)> complete = {});
+    bool warn_about_referenced_filaments(const std::set<size_t>& affected);
+    bool warn_about_filament_edit(size_t slot);
+    void apply_model_palette_to_filaments(std::function<void(bool)> complete = {},
+        std::shared_ptr<BeautyCandidateSnapshot> before_suite = {});
     bool apply_model_palette_to_filaments_prepared(const BeautyCandidateSnapshot& entry,
-        const std::shared_ptr<BeautyRestorePreparation>& prepared);
+        const std::shared_ptr<BeautyRestorePreparation>& prepared, std::shared_ptr<BeautyCandidateSnapshot> before_suite);
     void apply_workbench_printer_filaments_prepared(bool physical_only, bool continue_to_slice,
         const std::shared_ptr<BeautyCandidateSnapshot>& before, const std::shared_ptr<BeautyRestorePreparation>& prepared);
     std::shared_ptr<BeautyCandidateSnapshot> m_honor_suite_before;

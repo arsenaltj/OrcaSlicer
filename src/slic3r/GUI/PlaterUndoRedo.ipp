@@ -41,6 +41,16 @@ bool Plater::apply_printer_filament_config(const PresetBundle& staged, const std
 bool Plater::apply_printer_filament_config(const PresetBundle& staged,
     const std::vector<PrinterFilamentSlotRemap::Change>& changes, std::string& error)
 {
+    return commit_printer_filament_config(staged, changes, error, false);
+}
+
+bool Plater::commit_printer_filament_config(const PresetBundle& staged,
+    const std::vector<PrinterFilamentSlotRemap::Change>& changes, std::string& error, bool use_import_snapshot)
+{
+    if (!use_import_snapshot && !p->can_begin_project_config_change()) {
+        error = "Finish the current editing operation before applying colors.";
+        return false;
+    }
     auto& bundle = *wxGetApp().preset_bundle;
     if (!ProjectConfigRestore::validate(staged.project_config, staged.filament_presets, bundle, error)) return false;
     const size_t old_count = bundle.filament_presets.size(), count = staged.filament_presets.size();
@@ -55,24 +65,33 @@ bool Plater::apply_printer_filament_config(const PresetBundle& staged,
         plates.push_back(*get_partplate_list().get_plate(i)->config());
         for (const auto& change : changes) PrinterFilamentSlotRemap::plate_config(plates.back(), change);
     }
-    // Prepare references before the native snapshot; config, painting and plate
-    // routes are recorded by the same project action.
     const bool structural_edit = std::any_of(changes.begin(), changes.end(), [](const auto& change) {
         return !change.inserted.empty() || change.removed >= 0;
     });
-    if (structural_edit && staged.project_config == bundle.project_config && staged.filament_presets == bundle.filament_presets) {
-        // Shrinking then growing a draft can restore identical settings
-        // while model/paint references still change. Record a native model
-        // action even when there is no project-config delta to attach.
-        if (!p->can_begin_project_config_change()) {
-            error = "Finish the current editing operation before applying colors."; return false;
+    auto change = UndoRedo::ProjectConfigUndo::Change::capture(bundle.project_config, bundle.filament_presets,
+        staged.project_config, staged.filament_presets);
+    UndoRedo::ProjectConfigUndo::Prepared config;
+    ProjectConfigRestore::ColorCache cache;
+    if (change) {
+        config = {staged.project_config, staged.filament_presets, true};
+        cache = ProjectConfigRestore::prepare_cache(config.config, count);
+    }
+    // Workbench imports already own an Action that captures the previous model
+    // and plates. Attach the config delta to it before publishing the remap.
+    std::optional<TakeSnapshot> snapshot;
+    if (!use_import_snapshot && (change || structural_edit)) {
+        const size_t before = p->undo_redo_stack_main().active_snapshot_time();
+        snapshot.emplace(this, "Configure printer filaments");
+        if (p->undo_redo_stack_main().active_snapshot_time() == before) {
+            error = "Unable to record material references in the project history.";
+            return false;
         }
-        const size_t before = p->undo_redo_stack().active_snapshot_time();
-        TakeSnapshot snapshot(this, "Configure printer filaments");
-        if (p->undo_redo_stack().active_snapshot_time() == before) {
-            error = "Unable to record material references in the project history."; return false;
-        }
-    } else if (!apply_project_config(staged.project_config, staged.filament_presets, "Configure printer filaments", error)) return false;
+    }
+    if (change && !p->undo_redo_stack_main().record_project_config_change(std::move(change))) {
+        error = "Unable to record material settings in the project history.";
+        return false;
+    }
+    ProjectConfigRestore::commit(config, cache, bundle);
     PrinterFilamentSlotRemap::commit(model(), prepared);
     size_t current_count = old_count;
     for (const auto& change : changes) {
@@ -113,6 +132,28 @@ bool Plater::apply_printer_filament_config(const PresetBundle& staged,
     bundle.export_selections(*wxGetApp().app_config);
     update_project_dirty_from_presets();
     update();
+    return true;
+}
+
+bool Plater::replay_printer_filament_action(const UndoRedo::ActionSnapshotIdentity& action, bool redo, std::string& error)
+{
+    const auto& stack = undo_redo_stack_main();
+    const auto& snapshots = stack.snapshots();
+    const auto before = std::lower_bound(snapshots.begin(), snapshots.end(), UndoRedo::Snapshot(action.action_snapshot_time));
+    const size_t source = redo ? action.action_snapshot_time : action.active_snapshot_time;
+    const size_t target = redo ? action.active_snapshot_time : action.action_snapshot_time;
+    if (!action.valid() || !p->can_begin_project_config_change() || p->undo_redo_blocked_by_job() ||
+        get_view3D_canvas3D()->get_gizmos_manager().is_running() ||
+        stack.active_snapshot_time() != source || before == snapshots.end() ||
+        before->timestamp != action.action_snapshot_time || before->name != action.action_name ||
+        std::next(before) == snapshots.end() || std::next(before)->timestamp != action.active_snapshot_time) {
+        error = "准备页历史已变化，请先处理后续操作，再恢复此配色。";
+        return false;
+    }
+    if (!p->undo_redo_to(target) || stack.active_snapshot_time() != target) {
+        error = "无法恢复此次配色的工程耗材及槽位引用。";
+        return false;
+    }
     return true;
 }
 
@@ -352,7 +393,8 @@ bool Plater::capture_local_print_placement(ModelImportPlacement::Target& snapsho
 }
 
 bool Plater::commit_local_print_model(const ModelObject& object, const PresetBundle* staged,
-    size_t& index, std::string& error, UndoRedo::ActionSnapshotIdentity* import_snapshot)
+    size_t& index, std::string& error, UndoRedo::ActionSnapshotIdentity* import_snapshot,
+    const HonorSuiteMix* honor_mix)
 {
     if (!p->can_begin_project_config_change() || (!import_snapshot && p->undo_redo_stack_main().has_redo_snapshot()) ||
         is_background_process_slicing()) {
@@ -368,7 +410,7 @@ bool Plater::commit_local_print_model(const ModelObject& object, const PresetBun
     UndoRedo::ProjectConfigUndo::Prepared config;
     std::shared_ptr<const UndoRedo::ProjectConfigUndo::Change> change;
     ProjectConfigRestore::ColorCache cache;
-    if (staged) {
+    if (staged && !honor_mix) {
         if (!ProjectConfigRestore::validate(staged->project_config, staged->filament_presets, bundle, error)) return false;
         change = UndoRedo::ProjectConfigUndo::Change::capture(bundle.project_config, bundle.filament_presets,
             staged->project_config, staged->filament_presets);
@@ -390,10 +432,12 @@ bool Plater::commit_local_print_model(const ModelObject& object, const PresetBun
     if (import_snapshot) *import_snapshot = identity;
     try {
         SuppressSnapshots suppress(this);
+        if (honor_mix && !commit_printer_filament_config(*honor_mix->configuration, honor_mix->changes, error, true))
+            throw std::runtime_error(error);
         if (LocalPrintModelImport::adopt(model(), object, config, cache, bundle,
             [&] { return !change || p->undo_redo_stack().record_project_config_change(std::move(change)); }, index, error,
             [&](size_t imported) {
-                if (staged) {
+                if (staged && !honor_mix) {
                     get_partplate_list().set_filament_count(int(bundle.filament_presets.size()));
                     on_config_change(bundle.full_config());
                     on_filament_count_change(bundle.filament_presets.size());

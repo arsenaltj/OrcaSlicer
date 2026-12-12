@@ -63,11 +63,11 @@ add_library(orca_model_repair_core STATIC
  "${CMAKE_CURRENT_LIST_DIR}/../repair_core/translation.cpp")
 set_target_properties(orca_model_repair_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(orca_model_repair_core PUBLIC
- "${CMAKE_CURRENT_LIST_DIR}/../.." "${CMAKE_CURRENT_LIST_DIR}/../../../deps_src"
- "${CMAKE_CURRENT_LIST_DIR}/../../../deps_src/admesh"
- "${CMAKE_CURRENT_LIST_DIR}/../../../deps_src/clipper2/CPP/Clipper2Lib/include"
- "${CMAKE_CURRENT_LIST_DIR}/../../../deps_src/qhull/src"
- "${CMAKE_CURRENT_LIST_DIR}/../../../deps_src/libigl"
+ "${CMAKE_CURRENT_LIST_DIR}/../.." "${ORCA_DEPS_SOURCE}"
+ "${ORCA_DEPS_SOURCE}/admesh"
+ "${ORCA_DEPS_SOURCE}/clipper2/CPP/Clipper2Lib/include"
+ "${ORCA_DEPS_SOURCE}/qhull/src"
+ "${ORCA_DEPS_SOURCE}/libigl"
  "${CMAKE_CURRENT_BINARY_DIR}/generated"
  "${ORCA_MODEL_DEPENDENCY_ROOT}/eigen-src" "${ORCA_MODEL_DEPENDENCY_ROOT}/cereal-src/include"
  "${ORCA_MODEL_CGAL_INCLUDE}" ${repair_boost_headers})

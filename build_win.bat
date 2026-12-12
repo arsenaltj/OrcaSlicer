@@ -691,7 +691,7 @@ if "%pack_deps%" == "ON" (
     REM it writes an ordinary deflate zip, so fall back to that rather than
     REM failing on a machine that has everything it needs.
     set "zipper="
-    if exist "%WP%\tools\7z.dll" set "zipper=%WP%/tools/7z.exe a"
+    if exist "%ORCA_EXTERNAL_DEPS_ROOT%/tools/7z.dll" set "zipper=%ORCA_EXTERNAL_DEPS_ROOT%/tools/7z.exe a"
     if not defined zipper if exist "%SystemRoot%\System32\tar.exe" set "zipper=%SystemRoot%\System32\tar.exe -a -c -f"
     if not defined zipper (
         set "die_reason=No archiver. tools\7z.exe needs a 7z.dll, and this Windows has no System32\tar.exe."

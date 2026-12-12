@@ -1,3 +1,58 @@
+<a id="windows-648202-restore-paint"></a>
+
+# 648202｜Windows 恢复绘制
+
+在 `task/workbench-ai-color-mixing@8e009e977d` 实施。Windows 子类注册持有恢复绘制状态，窗口销毁时释放该状态。`WM_PAINT` 转发返回后，先确认仍是原控件和原注册，再清理像素缓存并更新 OpenGL 上下文。
+
+原生窗口回归在转发期间销毁控件。修复前回调仍清空退役缓存，修复后恢复绘制 10 项定向回归和 Windows Release 构建通过。完整生命周期套件受基线页面协调器接口不匹配阻塞。 [修复前](D:/TEST/artifacts/windows-648202-restore-paint/evidence/baseline-restore-capture.log) · [修复后](D:/TEST/artifacts/windows-648202-restore-paint/evidence/fixed-restore-capture.log) · [构建结果](../../.tmp/dev/logs/20261211-180107-430/result.json)
+
+问题单待用同构建符号定位 V1.0.5 崩溃，并在原测试机的切片准备和刀路预览页分别复测合盖唤醒。
+
+<a id="sdk-source-dependency-boundary-20261211"></a>
+
+# SDK 源码供给边界（2026-12-11）
+
+用户明确桌面仅 SDK 源码及正常构建入口，移动仅运行制品，不随交付构建依赖和过程文件。关联独立任务 task-20261211-sdk-source-dependency-boundary，精确基准 d0318a613eda2e800767af6ade54465e4ad12e2c。外部官方固定 Git/逐文件 SHA 与本地六文件补丁保持原输入身份，Windows 预置库及构建工具按需外置；源码只保配方、固定声明、补丁及必要许可证。[正常构建说明](../sdk-source-delivery.md)。
+
+PR112 本轮按用户要求正常合入最新目标 `ac75460b00859eff325f40700619a220db06890a`，合并 `9ced6ddfc57f` 保留双方计划及业务改动。审查条目 `PR112-001/002/003` 分别接通自动 CI/Flatpak 外部输入、两 CAD 容器当前 scripts 及源码 ZIP 的 Git 可执行位；Windows ARM64 只消费原固定架构输入，不再覆盖成未固定的 MSYS2 DLL。主机定向行为回归、真实锁准备和归档隔离校验证据留在任务制品；真实平台 CI、Unix 解压直接执行和合并后对应 SDK 编译须另记。旧 `c4a7` 完整构建不代表新组合。SDK 算法与移动运行制品不因这些接线修复而主动改动，远端业务差异按原提交保留。
+
+实际范围和状态以任务控制面为准。源码冻结后独立 review → QA，完整 Slicing 和受影响桌面平台编译分别列证据；不得以旧版源码实际编译或少量目标冒全平台通过。原制造/C ABI、原 SDK 工作区和所有已交付移动字节保持。
+
+---
+
+<a id="source-plan-config-replay-20261210"></a>
+
+# 源计划完整有效配置恢复（2026-12-10）
+
+用户2778诊断显示真实Native工程config与plan失配；原3MF source-only字段前8键与诊断精确吻合。关联任务task-20261210-source-plan-config-replay在独立2280241a基准修复producer完整快照与consumer原profile merge不闭合：执行域用实际具体ConfigOption恢复完整序列化，再由原source/recipe/geometry/显式override独立重算校验plan与完整config，不能删字段或重写读回。普通导入/局部更新语义保持；[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md#complete-effective-configuration-replay)同步。
+
+主机实际类型/TU验证、完整Native运行、正式ARM64制品与原件G-code分层记录；源码冻结后独立review与QA再正式组包摄入。没有模拟器或自动设备操作。原失败/仲裁历史保留，任务控制面为唯一进度源。
+
+---
+
+<a id="source-model-slicing-sdk-20261208"></a>
+
+# 源3MF混色与GLB普通切片（2026-12-08）
+
+用户要求参考桌面机制使两个原3MF/GLB正常切片。新关联任务task-20261208-source-model-slicing-sdk基于移动批准b1 SDK独立现场，保原3MF五逻辑/三实体+两mixed的配方/paint；新增Native source plan、global physical参数投影、实际G-code物理用量证据。GLB通过桌面Assimp世界变换和UV颜色采样，明确单位/配色误差与最终尺寸确认，不默认丢纹理或暗缩。契约见[Source material plan v1](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。
+
+工作顺序为唯一dev→独立review→第三QA；源码边界与TU检查、完整构建/正式derived composition制品批准、移动消费和两原件实机G-code分别验证。无未获授权的真实发送、打印、付费或部署。历史同家族修复/仲裁计数保留，当前完整目标未完成，以任务控制面为唯一进度源。
+
+---
+
+<a id="sdk-desktop-parity-20261203"></a>
+
+# SDK-DESKTOP-PARITY-001｜桌面切片 SDK 基础（2026-12-03）
+
+原生任务 `task-20261203-sdk-desktop-slicing-parity` 与移动任务 `task-20261203-mobile-full-slicing-sdk-integration` 为用户明确新增目标，基准 Native317ef838；各独立 worktree 单 writer。完整范围包括桌面实际能力→Core→C ABI→移动消费→对应平台/制造验证，不以 cap/schema、旧候选、编译或有限子集通过代替完成。
+
+工程维护入口：[能力族矩阵和增量契约](../../docs/mobile-slicing/DESKTOP-PARITY-v1.md)、[几何候选契约 v1](../mobile-slicing/GEOMETRY-CANDIDATES-v1.md)。配置状态继续复用原生 config/projectCommands，采用/撤销权威在移动日志；模型准备实现属于 Core；参数命令显式版本与预检/资源输入契约见同一矩阵，受控新 source producer 入口为 tools/sdk_parity/README.md。具体候选版本、稳定 finding、修复计数和进度只由[任务控制面](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)维护，本段不另建状态台账。
+
+验证口径：独立 review→不同第三 QA；词法 EXE、源码等价、单 TU 编译、完整链接、Core API、平台与制造分别记证据。旧 Windows SDK DLL/设备安装及旧保存/GLB、旧依赖受拒链约束保留。完整 NDK/Native/Gradle/大包须协调租约及双 8.5GiB/运行>3GiB、磁盘启动>=15GiB/运行严格>8GiB守卫；不复制旧 GO 或冒旧 producer ready。
+
+根授权窗口 2026-12-03 00:33:36—08:33:36 Asia/Shanghai，跨对话/Agent 全局<=10，每流至多一个活跃 review 或 QA；窗口不是完成证明。原 MAINLINE-BUGFIX 等历史目标/授权/阻塞保留，不作为本任务自动执行队列。
+---
+
 <a id="workspace-tabs-20261208"></a>
 
 # WORKSPACE-TABS｜工作台、切片与打印
@@ -224,7 +279,9 @@ Windows Release 构建及 8 项定向测试通过。四档 DPI 冷启动的实�
 
 **2026-12-12 验收结果。** Windows Release 基于 `741f644faa` 加本地候选完成构建，39 项定向 C++ 测试通过。同一运行树在独立实窗配置下完成 `TOWER-01` 至 `TOWER-05`。三盘新增第四盘后，撤销和重做均恢复逐盘塔位。首帧前取消和视口超时均完整恢复原 3 盘、5 对象、5 实例及其项目配置，原来源重试成功。双盘多色样本在原生撤销和交接超时回滚后保留 `(65, 202)` 与 `(92, 220)` mm 的手动塔位，两盘 140 层预览的 G-code 刀路与各自坐标相符。单盘摆放撤销与双盘成功交接后逐盘导出也通过。 [实窗报告](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/index.html) · [逐字段回读](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/comparison.json) · [刀路回读](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/toolpath-verification.json)
 
-构建的原生源码指纹为 `0358816b737b69b9507144b1e8730c120715b852ca076b7f48d518c3b24b3866`，运行 DLL SHA-256 为 `46c405b36e76e1e0be6950f6c2ca945f4397c7c410e22676033387c00856549f`。本节交付为本地候选，PR #111 的远端候选仍为 `741f644faa`。 [构建结果](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/build-result.json) · [运行树身份](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/runtime-state.json)
+构建的原生源码指纹为 `0358816b737b69b9507144b1e8730c120715b852ca076b7f48d518c3b24b3866`，运行 DLL SHA-256 为 `46c405b36e76e1e0be6950f6c2ca945f4397c7c410e22676033387c00856549f`。该证据对应同步团队最新基线前的本地候选。 [构建结果](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/build-result.json) · [运行树身份](../../.tmp/dev/evidence/slice-wipe-tower-restore-20261212/runtime-state.json)
+
+本轮按用户授权将本地修复 `8b0dae7324` 纳入 PR #111。团队基线 `57ee8082df` 已集成外部 3MF 原生按盘追加和荣耀套装叠色事务。冲突收口保留原生追加、耗材回滚及提交时的项目身份检查，复用继续以这次交接实际新增的对象为准。基线变化后的验证随同一 PR 记录。
 
 <a id="workbench-3mf-policy-20261208"></a>
 
@@ -237,6 +294,31 @@ Windows Release 构建及 8 项定向测试通过。四档 DPI 冷启动的实�
 第三方工程加载和主动选择第三方机型仍可能启用通用 Orca 适配器。打印页继续通过独立 Honor Forge 发现获取设备，确认换机后返回原盘重新切片。
 
 定向回归覆盖标记识别、盘组去重、涂色优先级和取消。双盘 Bambu 与无标记文件的追加、有效标记工程恢复、缺预设回退和虚拟打印机发现均有隔离实窗记录。 [本轮验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-3mf-policy-20261208/verification.md) · [隔离入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workspace-tabs-20261208/打开三页签隔离验证.cmd)
+
+<a id="workbench-ai-color-mixing"></a>
+
+## 工作台 AI 配色与荣耀套装叠色
+
+- 基线为 `f55ea0aa8db`，实现分支为 `task/workbench-ai-color-mixing`。工作台统一呈现自动推荐与手动改色，沿用历史色卡的原色分组和锁定信息。
+- 荣耀人物及萌宠套装在已应用的模型实体槽上生成叠色候选。保留语义与局部涂色。候选使用原生耗材槽号，经显式应用进入工程和切片。
+- Windows Release 和 186 项定向测试通过，覆盖旧色卡、耗材事务、双盘 3MF 和 Honor Forge 虚拟槽的实际刀路。萌宠样本实窗完成 5→8→5，应用后以桌面「打开工程」重开，恢复六实体槽和三条叠色配方。人物样本实窗测试覆盖近色回退，目标 10 色时实际使用 7 色。语义命中后的实窗效果和打印色差待补验。 [打印与颜色边界](../domain/printing-color-boundaries.md#荣耀套装叠色)
+
+- 配色导入、荣耀套装应用及实体耗材改色前核对切片盘引用。受影响的耗材或混色仍有引用时，提示对应盘与模型。解除引用后重试，移除多余的原生混色槽。等效配方继续复用，留存的配方槽号可随原生事务移动。
+- Windows Release 构建成功，342 项定向测试通过、1 项跳过。实窗核对了 AI 导入和实体改色的占用提示、解除引用后的 14→6、撤销重做与 3MF 回读。萌宠套装实窗 5→8→5，应用配方仅使用前五个实体槽，降色后释放引用可从 9 槽回到 6 槽。
+
+- 原色对照在左右视口内显示「当前模型」和「原贴图」，出入对照时使用相同的画布边界。对照期间收起模型信息和检查结果，退出时根据当前模型状态恢复。导入记录标明无原始颜色时停用对照。Windows 实窗覆盖历史栏收展、无原色 STL 和美颜返回。
+
+- PR #113 审查修复。荣耀套装确认「去切片」时，耗材配方和模型追加进入同一撤销记录。外部 3MF 的未编辑盘沿用源颜色，缺少或存在多个精确匹配时交给原生耗材映射确认。共用对象的实例按各盘使用的色卡拆分。
+
+<a id="external-3mf-workbench-handoff-20261210"></a>
+
+## 2026-12-10 外部 3MF 去切片沿用当前预设
+
+本次修复在 `task/external-3mf-workbench-handoff` 进行，基于 `task/upstream-backport-followups-20261205@1e3a3d071d8`。当前独立工作树负责 Plater 工作台导入、定向回归和维护文档。页面过渡开发在原分支接续。
+
+导入工作台的 3MF 通过「去切片」按原生外部模型规则追加到当前工程，保留几何、盘组、可读颜色及已保存的美颜涂色，使用当前打印机、工艺和耗材预设。带工程标记的样本和旧历史沿用同一交接，去切片时省去工程替换及自定义预设确认。桌面「打开工程」按原生规则恢复受支持的 Honor Forge 工程。
+
+Plater 在后台核验归档并准备模型，主线程完成追加，切片首帧事务使用本次导入的原生快照。Windows Release 构建及运行检查通过。22 项定向回归通过，覆盖双盘带标记和无标记 3MF、同色槽位与子面涂色，以及取消和首帧回滚。隔离主窗已载入带工程标记的双盘样本，实窗交接和另存回读待验证。 [构建回执](../../.tmp/dev/logs/20261210-173659-021/result.json) · [定向回归](../../.tmp/dev/logs/20261210-173446-527/cpp-tests.log)
 
 <a id="workbench-pr106-fixes-20261208"></a>
 

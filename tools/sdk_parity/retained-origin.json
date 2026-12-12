@@ -1,0 +1,78 @@
+{
+  "schema": "sdk-parity-retained-source-origin-v1",
+  "scope": "Tooling reuse only: no old GO, executor, build artifact or runtime qualification",
+  "files": [
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\v13_build_owner.py",
+      "path": "tools/sdk_parity/retained/v13_build_owner.py",
+      "bytes": 10581,
+      "sha256": "b5cdcec169bdc9bdf7a1b8df51b83a7f2c65afaa659786589303697fe9d38d1c",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\v13_build_domain.py",
+      "path": "tools/sdk_parity/retained/v13_build_domain.py",
+      "bytes": 14019,
+      "sha256": "504d77f697216e3c0a23dc6d127c7d38b976ada9353652910f97b4c32d12ece8",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\api_context.py",
+      "path": "tools/sdk_parity/retained/api_context.py",
+      "bytes": 19618,
+      "sha256": "b2901d841630cdf7399969df94b29854508b94b9be192040d1dd051657d17411",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\artifact_owner.py",
+      "path": "tools/sdk_parity/retained/artifact_owner.py",
+      "bytes": 18887,
+      "sha256": "e3350aadf9db8dbfed2f5ccb5c8ca6000a550a6c2e0b926376336bc14139993f",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\v13_profile.py",
+      "path": "tools/sdk_parity/retained/v13_profile.py",
+      "bytes": 19992,
+      "sha256": "65aad9b5c5a4bace8286867e587e7dea431718ce236f6ee6a39b0ce6d323e51a",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\artifacts\\task-20261124-v102-desktop-sdk-sync\\evidence\\b5f-clean-build-tools-v9\\kernel_job.py",
+      "path": "tools/sdk_parity/retained/kernel_job.py",
+      "bytes": 13664,
+      "sha256": "492b7ac00096aaa0c05164010b9cc19e7a6a3273689d2ae61917b387ef93950e",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\artifacts\\task-20261124-v102-desktop-sdk-sync\\evidence\\b5f-clean-build-tools-v9\\build_resources.py",
+      "path": "tools/sdk_parity/retained/build_resources.py",
+      "bytes": 2867,
+      "sha256": "db0b53eb89facac3f6551dfb0b2a8e141f13089ed00b2c040a76aac8ad637575",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\artifacts\\task-20261124-v102-desktop-sdk-sync\\evidence\\b5f-clean-build-tools-v9\\qa_owner_safety.py",
+      "path": "tools/sdk_parity/retained/qa_owner_safety.py",
+      "bytes": 1560,
+      "sha256": "7d79b97dd704949aa4b9869072b7408c9f9b3d9ac0c44536cdf3aa93cfe0fca6",
+      "transform": "none"
+    },
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\android_elf.py",
+      "path": "tools/sdk_parity/elf_identity.py",
+      "bytes": 8344,
+      "sha256": "8196e0f2b9b9549ba99dd8e3b757b9101083f3fff79542c4f09a703d55bc59d8",
+      "originalSha256": "1af3fb59a807982c770c59dbcf5433ec31bdfed1b73db5a53e6b8f61935a01f0",
+      "transform": "LF normalization and dependency import adapter.require -> policy.need; ELF algorithms unchanged"
+    },
+    {
+      "source": "D:\\Codex\\worktrees\\OrcaSlicer\\task-20261202-v13-sdk-producer\\tools\\sdk_candidate\\suspended_root.py",
+      "originalSha256": "c9b2202a950b7fc31c0239671c10335c1905a44f7418cc5a8509692b784ce2de",
+      "path": "tools/sdk_parity/retention.py",
+      "bytes": 1130,
+      "sha256": "aeeb146bfa900bf63aaa009bbcef6653fab1624705592ab9b6e555871c0e0450",
+      "transform": "Only mature hold_creator behavior reused; Event preallocated before Native and diagnostics/interrupt guarded in loop; outer finally independent from persist"
+    }
+  ]
+}

@@ -29,6 +29,7 @@
 #include "ModelOriginalSurfaceSampler.hpp"
 #include "ModelPreviewPalette.hpp"
 #include "ModelPreviewColorControls.hpp"
+#include "HonorSuiteMix.hpp"
 #include "WorkbenchRoundBasePreview.hpp"
 #include "ModelSemanticColoring.hpp"
 #include "PortraitColorBlockCache.hpp"
@@ -64,10 +65,10 @@
 #include <wx/stattext.h>
 #include <wx/timer.h>
 #include <wx/stdpaths.h>
-#include <wx/wupdlock.h>
 #include <wx/weakref.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <chrono>
@@ -163,28 +164,7 @@ public:
         auto* preview_sizer = new wxBoxSizer(wxVERTICAL);
         m_canvas = OpenGLManager::create_wxglcanvas(*m_preview_host);
         m_canvas->SetMinSize(wxSize(FromDIP(360), FromDIP(260)));
-        m_overlay_top = preview_sizer->AddSpacer(0);
-        m_comparison_header = new wxPanel(m_preview_host, wxID_ANY, wxDefaultPosition,
-            FromDIP(wxSize(-1, 30)), wxBORDER_NONE | wxCLIP_CHILDREN);
-        m_comparison_header->SetBackgroundColour(GetBackgroundColour());
-#ifdef __WXMSW__
-        m_comparison_header->SetDoubleBuffered(true);
-#endif
-        auto* comparison_labels = new wxBoxSizer(wxHORIZONTAL);
-        for (const auto& text : {_L("当前模型"), _L("原贴图")}) {
-            auto* label = new wxStaticText(m_comparison_header, wxID_ANY, text,
-                wxDefaultPosition, wxDefaultSize, wxALIGN_CENTER_HORIZONTAL | wxST_NO_AUTORESIZE);
-            label->SetFont(wxGetApp().bold_font());
-            label->SetForegroundColour(wxColour(220, 220, 224));
-            label->SetBackgroundColour(GetBackgroundColour());
-            comparison_labels->Add(label, 1, wxALIGN_CENTER_VERTICAL);
-            m_comparison_labels.push_back(label);
-        }
-        m_comparison_header->SetSizer(comparison_labels);
-        m_comparison_header->Hide();
-        preview_sizer->Add(m_comparison_header, 0, wxEXPAND);
         preview_sizer->Add(m_canvas, 1, wxEXPAND);
-        m_overlay_bottom = preview_sizer->AddSpacer(0);
         m_preview_host->SetSizer(preview_sizer);
         m_controls_scroll = new wxScrolledWindow(m_splitter, wxID_ANY, wxDefaultPosition, wxDefaultSize,
             wxVSCROLL | wxBORDER_NONE);
@@ -266,7 +246,9 @@ public:
             BOOST_LOG_TRIVIAL(info) << "AI color trial toggled: enabled=" << m_color_trial_enabled
                 << ", palette=" << m_trial_palette.size() << ", geometry_reloaded=false";
         };
+        m_color_trial->on_honor_mix_count = [this](int count) { request_honor_mix_preview(count); };
         m_color_trial->on_source_changed = [this](int previous, int next) {
+            if (previous != next) clear_honor_mix();
             if (!m_restoring_printer_input && previous == 1 && next != 1 &&
                 next != ModelPreviewColorControls::honor_suite_source)
                 restore_printer_filament_preview_source();
@@ -501,6 +483,7 @@ public:
         }
         clear();
         if (m_context && m_canvas) m_canvas->SetCurrent(*m_context);
+        for (auto& label : m_comparison_label_textures) label.reset();
         m_workbench_backdrop_geometry.reset();
         m_workbench_backdrop_shader.reset();
         m_navigator.reset();
@@ -1529,6 +1512,7 @@ public:
         m_has_model = true;
         m_restored_persisted_color_trial = prepared.color_trial.has_value();
         m_history_colors = std::move(prepared.history_colors);
+        clear_honor_mix();
         m_color_trial->load(m_trial_histogram, m_trial_palette, m_geometry_id,
             std::move(prepared.automatic_color_units), m_history_colors ? &*m_history_colors : nullptr,
             std::move(prepared.default_workbench_palette));
@@ -1702,6 +1686,7 @@ public:
         m_has_model = true;
         m_restored_persisted_color_trial = cached->restored_persisted_color_trial;
         m_history_colors = std::move(cached->history_colors);
+        clear_honor_mix();
         m_color_trial->load(m_trial_histogram, m_trial_palette, m_geometry_id,
             std::move(cached->automatic_color_units), m_history_colors ? &*m_history_colors : nullptr);
         const bool restored_initial = m_color_trial->set_initial_trial_snapshot(cached->initial_trial);
@@ -1797,6 +1782,7 @@ private:
         m_semantic_completion = {};
         publish_honor_suite_semantic_progress(false, 0, wxEmptyString,
             semantic_context, semantic_geometry);
+        clear_honor_mix();
         m_semantic_source.reset(); m_automatic_face_colors.clear(); m_automatic_subface_colors.clear();
         m_portrait_shapes.reset(); m_shapes_unlocked = false; m_leaf_editing.reset();
         m_manual_leaf_colors.clear(); m_manual_cell_colors.clear(); m_pending_leaf_edits=nullptr;
@@ -1906,19 +1892,6 @@ public:
         if (m_workbench_backdrop == backdrop) return;
         m_workbench_backdrop = backdrop;
         if (m_canvas) m_canvas->Refresh(false);
-    }
-
-    // Native GL dimensions, rendering and hit testing share this safe area.
-    // Reserving sibling controls changes layout, never the stored view/edit state.
-    void set_overlay_insets(int top, int bottom)
-    {
-        const wxSize top_size(0, std::max(0, top));
-        const wxSize bottom_size(0, std::max(0, bottom));
-        if (m_overlay_top->GetMinSize() == top_size && m_overlay_bottom->GetMinSize() == bottom_size) return;
-        m_overlay_top->SetMinSize(top_size);
-        m_overlay_bottom->SetMinSize(bottom_size);
-        m_preview_host->Layout();
-        m_canvas->Refresh(false);
     }
 
     void reset_view()
@@ -2767,15 +2740,16 @@ public:
         return m_original_appearance.valid() ? m_original_appearance.encode(root) : nlohmann::json();
     }
     bool original_comparison_enabled() const { return m_original_comparison; }
+    void set_comparison_label_top(int canvas_y) {
+        canvas_y = std::max(0, canvas_y);
+        if (m_comparison_label_top == canvas_y) return;
+        m_comparison_label_top = canvas_y;
+        if (m_original_comparison) m_canvas->Refresh(false);
+    }
     void set_original_comparison(bool enabled) {
         enabled = enabled && original_comparison_available();
         if (m_original_comparison == enabled) return;
-        wxWindowUpdateLocker updates(m_preview_host);
         m_original_comparison = enabled;
-        if (m_comparison_header && m_comparison_header->IsShown() != enabled) {
-            m_comparison_header->Show(enabled);
-            m_preview_host->Layout();
-        }
         m_render_diagnostics_logged = false;
         if (m_canvas) m_canvas->Refresh(false);
     }
@@ -2796,11 +2770,6 @@ public:
         SetBackgroundColour(background);
         m_splitter->SetBackgroundColour(background);
         m_preview_host->SetBackgroundColour(background);
-        m_comparison_header->SetBackgroundColour(background);
-        for (wxStaticText* label : m_comparison_labels) {
-            label->SetBackgroundColour(background);
-            label->SetForegroundColour(enabled ? wxColour(220, 220, 224) : *wxBLACK);
-        }
         m_region_prepare_status->SetBackgroundColour(background);
         m_region_prepare_status->SetForegroundColour(enabled ? wxColour(220, 220, 222) : *wxBLACK);
         Refresh(false);
@@ -3375,6 +3344,7 @@ public:
     }
     size_t honor_suite_used_color_count() const {
         if (!active_honor_filament_suite()) return 0;
+        if (m_honor_mix) return m_honor_mix->used_colors;
         std::set<size_t> used;
         if (m_color_blocks && m_color_blocks->strategy == PortraitColorBlocks::Strategy::ColorRegionMajorityV2) {
             const auto slots = PortraitColorBlocks::used_display_slots(*m_color_blocks);
@@ -3407,7 +3377,19 @@ public:
         return PrinterFilamentPreview::model_color_pack(
             m_printer_filament_restore->color_trial);
     }
-    WorkbenchSurfacePalette workbench_surface_palette() const;
+    WorkbenchSurfacePalette workbench_surface_palette(bool include_honor_mix = true, bool staged_honor_mix = false) const;
+    static std::set<size_t> project_filament_references();
+    void request_honor_mix_preview(int count);
+    void clear_honor_mix();
+    bool install_honor_mix(std::shared_ptr<const HonorSuiteMix> appearance);
+    bool restore_applied_honor_mix(std::shared_ptr<const HonorSuiteMix> appearance);
+    void accept_honor_mix();
+    bool honor_mix_pending() const { return m_honor_mix && m_honor_mix != m_applied_honor_mix; }
+    bool honor_mix_busy() const { return m_honor_mix_busy; }
+    bool rebind_unchanged_project_colors() { return m_color_trial->rebind_unchanged_project_colors(); }
+    std::shared_ptr<const HonorSuiteMix> honor_mix_preview() const { return m_honor_mix; }
+    std::shared_ptr<const HonorSuiteMix> applied_honor_mix() const { return m_applied_honor_mix; }
+    const wxString& honor_mix_notice() const { return m_honor_mix_notice; }
     void refresh_saved_color_packs() { m_color_trial->refresh_saved_color_packs(); }
     void set_project_filament_edit_handler(std::function<void(size_t)> handler) {
         m_color_trial->on_project_color_edit = std::move(handler);
@@ -3516,6 +3498,18 @@ public:
         }
     }
     void synchronize_project_colors(bool activate = false) {
+        if (m_project_color_sync_suspended) return;
+        const auto* suite = active_honor_filament_suite();
+        const int count = suite ? std::max(int(suite->model_slot_count), m_color_trial->honor_mix_count()) : 0;
+        const auto* bundle = wxGetApp().preset_bundle;
+        const bool stale_mix = m_honor_mix && bundle &&
+            (PrinterFilamentConfig::capture(*bundle).signature != m_honor_mix->configuration_signature ||
+             (honor_mix_pending() && project_filament_references() != m_honor_mix->project_references) ||
+             m_honor_mix->leaf_revision != leaf_edit_revision());
+        if (stale_mix) {
+            clear_honor_mix();
+            if (m_canvas) m_canvas->Refresh(false);
+        }
         const auto before = m_color_trial->state();
         m_suppress_semantic_change = true;
         const bool changed = m_color_trial->synchronize_project_colors(activate);
@@ -3525,6 +3519,10 @@ public:
         if (changed && m_portrait_input_changed) m_portrait_input_changed();
         if (changed) synchronize_project_bound_semantics(before, m_color_trial->state());
         if (changed) m_canvas->Refresh(false);
+        if (count && (stale_mix || changed) && before.source == 1 && project_matching_valid())
+            request_honor_mix_preview(count);
+        else if (stale_mix && m_color_trial_changed)
+            m_color_trial_changed(workbench_palette_color_count());
     }
     void set_project_color_sync_suspended(bool suspended) { m_project_color_sync_suspended = suspended; }
     void synchronize_project_bound_semantics(const ModelPreviewColorControls::State& before,
@@ -4664,6 +4662,49 @@ private:
         shader->stop_using();
     }
 
+    void render_comparison_labels(int width, int height, int split_x, double pixel_scale)
+    {
+        const int top = int(std::lround(m_comparison_label_top * pixel_scale));
+        if (top >= height || split_x >= width) return;
+
+        glsafe(::glViewport(0, 0, width, height));
+        glsafe(::glDisable(GL_DEPTH_TEST));
+        glsafe(::glActiveTexture(GL_TEXTURE0));
+        const int font_height = std::max(1, int(std::lround(m_canvas->FromDIP(16) * pixel_scale)));
+        if (m_comparison_label_font_height != font_height) {
+            wxFont font = wxGetApp().bold_font();
+            font.SetPixelSize(wxSize(0, font_height));
+            const std::array<wxString, 2> titles {_L("当前模型"), _L("原贴图")};
+            for (size_t i = 0; i < titles.size(); ++i) {
+                auto& label = m_comparison_label_textures[i];
+                label.reset();
+                label.generate_from_text_string(titles[i].ToUTF8().data(), font, *wxBLACK, wxColour(235, 235, 238));
+            }
+            m_comparison_label_font_height = font_height;
+        }
+
+        const std::array<int, 3> edges {0, split_x, width};
+        const int margin = int(std::lround(m_canvas->FromDIP(8) * pixel_scale));
+        const float clip_top = 1.f - 2.f * top / height;
+        for (size_t i = 0; i < m_comparison_label_textures.size(); ++i) {
+            const auto& label = m_comparison_label_textures[i];
+            const int view_width = edges[i + 1] - edges[i];
+            const int available_width = view_width - 2 * margin;
+            if (!label.get_id() || available_width <= 0) continue;
+
+            const int text_width = label.get_original_width(), text_height = label.m_original_height;
+            const float scale = std::min(1.f, float(available_width) / text_width);
+            const float center = 2.f * (edges[i] + view_width / 2.f) / width - 1.f;
+            const float half_width = text_width * scale / width;
+            const float clip_bottom = clip_top - 2.f * text_height * scale / height;
+            // The text occupies the top left of the padded texture.
+            const float u = float(text_width) / label.get_width();
+            const float v = float(text_height) / label.get_height();
+            GLTexture::render_sub_texture(label.get_id(), center - half_width, center + half_width,
+                clip_bottom, clip_top, {{0.f, v}, {u, v}, {u, 0.f}, {0.f, 0.f}});
+        }
+    }
+
     // Only called from paint while the viewport's context is current.
     void present_resize_frame(const ModelPreviewFrameState::Frame& frame, const wxSize& pixels)
     {
@@ -4811,6 +4852,7 @@ private:
         glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
         render_workbench_backdrop();
 
+        int comparison_split_x = 0;
         bool navigation_animating = false;
         if (m_beauty_view && m_has_model && (!m_navigator || !m_navigator->has_surface())) {
             if (!m_navigator) m_navigator = std::make_unique<WorkbenchViewNavigator>();
@@ -4990,12 +5032,13 @@ private:
                     } else {
                         for (const std::unique_ptr<GLModel>& model : m_models) model->render(shader);
                     }
-                    if (!source_view && m_manual_color_model && !diagnostic) {
+                    if (!source_view && (m_honor_mix_model || m_manual_color_model) && !diagnostic) {
                         shader->set_uniform("preview_texture_enabled", false);
                         GLint depth_func = GL_LESS;
                         glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
                         glsafe(::glDepthFunc(GL_LEQUAL));
-                        m_manual_color_model->render(shader);
+                        if (m_honor_mix_model) m_honor_mix_model->render(shader);
+                        if (m_manual_color_model) m_manual_color_model->render(shader);
                         glsafe(::glDepthFunc(depth_func));
                     }
                     if (wireframe)
@@ -5124,6 +5167,7 @@ private:
                     shader->set_uniform("gray_view", false);
                     m_comparison_divider->render(shader);
                     shader->stop_using();
+                    comparison_split_x = current_width;
                 }
             } else if (!m_render_diagnostics_logged) {
                 BOOST_LOG_TRIVIAL(error) << "AI model preview render: vertex-color shader is unavailable";
@@ -5138,6 +5182,9 @@ private:
                                            unsigned(width), unsigned(height), GL_LINEAR);
             resize_frame_captured = ::glGetError() == GL_NO_ERROR;
         }
+        // Place titles at the current viewport size, outside the resize frame cache.
+        if (comparison_split_x > 0)
+            render_comparison_labels(width, height, comparison_split_x, double(height) / drawable_size.y);
         // Native messages may change visibility or size while GL work finishes.
         // A rejected capture must not become the next resize transition.
         if (!preview_frame_current(frame)) {
@@ -5272,10 +5319,9 @@ private:
     std::uint64_t m_presentation_observer_sequence {0};
     std::function<void()> m_diagnostic_frame_observer;
     std::uint64_t m_diagnostic_frame_sequence {0};
-    wxPanel* m_comparison_header {nullptr};
-    std::vector<wxStaticText*> m_comparison_labels;
-    wxSizerItem* m_overlay_top {nullptr};
-    wxSizerItem* m_overlay_bottom {nullptr};
+    int m_comparison_label_top {0};
+    int m_comparison_label_font_height {0};
+    std::array<GLTexture, 2> m_comparison_label_textures;
     bool m_retain_surface_attributes {false};
     const InitialView m_initial_view;
     bool m_history_rollback_retained {false};
@@ -5314,6 +5360,11 @@ private:
     std::function<void()> m_portrait_input_changed, m_after_preview_frame;
     std::function<void(bool)> m_auto_rotation_changed;
     std::shared_ptr<const AI::SemanticColoring::MeshSnapshot> m_semantic_source;
+    Presentation::TaskScope m_honor_mix_tasks;
+    std::shared_ptr<const HonorSuiteMix> m_honor_mix, m_applied_honor_mix;
+    std::unique_ptr<GLModel> m_honor_mix_model;
+    wxString m_honor_mix_notice;
+    bool m_honor_mix_busy {false};
     std::shared_ptr<const PortraitShapeDetails> m_portrait_shapes;
     std::shared_ptr<AI::BeautyLeafEditing> m_leaf_editing;
     std::map<AI::BeautyLeafKey,AI::SemanticColoring::Color> m_manual_leaf_colors;

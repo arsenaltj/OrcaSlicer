@@ -175,6 +175,7 @@ bool decode_texture_to_pixels(
 // Falls back to textures[0] when the mapping is absent.
 bool sample_original_face_colors(
     const TexturedMesh& textured,
-    std::vector<std::array<std::size_t,3>>& out_face_colors);
+    std::vector<std::array<std::size_t,3>>& out_face_colors,
+    PaintCancelCallback cancel = nullptr);
 
 } // namespace Slic3r

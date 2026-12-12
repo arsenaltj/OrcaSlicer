@@ -384,7 +384,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/AI/Orca/OrcaSmartSlicingAdapter.hpp
     GUI/AI/Orca/OrcaParameterProposalAdapter.cpp
     GUI/AI/Orca/OrcaParameterProposalAdapter.hpp
-    GUI/AI/Orca/OrcaModelPreparation.cpp
     GUI/AI/Orca/OrcaModelPreparationPanel.cpp
     GUI/AI/Orca/OrcaPlacementCandidateProvider.hpp
     GUI/AI/Orca/OrcaTrialSliceExecutor.cpp
@@ -1004,7 +1003,7 @@ target_compile_options(libslic3r_gui PRIVATE $<$<AND:$<BOOL:${MSVC}>,$<CONFIG:Re
 include("${CMAKE_SOURCE_DIR}/cmake/OrcaModelColoring.cmake")
 
 if (WIN32)
-    target_include_directories(libslic3r_gui SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../deps/WebView2/include)
+    target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ORCA_EXTERNAL_DEPS_ROOT}/deps/WebView2/include)
     target_link_libraries(libslic3r_gui Advapi32 Crypt32 Shell32)
 endif()
 

@@ -59,7 +59,7 @@ target_include_directories(orca_mobile_device_sdk
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${ORCA_MOBILE_DEVICE_SDK_GENERATED_INCLUDE_DIR}
-        ${CMAKE_SOURCE_DIR}/deps_src
+        ${ORCA_DEPS_SOURCE}
         ${CMAKE_CURRENT_SOURCE_DIR}/../orca_connectivity_moonraker/include
         ${CMAKE_CURRENT_SOURCE_DIR}/../orca_connectivity_wondermaker/include
 )
@@ -67,14 +67,14 @@ target_include_directories(orca_mobile_device_sdk_ffi
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${ORCA_MOBILE_DEVICE_SDK_GENERATED_INCLUDE_DIR}
-        ${CMAKE_SOURCE_DIR}/deps_src
+        ${ORCA_DEPS_SOURCE}
 )
 
 target_include_directories(orca_mobile_device_sdk_ffi
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/include
         ${ORCA_MOBILE_DEVICE_SDK_GENERATED_INCLUDE_DIR}
-        ${CMAKE_SOURCE_DIR}/deps_src
+        ${ORCA_DEPS_SOURCE}
         ${CMAKE_CURRENT_SOURCE_DIR}/../orca_connectivity_moonraker/include
         ${CMAKE_CURRENT_SOURCE_DIR}/../orca_connectivity_wondermaker/include
 )

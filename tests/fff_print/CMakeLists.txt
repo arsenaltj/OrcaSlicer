@@ -8,6 +8,7 @@ add_executable(${_TEST_NAME}_tests
 	${_TEST_NAME}_tests.cpp
 	test_orca_slicing_preview.cpp
 	../../src/orca_mobile_slicing_sdk/project_support.cpp
+	../../src/orca_mobile_slicing_sdk/geometry_tools_support.cpp
 	../../src/orca_mobile_slicing_sdk/engine.cpp
 	../../src/orca_mobile_slicing_sdk/recommendation_support.cpp
 	../../src/orca_mobile_slicing_sdk/smart_slice_bridge.cpp

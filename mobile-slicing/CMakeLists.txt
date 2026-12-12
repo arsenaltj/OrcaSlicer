@@ -21,8 +21,12 @@ else()
 endif()
 set(ORCA_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." CACHE PATH "OrcaSlicer source root")
 option(ORCA_MOBILE_REAL_TRIANGULATION "Compile existing shared Core CGAL constrained triangulation" OFF)
+option(ORCA_MOBILE_TEXTURE_IMPORT "Compile ordinary GLB UV/base-color manufacturing import" OFF)
+if(ORCA_MOBILE_TEXTURE_IMPORT AND NOT ORCA_MOBILE_REAL_TRIANGULATION)
+ message(FATAL_ERROR "Texture manufacturing import requires the existing real multi-material triangulation")
+endif()
 set(ORCA_MOBILE_CGAL_INCLUDE "" CACHE PATH "Verified CGAL 6.2.1 include root")
-set(ORCA_DEPS_SOURCE "${ORCA_SOURCE_ROOT}/deps_src")
+include("${ORCA_SOURCE_ROOT}/cmake/OrcaExternalDependencies.cmake")
 include(FetchContent)
 # Boost must have an explicit linkage before its targets are created. Other
 # dependencies may change BUILD_SHARED_LIBS later during configuration.
@@ -174,6 +178,146 @@ set(ZLIB_INCLUDE_DIR "${zlib_SOURCE_DIR};${zlib_BINARY_DIR}" CACHE STRING "" FOR
 FetchContent_Declare(png URL https://github.com/glennrp/libpng/archive/refs/tags/v1.6.59.zip
  URL_HASH SHA256=6fd97a1e5e2ac55cec0a538a9800a351eb3844086736291844ebd12db72ba433)
 FetchContent_MakeAvailable(png)
+if(ORCA_MOBILE_TEXTURE_IMPORT)
+ if(DEFINED BUILD_SHARED_LIBS)
+  set(_orca_texture_restore_shared_defined TRUE)
+  set(_orca_texture_restore_shared "${BUILD_SHARED_LIBS}")
+ else()
+  set(_orca_texture_restore_shared_defined FALSE)
+ endif()
+ # Same immutable source pins as desktop deps. Only codec/processing Core is
+ # enabled: no GUI, camera, networking, video or platform UI dependencies.
+ set(ENABLE_SHARED OFF CACHE BOOL "" FORCE)
+ set(ENABLE_STATIC ON CACHE BOOL "" FORCE)
+ set(WITH_SIMD OFF CACHE BOOL "" FORCE)
+ FetchContent_Declare(jpeg URL https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/3.2.0.zip
+  URL_HASH SHA256=1b4c2cb6cba1ca5e53b9e85eeeab02154cab4b70894c96e97a9c747a26d19d63)
+ # Upstream libjpeg-turbo deliberately rejects add_subdirectory(), which is
+ # what FetchContent_MakeAvailable() would use. Keep the pinned source but
+ # build it with the same Android toolchain in its own CMake project.
+ FetchContent_GetProperties(jpeg)
+ if(NOT jpeg_POPULATED)
+  FetchContent_Populate(jpeg)
+ endif()
+ set(_orca_jpeg_source_include "${jpeg_SOURCE_DIR}/src")
+ if(NOT EXISTS "${_orca_jpeg_source_include}/jpeglib.h")
+  message(FATAL_ERROR "Pinned libjpeg-turbo source is missing jpeglib.h")
+ endif()
+ include(ExternalProject)
+ file(MAKE_DIRECTORY "${jpeg_BINARY_DIR}")
+ if(MSVC)
+  set(_orca_jpeg_archive "${jpeg_BINARY_DIR}/jpeg-static.lib")
+ else()
+  set(_orca_jpeg_archive "${jpeg_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}jpeg${CMAKE_STATIC_LIBRARY_SUFFIX}")
+ endif()
+ ExternalProject_Add(orca_mobile_jpeg_external
+  SOURCE_DIR "${jpeg_SOURCE_DIR}"
+  BINARY_DIR "${jpeg_BINARY_DIR}"
+  DOWNLOAD_COMMAND ""
+  UPDATE_COMMAND ""
+  PATCH_COMMAND ""
+  CMAKE_GENERATOR "${CMAKE_GENERATOR}"
+  CMAKE_ARGS
+   "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+   "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+   "-DANDROID_ABI=${ANDROID_ABI}"
+   "-DANDROID_PLATFORM=${ANDROID_PLATFORM}"
+   "-DANDROID_STL=${ANDROID_STL}"
+   "-DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}"
+   "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
+   "-DENABLE_SHARED=OFF"
+   "-DENABLE_STATIC=ON"
+   "-DWITH_SIMD=OFF"
+   "-DWITH_TURBOJPEG=OFF"
+   "-DWITH_TOOLS=OFF"
+   "-DWITH_TESTS=OFF"
+  BUILD_COMMAND "${CMAKE_COMMAND}" --build <BINARY_DIR> --target jpeg-static --parallel 1
+  INSTALL_COMMAND ""
+  BUILD_BYPRODUCTS "${_orca_jpeg_archive}")
+ add_library(jpeg-static STATIC IMPORTED GLOBAL)
+ set_target_properties(jpeg-static PROPERTIES IMPORTED_LOCATION "${_orca_jpeg_archive}"
+  INTERFACE_INCLUDE_DIRECTORIES "${_orca_jpeg_source_include};${jpeg_BINARY_DIR}")
+ add_dependencies(jpeg-static orca_mobile_jpeg_external)
+ set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_INSTALL OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ZLIB OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_GLTF_IMPORTER ON CACHE BOOL "" FORCE)
+ set(ASSIMP_BUILD_ALL_EXPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+ set(ASSIMP_NO_EXPORT ON CACHE BOOL "" FORCE)
+ FetchContent_Declare(assimp URL https://github.com/assimp/assimp/archive/refs/tags/v5.4.3.tar.gz
+  URL_HASH SHA256=66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb)
+ FetchContent_MakeAvailable(assimp)
+ set(BUILD_LIST core,imgcodecs,imgproc CACHE STRING "" FORCE)
+ set(JPEG_LIBRARY "${_orca_jpeg_archive}" CACHE FILEPATH "" FORCE)
+ set(JPEG_INCLUDE_DIR "${_orca_jpeg_source_include}" CACHE PATH "" FORCE)
+ set(PNG_LIBRARY png_static CACHE STRING "" FORCE)
+ set(PNG_PNG_INCLUDE_DIR "${png_SOURCE_DIR};${png_BINARY_DIR}" CACHE STRING "" FORCE)
+ foreach(_option BUILD_TESTS BUILD_PERF_TESTS BUILD_EXAMPLES BUILD_JAVA BUILD_opencv_apps BUILD_opencv_python2 BUILD_opencv_python3
+   BUILD_ANDROID_PROJECTS BUILD_ANDROID_EXAMPLES INSTALL_ANDROID_EXAMPLES
+   BUILD_opencv_java BUILD_opencv_highgui BUILD_PNG BUILD_JPEG BUILD_ZLIB BUILD_WEBP BUILD_TIFF BUILD_OPENEXR
+   WITH_IPP WITH_ITT WITH_FFMPEG WITH_GSTREAMER WITH_GTK WITH_GTK_2_X WITH_QT WITH_OPENGL WITH_OPENCL
+   WITH_OPENEXR WITH_OPENJPEG WITH_WEBP WITH_TIFF WITH_AVIF WITH_IMGCODEC_GIF WITH_KLEIDICV WITH_CAROTENE
+   WITH_CUDA WITH_EIGEN WITH_LAPACK WITH_PROTOBUF WITH_ADE WITH_VTK WITH_WIN32UI WITH_MSMF WITH_DSHOW
+   WITH_ANDROID_MEDIANDK WITH_ANDROID_CAMERA WITH_JASPER WITH_QUIRC ENABLE_PRECOMPILED_HEADERS OPENCV_DOWNLOAD_FFMPEG)
+  set(${_option} OFF CACHE BOOL "" FORCE)
+ endforeach()
+ set(WITH_JPEG ON CACHE BOOL "" FORCE)
+ set(WITH_PNG ON CACHE BOOL "" FORCE)
+ # OpenCV exports its static targets even when this SDK does not install them.
+ # Give that export graph the actual archives from the pinned parent targets;
+ # linking target names here makes OpenCV's export depend on foreign sets.
+ if(ANDROID)
+  function(_orca_mobile_pinned_archive target expected_name fallback_dir output)
+   get_target_property(_name ${target} OUTPUT_NAME)
+   if(NOT "${_name}" STREQUAL "${expected_name}")
+    message(FATAL_ERROR "Pinned ${target} archive name changed: ${_name}")
+   endif()
+   get_target_property(_dir ${target} ARCHIVE_OUTPUT_DIRECTORY)
+   if(NOT _dir)
+    if(CMAKE_ARCHIVE_OUTPUT_DIRECTORY)
+     set(_dir "${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}")
+    else()
+     set(_dir "${fallback_dir}")
+    endif()
+   endif()
+   string(TOUPPER "${CMAKE_BUILD_TYPE}" _config)
+   get_target_property(_postfix ${target} "${_config}_POSTFIX")
+   if(NOT _postfix)
+    set(_postfix "")
+   endif()
+   set(${output} "${_dir}/${CMAKE_STATIC_LIBRARY_PREFIX}${_name}${_postfix}${CMAKE_STATIC_LIBRARY_SUFFIX}" PARENT_SCOPE)
+  endfunction()
+  _orca_mobile_pinned_archive(zlibstatic z "${zlib_BINARY_DIR}" _orca_opencv_zlib_archive)
+  _orca_mobile_pinned_archive(png_static png16 "${png_BINARY_DIR}" _orca_opencv_png_archive)
+  set(ZLIB_LIBRARY "${_orca_opencv_zlib_archive}" CACHE FILEPATH "" FORCE)
+  set(ZLIB_LIBRARIES "${_orca_opencv_zlib_archive}")
+  set(PNG_LIBRARY "${_orca_opencv_png_archive}" CACHE FILEPATH "" FORCE)
+  set(PNG_LIBRARIES "${_orca_opencv_png_archive};${_orca_opencv_zlib_archive}")
+  message(STATUS "Pinned OpenCV static codecs: zlib=${ZLIB_LIBRARY}; png=${PNG_LIBRARY}")
+ endif()
+ FetchContent_Declare(opencv URL https://github.com/opencv/opencv/archive/refs/tags/4.14.0.tar.gz
+  URL_HASH SHA256=ee8fb9b30eb60850431b4656447080e3737b56e45719c92b67f245950609f86e)
+ FetchContent_MakeAvailable(opencv)
+ if(NOT TARGET opencv_imgcodecs)
+  message(FATAL_ERROR "Pinned OpenCV imgcodecs target is unavailable")
+ endif()
+ add_dependencies(opencv_imgcodecs orca_mobile_jpeg_external)
+ if(ANDROID)
+  add_dependencies(opencv_core zlibstatic)
+  add_dependencies(opencv_imgcodecs png_static zlibstatic)
+ endif()
+ target_include_directories(opencv_imgcodecs PRIVATE "${jpeg_BINARY_DIR}")
+ if(_orca_texture_restore_shared_defined)
+  set(BUILD_SHARED_LIBS "${_orca_texture_restore_shared}" CACHE BOOL "" FORCE)
+ else()
+  unset(BUILD_SHARED_LIBS CACHE)
+  unset(BUILD_SHARED_LIBS)
+ endif()
+endif()
 # Expose the desktop libnoise/ include layout in this build directory.
 # Stage only public headers; dependency sources and shared core stay unchanged.
 FetchContent_GetProperties(libnoise)
@@ -269,6 +413,13 @@ set(_mobile_excludes
 foreach(_pattern IN LISTS _mobile_excludes)
     list(FILTER ORCA_LIBSLIC3R_CPP EXCLUDE REGEX "${_pattern}")
 endforeach()
+if(ORCA_MOBILE_TEXTURE_IMPORT)
+ list(APPEND ORCA_LIBSLIC3R_CPP
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/Format/AssimpImport.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TexturePainting.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/TextureToColor.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/ColorUtils.cpp")
+endif()
 if(ORCA_MOBILE_REAL_TRIANGULATION)
  find_package(Python3 COMPONENTS Interpreter REQUIRED)
  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ORCA_SOURCE_ROOT}/src/libslic3r/MeshBoolean.cpp")
@@ -325,6 +476,27 @@ if(MSVC)
 endif()
 target_sources(orca_slicer_core PRIVATE "${CMAKE_CURRENT_LIST_DIR}/nanosvg_impl.cpp")
 target_link_libraries(orca_slicer_core PRIVATE "$<LINK_ONLY:png_static>" "$<LINK_ONLY:zlibstatic>")
+if(ORCA_MOBILE_TEXTURE_IMPORT)
+ if(NOT EXISTS "${OPENCV_CONFIG_FILE_INCLUDE_DIR}/opencv2/opencv_modules.hpp"
+    OR NOT EXISTS "${OPENCV_CONFIG_FILE_INCLUDE_DIR}/opencv2/cvconfig.h")
+  message(FATAL_ERROR "Pinned OpenCV generated headers are unavailable")
+ endif()
+ if(NOT EXISTS "${ORCA_MOBILE_CGAL_INCLUDE}/CGAL/Exact_predicates_inexact_constructions_kernel.h")
+  message(FATAL_ERROR "Texture import requires verified CGAL 6.2.1 public headers")
+ endif()
+ target_link_libraries(orca_slicer_core PRIVATE assimp jpeg-static opencv_core opencv_imgproc opencv_imgcodecs)
+ add_dependencies(orca_slicer_core orca_mobile_jpeg_external)
+ target_include_directories(orca_slicer_core PRIVATE "${_orca_jpeg_source_include}" "${jpeg_BINARY_DIR}"
+  "${opencv_SOURCE_DIR}/include" "${opencv_BINARY_DIR}" "${OPENCV_CONFIG_FILE_INCLUDE_DIR}"
+  "${opencv_SOURCE_DIR}/modules/core/include" "${opencv_SOURCE_DIR}/modules/imgproc/include"
+  "${opencv_SOURCE_DIR}/modules/imgcodecs/include" "${ORCA_MOBILE_CGAL_INCLUDE}" ${OpenCV_INCLUDE_DIRS})
+ set_source_files_properties(
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/TextureToColor.cpp"
+  "${ORCA_SOURCE_ROOT}/src/libslic3r/TextureToColor/ColorUtils.cpp"
+  PROPERTIES COMPILE_DEFINITIONS "CGAL_DISABLE_GMP=1;CGAL_NO_CORE=1"
+  SKIP_PRECOMPILE_HEADERS ON)
+ target_compile_definitions(orca_slicer_core PUBLIC ORCA_MOBILE_TEXTURE_IMPORT=1)
+endif()
 # The mobile implementation is a platform-specific build of the same public
 # core target consumed by the desktop configure.
 add_library(OrcaSlicer::Core ALIAS orca_slicer_core)
@@ -397,9 +569,9 @@ if(EXISTS "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp" AND EXISTS
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/engine.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/project_support.cpp"
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/geometry_tools_support.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/recommendation_support.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/smart_slice_bridge.cpp"
-        "${ORCA_SOURCE_ROOT}/src/slic3r/GUI/AI/Orca/OrcaModelPreparation.cpp"
 )
     execute_process(COMMAND git -C "${ORCA_SOURCE_ROOT}" rev-parse HEAD
         OUTPUT_VARIABLE ORCA_MOBILE_SLICING_SOURCE_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -444,22 +616,28 @@ if(EXISTS "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp" AND EXISTS
         target_include_directories(orca_resident_memory_test PRIVATE "${ORCA_SOURCE_ROOT}/src")
         add_executable(orca_honor_tool_routing_test "${CMAKE_CURRENT_LIST_DIR}/tests/honor_forge_routing_test.cpp")
         target_link_libraries(orca_honor_tool_routing_test PRIVATE OrcaSlicer::Core)
+        add_executable(orca_honor_mixed_routing_test "${CMAKE_CURRENT_LIST_DIR}/tests/honor_mixed_routing_test.cpp")
+        target_link_libraries(orca_honor_mixed_routing_test PRIVATE OrcaSlicer::Core)
         add_executable(orca_cooling_tool_domain_test "${CMAKE_CURRENT_LIST_DIR}/tests/cooling_tool_domain_test.cpp")
         target_link_libraries(orca_cooling_tool_domain_test PRIVATE OrcaSlicer::Core)
         add_executable(orca_honor_multihead_thermal_test "${CMAKE_CURRENT_LIST_DIR}/tests/honor_multihead_thermal_test.cpp")
         target_link_libraries(orca_honor_multihead_thermal_test PRIVATE OrcaSlicer::Core)
         add_executable(orca_material_variant_layout_test "${CMAKE_CURRENT_LIST_DIR}/tests/material_variant_layout_test.cpp")
         target_link_libraries(orca_material_variant_layout_test PRIVATE OrcaSlicer::Core)
+        add_executable(orca_typed_config_restore_test "${CMAKE_CURRENT_LIST_DIR}/tests/typed_config_restore_test.cpp")
+        target_link_libraries(orca_typed_config_restore_test PRIVATE OrcaSlicer::Core)
         add_executable(orca_cooling_tool_domain_baseline EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/tests/cooling_tool_domain_test.cpp")
         target_compile_definitions(orca_cooling_tool_domain_baseline PRIVATE ORCA_COOLING_BASELINE)
         target_link_libraries(orca_cooling_tool_domain_baseline PRIVATE OrcaSlicer::Core)
         if(MSVC)
-            foreach(_cooling_target orca_plate_process_test orca_cooling_tool_domain_test orca_cooling_tool_domain_baseline orca_material_variant_layout_test orca_honor_multihead_thermal_test)
+            foreach(_cooling_target orca_plate_process_test orca_cooling_tool_domain_test orca_cooling_tool_domain_baseline orca_material_variant_layout_test orca_honor_multihead_thermal_test orca_typed_config_restore_test)
                 target_compile_options(${_cooling_target} PRIVATE /utf-8 /bigobj)
                 target_compile_definitions(${_cooling_target} PRIVATE BOOST_ALL_NO_LIB __TBB_NO_IMPLICIT_LINKAGE=1 __TBBMALLOC_NO_IMPLICIT_LINKAGE=1)
             endforeach()
             target_compile_options(orca_honor_tool_routing_test PRIVATE /utf-8 /bigobj)
             target_compile_definitions(orca_honor_tool_routing_test PRIVATE BOOST_ALL_NO_LIB __TBB_NO_IMPLICIT_LINKAGE=1 __TBBMALLOC_NO_IMPLICIT_LINKAGE=1)
+            target_compile_options(orca_honor_mixed_routing_test PRIVATE /utf-8 /bigobj)
+            target_compile_definitions(orca_honor_mixed_routing_test PRIVATE BOOST_ALL_NO_LIB __TBB_NO_IMPLICIT_LINKAGE=1 __TBBMALLOC_NO_IMPLICIT_LINKAGE=1)
         endif()
     endif()
 endif()

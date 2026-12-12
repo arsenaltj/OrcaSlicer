@@ -127,7 +127,8 @@ docker run --rm \
   -v "$REPO/resources":/OrcaSlicer/resources \
   -v "$REPO/CMakeLists.txt":/OrcaSlicer/CMakeLists.txt \
   -v "$REPO/cmake":/OrcaSlicer/cmake \
-  -v "$REPO/deps_src":/OrcaSlicer/deps_src \
+  -v "$REPO/scripts":/OrcaSlicer/scripts:ro \
+  -v "${ORCA_EXTERNAL_DEPS_ROOT:?Resolve SDK external inputs first}":/orca-sdk-inputs:ro -e ORCA_EXTERNAL_DEPS_ROOT=/orca-sdk-inputs \
   -v "$VOL":/OrcaSlicer/build \
   "$IMAGE" \
   bash -lc "set -e

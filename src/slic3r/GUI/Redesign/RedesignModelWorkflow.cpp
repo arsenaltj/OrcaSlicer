@@ -604,8 +604,7 @@ void RedesignShell::build_model_workflow()
     m_slice_color_source->set_corner_radius(12);
     m_slice_color_source->set_text_colour(wxColour(222,222,223));
     m_slice_color_source->SetBackgroundColour(slicing_control_colour());
-    m_slice_color_source->Append(_L("AI 建议")); m_slice_color_source->Append(_L("当前工程耗材"));
-    m_slice_color_source->Append(_L("手动试色"));
+    m_slice_color_source->Append(_L("AI配色")); m_slice_color_source->Append(_L("当前工程耗材"));
     for (const auto& pack : load_filament_color_packs()) m_slice_color_source->Append(wxString::FromUTF8(pack.name));
     m_slice_color_source->SetSelection(0); m_slice_color_source->SetName("slicing-color-source");
     RedesignTheme::style_text(m_slice_color_source, RedesignTheme::primary_text_colour(), 12);
@@ -2479,23 +2478,13 @@ void RedesignShell::change_slicing_palette()
     if (!m_slice_tools || !m_slice_tools->editable() ||
         workbench_slice_running(m_plater && m_plater->is_background_process_slicing(),
                                 m_slicing_state.official.phase)) return;
-    std::vector<PreviewPalette::Color> colors;
-    if (m_slice_color_source->GetSelection() == 2) {
-        for (const auto& hex : m_slice_tools->palette()) colors.push_back(RedesignSlicingTools::rgb(hex));
-        if (colors.empty()) return;
-        // Manual colors are logical targets, subsequently mapped to compatible
-        // physical slots. The picker never edits shared spool configuration.
-        const auto guard=OrcaWorkspaceAdapter(m_plater,{}).capture_import_guard();
-        wxColourData data; data.SetColour(wxColour(wxString::FromUTF8(m_slice_tools->palette().front())));
-        wxColourDialog picker(this,&data);
-        if (picker.ShowModal() != wxID_OK || !guard || !guard()) return;
-        const auto c=picker.GetColourData().GetColour();
-        colors.front()={c.Red()/255.f,c.Green()/255.f,c.Blue()/255.f};
-    }
+    const int selection = m_slice_color_source->GetSelection();
+    // The model-palette matcher reserves internal source 2 for explicit targets.
+    const int source = selection < 2 ? selection : selection + 1;
     m_slice_committed_count=m_slice_color_count->GetValue();
     m_slice_color_count_label->SetLabel(wxString::Format(_L("%d色"),m_slice_committed_count));
-    m_slice_tools->request_colors(m_slice_color_mode->GetSelection()==1,m_slice_color_source->GetSelection(),
-        size_t(m_slice_committed_count),std::move(colors));
+    m_slice_tools->request_colors(m_slice_color_mode->GetSelection()==1,source,
+        size_t(m_slice_committed_count));
 }
 
 void RedesignShell::show_slicing_palette_details()
@@ -2540,7 +2529,7 @@ void RedesignShell::show_slicing_palette_details()
     bool changed=false;
     for (size_t i=0;i<targets.size();++i) changed |= targets[i]!=RedesignSlicingTools::rgb(current[i]);
     if (!changed) return;
-    m_slice_color_source->SetSelection(2);
+    m_slice_color_source->SetSelection(0);
     m_slice_tools->request_colors(m_slice_color_mode->GetSelection()==1,2,size_t(m_slice_color_count->GetValue()),std::move(targets));
 }
 
@@ -2588,7 +2577,7 @@ void RedesignShell::update_slicing_tools()
             std::vector<PreviewPalette::Color> targets;
             for (const auto& hex:current) targets.push_back(RedesignSlicingTools::rgb(hex));
             const auto c=picker.GetColourData().GetColour(); targets[i]={c.Red()/255.f,c.Green()/255.f,c.Blue()/255.f};
-            m_slice_color_source->SetSelection(2);
+            m_slice_color_source->SetSelection(0);
             m_slice_tools->request_colors(m_slice_color_mode->GetSelection()==1,2,
                 size_t(m_slice_color_count->GetValue()),std::move(targets));
         });

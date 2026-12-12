@@ -4,6 +4,12 @@
 #include "libslic3r/ParameterUtils.hpp"
 
 namespace Slic3r::GUI::PrinterFilamentSlotRemap {
+
+inline constexpr const char* assignment_keys[] = {
+    "extruder", "support_filament", "support_interface_filament", "wipe_tower_filament",
+    "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+    "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id"
+};
 struct Change {
     std::vector<size_t> inserted;
     int removed {-1}, replacement {-1}; // zero-based, replacement BEFORE deletion
@@ -23,13 +29,13 @@ inline int remap(int value, const Change& change)
 }
 inline void config(ModelConfig& config, const Change& change)
 {
-    for (const auto* key : {"extruder", "support_filament", "support_interface_filament"})
+    for (const auto* key : assignment_keys)
         if (config.has(key)) config.set(key, remap(config.opt_int(key), change));
 }
 
 inline void plate_config(DynamicPrintConfig& config, const Change& change)
 {
-    for (const auto* key : {"extruder", "support_filament", "support_interface_filament"})
+    for (const auto* key : assignment_keys)
         if (auto* option = config.option<ConfigOptionInt>(key)) option->value = remap(option->value, change);
     for (const auto* key : {"filament_map", "filament_nozzle_map", "filament_volume_map"}) {
         auto* option = config.option<ConfigOptionInts>(key);
@@ -75,6 +81,8 @@ inline void prepare(Model& model, const Change& change, size_t final_count,
     const std::vector<unsigned char>& old_mixed)
 {
     for (auto* object : model.objects) {
+        // Unconfirmed external 3MF colors use the source file's slot numbers.
+        if (!object->external_3mf_palette.empty()) continue;
         config(object->config, change);
         for (auto& range : object->layer_config_ranges) config(range.second, change);
         for (auto* volume : object->volumes) {

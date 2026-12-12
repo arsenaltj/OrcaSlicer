@@ -4,10 +4,285 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Tesselate.hpp"
 #include "BeautyWorkbenchColorGate.hpp"
+#include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/stdpaths.h>
 
 namespace Slic3r::GUI {
+void ModelPreview3D::clear_honor_mix()
+{
+    m_honor_mix_tasks.cancel();
+    m_honor_mix_busy = false;
+    if (m_honor_mix) ++m_color_trial_revision;
+    m_honor_mix_model.reset();
+    m_honor_mix.reset();
+    m_applied_honor_mix.reset();
+    m_honor_mix_notice.clear();
+    if (m_color_trial) m_color_trial->set_honor_mix_count(0);
+}
+
+bool ModelPreview3D::install_honor_mix(std::shared_ptr<const HonorSuiteMix> appearance)
+{
+    std::unique_ptr<GLModel> overlay;
+    if (appearance && !appearance->faces.empty()) {
+        const auto* suite = active_honor_filament_suite();
+        if (!suite || suite->id != appearance->suite_id || appearance->geometry != m_geometry_id ||
+            !m_semantic_source || !m_context || !m_canvas->SetCurrent(*m_context)) return false;
+        const auto& mesh = m_semantic_source->mesh;
+        FaceColorOverrides colors;
+        colors.reserve(appearance->faces.size());
+        for (const auto& face : appearance->faces) {
+            if (face.index >= mesh.indices.size() || face.slot >= appearance->palette.size()) return false;
+            colors.emplace_back(face.index, appearance->palette[face.slot]);
+        }
+        try {
+            if (m_manual_corner_normals.size() != mesh.indices.size() * 3)
+                m_manual_corner_normals = ModelPreviewNormals::corner_normals(mesh);
+            overlay = std::make_unique<GLModel>();
+            overlay->init_from(ModelPreviewGeometry::manual_color_geometry(mesh, m_manual_corner_normals, colors));
+        } catch (const std::exception& error) {
+            BOOST_LOG_TRIVIAL(warning) << "Honor mixed color preview: " << error.what();
+            return false;
+        }
+    }
+    if (m_honor_mix != appearance) ++m_color_trial_revision;
+    m_honor_mix = std::move(appearance);
+    m_honor_mix_model = std::move(overlay);
+    m_color_trial->set_honor_mix_count(m_honor_mix ? m_honor_mix->requested_count : 0);
+    if (m_canvas) m_canvas->Refresh(false);
+    return true;
+}
+
+bool ModelPreview3D::restore_applied_honor_mix(std::shared_ptr<const HonorSuiteMix> appearance)
+{
+    const auto* bundle = wxGetApp().preset_bundle;
+    const auto* suite = active_honor_filament_suite();
+    if (!appearance || !bundle || !suite || suite->id != appearance->suite_id ||
+        appearance->geometry != m_geometry_id || appearance->suite_revision != suite->revision ||
+        appearance->configuration_signature != PrinterFilamentConfig::capture(*bundle).signature) return false;
+    auto restored = std::make_shared<HonorSuiteMix>(*appearance);
+    restored->leaf_revision = leaf_edit_revision();
+    if (!install_honor_mix(restored)) return false;
+    m_applied_honor_mix = std::move(restored);
+    return true;
+}
+
+void ModelPreview3D::accept_honor_mix()
+{
+    if (!m_honor_mix) return;
+    auto applied = std::make_shared<HonorSuiteMix>(*m_honor_mix);
+    applied->configuration.reset();
+    applied->changes.clear();
+    applied->project_references.clear();
+    applied->affected_slots.clear();
+    applied->configuration_signature = PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature;
+    m_honor_mix = m_applied_honor_mix = std::move(applied);
+    m_honor_mix_notice = wxString::Format(_L("目标 %d 色 · 模型实际使用 %u 色 · 第 6 槽专供支撑"),
+        m_honor_mix->requested_count, unsigned(m_honor_mix->used_colors));
+}
+
+std::set<size_t> ModelPreview3D::project_filament_references()
+{
+    auto* plater = wxGetApp().plater();
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (!plater || !bundle) return {};
+    std::vector<const DynamicPrintConfig*> plates;
+    auto& plate_list = plater->get_partplate_list();
+    for (int i = 0; i < plate_list.get_plate_count(); ++i)
+        plates.push_back(plate_list.get_plate(i)->config());
+    const auto configuration = bundle->full_config();
+    return PrinterFilamentConfig::honor_suite_referenced_slots(plater->model(), plates,
+        plater->model().objects.empty() ? nullptr : &configuration);
+}
+
+void ModelPreview3D::request_honor_mix_preview(int count)
+{
+    const auto* suite = active_honor_filament_suite();
+    const auto* bundle = wxGetApp().preset_bundle;
+    if (!suite || !bundle || !m_semantic_source || !project_matching_valid()) return;
+    const auto current = PrinterFilamentConfig::capture(*bundle);
+    if (!current.ready || current.slots.size() < suite->physical_slots.size()) return;
+
+    std::vector<size_t> bases;
+    std::vector<PreviewPalette::Color> base_colors;
+    for (size_t i = 0; i < suite->model_slot_count; ++i) {
+        if (!current.slots[i].configured || !current.slots[i].compatible) return;
+        bases.push_back(current.slots[i].slot);
+        base_colors.push_back(WorkbenchFilamentRecipes::color(current.slots[i].color));
+    }
+    const auto* support = bundle->project_config.option<ConfigOptionInt>("support_filament");
+    const auto* interface_filament = bundle->project_config.option<ConfigOptionInt>("support_interface_filament");
+    const auto support_slot = suite->support_slot_index();
+    if (!support || !interface_filament || !support_slot ||
+        support->value != int(current.slots[*support_slot].slot + 1) ||
+        interface_filament->value != support->value) return;
+
+    std::vector<uint8_t> protected_faces(m_triangle_count);
+    for (const auto& item : m_face_color_overrides)
+        if (item.first < protected_faces.size()) protected_faces[item.first] = 1;
+    const auto surface = workbench_surface_palette(false);
+    if (surface.faces.size() != m_triangle_count) return;
+    for (const auto& child : surface.subfaces)
+        if (child.face_id < protected_faces.size()) protected_faces[child.face_id] = 1;
+    if (m_color_blocks && honor_suite_v2_appearance_active()) {
+        const auto& track = m_color_blocks->current();
+        using Label = AI::SemanticColoring::Label;
+        for (size_t i = 0; i < m_color_blocks->units.size(); ++i) {
+            const auto& block = track.blocks[track.unit_blocks[i]];
+            const auto label = block.semantic;
+            const bool anatomy = label == Label::FaceSkin || label == Label::BodySkin || label == Label::Hair ||
+                label == Label::Lips || label == Label::MouthInterior || label == Label::EyeSclera ||
+                label == Label::Iris || label == Label::Eyebrow;
+            const auto face = m_color_blocks->units[i].face;
+            if (face < protected_faces.size() && (anatomy || block.status == PortraitColorBlocks::Status::ManualConfirmed))
+                protected_faces[face] = 1;
+        }
+        for (const auto& component : m_color_blocks->protected_components)
+            for (const auto face : component.faces)
+                if (face < protected_faces.size()) protected_faces[face] = 1;
+        for (const auto& item : m_color_blocks->face_overrides)
+            if (item.face < protected_faces.size()) protected_faces[item.face] = 1;
+    }
+    if (m_portrait_shapes && m_portrait_shapes->surface_partition && !m_manual_cell_colors.empty())
+        for (const auto& row : m_portrait_shapes->surface_partition->at("faces")) {
+            const auto face = row.at("source_face_id").get<size_t>();
+            if (face >= protected_faces.size()) continue;
+            for (const auto& cell : row.at("cells"))
+                if (m_manual_cell_colors.count(cell.at("id").get<std::string>())) {
+                    protected_faces[face] = 1;
+                    break;
+                }
+        }
+
+    std::vector<size_t> base_binding;
+    base_binding.reserve(surface.faces.size());
+    for (size_t face = 0; face < surface.faces.size(); ++face) {
+        const auto& entry = surface.faces[face];
+        const auto slot = entry.preferred_slot.value_or(
+            bases[PrinterFilamentPreview::nearest(entry.color, base_colors)]);
+        base_binding.push_back(slot);
+        if (std::find(bases.begin(), bases.end(), slot) == bases.end()) protected_faces[face] = 1;
+    }
+    std::set<size_t> child_slots;
+    for (const auto& child : surface.subfaces)
+        child_slots.insert(child.preferred_slot.value_or(bases[PrinterFilamentPreview::nearest(child.color, base_colors)]));
+
+    const int minimum = int(suite->model_slot_count);
+    m_color_trial->set_honor_mix_count(count);
+    const auto task = m_honor_mix_tasks.begin(m_geometry_id);
+    const auto reference = m_color_trial->capture_honor_mix_reference();
+    auto request = std::make_shared<HonorSuiteMix>();
+    request->geometry = m_geometry_id;
+    request->suite_id = suite->id;
+    request->suite_revision = suite->revision;
+    request->configuration_signature = current.signature;
+    request->project_references = project_filament_references();
+    request->requested_count = count;
+    request->leaf_revision = leaf_edit_revision();
+    const auto revision = color_trial_revision();
+    m_honor_mix_busy = true;
+    m_honor_mix_notice = _L("正在计算荣耀套装叠色…");
+    if (m_color_trial_changed) m_color_trial_changed(workbench_palette_color_count());
+    wxWeakRef<ModelPreview3D> weak(this);
+    const bool accepted = Presentation::background_tasks().submit(task,
+        [request, draft = std::make_shared<PresetBundle>(*bundle), reference, minimum,
+         bases = std::move(bases), base_binding = std::move(base_binding),
+         protected_faces = std::move(protected_faces), child_slots = std::move(child_slots)]
+        (const Presentation::TaskContext& context) mutable {
+            const int count = request->requested_count;
+            const auto basis = count > minimum ? reference(size_t(count)) : PreviewPalette::AutomaticColorBasis{};
+            const bool has_reference = basis.valid() && basis.unit_source_slots.size() == base_binding.size();
+            std::vector<double> area(has_reference ? basis.source_palette.size() : 0);
+            if (has_reference) {
+                for (size_t face = 0; face < base_binding.size(); ++face)
+                    if (!protected_faces[face]) area[basis.unit_source_slots[face]] += basis.unit_area[face];
+            }
+            // Plan the palette the user asked for. Project references guard
+            // publication, so those recipes cannot silently fill the draft.
+            std::set<size_t> retained = child_slots;
+            retained.insert(base_binding.begin(), base_binding.end());
+            std::string error;
+            const auto plan = WorkbenchFilamentRecipes::stage_honor_mix_targets(
+                *draft, bases, has_reference ? basis.source_palette : std::vector<PreviewPalette::Color>{},
+                area, size_t(count - minimum), error, retained);
+            if (!plan) throw std::runtime_error(error.empty() ? "无法验证荣耀叠色配方" : error);
+            request->affected_slots = WorkbenchFilamentRecipes::changed_project_slots(
+                *draft, *plan->configuration, plan->changes);
+            draft = plan->configuration;
+            request->changes = plan->changes;
+            std::array<size_t, size_t(EnforcerBlockerType::ExtruderMax)> rebound_slots {};
+            for (size_t slot = 0; slot < rebound_slots.size(); ++slot) {
+                int native = int(slot + 1);
+                for (const auto& change : request->changes)
+                    native = PrinterFilamentSlotRemap::remap(native, change);
+                rebound_slots[slot] = size_t(native - 1);
+            }
+            std::set<size_t> used;
+            for (const size_t slot : child_slots) used.insert(rebound_slots[slot]);
+            for (size_t face = 0; face < base_binding.size(); ++face) {
+                size_t slot = rebound_slots[base_binding[face]];
+                if (has_reference && !protected_faces[face]) {
+                    if ((face & 4095u) == 0 && context.canceled()) return std::shared_ptr<HonorSuiteMix>{};
+                    if (const auto mix = plan->bindings[basis.unit_source_slots[face]]) {
+                        slot = *mix;
+                        request->faces.push_back({uint32_t(face), uint8_t(slot)});
+                    }
+                }
+                used.insert(slot);
+            }
+            request->used_colors = used.size();
+            request->palette.resize(draft->filament_presets.size());
+            std::set<size_t> mixed_slots;
+            for (const auto& face : request->faces) mixed_slots.insert(face.slot);
+            for (const size_t slot : mixed_slots)
+                request->palette[slot] = WorkbenchFilamentRecipes::color(
+                    draft->project_config.opt_string("filament_colour", unsigned(slot)));
+            request->configuration = std::move(draft);
+            return request;
+        }, [weak, task, request, revision](Presentation::TaskResult<std::shared_ptr<HonorSuiteMix>> result) {
+            if (!weak || !weak->m_honor_mix_tasks.matches(task)) return;
+            auto* self = weak.get();
+            self->m_honor_mix_busy = false;
+            const auto* live = wxGetApp().preset_bundle;
+            const auto* suite = self->active_honor_filament_suite();
+            const bool same_suite = live && suite && suite->id == request->suite_id &&
+                suite->revision == request->suite_revision && self->m_geometry_id == request->geometry;
+            if (result.canceled || !same_suite) {
+                self->m_honor_mix_notice.clear();
+            } else if (self->leaf_edit_revision() != request->leaf_revision ||
+                self->color_trial_revision() != revision ||
+                PrinterFilamentConfig::capture(*live).signature != request->configuration_signature ||
+                project_filament_references() != request->project_references) {
+                self->clear_honor_mix();
+                if (self->project_matching_valid())
+                    self->request_honor_mix_preview(request->requested_count);
+                if (!self->m_honor_mix_busy && self->m_color_trial_changed)
+                    self->m_color_trial_changed(self->workbench_palette_color_count());
+                return;
+            } else if (!result.value || !*result.value || !self->install_honor_mix(*result.value)) {
+                self->m_honor_mix_notice = _L("叠色预览生成失败，已保留当前外观。");
+            } else {
+                if (request->faces.empty() && !self->m_applied_honor_mix &&
+                    request->changes.empty() &&
+                    request->configuration->project_config == live->project_config &&
+                    request->configuration->filament_presets == live->filament_presets)
+                    self->install_honor_mix({});
+                self->m_color_trial->set_honor_mix_count(request->requested_count);
+                self->m_honor_mix_notice = wxString::Format(_L("目标 %d 色 · 模型实际使用 %u 色 · 第 6 槽专供支撑"),
+                    request->requested_count, unsigned(request->used_colors));
+                if (request->blocked_by_project())
+                    self->m_honor_mix_notice += _L("\n切片工程正在使用相关耗材或混色。请先处理对应模型，再应用。");
+            }
+            if (self->m_color_trial_changed) self->m_color_trial_changed(self->workbench_palette_color_count());
+        }, Presentation::TaskPriority::Visible);
+    if (!accepted) {
+        m_honor_mix_busy = false;
+        m_honor_mix_notice = _L("叠色预览暂时不可用，请重试。");
+        if (m_color_trial_changed) m_color_trial_changed(workbench_palette_color_count());
+    }
+}
+
 void ModelPreview3D::capture_printer_filament_restore_snapshot()
 {
     if (m_printer_filament_restore || m_geometry_id.empty() || !m_color_trial) return;
@@ -127,6 +402,7 @@ bool ModelPreview3D::restore_printer_filament_input_source()
 
 bool ModelPreview3D::exit_printer_filament_trial()
 {
+    clear_honor_mix();
     if (!m_printer_filament_restore) return true;
     if (!m_color_trial || m_printer_filament_restore->geometry_id != m_geometry_id) {
         m_printer_filament_restore.reset();
@@ -258,7 +534,8 @@ bool ModelPreview3D::apply_project_filament_basis(bool physical_only)
     return true;
 }
 
-ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palette() const
+ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palette(
+    bool include_honor_mix, bool staged_honor_mix) const
 {
     WorkbenchSurfacePalette result;
     const auto& mesh = m_semantic_source ? m_semantic_source->mesh :
@@ -352,6 +629,22 @@ ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palett
         result.subfaces.push_back({{item.color, fixed == honor_subface_slots.end()
                 ? preferred_target(item.color) : std::optional<size_t>(fixed->second)},
             item.face_id, item.path.depth, item.path.value});
+    }
+    if (include_honor_mix && m_honor_mix && m_honor_mix->geometry == m_geometry_id &&
+        m_honor_mix->leaf_revision == leaf_edit_revision()) {
+        if (staged_honor_mix) {
+            const auto move_slot = [&](WorkbenchSurfaceColor& surface) {
+                if (!surface.preferred_slot) return;
+                int native = int(*surface.preferred_slot + 1);
+                for (const auto& change : m_honor_mix->changes)
+                    native = PrinterFilamentSlotRemap::remap(native, change);
+                surface.preferred_slot = size_t(native - 1);
+            };
+            for (auto& face : result.faces) move_slot(face);
+            for (auto& child : result.subfaces) move_slot(child);
+        }
+        for (const auto& face : m_honor_mix->faces)
+            result.faces[face.index] = {m_honor_mix->palette[face.slot], size_t(face.slot)};
     }
     return result;
 }

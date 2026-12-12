@@ -639,7 +639,7 @@ def archive_name(name):
         need(not part.endswith((' ','.')),'archive component ends in space/dot')
         stem=part.split('.',1)[0].upper()
         need(stem not in {'CON','PRN','AUX','NUL','CONIN$','CONOUT$','CLOCK$'}
-             and not re.fullmatch('(?:COM|LPT)[1-9¹²³]',stem),
+             and not re.fullmatch('(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]',stem),
              'reserved Windows device name')
     return name
 
@@ -760,7 +760,10 @@ def snapshot(plan, monitor):
     for name,path in notices:
         dst=safe_target(out,name);dst.parent.mkdir(parents=True,exist_ok=True);a.stream_copy(path,safe_target(out,name))
     need((out/'licenses/LICENSE.txt').is_file(),'Orca source license absent')
-    text=(repo/'deps_src/nlohmann/json.hpp').read_text(encoding='utf8').split('*/',1)[0]+'*/\n'
+    external=Path(os.environ.get('ORCA_EXTERNAL_DEPS_ROOT',''))
+    need(external.is_absolute(),'verified external SDK input root required for legal text')
+    subprocess.check_call([sys.executable,str(repo/'scripts/resolve_sdk_dependencies.py'),'--verify',str(external)])
+    text=(external/'deps_src/nlohmann/json.hpp').read_text(encoding='utf8').split('*/',1)[0]+'*/\n'
     safe_target(out,'licenses/nlohmann-json-LICENSE.MIT').write_text(text,encoding='utf8')
     for source,dest in headers:
         path=safe_target(out,dest);path.parent.mkdir(parents=True,exist_ok=True);a.stream_copy(safe_target(repo,source),safe_target(out,dest))
@@ -1027,7 +1030,10 @@ def main():
     p.add_argument('--binding',required=True);p.add_argument('--binding-sha256',required=True)
     p.add_argument('--go');p.add_argument('--go-sha256')
     p.add_argument('--observe-inputs',action='store_true')
-    args=p.parse_args();need(a.identity(args.binding)['sha256']==args.binding_sha256,'Android binding SHA mismatch')
+    args=p.parse_args()
+    if args.go and not args.observe_inputs:
+        raise SystemExit('Legacy full-evidence Android distribution is retired. Use the approved runtime-only producer; source export is scripts/package_sdk_source.py. No package was created.')
+    need(a.identity(args.binding)['sha256']==args.binding_sha256,'Android binding SHA mismatch')
     plan=a.small_json(args.binding)
     if args.go:
         need(a.identity(args.go)['sha256']==args.go_sha256,'Android GO SHA mismatch')

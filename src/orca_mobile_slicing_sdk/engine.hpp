@@ -6,6 +6,9 @@
 namespace orca::mobile::slicing {
 using Json=nlohmann::json;
 using EventSink=std::function<void(const Json&)>;
+// Immutable descriptions for both the public C ABI and execute capabilities.
+Json source_material_plan_capabilities();
+Json textured_source_model_capabilities();
 class Engine {
 public:
  explicit Engine(std::string workspace);

@@ -51,7 +51,7 @@ unsigned int CoolingBuffer::logical_tool(const char *first,const char *last) con
         if(honor)throw std::runtime_error("HONOR_PHYSICAL_TOOL_INVALID");
         return unsigned(-1);
     }
-    if(honor)return HonorForgeToolRouting::logical_active(m_config.filament_map.values,raw,m_extruder_ids);
+    if(honor)return HonorForgeToolRouting::from_config(m_config).logical_active(raw,m_extruder_ids);
     return std::find(m_extruder_ids.begin(),m_extruder_ids.end(),raw)!=m_extruder_ids.end()?raw:unsigned(-1);
 }
 
@@ -490,7 +490,7 @@ std::string CoolingBuffer::timer_setup(unsigned int extruder, const std::vector<
     // The timer parses emitted firmware tools, just like the final preview.
     // Honor's current_extruder is logical; convert exactly once at this boundary.
     const unsigned int tool = HonorForgeToolRouting::enabled(m_config)
-        ? HonorForgeToolRouting::physical(m_config.filament_map.values, extruder) : extruder;
+        ? HonorForgeToolRouting::from_config(m_config).physical(extruder) : extruder;
     std::string setup = "T" + std::to_string(tool) + '\n';
     setup += m_config.use_relative_e_distances.value ? "M83\n" : "M82\n";
     std::vector<const std::pair<size_t, std::string> *> settings;

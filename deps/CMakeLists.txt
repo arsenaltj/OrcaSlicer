@@ -25,6 +25,7 @@ endif()
 #
 
 cmake_minimum_required(VERSION 3.10)
+include("${CMAKE_CURRENT_LIST_DIR}/../cmake/OrcaExternalDependencies.cmake")
 if (APPLE)
     # if CMAKE_OSX_DEPLOYMENT_TARGET is not set, set it to 12.0 (the lowest Xcode 27 accepts)
     if (NOT CMAKE_OSX_DEPLOYMENT_TARGET)
@@ -38,8 +39,8 @@ if(POLICY CMP0135) # DOWNLOAD_EXTRACT_TIMESTAMP
     cmake_policy(SET CMP0135 NEW)
 endif()
 
-# project() reads this, so set it first. scripts/flatpak/make_deps_tar.sh packs deps/
-# without cmake/, so the file is missing in a Flatpak build.
+# project() reads this, so set it first. The current Flatpak source preparation
+# includes cmake/ and the external-input verifier alongside the dependency recipes.
 set(_rules_override "${CMAKE_CURRENT_LIST_DIR}/../cmake/modules/ClangClShowIncludes.cmake")
 if (EXISTS "${_rules_override}")
     set(CMAKE_USER_MAKE_RULES_OVERRIDE "${_rules_override}")

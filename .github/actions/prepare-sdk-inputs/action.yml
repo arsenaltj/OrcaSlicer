@@ -1,0 +1,14 @@
+name: Prepare immutable SDK build inputs
+description: Resolve and verify OS-specific SDK inputs outside the checkout
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - name: Check tracked SDK source delivery
+      shell: bash
+      run: python scripts/check_sdk_source_delivery.py
+    - name: Resolve pinned external inputs
+      shell: bash
+      run: python scripts/prepare_sdk_ci.py --runner-os '${{ runner.os }}'

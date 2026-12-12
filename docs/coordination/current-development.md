@@ -4,8 +4,97 @@
 
 **返回点**　`PR111-002`、取景、目标笔记本显示条件及 PR #106 的剩余项保留在各自记录。
 
-**下一步**　从本机运行目录试用修复候选。PR #111 远端候选为 `741f644faa`。 [Windows 验收程序](<../../.tmp/dev/run/Honor Forge Studio.exe>)
+**下一步**　将本地修复 `8b0dae7324` 与团队基线 `57ee8082df` 集成后验证，再更新原 PR #111。
 
+---
+
+# 648202｜Windows 恢复绘制
+
+**主线**　`task/workbench-ai-color-mixing@8e009e977d` 本地补丁。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-648202-restore-paint)
+
+**本轮**　补上原生绘制转发后的控件与注册校验。Windows Release 构建与 10 项恢复绘制定向回归通过。 [测试结果](D:/TEST/artifacts/windows-648202-restore-paint/evidence/fixed-restore-capture.log)
+
+**未结**　V1.0.5 崩溃函数待符号定位，合盖唤醒待原机实测。
+
+**下一步**　在原测试机分别复测切片准备和刀路预览页的合盖唤醒。
+
+**计划变更**　登记绘制期间销毁窗口的回归和问题单验收范围。
+
+---
+
+# 工作台 AI 配色与荣耀套装叠色
+
+**主线**　`task/workbench-ai-color-mixing`，团队集成 PR #113。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
+
+**本轮**　修复 PR113-001 和 PR113-002。Windows Release、AI 集成检查、290 项工作台回归及 16 项 Honor Forge 回归通过。萌宠实窗取消保留空盘，一次撤销和重做同步恢复模型及 6／9 槽。重做后的 3MF 回读确认三条配方和第六支撑槽。 [验证记录](D:/TEST/artifacts/workbench-ai-color-mixing/evidence/pr113-review-fixes/verification.md)
+
+**未结**　合入依赖当前候选 CI 和非作者评审。人物语义命中的实窗锁区和实体色差待验证。
+
+**下一步**　在同一 PR 上完成独立复审和团队合入检查。
+
+**计划变更**　确认「去切片」后按候选配方准备模型，耗材和几何共用一次原生撤销。外部 3MF 未编辑实例沿用原生精确匹配与待确认流程。
+
+---
+
+# 外部 3MF｜工作台去切片
+
+**主线**　`task/external-3mf-workbench-handoff` 基于 `1e3a3d071d8`。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-3mf-workbench-handoff-20261210)
+
+**本轮**　工作台交接按盘追加 3MF 的几何、颜色和美颜涂色，沿用当前预设。Windows Release 构建及运行检查通过，22 项定向回归通过。
+
+**未结**　隔离主窗已载入带工程标记的双盘样本，实窗交接和另存回读待验证。
+
+**下一步**　在隔离主窗点击「去切片」，核对两盘、颜色和当前预设。
+
+**计划变更**　工作台统一按外部模型交接。完整工程恢复由桌面「打开工程」承接。
+
+---
+
+# SDK-SOURCE-DELIVERY｜构建依赖外置（2026-12-11）
+
+**主线** 关联任务 task-20261211-sdk-source-dependency-boundary，正常源码供给与固定外部依赖分开。
+
+**本轮** 正常合入最新团队目标 `ac75460b0085` 为 `9ced6ddfc57f`；修复 PR112 三项 CI 外部输入准备、两 CAD 容器 verifier 挂载及源码 ZIP Git 执行权限。Flatpak 的离线沙箱通过仓外构建归档供给，最终运行包清除输入目录。[源码交付](../../Docs/sdk-source-delivery.md)。
+
+**未结** 本组合独立 review、QA 与受合并影响的 SDK 编译待执行。旧 `c4a7` 完整 Slicing 编译属于旧源码；真实 Windows/macOS/Linux/Flatpak CI 及 Unix 解压后直接执行未验，不能由 Windows 元数据测试替代。
+
+**下一步** 冻结三项修复交独立检视，通过后由协调者安排针对新源码的验收及必要 SDK 编译；沿原 PR112 更新，不改移动端运行字节。
+
+**计划变更** 用户明确源码不随带构建依赖或过程证据，保必要源码、配方、补丁及许可证。既有 SDK 行为任务和失败历史继续保留。
+
+---
+
+# SOURCE-PLAN-CONFIG-REPLAY｜完整有效配置恢复（2026-12-10）
+
+**主线**　关联任务 task-20261210-source-plan-config-replay，基准SDK2280241a；原Mobile/SDK现场保留。
+
+**本轮**　源计划执行以真实ConfigOption恢复完整canonical配置，独立重算plan/config身份；普通patch仍沿原merge。保原sourceConfig、paint、配方及对象/几何命令。[契约](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md#complete-effective-configuration-replay)。
+
+**未结**　完整链接与真实Native prepare/update/inspect/slice链、正式新ARM64制品与原模型G-code未验证。
+
+**下一步**　冻结源码后独立review→QA；正式构建与用户真机按任务控制面协调。
+
+**计划变更**　用户诊断source-only动态字段回流的新证据恢复；历史失败不清零，当前宿主类型/TU证据不冒真实切片通过。
+
+---
+
+# SOURCE-MODEL-SLICING｜源3MF混色与GLB纹理制造（2026-12-08）
+
+独立 task-20261208-source-model-slicing-sdk，自当前移动批准 SDK 的 b1a96fce 基准实现 source logical/recipe 与 physical inventory 分域、原生重算证据和普通GLB纹理制造候选。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。当前源码/定向边界验证阶段，尚无完整链接、正式新SDK摄入及两个原模型的真实G-code通过声明。总体状态以控制面task.json为准。
+
+---
+
+# SDK-DESKTOP-PARITY-001｜桌面切片 SDK 基础（2026-12-03）
+
+**主线**　独立 task-20261203-sdk-desktop-slicing-parity，分支 task/task-20261203-sdk-desktop-slicing-parity；不接管历史主线或旧 producer 恢复。
+
+**本轮**　逐项能力族/契约、作用域参数编辑、共享 Core 模型准备与几何候选接缝；显式命令信号、真实Print预检与新source producer守卫/组包；独立检视反馈持续修复。只有词法与源码子集有有限结论，完整 Native/Core/平台未验。
+
+**未结**　新制品、租约、完整参数/多盘/3MF/制造/移动组合及允许的运行环境。旧保存/GLB hold 不因本任务解除。
+
+**下一步**　按控制面保存的固定代码版本继续串行 dev→review→第三 QA，先推进独立项；正式构建保内存与磁盘守卫。
+
+**计划变更**　用户明确新增独立目标。实际状态唯一源为 [task.json](D:/Codex/control/tasks/task-20261203-sdk-desktop-slicing-parity/task.json)；本页只作工程入口，完整范围和证据见主计划新任务段。
 ---
 
 # PR #106｜外部 3MF 美颜保存

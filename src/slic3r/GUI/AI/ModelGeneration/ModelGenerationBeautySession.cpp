@@ -566,6 +566,7 @@ BeautyCandidateSnapshot ModelGenerationPanel::capture_beauty_candidate() const
     snapshot.selection = m_model_preview->selection_state();
     snapshot.color_trial = m_model_preview->color_trial_state();
     snapshot.initial_color_trial = m_model_preview->initial_color_trial_snapshot();
+    snapshot.applied_honor_mix = m_model_preview->applied_honor_mix();
     snapshot.manual_color_dirty = m_beauty_manual_color_dirty;
     snapshot.dirty = m_beauty_controls && m_beauty_controls->has_changes();
     snapshot.face_overrides = m_model_preview->face_color_overrides();
@@ -684,7 +685,7 @@ bool ModelGenerationPanel::restore_beauty_candidate_prepared(const BeautyCandida
         refresh_post_generation_workbench();
         return false;
     }
-    if (snapshot.project_config && wxGetApp().plater()) {
+    if (snapshot.project_config && !snapshot.project_filament_action && wxGetApp().plater()) {
         const size_t retained = snapshot.project_presets.size();
         for (const auto& plate : wxGetApp().plater()->model().plates_custom_gcodes)
             for (const auto& code : plate.second.gcodes)
@@ -732,7 +733,12 @@ bool ModelGenerationPanel::restore_beauty_candidate_prepared(const BeautyCandida
             changes.push_back({{}, int(count - 1), 0});
         for (size_t at = bundle.filament_presets.size(); at < snapshot.project_presets.size(); ++at)
             changes.push_back({{at}, -1, -1});
-        if (!wxGetApp().plater()->apply_printer_filament_config(staged, changes, config_error)) {
+        auto* plater = wxGetApp().plater();
+        const bool restored = snapshot.project_filament_action
+            ? plater->replay_printer_filament_action(*snapshot.project_filament_action,
+                snapshot.project_filament_after, config_error)
+            : plater->apply_printer_filament_config(staged, changes, config_error);
+        if (!restored) {
             m_workbench_operation_notice = "无法恢复耗材配置：" + config_error; return false;
         }
     }
@@ -740,7 +746,10 @@ bool ModelGenerationPanel::restore_beauty_candidate_prepared(const BeautyCandida
     if (!m_model_preview->load_prepared_model(std::move(preparation->model), {}, triangles, dimensions, colors, error)) {
         // Only undo the configuration action just committed above; a no-op
         // restoration must never undo an unrelated project action.
-        if (config_changed) wxGetApp().plater()->undo();
+        if (snapshot.project_filament_action) {
+            wxGetApp().plater()->replay_printer_filament_action(*snapshot.project_filament_action,
+                !snapshot.project_filament_after, config_error);
+        } else if (config_changed) wxGetApp().plater()->undo();
         m_finishing_status->SetLabel(_L("版本恢复失败，当前模型保持不变：") + from_u8(error));
         return false;
     }
@@ -784,6 +793,8 @@ bool ModelGenerationPanel::restore_beauty_candidate_prepared(const BeautyCandida
         return false;
     m_model_preview->restore_initial_color_trial_snapshot(snapshot.initial_color_trial);
     m_model_preview->restore_printer_restore_snapshot(snapshot.printer_restore);
+    if (snapshot.applied_honor_mix && !m_model_preview->restore_applied_honor_mix(snapshot.applied_honor_mix))
+        return false;
     m_beauty_matched_colors = snapshot.matched_colors;
     m_beauty_color_gate_configuration_signature = snapshot.matched_configuration_signature;
     if (snapshot.matched_colors && snapshot.matched_colors->valid() && wxGetApp().preset_bundle) {
@@ -829,6 +840,8 @@ void ModelGenerationPanel::record_beauty_candidate(BeautyWorkbenchTransactionCon
     if (before->project_config && wxGetApp().preset_bundle) {
         after->project_config = std::make_shared<DynamicPrintConfig>(wxGetApp().preset_bundle->project_config);
         after->project_presets = wxGetApp().preset_bundle->filament_presets;
+        after->project_filament_action = before->project_filament_action;
+        after->project_filament_after = bool(after->project_filament_action);
     }
     m_beauty_session->record(kind, std::move(before), std::move(after), beauty_session_ports());
 }
