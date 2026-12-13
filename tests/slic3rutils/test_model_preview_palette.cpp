@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include "slic3r/GUI/AI/ModelGeneration/WorkbenchRegionColors.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/PortraitPaletteRoles.hpp"
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "slic3r/GUI/AI/ModelGeneration/ModelPreviewPalette.hpp"
@@ -16,6 +17,141 @@ using Slic3r::GUI::WorkbenchPaletteCountSeed;
 using Slic3r::GUI::prepare_workbench_palette_count;
 using Slic3r::GUI::prepare_workbench_palette_reset;
 using Slic3r::GUI::workbench_wheel_color_count;
+
+TEST_CASE("Conservative automatic colors require a small soft island and exact topology", "[ModelPreviewPalette][ColorRegions]")
+{
+    // Each cell is 0.5 mm square. Its two triangles share an edge. The outer
+    // perimeter stays open, so only the interior island is eligible.
+    struct Mesh {
+        std::vector<Color> vertices;
+        std::vector<std::array<int,3>> indices;
+    } mesh;
+    AutomaticColorUnits samples;
+    constexpr int width = 16;
+    for (int y = 0; y <= width; ++y)
+        for (int x = 0; x <= width; ++x)
+            mesh.vertices.push_back({x * .5f, y * .5f, 0});
+    for (int y = 0; y < width; ++y)
+        for (int x = 0; x < width; ++x) {
+            const int p = y*(width+1) + x;
+            mesh.indices.push_back({p, p+1, p+width+1});
+            mesh.indices.push_back({p+1, p+width+2, p+width+1});
+        }
+    const std::vector<Color> palette {to_rgb({.45f,0,0}), to_rgb({.75f,0,0}),
+        {1,0,0}, {0,1,0}, {0,0,1}, {1,1,0}};
+    samples.colors.assign(mesh.indices.size(), to_rgb({.594f,0,0}));
+    samples.area.assign(mesh.indices.size(), .125);
+    constexpr size_t island = 2 * (width * 8 + 8);
+    samples.colors[island] = samples.colors[island+1] = to_rgb({.606f,0,0});
+    const auto exact = [](size_t) { return true; };
+    auto run = [&] { return ColorRegions::prepare(mesh, samples, palette, exact); };
+    SECTION("sparse result preserves the mapping and never changes the source") {
+        const auto before = samples.colors;
+        auto result = run();
+        REQUIRE(result.changes.size() == 2);
+        CHECK(result.changes[0].face == island);
+        CHECK(result.changes[1].face == island + 1);
+        CHECK(result.changes[0].slot == 0);
+        CHECK(result.changes[1].slot == 0);
+        CHECK(samples.colors == before);
+        std::array<bool, max_preview_colors> locks {};
+        CHECK(result.matches(palette, palette, locks));
+        auto targets = palette;
+        std::swap(targets[0], targets[1]);
+        CHECK(result.matches(palette, targets, locks));
+        CHECK_FALSE(result.matches(targets, palette, locks));
+        locks[1] = true;
+        CHECK_FALSE(result.matches(palette, palette, locks));
+    }
+    SECTION("a sharp highlight is retained") {
+        samples.colors[island] = samples.colors[island+1] = to_rgb({.74f,0,0});
+        CHECK(run().changes.empty());
+    }
+    SECTION("a projected repair face protects its complete island") {
+        CHECK(ColorRegions::prepare(mesh, samples, palette,
+            [=](size_t f) { return f != island; }).changes.empty());
+    }
+    SECTION("non-manifold edges cannot vote") {
+        mesh.indices.push_back(mesh.indices[island]);
+        samples.colors.push_back(samples.colors[island]);
+        samples.area.push_back(.125);
+        CHECK(run().changes.empty());
+    }
+    SECTION("cancellation, invalid input and unsupported counts leave no partial output") {
+        int calls = 0;
+        CHECK(ColorRegions::prepare(mesh, samples, palette, exact, [&] { return ++calls == 4; }).changes.empty());
+        CHECK(calls == 4);
+        auto other = palette;
+        other.pop_back();
+        CHECK(ColorRegions::prepare(mesh, samples, other, exact).changes.empty());
+        samples.area[island] = std::numeric_limits<double>::quiet_NaN();
+        CHECK(run().changes.empty());
+        samples.area[island] = .125;
+        mesh.indices[island][0] = -1;
+        CHECK(run().changes.empty());
+    }
+}
+
+TEST_CASE("The second region pass measures the newly enlarged neighbor", "[ModelPreviewPalette][ColorRegions]")
+{
+    namespace CR = Slic3r::GUI::PreviewPalette::ColorRegions;
+    // Two disconnected islands border a 5.8 mm² patch. Only the smaller
+    // island passes the six-to-one rule in the initial snapshot.
+    const std::vector<CR::detail::Contact> contacts {{0,2,2.f}, {1,2,4.f}};
+    const std::vector<double> area {.3, 1., 5.8, 120.};
+    const std::vector<Color> samples {{.606f,0,0}, {.606f,0,0}, {.594f,0,0}, {.594f,0,0}};
+    const std::vector<Color> palette {{.45f,0,0}, {.75f,0,0}};
+    const std::vector<uint8_t> protect(4);
+    std::vector<uint8_t> labels {1,1,0,0};
+    REQUIRE(CR::detail::pass(contacts, area, samples, palette, protect, labels, {}));
+    CHECK(labels == std::vector<uint8_t>{0,1,0,0});
+    REQUIRE(CR::detail::pass(contacts, area, samples, palette, protect, labels, {}));
+    CHECK(labels == std::vector<uint8_t>{0,0,0,0});
+}
+
+TEST_CASE("Region colors follow direct physical slots only for an unchanged automatic source", "[ModelPreviewPalette][ColorRegions]")
+{
+    using Result = Slic3r::GUI::WorkbenchRegionColors;
+    Result::Trial ai;
+    ai.enabled = true;
+    ai.colors = ai.mapping_colors = {{1,0,0}, {0,1,0}, {0,0,1}, {0,0,0}, {1,1,1}, {1,1,0}};
+    Result result {"partition", {ai.colors, {{4,1}}}};
+    REQUIRE(result.matches(ai, nullptr));
+    auto projected = ai;
+    projected.source = 1;
+    projected.project_color_slots = {5,4,3,2,1,0};
+    projected.colors[1] = projected.colors[0];
+    REQUIRE(result.matches(projected, &ai));
+    size_t count = 0;
+    result.for_each(projected, [&](size_t face, const Color& color, std::optional<size_t> preferred) {
+        ++count;
+        CHECK(face == 4);
+        CHECK(color == projected.colors[1]);
+        CHECK(preferred == 4);
+    });
+    CHECK(count == 1);
+    CHECK_FALSE(result.matches(projected, nullptr));
+    auto different = projected;
+    std::swap(different.mapping_colors[0], different.mapping_colors[1]);
+    CHECK_FALSE(result.matches(different, &ai));
+    different = projected;
+    different.project_color_slots.pop_back();
+    CHECK_FALSE(result.matches(different, &ai));
+    different = ai;
+    different.colors[1] = {0.5f,0.5f,0.5f};
+    CHECK_FALSE(result.matches(different, nullptr));
+    different = ai;
+    different.enabled = false;
+    CHECK_FALSE(result.matches(different, nullptr));
+    ai.locks[2] = true;
+    CHECK_FALSE(result.matches(projected, &ai));
+    ai.locks[2] = false;
+    ai.source = 2;
+    CHECK_FALSE(result.matches(ai, nullptr));
+    CHECK_FALSE(result.matches(projected, &ai));
+    ai.suite_id = "honor.people.six";
+    CHECK_FALSE(result.matches(projected, &ai));
+}
 
 TEST_CASE("Wheel steps accumulate high resolution movement and clamp the color count", "[ModelPreviewPalette]")
 {

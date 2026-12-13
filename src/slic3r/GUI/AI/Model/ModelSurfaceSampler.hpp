@@ -66,6 +66,9 @@ class ModelSurfaceSampler {
     static float linear(float c) { return c<=.04045f ? c/12.92f : std::pow((c+.055f)/1.055f,2.4f); }
     static float srgb(float c) { return c<=.0031308f ? c*12.92f : 1.055f*std::pow(c,1.f/2.4f)-.055f; }
 public:
+    bool has_exact_binding(size_t face) const {
+        return face < binding_count() && binding_at(face).face != UINT32_MAX;
+    }
     const TriangleMesh& origin_mesh() const noexcept { return m_origin; }
     const ObjInfo& origin_colors() const noexcept { return m_colors; }
     const ModelArtifactTextureSurface& origin_texture_surface() const noexcept { return m_texture; }
