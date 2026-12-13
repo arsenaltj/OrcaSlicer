@@ -1,10 +1,15 @@
 // Included by Plater.cpp after the private loader and native color helpers.
 WorkbenchImportSession::ProjectCompletion Plater::capture_workbench_project_import(
-    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot)
+    std::shared_ptr<UndoRedo::ActionSnapshotIdentity> import_snapshot,
+    const std::shared_ptr<WorkbenchImportSession>& session)
 {
     const bool dirty = is_project_dirty();
-    return [this, dirty, import_snapshot = std::move(import_snapshot)](
-            WorkbenchProjectImportResolution resolution, std::string& error) {
+    std::set<std::size_t> existing_objects;
+    for (const auto* object : model().objects)
+        existing_objects.insert(object->id().id);
+    return [this, dirty, import_snapshot = std::move(import_snapshot),
+            existing_objects = std::move(existing_objects), owner = std::weak_ptr<WorkbenchImportSession>(session)](
+                WorkbenchProjectImportResolution resolution, std::string& error) {
         const bool accept = resolution == WorkbenchProjectImportResolution::Accept;
         if (!import_snapshot || !import_snapshot->valid()) {
             if (accept) error = "The import has no project history entry.";
@@ -14,7 +19,16 @@ WorkbenchImportSession::ProjectCompletion Plater::capture_workbench_project_impo
             error = "The active project no longer matches the import transaction.";
             return false;
         }
-        if (accept) return true;
+        if (accept) {
+            if (const auto import_session = owner.lock()) {
+                std::set<std::size_t> accepted_objects;
+                for (const auto* object : model().objects)
+                    if (existing_objects.count(object->id().id) == 0)
+                        accepted_objects.insert(object->id().id);
+                import_session->set_accepted_objects(std::move(accepted_objects));
+            }
+            return true;
+        }
         ProjectDirtyStateManager::NotificationSuppressor dirty_notifications(p->dirty_state);
         SuppressSnapshots suppress(this);
         if (!rollback_main_snapshot_exact(*import_snapshot, error)) return false;

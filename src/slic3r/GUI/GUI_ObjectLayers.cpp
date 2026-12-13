@@ -1,5 +1,6 @@
 #include "GUI_ObjectLayers.hpp"
 #include "GUI_ObjectList.hpp"
+#include "NativeSlicingEvents.hpp"
 
 #include "OptionsGroup.hpp"
 #include "GUI_App.hpp"
@@ -37,6 +38,8 @@ namespace Slic3r
 {
 namespace GUI
 {
+
+wxDEFINE_EVENT(EVT_OBJECT_LAYER_CONTROLS_REBUILT, wxCommandEvent);
 
 ObjectLayers::ObjectLayers(wxWindow* parent) :
     OG_Settings(parent, true)
@@ -254,6 +257,9 @@ void ObjectLayers::update_layers_list()
         else
             create_layer(range, nullptr, nullptr);
 
+        wxCommandEvent rebuilt(EVT_OBJECT_LAYER_CONTROLS_REBUILT, m_parent->GetId());
+        rebuilt.SetEventObject(m_parent);
+        m_parent->GetEventHandler()->ProcessEvent(rebuilt);
         m_og->ctrl_parent()->Thaw();
 
         m_parent->Layout();

@@ -94,9 +94,9 @@ inline bool workbench_slice_running(bool native_background_slicing,
 }
 
 inline WorkbenchSliceRoute workbench_slice_route(bool native_tab, bool running, bool can_retry,
-    bool can_start_ai, bool can_start_native, bool placement_blocked = false)
+    bool can_start_ai, bool can_start_native, bool placement_blocked = false, bool matching_result = false)
 {
-    if (running || placement_blocked) return WorkbenchSliceRoute::Unavailable;
+    if (running || placement_blocked || matching_result) return WorkbenchSliceRoute::Unavailable;
     if (!native_tab && can_retry) return WorkbenchSliceRoute::AiRetry;
     if (!native_tab && can_start_ai) return WorkbenchSliceRoute::AiCandidate;
     return native_tab && can_start_native ? WorkbenchSliceRoute::Native : WorkbenchSliceRoute::Unavailable;
@@ -381,6 +381,7 @@ struct SmartSlicingWorkbenchState
     std::string native_blocked_reason;
     bool native_execution {false};
     bool official_statistics_ready {false};
+    bool matching_smart_result {false};
     bool can_keep_current_mesh {false};
     SlicingRecommendationSource recommendation_source {SlicingRecommendationSource::Local};
     CloudRecommendationView cloud_recommendation;

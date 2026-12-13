@@ -249,6 +249,8 @@ def run(directory: Path, cases: dict, manifest: Path, *, build: bool, baseline: 
         for case_id, case in cases.items():
             if reason := case.get("automation_blocked"):
                 results[case_id] = blocked(reason)
+            elif case.get("execution") == "supervised":
+                results[case_id] = blocked("本用例通过 prepare 和 report 登记监督实窗证据")
             elif not supports(case):
                 results[case_id] = blocked("本用例或断言尚未接入实窗驱动")
         with file_lease(runtimes / "gui-qa.lock"):

@@ -1,4 +1,5 @@
 #include "slic3r/GUI/Redesign/RedesignCommand.hpp"
+#include "slic3r/GUI/Redesign/NativeSlicingControls.hpp"
 #include "slic3r/GUI/Redesign/RedesignShell.hpp"
 #include "slic3r/GUI/Redesign/RedesignFeatureFlags.hpp"
 #include "slic3r/GUI/Redesign/OrcaBusinessAdapter.hpp"
@@ -2738,4 +2739,116 @@ TEST_CASE("Workbench thumbnails refresh new or dirty nonempty plates", "[UiRedes
     CHECK(workbench_plate_thumbnail_needs_refresh(false, false, true, true));
     CHECK_FALSE(workbench_plate_thumbnail_needs_refresh(false, false, true, false));
     CHECK_FALSE(workbench_plate_thumbnail_needs_refresh(true, true, false, true));
+}
+
+TEST_CASE("Native slicing toolbars keep their groups accessible as the canvas narrows", "[UiRedesign][NativeSlicingControls]")
+{
+    using Slic3r::GUI::fit_native_slicing_toolbars;
+    const auto wide = fit_native_slicing_toolbars(1000, 360, 610, 40, 50);
+    CHECK_FALSE(wide.separate_rows);
+    CHECK(wide.icon_scale == 1.0f);
+
+    const auto wrapped = fit_native_slicing_toolbars(675, 360, 610, 40, 50);
+    CHECK(wrapped.separate_rows);
+    CHECK(wrapped.icon_scale == 1.0f);
+
+    const auto narrow = fit_native_slicing_toolbars(470, 360, 610, 40, 50);
+    CHECK(narrow.separate_rows);
+    CHECK(50 + (610 - 50) * narrow.icon_scale <= 470);
+    CHECK(40 + (360 - 40) * narrow.icon_scale <= 470);
+}
+
+TEST_CASE("Workbench exposes native slicing controls only on its native slicing pages", "[UiRedesign][NativeSlicingControls]")
+{
+    using Slic3r::GUI::workbench_slicing_controls;
+    const auto hidden = workbench_slicing_controls(false, false, true, false);
+    CHECK_FALSE(hidden.compact);
+    CHECK_FALSE(hidden.native);
+    CHECK_FALSE(hidden.gizmos);
+    CHECK_FALSE(hidden.focus_plate);
+
+    const auto printing = workbench_slicing_controls(false, true, true, false);
+    CHECK(printing.compact);
+    CHECK_FALSE(printing.native);
+    CHECK_FALSE(printing.gizmos);
+    CHECK_FALSE(printing.focus_plate);
+
+    for (const bool preparing : {false, true}) {
+        const auto native = workbench_slicing_controls(true, false, true, preparing);
+        CHECK(native.compact);
+        CHECK(native.native);
+        CHECK(native.gizmos);
+        CHECK_FALSE(native.focus_plate);
+
+        const auto smart = workbench_slicing_controls(true, false, false, preparing);
+        CHECK(smart.compact);
+        CHECK_FALSE(smart.native);
+        CHECK(smart.gizmos);
+        CHECK(smart.focus_plate == preparing);
+    }
+}
+
+TEST_CASE("Wrapped native toolbar hit areas follow their rendered rows", "[UiRedesign][NativeSlicingControls]")
+{
+    using Slic3r::GUI::fit_native_slicing_toolbars;
+    using Slic3r::GUI::mouse_in_wrapped_native_slicing_toolbar;
+    using Slic3r::GUI::native_slicing_toolbar_row;
+    for (const float width : {675.0f, 470.0f}) {
+        const auto fit = fit_native_slicing_toolbars(width, 360.0f, 610.0f, 40.0f, 50.0f);
+        REQUIRE(fit.separate_rows);
+        auto main = native_slicing_toolbar_row(width, 40.0f + 320.0f * fit.icon_scale, 42.0f, 0.0f);
+        // The main toolbar uses integer offsets, while the gizmo toolbar draws with fractional coordinates.
+        main.x = float(int(main.x));
+        const auto gizmos = native_slicing_toolbar_row(width, 50.0f + 560.0f * fit.icon_scale, 40.0f, main.height);
+        CHECK(main.x + main.width <= width);
+        CHECK(gizmos.x + gizmos.width <= width);
+        CHECK(mouse_in_wrapped_native_slicing_toolbar(main, gizmos, main.x + 1.0f, 10.0f));
+        CHECK(mouse_in_wrapped_native_slicing_toolbar(main, gizmos, main.x + main.width - 1.0f, 10.0f));
+        CHECK(mouse_in_wrapped_native_slicing_toolbar(main, gizmos, gizmos.x + 1.0f, gizmos.y));
+        CHECK(mouse_in_wrapped_native_slicing_toolbar(main, gizmos, gizmos.x + gizmos.width - 1.0f, gizmos.y + 20.0f));
+        CHECK_FALSE(mouse_in_wrapped_native_slicing_toolbar(main, gizmos, main.x - 1.0f, 10.0f));
+        CHECK_FALSE(mouse_in_wrapped_native_slicing_toolbar(main, gizmos, gizmos.x + 1.0f, gizmos.y - 1.0f));
+        CHECK_FALSE(mouse_in_wrapped_native_slicing_toolbar(main, gizmos, gizmos.x + 1.0f, gizmos.y + gizmos.height + 1.0f));
+    }
+}
+
+
+TEST_CASE("The export menu separates the whole project from the current G-code", "[UiRedesign][SliceExport]")
+{
+    using Slic3r::GUI::slice_export_menu_state;
+    auto state = slice_export_menu_state(false, true, true, false);
+    CHECK_FALSE(state.visible);
+    CHECK_FALSE(state.enabled());
+    state = slice_export_menu_state(true, true, false, false);
+    CHECK(state.visible);
+    CHECK(state.project_available);
+    CHECK_FALSE(state.gcode_available);
+    state = slice_export_menu_state(true, true, true, false);
+    CHECK(state.project_available);
+    CHECK(state.gcode_available);
+    state = slice_export_menu_state(true, false, true, false);
+    CHECK_FALSE(state.project_available);
+    CHECK(state.enabled());
+    state = slice_export_menu_state(true, false, false, false);
+    CHECK(state.visible);
+    CHECK_FALSE(state.enabled());
+    state = slice_export_menu_state(true, true, true, true);
+    CHECK(state.visible);
+    CHECK_FALSE(state.enabled());
+}
+
+TEST_CASE("An open export menu cannot dispatch against a different project, route or preview", "[UiRedesign][SliceExport]")
+{
+    using Slic3r::GUI::SliceExportMenuContext;
+    using Slic3r::GUI::SlicePreviewIdentity;
+    const SliceExportMenuContext opened{9, 11, SlicePreviewIdentity{4, 41}};
+    CHECK(opened.same_preview(opened));
+    CHECK_FALSE(opened.same_project({10, 11, SlicePreviewIdentity{4, 41}}));
+    CHECK_FALSE(opened.same_project({9, 12, SlicePreviewIdentity{4, 41}}));
+    CHECK(opened.same_project({9, 11, SlicePreviewIdentity{5, 42}}));
+    CHECK_FALSE(opened.same_preview({9, 11, SlicePreviewIdentity{5, 41}}));
+    CHECK_FALSE(opened.same_preview({9, 11, SlicePreviewIdentity{4, 42}}));
+    CHECK_FALSE(opened.same_preview({9, 11, std::nullopt}));
+    const SliceExportMenuContext without_preview{9, 11, std::nullopt};
+    CHECK_FALSE(without_preview.same_preview(without_preview));
 }

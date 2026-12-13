@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 namespace Slic3r::GUI {
@@ -42,6 +43,39 @@ struct SlicePreviewIdentity
     bool operator==(const SlicePreviewIdentity& other) const
     {
         return plate_id == other.plate_id && result_id == other.result_id;
+    }
+};
+
+struct SliceExportMenuState
+{
+    bool visible;
+    bool project_available;
+    bool gcode_available;
+
+    bool enabled() const { return project_available || gcode_available; }
+};
+
+inline SliceExportMenuState slice_export_menu_state(bool committed_project, bool can_save_project,
+                                                     bool gcode_ready, bool export_active)
+{
+    const bool available = committed_project && !export_active;
+    return {committed_project, available && can_save_project, available && gcode_ready};
+}
+
+struct SliceExportMenuContext
+{
+    std::size_t project_id;
+    std::uint64_t route_epoch;
+    std::optional<SlicePreviewIdentity> preview;
+
+    bool same_project(const SliceExportMenuContext& current) const
+    {
+        return project_id == current.project_id && route_epoch == current.route_epoch;
+    }
+
+    bool same_preview(const SliceExportMenuContext& current) const
+    {
+        return same_project(current) && preview && preview == current.preview;
     }
 };
 

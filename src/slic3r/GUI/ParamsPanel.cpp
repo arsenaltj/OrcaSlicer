@@ -107,6 +107,12 @@ public:
         queue_host_layout();
     }
 
+    void refresh_after_dpi_change()
+    {
+        if (!using_host_scroll()) return;
+        queue_host_layout(true);
+    }
+
     bool reveal_in_host(wxWindow* target)
     {
         if (!using_host_scroll()) return false;
@@ -142,14 +148,26 @@ private:
         if (focus && !m_reveal_target.get()) reveal_in_host(focus);
     }
 
-    void queue_host_layout()
+    void queue_host_layout(bool remeasure_after_dpi = false)
     {
+        m_remeasure_after_dpi |= remeasure_after_dpi;
         if (m_layout_pending) return;
         m_layout_pending = true;
         CallAfter([this] {
             m_layout_pending = false;
             auto* host = m_scroll_host.get();
+            const bool remeasure = std::exchange(m_remeasure_after_dpi, false);
             if (!host || !IsShownOnScreen()) { m_reveal_target = nullptr; return; }
+            if (remeasure) {
+                // The mounted page has no inner scrollbar. Measure the updated native
+                // fields after their DPI pass, then resize the outer viewport and page.
+                m_page->InvalidateBestSize();
+                m_page->Layout();
+                for (auto* window = static_cast<wxWindow*>(this); window && window != host; window = window->GetParent())
+                    window->InvalidateBestSize();
+                host->Layout();
+                m_page->Layout();
+            }
             // Field visibility and category rebuilding finish before the outer sizer is measured.
             host->FitInside();
             auto* target = m_reveal_target.get();
@@ -180,6 +198,7 @@ private:
     wxSize m_native_panel_min_size;
     wxSize m_native_scroll_step;
     bool m_layout_pending {false};
+    bool m_remeasure_after_dpi {false};
 };
 
 int mode_to_selection(ConfigOptionMode mode)
@@ -773,10 +792,6 @@ void ParamsPanel::OnToggled(wxCommandEvent& event)
 // This is special, DO NOT call it from outer except from Tab
 void ParamsPanel::set_active_tab(wxPanel* tab)
 {
-    if (m_workbench_process_mode >= 0 && m_tab_print) {
-        if (m_mode_region) m_mode_region->SetValue(false);
-        tab = m_tab_print;
-    }
     Tab* cur_tab = dynamic_cast<Tab *> (tab);
 
     if (cur_tab == nullptr) {
@@ -858,6 +873,9 @@ bool ParamsPanel::Layout()
 
 void ParamsPanel::set_workbench_scroll_host(wxScrolledWindow* host)
 {
+    m_workbench_scroll_mounted = host != nullptr;
+    if (m_left_sizer)
+        m_left_sizer->SetMinSize(wxSize(m_workbench_scroll_mounted ? 0 : 40 * em_unit(this), -1));
     if (m_page_view)
         static_cast<ParameterPageViewport*>(m_page_view->GetParent())->set_scroll_host(host, *this);
     InvalidateBestSize();
@@ -867,23 +885,6 @@ void ParamsPanel::set_workbench_scroll_host(wxScrolledWindow* host)
 bool ParamsPanel::reveal_workbench_parameter(wxWindow* field)
 {
     return m_page_view && static_cast<ParameterPageViewport*>(m_page_view->GetParent())->reveal_in_host(field);
-}
-
-void ParamsPanel::set_workbench_process_mode(int mode)
-{
-    if (m_workbench_process_mode == mode) return;
-    m_workbench_process_mode = mode;
-    if (m_left_sizer)
-        m_left_sizer->SetMinSize(wxSize(mode >= 0 ? 0 : 40 * em_unit(this), -1));
-    if (auto* print_tab = dynamic_cast<Tab*>(m_tab_print)) {
-        if (mode >= 0) {
-            select_default_tab();
-            print_tab->restore_last_select_item();
-        }
-        print_tab->update_mode();
-        print_tab->update_preset_choice();
-    }
-    Layout();
 }
 
 void ParamsPanel::update_mode()
@@ -923,7 +924,7 @@ void ParamsPanel::msw_rescale()
     if (m_search_btn) m_search_btn->msw_rescale();
     if (m_compare_btn) m_compare_btn->msw_rescale();
     if (m_tips_arrow) m_tips_arrow->msw_rescale();
-    m_left_sizer->SetMinSize(wxSize(m_workbench_process_mode >= 0 ? 0 : 40 * em_unit(this), -1));
+    m_left_sizer->SetMinSize(wxSize(m_workbench_scroll_mounted ? 0 : 40 * em_unit(this), -1));
     if (m_mode_sizer)
         m_mode_sizer->SetMinSize(-1, 3 * em_unit(this));
     if (m_mode_region)
@@ -936,6 +937,8 @@ void ParamsPanel::msw_rescale()
     for (auto tab : {m_tab_print, m_tab_print_plate, m_tab_print_object, m_tab_print_part, m_tab_print_layer, m_tab_filament, m_tab_printer}) {
         if (tab) dynamic_cast<Tab*>(tab)->msw_rescale();
     }
+    if (m_workbench_scroll_mounted && m_page_view)
+        static_cast<ParameterPageViewport*>(m_page_view->GetParent())->refresh_after_dpi_change();
     //((Button*)m_export_to_file)->Rescale();
     //((Button*)m_import_from_file)->Rescale();
 }

@@ -1576,6 +1576,8 @@ void RedesignShell::disconnect_model_generation_host()
         m_plater->get_view3D_canvas3D()->set_workbench_plate_focus(false);
         m_plater->get_view3D_canvas3D()->set_workbench_plate_callbacks({}, {});
         m_plater->get_preview_canvas3D()->set_workbench_plate_callbacks({}, {});
+        m_plater->get_view3D_canvas3D()->show_native_slicing_tools(false);
+        m_plater->get_preview_canvas3D()->show_native_slicing_tools(false);
         m_plater->get_view3D_canvas3D()->use_compact_slicing_tools(false);
         m_plater->get_preview_canvas3D()->use_compact_slicing_tools(false);
         m_plater->get_view3D_canvas3D()->suppress_gcode_window(false);
@@ -3967,11 +3969,6 @@ void RedesignShell::refresh_navigation()
     update_navigation();
     if (m_account_nav) m_account_nav->set_secondary_face(m_page_coordinator.page() == Page::Account
         ? wxColour(77, 65, 32) : wxColour(33, 33, 35));
-}
-
-bool RedesignShell::navigate_to_workbench()
-{
-    return show_model_view(ModelView::Workbench);
 }
 
 bool RedesignShell::navigate_to_image_view()

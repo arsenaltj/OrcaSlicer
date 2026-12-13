@@ -77,7 +77,7 @@ class ParamsPanel : public wxPanel
         void refresh_tabs();
 
 	protected:
-        int m_workbench_process_mode{-1};
+        bool m_workbench_scroll_mounted{false};
         wxBoxSizer* m_top_sizer { nullptr };
         wxBoxSizer* m_left_sizer { nullptr };
         wxBoxSizer* m_mode_sizer { nullptr };
@@ -179,8 +179,7 @@ class ParamsPanel : public wxPanel
         bool Layout() override;
         void set_workbench_scroll_host(wxScrolledWindow* host);
         bool reveal_workbench_parameter(wxWindow* field);
-        void set_workbench_process_mode(int mode);
-        int workbench_process_mode() const { return m_workbench_process_mode; }
+        bool workbench_scroll_mounted() const { return m_workbench_scroll_mounted; }
         void msw_rescale();
         void switch_to_global();
         void switch_to_object(bool with_tips = false);

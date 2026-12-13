@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "WORKSPACE-SLICE-GCODE-RETRY",
+  "title": "导出可取消并从写入失败恢复",
+  "source": {
+    "path": "Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210",
+    "label": "WORKSPACE-TABS 切片入口验收"
+  },
+  "fixture": "multicolor-3mf-native-v1",
+  "steps": [
+    {
+      "action": "workspace_slice.export_retry",
+      "expect": [
+        "workspace_slice.export_retry_ready"
+      ]
+    }
+  ],
+  "execution": "supervised",
+  "profile": "offline"
+}

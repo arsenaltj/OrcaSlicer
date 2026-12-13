@@ -431,6 +431,7 @@ struct SmartSlicingFeatureHost::Impl
     struct PendingWorkbenchSlice
     {
         std::uint64_t id{0};
+        std::size_t project_id{0};
         OrcaSliceInputIdentity input;
         std::optional<SmartSlicingWorkbenchState> smart;
         std::vector<AI::SmartSlicing::RiskConfirmationKind> confirmations;
@@ -878,11 +879,18 @@ struct SmartSlicingFeatureHost::Impl
         return committed != local_end ? &*committed : nullptr;
     }
 
-    bool has_current_official_statistics(std::optional<AI::SmartSlicing::RecommendationGoal> goal) const
+    bool has_current_official_statistics(std::optional<AI::SmartSlicing::RecommendationGoal> goal,
+                                         bool require_matching_plan = false) const
     {
         const auto current = current_native_revision();
-        if (const auto* committed = current_local_completion(current))
-            return !goal || committed->goal == *goal;
+        if (const auto* committed = current_local_completion(current)) {
+            if (!goal || !require_matching_plan) return !goal || committed->goal == *goal;
+            std::lock_guard<std::mutex> lock(lightweight_mutex);
+            const auto* plan = lightweight_analysis && lightweight_analysis->completed
+                ? lightweight_analysis->find(slice_mode_for_goal(*goal)) : nullptr;
+            return committed->goal == *goal && committed->parameters &&
+                (!plan || same_slice_parameters(*plan, *committed->parameters));
+        }
         auto* plate = plater.get_partplate_list().get_curr_plate();
         if (workbench_official.phase != AI::SmartSlicing::OfficialSlicePhase::Completed ||
             plate == nullptr || !plate->is_slice_result_valid() || plate->get_slice_result() == nullptr)
@@ -902,6 +910,12 @@ struct SmartSlicingFeatureHost::Impl
             return plan && same_slice_parameters(*plan, *sliced_recommendation);
         }
         return true;
+    }
+
+    bool plate_has_smart_result() const
+    {
+        const auto* plate = plater.get_partplate_list().get_curr_plate();
+        return plate && plate->is_slice_result_valid() && plate->uses_workbench_smart_process();
     }
 
     void cancel_exact_estimate()
@@ -2222,6 +2236,8 @@ struct SmartSlicingFeatureHost::Impl
         state.official = workbench_official;
         state.official_statistics_ready = has_current_official_statistics(workbench_ai_mode ?
             std::optional<RecommendationGoal>(selected_goal) : std::nullopt);
+        state.matching_smart_result = workbench_ai_mode && state.has_selected_goal && plate_has_smart_result() &&
+            has_current_official_statistics(selected_goal, true);
         if (committed && state.official_statistics_ready)
             state.official = {OfficialSlicePhase::Completed, {}};
         state.diagnostic = candidate_session_diagnostic;
@@ -2862,10 +2878,14 @@ AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_s
     if ((!reviewed.can_start && !reviewed.can_retry) || !input.exact.valid() ||
         reviewed.session.workspace_revision != input.exact)
         return {OfficialSlicePhase::Rejected, "reviewed_candidate_changed"};
-    if (reviewed.official_statistics_ready) return reviewed.official;
+    const auto live = workbench_snapshot();
+    if (!m_impl->workbench_active || !m_impl->workbench_ai_mode ||
+        live.selected_goal != reviewed.selected_goal || live.recommendation_source != reviewed.recommendation_source)
+        return {OfficialSlicePhase::Rejected, "reviewed_candidate_changed"};
+    if (live.matching_smart_result) return live.official;
 
     m_impl->pending_workbench_slice = Impl::PendingWorkbenchSlice{
-        ++m_impl->official_request_sequence, input, reviewed, confirmations};
+        ++m_impl->official_request_sequence, m_impl->plater.model().id().id, input, reviewed, confirmations};
     BOOST_LOG_TRIVIAL(info) << "[SmartSlicingHandoff] requested request=" << m_impl->official_request_sequence
         << " plate=" << input.plate_id << " goal=" << static_cast<int>(reviewed.selected_goal)
         << " trial_live=" << m_impl->trial_is_live();
@@ -2893,7 +2913,8 @@ void SmartSlicingFeatureHost::advance_workbench_slice()
             (pending.smart->selected_goal == host.selected_goal &&
              pending.smart->recommendation_source == host.recommendation_source);
         if (!host.workbench_active || pending.smart.has_value() != host.workbench_ai_mode || !same_source ||
-            current.plate_id != pending.input.plate_id || current.exact != pending.input.exact) {
+            host.plater.model().id().id != pending.project_id || current.plate_id != pending.input.plate_id ||
+            current.exact != pending.input.exact) {
             host.cancel_pending_workbench_slice();
             host.workbench_official = {OfficialSlicePhase::Rejected, _u8L("切片输入已变更，请重新开始切片。")};
         }
@@ -2986,7 +3007,7 @@ AI::SmartSlicing::OfficialSliceResult SmartSlicingFeatureHost::start_workbench_s
 
         // Native slicing is a no-op when this exact input already has results.
         // Keep the matching completed result instead of treating that as failure.
-        if (current.official_statistics_ready)
+        if (current.matching_smart_result)
             return current.official;
 
         SliceMode selected_mode = SliceMode::BALANCED;
@@ -3150,11 +3171,14 @@ bool SmartSlicingFeatureHost::start_custom_slice()
         m_impl->plater.is_background_process_slicing() || m_impl->plater.inside_snapshot_capture())
         return false;
 
-    if (m_impl->pending_workbench_slice || m_impl->official_preparation.valid()) return false;
+    if (!m_impl->workbench_active || m_impl->workbench_ai_mode ||
+        m_impl->pending_workbench_slice || m_impl->official_preparation.valid() ||
+        (plate->is_slice_result_valid() && !plate->uses_workbench_smart_process())) return false;
     if (m_impl->trial_is_live() || m_impl->lightweight_worker.joinable()) {
         const auto input = m_impl->current_slice_input();
         if (!input.exact.valid()) return false;
-        m_impl->pending_workbench_slice = Impl::PendingWorkbenchSlice{++m_impl->official_request_sequence, input, {}, {}};
+        m_impl->pending_workbench_slice = Impl::PendingWorkbenchSlice{
+            ++m_impl->official_request_sequence, m_impl->plater.model().id().id, input, {}, {}};
         m_impl->cancel_recommendation_session(RecommendationCancellationReason::ModeChanged);
         m_impl->recommendation_revision_timer->Start(100);
         m_impl->publish_workbench();

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "WORKSPACE-SLICE-DIRECT-GCODE",
+  "title": "智能与原生预览离线直出 G-code",
+  "source": {
+    "path": "Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210",
+    "label": "WORKSPACE-TABS 切片入口验收"
+  },
+  "fixture": "multicolor-3mf-native-v1",
+  "steps": [
+    {
+      "action": "workspace_slice.direct_export_both",
+      "expect": [
+        "workspace_slice.direct_gcode_ready"
+      ]
+    }
+  ],
+  "execution": "supervised",
+  "profile": "offline"
+}

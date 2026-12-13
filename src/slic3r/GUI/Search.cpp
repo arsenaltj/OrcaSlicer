@@ -100,6 +100,12 @@ static bool workbench_process_search(const wxWindow* window)
     return window && window->GetName() == "workbench_process_search";
 }
 
+static const wxWindow* search_item_dialog(const SearchItem& item)
+{
+    if (item.m_sdialog) return item.m_sdialog;
+    return item.m_search_object_dialog;
+}
+
 static wxColour search_result_surface(const wxWindow* dialog, bool highlighted = false)
 {
     if (workbench_process_search(dialog))
@@ -353,7 +359,7 @@ SearchItem::SearchItem(wxWindow *parent, wxString text, int index, SearchDialog*
 
     this->SetToolTip(tooltip);
 
-    SetBackgroundColour(search_result_surface(m_sdialog));
+    SetBackgroundColour(search_result_surface(search_item_dialog(*this)));
     Bind(wxEVT_ENTER_WINDOW, &SearchItem::on_mouse_enter, this);
     Bind(wxEVT_LEAVE_WINDOW, &SearchItem::on_mouse_leave, this);
     Bind(wxEVT_LEFT_DOWN, &SearchItem::on_mouse_left_down, this);
@@ -370,7 +376,7 @@ wxSize SearchItem::DrawTextString(wxDC &dc, const wxString &text, const wxPoint 
     }
 
     dc.SetBackgroundMode(wxTRANSPARENT);
-    dc.SetTextForeground(workbench_process_search(m_sdialog) ? GUI::RedesignTheme::primary_text_colour() :
+    dc.SetTextForeground(workbench_process_search(search_item_dialog(*this)) ? GUI::RedesignTheme::primary_text_colour() :
         StateColor::darkModeColorFor(wxColour("#323A3C")));
     dc.DrawText(text, pt);
     return dc.GetTextExtent(text);
@@ -443,7 +449,7 @@ void SearchItem::OnPaint(wxPaintEvent &event)
     if (!m_availability.empty()) {
         const int status_top = top + dc.GetCharHeight() + FromDIP(3);
         dc.SetFont(Label::Body_12);
-        dc.SetTextForeground(workbench_process_search(m_sdialog) ? GUI::RedesignTheme::secondary_text_colour() :
+        dc.SetTextForeground(workbench_process_search(search_item_dialog(*this)) ? GUI::RedesignTheme::secondary_text_colour() :
             StateColor::darkModeColorFor(wxColour("#6B6B6B")));
         const int width = GetClientSize().x - FromDIP(40);
         if (width > 0)
@@ -454,19 +460,19 @@ void SearchItem::OnPaint(wxPaintEvent &event)
 
 void SearchItem::on_mouse_enter(wxMouseEvent &evt)
 {
-    SetBackgroundColour(search_result_surface(m_sdialog, true));
+    SetBackgroundColour(search_result_surface(search_item_dialog(*this), true));
     Refresh();
 }
 
 void SearchItem::on_mouse_leave(wxMouseEvent &evt)
 {
-    SetBackgroundColour(search_result_surface(m_sdialog));
+    SetBackgroundColour(search_result_surface(search_item_dialog(*this)));
     Refresh();
 }
 
 void SearchItem::on_mouse_left_down(wxMouseEvent &evt)
 {
-    SetBackgroundColour(search_result_surface(m_sdialog, true));
+    SetBackgroundColour(search_result_surface(search_item_dialog(*this), true));
     Refresh();
 }
 
@@ -855,7 +861,19 @@ void SearchObjectDialog::Popup(wxWindow *focus /*= nullptr*/)
     if (m_is_dismissing || this->IsShown()) {
         return;
     }
-    search_line2->SetValue(wxString(""));
+    // The popup keeps its original owner when the object tree is mounted in the workbench.
+    const bool workbench = m_object_list->GetName() == "ai_content_color";
+    SetName(workbench ? "workbench_process_search" : "object_search");
+    const auto surface = search_result_surface(this);
+    SetBackgroundColour(workbench ? surface : StateColor::darkModeColorFor(wxColour(238, 238, 238)));
+    m_border_panel->SetBackgroundColour(surface);
+    m_client_panel->SetBackgroundColour(surface);
+#ifdef __WXGTK__
+    auto* popup_input = static_cast<TextInput*>(search_line2->GetParent());
+    popup_input->SetBackgroundColor(workbench ? wxColour(70, 70, 73) : wxColour(238, 238, 238));
+    popup_input->SetTextColor(workbench ? GUI::RedesignTheme::primary_text_colour() : wxColour(43, 52, 54));
+#endif
+    search_line2->ChangeValue(wxEmptyString);
 #ifdef __WXOSX__
     // On macOS we need to remove the focus from the text input before popping up the
     // dropdown list, otherwise the text input won't be usable
@@ -938,16 +956,27 @@ void SearchObjectDialog::update_list()
 #ifndef __WXGTK__
     Freeze();
 #endif
+    const bool workbench = workbench_process_search(this);
+#ifdef __WXMSW__
+    // Measure against the live object tree, since the hidden popup can retain its previous DPI.
+    const int list_em = workbench ? m_object_list->FromDIP(10) : em;
+#else
+    const int list_em = em;
+#endif
+    m_sizer_body->Detach(m_scrolledWindow);
     m_scrolledWindow->Destroy();
 
-    m_scrolledWindow = new ScrolledWindow(m_client_panel, wxID_ANY, wxDefaultPosition, wxSize(POPUP_WIDTH * em - (em + em / 2), POPUP_HEIGHT * em - em), wxVSCROLL, 6, 6);
-    m_scrolledWindow->SetMarginColor(StateColor::darkModeColorFor(m_bg_color));
-    m_scrolledWindow->SetScrollbarColor(StateColor::darkModeColorFor(m_thumb_color));
-    m_scrolledWindow->SetBackgroundColour(StateColor::darkModeColorFor(m_bg_color));
+    m_scrolledWindow = new ScrolledWindow(m_client_panel, wxID_ANY, wxDefaultPosition,
+        wxSize(POPUP_WIDTH * list_em - (list_em + list_em / 2), (POPUP_HEIGHT - 1) * list_em), wxVSCROLL, 6, 6);
+    const auto surface = search_result_surface(this);
+    m_scrolledWindow->SetMarginColor(surface);
+    m_scrolledWindow->SetScrollbarColor(workbench ? wxColour(104, 104, 111) :
+        StateColor::darkModeColorFor(m_thumb_color));
+    m_scrolledWindow->SetBackgroundColour(surface);
 
     auto m_listsizer = new wxBoxSizer(wxVERTICAL);
     auto m_listPanel = new wxWindow(m_scrolledWindow->GetPanel(), -1);
-    m_listPanel->SetBackgroundColour(StateColor::darkModeColorFor(m_bg_color));
+    m_listPanel->SetBackgroundColour(surface);
     m_listPanel->SetSize(wxSize(m_scrolledWindow->GetSize().GetWidth(), -1));
 
     const std::vector<std::tuple<GUI::ObjectDataViewModelNode*, wxString, wxString>>& found = m_object_list->GetModel()->get_found_list();
@@ -963,8 +992,17 @@ void SearchObjectDialog::update_list()
     m_listPanel->Fit();
     m_scrolledWindow->SetScrollbars(1, 1, 0, m_listPanel->GetSize().GetHeight());
 
-    m_sizer_body->Add(m_scrolledWindow, 0, wxEXPAND | wxALL, em);
+    m_sizer_body->Add(m_scrolledWindow, 0, wxEXPAND | wxALL, list_em);
     m_sizer_body->Fit(m_client_panel);
+#ifdef __WXMSW__
+    if (workbench) {
+        SetClientSize(m_sizer_body->CalcMin() + wxSize(2, 2));
+        Layout();
+        m_border_panel->Layout();
+        const wxRect anchor = search_line->GetScreenRect();
+        Position(anchor.GetTopLeft(), wxSize(0, anchor.GetHeight()));
+    }
+#endif
     m_sizer_body->Layout();
 #ifndef __WXGTK__
     Thaw();

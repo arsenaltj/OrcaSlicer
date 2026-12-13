@@ -20,6 +20,7 @@
 #include "../AI/ModelGeneration/WorkbenchImportPresentation.hpp"
 #include "../AI/ModelGeneration/WorkbenchImportSession.hpp"
 #include "../AI/SmartSlicing/SmartSlicingWorkbenchState.hpp"
+#include "../AI/ModelGeneration/WorkbenchImportUiGuard.hpp"
 #include "../AI/Text/AITextClient.hpp"
 #include "../AI/Text/AITextPolishState.hpp"
 #include "slic3r/AI/Contracts/IModelArtifactConsumer.hpp"
@@ -230,7 +231,6 @@ private:
     void update_history_loading(ModelHistoryOpenEvent::Stage stage);
     void layout_history_loading();
     void finish_history_loading();
-    void return_model_overview();
     bool show_model_view(ModelView view);
     void apply_workbench_state(const PostGenerationWorkbenchState& state);
     void apply_slicing_state(const SmartSlicingWorkbenchState& state);
@@ -245,6 +245,7 @@ private:
     void confirm_workbench_import(const AI::ModelImportRequest& request);
     void select_slicing_tab(bool native);
     void start_workbench_slice();
+    WorkbenchSliceRoute current_workbench_slice_route(const SmartSlicingWorkbenchState& state) const;
     void update_import_loading(WorkbenchImportPhase phase, const std::string& message = {});
     void show_import_loading();
     void stage_import_target_view();
@@ -258,6 +259,12 @@ private:
     void check_import_first_frame(RedesignPageTransition::Token token);
     bool can_open_print_preparation(bool gcode_ready) const;
     void refresh_print_preparation_action();
+    bool has_slice_export_project() const;
+    void refresh_slice_export_action(bool result_ready);
+    void open_slice_export_menu();
+    void layout_slice_actions();
+    void export_slice_gcode();
+    bool slice_export_result_ready(bool gcode_ready) const;
     void open_print_preparation();
     bool update_print_preview(bool active, bool layers, bool support);
     void return_to_slice_preview();
@@ -303,9 +310,7 @@ private:
     wxPanel* m_slicing_page { nullptr };
     wxPanel* m_slicing_settings { nullptr };
     wxScrolledWindow* m_slicing_scroll { nullptr };
-    wxWindow* m_slice_return_overview {nullptr};
     wxWindow* m_native_return_ai {nullptr};
-    wxWindow* m_native_return_overview {nullptr};
     wxWindow* m_native_prepare {nullptr};
     wxWindow* m_native_preview {nullptr};
     NativeWorkspaceTheme m_native_theme;
@@ -317,17 +322,19 @@ private:
     wxPanel* m_smart_slicing_content { nullptr };
     wxPanel* m_custom_process_content { nullptr };
     Presentation::WindowMountLease m_custom_process_mount;
-    int m_custom_process_level{0};
-    WorkbenchPaletteChoice* m_slicing_mode {nullptr};
-    wxPanel* m_slice_empty {nullptr};
+    wxWindow* m_ai_slicing_tab { nullptr };
+    wxWindow* m_native_slicing_tab { nullptr };
     wxPanel* m_slice_recommendation_source { nullptr };
     wxWindow* m_slice_start { nullptr };
     wxWindow* m_slice_analyze { nullptr };
     wxWindow* m_slice_orientation { nullptr };
     wxWindow* m_slice_cancel { nullptr };
     wxWindow* m_slice_keep_mesh { nullptr };
-    wxWindow* m_slice_save { nullptr };
     wxWindow* m_slice_print { nullptr };
+    wxPanel* m_slice_actions { nullptr };
+    wxWindow* m_slice_export { nullptr };
+    std::optional<SlicePreviewIdentity> m_slice_export_preview;
+    bool m_slice_export_active { false };
     std::array<wxWindow*, 3> m_slice_goals { nullptr, nullptr, nullptr };
     wxPanel* m_slice_parameter_panel {nullptr};
     // The compact slicing summary keeps every detail row in the left sidebar.
@@ -428,6 +435,17 @@ private:
     std::chrono::steady_clock::time_point m_import_started;
     RedesignPresentationDeadline m_import_presentation_deadline;
     bool m_restoring_import_project {false};
+    // The pending receipt is promoted only after the native transaction and its first frame are accepted.
+    struct WorkbenchSlicingHandoff {
+        WorkbenchSlicingProjectMembers project;
+        boost::filesystem::path asset_path;
+        std::string asset_id;
+        std::string checked_sha256;
+        std::string appearance_id;
+        bool round_base;
+    };
+    std::optional<WorkbenchSlicingHandoff> m_pending_slicing_handoff;
+    std::optional<WorkbenchSlicingHandoff> m_workbench_slicing_handoff;
     RedesignPageCoordinator m_page_coordinator;
     Presentation::RefreshScheduler m_surface_refresh;
     bool m_presentation_stopping {false};
