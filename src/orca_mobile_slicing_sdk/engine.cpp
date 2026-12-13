@@ -8,6 +8,9 @@
 #include "parameter_contract.hpp"
 #include "material_variant_layout.hpp"
 #include "source_material_plan_contract.hpp"
+#include "source_execution_config.hpp"
+#include "source_readback_domain.hpp"
+#include "material_selector_domain.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -147,8 +150,9 @@ Json request_snapshot(const Json& request)
 void restore_source_execution_config(LoadedProject& project,const Json& request);
 LoadedProject load(const Json& request,const std::string& workspace,const std::function<void()>& check={})
 {
+    const int sourceVersion=detail::source_plan_version(request);
     const auto operation=text(request,"operation");
-    const bool sourceExecution=request.value("sourceMaterialPlanVersion",0)==1 &&
+    const bool sourceExecution=sourceVersion!=0 &&
         operation!="prepareSourceMaterialPlan" && operation!="inspectSourceMaterials";
     // Source model/paint/commands are reconstructed independently. A complete
     // source-plan execution image must not merge missing original machine keys.
@@ -304,7 +308,7 @@ PrintPreparation prepare_print(LoadedProject& project,const Json& request,const 
     if(project.metadata.contains("texturedSourceCandidate") && !project.metadata.at("texturedSourceCandidate").value("accepted",false))
         throw std::runtime_error("TEXTURED_SOURCE_COLOR_SIZE_CONFIRMATION_REQUIRED");
     Json actualMaterialEvidence;
-    const bool sourcePlan=request.value("sourceMaterialPlanVersion",0)==1;
+    const bool sourcePlan=detail::source_plan_execution(request);
     if(sourcePlan){
         actualMaterialEvidence=prepare_source_material_plan(project,request);
         if(request.value("expectedPlanSha256",std::string())!=actualMaterialEvidence.at("planSha256"))
@@ -410,17 +414,16 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
         gcode=readback.extract_result();
     }
     std::vector<unsigned int> activeMaterialIds;
-    const bool sourcePlan=request.value("sourceMaterialPlanVersion",0)==1;
+    const int sourceVersion=detail::source_plan_version(request);
+    const bool sourcePlan=sourceVersion!=0;
+    const auto logicalMaterials=print.extruders(true);
+    const auto routing=physicalToolReadback?Slic3r::HonorForgeToolRouting::from_config(print.config()):Slic3r::HonorForgeToolRouting::Routing();
+    const detail::SourceReadbackDomain readbackDomain(sourcePlan,
+        sourcePlan?actualMaterialEvidence.at(sourceVersion==2?"executionMaterials":"logicalMaterials"):Json(),
+        sourcePlan?actualMaterialEvidence.at("physicalBindings"):Json(),logicalMaterials,physicalToolReadback?&routing:nullptr);
     std::map<unsigned int,double> physicalUsage;
     for(const auto& usage:gcode.print_statistics.total_volumes_per_extruder){
-        if(sourcePlan && (!std::isfinite(usage.second) || usage.second<0))throw std::runtime_error("SOURCE_PLAN_ACTUAL_USAGE_INVALID");
-        unsigned int id=usage.first;
-        if(sourcePlan && physicalToolReadback){
-            const auto& bindings=actualMaterialEvidence.at("physicalBindings");
-            const auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& row){return row.at("tool")==id;});
-            if(binding==bindings.end())throw std::runtime_error("SOURCE_PLAN_ACTUAL_TOOL_UNBOUND");
-            id=binding->at("materialId").get<unsigned int>();
-        }
+        const unsigned int id=unsigned(readbackDomain.usage_id(usage.first,usage.second));
         physicalUsage[id]+=usage.second;
     }
     for(const auto& usage:physicalUsage)
@@ -442,25 +445,18 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
                 {"family",material->at("family")},{"color",binding->at("color")},{"purpose",binding->at("purpose")}});
         }
     }
-    const auto logicalMaterials=print.extruders(true);
     auto plannedMaterials=logicalMaterials;
     if(sourcePlan){
-        const auto closure=detail::source_physical_closure(actualMaterialEvidence.at("logicalMaterials"),logicalMaterials);
+        const auto closure=detail::source_physical_closure(actualMaterialEvidence.at(sourceVersion==2?"executionMaterials":"logicalMaterials"),logicalMaterials);
         plannedMaterials.assign(closure.begin(),closure.end());
     }
     for(const auto actual:activeMaterialIds)
         if(std::find(plannedMaterials.begin(),plannedMaterials.end(),actual)==plannedMaterials.end())
             throw std::runtime_error("UNPLANNED_EXTRUSION_MATERIAL:Actual output uses a logical material absent from the validated Print plan");
-    if(sourcePlan && physicalToolReadback){
-        // ORCAPV colors are source logical palette indices. The final G-code
-        // remains physical Tn, and all usage evidence above remains readback.
-        for(auto& move:gcode.moves)if(move.type==Slic3r::EMoveType::Extrude){
-            const auto& bindings=actualMaterialEvidence.at("physicalBindings");
-            const auto binding=std::find_if(bindings.begin(),bindings.end(),[&](const auto& row){return row.at("tool")==move.extruder_id;});
-            if(binding==bindings.end())throw std::runtime_error("SOURCE_PLAN_PREVIEW_TOOL_UNBOUND");
-            move.extruder_id=binding->at("materialId").get<unsigned char>();
-        }
-    }
+    // Native preview moves already carry the same logical filament domain as
+    // usage. Preserve IDs and validate the same direct/plan/binding constraints.
+    for(const auto& move:gcode.moves)if(move.type==Slic3r::EMoveType::Extrude)
+        readbackDomain.material_id(move.extruder_id);
     Json preview=write_preview(gcode,previewPartial.u8string());
     budget.check();
     commit_file(stdfs::u8path(generated),gcodeFinal);
@@ -480,12 +476,14 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
         for(const auto& route:activeMaterialRoutes){
             auto row=route;row["volumeMm3"]=physicalUsage.at(route.at("materialId").get<unsigned int>());usage.push_back(row);
         }
-        sourceEvidence=Json{{"schemaVersion",1},{"planSha256",actualMaterialEvidence.at("planSha256")},
+        sourceEvidence=Json{{"schemaVersion",sourceVersion},{"planSha256",actualMaterialEvidence.at("planSha256")},
             {"sourceIdentity",actualMaterialEvidence.at("sourceIdentity")},{"recipeSha256",actualMaterialEvidence.at("recipeSha256")},
             {"configSha256",json_sha256(config_json(project.config))},{"requestedConfigSha256",actualMaterialEvidence.at("configSha256")},
             {"globalSnapshotSha256",actualMaterialEvidence.at("globalSnapshotSha256")},{"logicalUsedIds",logicalMaterials},
             {"logicalUsageEvidenceSource","validated-print-plan"},{"actualPhysicalMaterialRoutes",activeMaterialRoutes},
             {"actualPhysicalUsage",usage},{"evidenceSource",physicalToolReadback?"gcode-processor-physical-tool-readback":"gcode-processor-logical-filament"}};
+        if(sourceVersion==2)
+            sourceEvidence["supportRoutes"]=actualMaterialEvidence.at("supportRoutes");
     }
     description["applyQualityPreset"]=false;
     Json out=preview;
@@ -496,7 +494,7 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
         {"materialPlanValidationVersion",activeMaterialIds.size()>1?2:1},{"activeMaterialIds",activeMaterialIds},
         {"activeMaterialRoutes",activeMaterialRoutes},{"actualFilamentLoadingVerified",false},
         {"actualSourceMaterialEvidence",sourceEvidence},
-        {"previewMaterialIdDomain",sourcePlan?"source-direct-logical":"native-processor"},
+        {"previewMaterialIdDomain",sourcePlan?(sourceVersion==2?"source-execution-logical":"source-direct-logical"):"native-processor"},
         {"nativeMaterialConfigurationVerified",!actualMaterialEvidence.is_null()},
         {"filamentConfirmationSource",actualMaterialEvidence.is_null()?Json():Json("operator")},
         {"physicalToolGcodeReparsed",physicalToolReadback},
@@ -598,6 +596,7 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
     if (!worker.owns_lock()) throw std::runtime_error("BUSY:Only one native worker may execute");
     canceled_.store(false);
     const Json request=request_snapshot(raw);
+    (void)detail::source_plan_version(request);
     const std::string operation=text(request,"operation","slice");
     if (operation=="capabilities") {
         Json metadata{{"schemaVersion",2},{"available",true},{"nativeSlicing",true},

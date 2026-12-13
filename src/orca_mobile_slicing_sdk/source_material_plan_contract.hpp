@@ -2,6 +2,8 @@
 #include <nlohmann/json.hpp>
 #include <cmath>
 #include <set>
+#include <map>
+#include <algorithm>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -9,6 +11,19 @@
 
 namespace orca::mobile::slicing::detail {
 using SourcePlanJson = nlohmann::json;
+// Zero means the ordinary, non-source-plan path. A present version must be
+// an actual JSON integer, never a lossy conversion from float/bool/text.
+inline int source_plan_version(const SourcePlanJson& request)
+{
+    if(!request.contains("sourceMaterialPlanVersion"))return 0;
+    const auto& version=request.at("sourceMaterialPlanVersion");
+    if(!version.is_number_integer() || (!version.is_number_unsigned() && version.get<int64_t>()<0))
+        throw std::runtime_error("SOURCE_MATERIAL_PLAN_VERSION_REQUIRED");
+    const auto value=version.get<uint64_t>();
+    if(value!=1 && value!=2)throw std::runtime_error("SOURCE_MATERIAL_PLAN_VERSION_REQUIRED");
+    return int(value);
+}
+inline bool source_plan_execution(const SourcePlanJson& request){return source_plan_version(request)!=0;}
 inline size_t source_plan_index(const SourcePlanJson& value,const char* error)
 {
     if(!value.is_number_integer() || (value.is_number_integer() && !value.is_number_unsigned() && value.get<int64_t>()<0))
@@ -82,5 +97,53 @@ inline std::set<unsigned int> source_physical_closure(const SourcePlanJson& logi
         else result.insert(id);
     }
     return result;
+}
+// Preserve source paint/recipe IDs while adding every confirmed physical spool.
+// Logical positions need not equal nozzle numbers; mixed slots are virtual.
+inline SourcePlanJson source_execution_materials(const SourcePlanJson& logical,const SourcePlanJson& bindings,int version)
+{
+    if(!bindings.is_array() || bindings.empty())throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDINGS_REQUIRED");
+    auto execution=logical;std::set<size_t> ids,slots,tools;std::map<size_t,SourcePlanJson> extras;
+    for(const auto& binding:bindings){
+        const auto id=source_plan_index(binding.at("materialId"),"SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+        const auto slot=source_plan_index(binding.at("slot"),"SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+        const auto tool=source_plan_index(binding.at("tool"),"SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+        if(slot>=32 || tool>=6 || !ids.insert(id).second || !slots.insert(slot).second || !tools.insert(tool).second)
+            throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+        const auto purpose=binding.at("purpose");
+        if(purpose!="model" && purpose!="support")throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+        if(id<logical.size()){
+            if(logical.at(id).at("isMixed").get<bool>() || (version==2 && purpose!="model"))throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+        }else{
+            if(version!=2)throw std::runtime_error("SOURCE_PLAN_SUPPORT_VERSION_REQUIRED");
+            if(id>=32)throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_INVALID");
+            extras.emplace(id,binding);
+        }
+    }
+    for(const auto& row:logical)if(!row.at("isMixed").get<bool>() && !ids.count(row.at("logicalId").get<size_t>()))
+        throw std::runtime_error("SOURCE_PLAN_PHYSICAL_BINDING_MISSING");
+    for(const auto& item:extras){
+        if(item.first!=execution.size())throw std::runtime_error("SOURCE_PLAN_EXECUTION_LAYOUT_INVALID");
+        execution.push_back(SourcePlanJson{{"logicalId",item.first},{"sourceColor",item.second.at("color")},{"isMixed",false},
+            {"components",SourcePlanJson::array()},{"ratios",SourcePlanJson::array()},
+            {"sourceComponentsText",""},{"sourceRatioText",""},{"purpose",item.second.at("purpose")}});
+    }
+    return execution;
+}
+inline void validate_source_support_routes(const SourcePlanJson& routes,const SourcePlanJson& execution)
+{
+    if(!routes.is_object() || routes.size()!=2 || !routes.contains("bodyMaterialId") || !routes.contains("interfaceMaterialId"))
+        throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
+    for(const auto& item:routes.items()){
+        // Explicit current-material inheritance is distinct from direct ID0.
+        if(item.value().is_null())continue;
+        const auto id=source_plan_index(item.value(),"SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
+        if(id>=execution.size() || execution.at(id).at("isMixed").get<bool>())
+            throw std::runtime_error("SOURCE_PLAN_SUPPORT_ROUTES_INVALID");
+    }
+}
+inline int source_support_native_selector(const SourcePlanJson& route)
+{
+    return route.is_null()?0:int(source_plan_index(route,"SOURCE_PLAN_SUPPORT_ROUTES_INVALID"))+1;
 }
 }

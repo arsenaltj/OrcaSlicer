@@ -26,6 +26,65 @@ int main(int argc,char** argv)
         check(rejected);
     }
     bool rejected=false;try{source_physical_closure(plan,{5});}catch(const std::runtime_error&){rejected=true;}check(rejected);
+    SourcePlanJson bindings=SourcePlanJson::array();
+    for(size_t id=0;id<3;++id)bindings.push_back({{"materialId",id},{"slot",id},{"tool",id},{"color",colors[id]},{"purpose","model"}});
+    check(source_execution_materials(plan,bindings,1)==plan);
+    auto legacySupport=bindings;legacySupport[2]["purpose"]="support";
+    check(source_execution_materials(plan,legacySupport,1)==plan);
+    bool v2LegacyDenied=false;try{source_execution_materials(plan,legacySupport,2);}catch(const std::runtime_error&){v2LegacyDenied=true;}check(v2LegacyDenied);
+    check(source_plan_version(SourcePlanJson::object())==0);check(!source_plan_execution(SourcePlanJson::object()));
+    for(const auto& version:std::vector<SourcePlanJson>{1,2,uint64_t(1),uint64_t(2)}){
+        const SourcePlanJson request{{"sourceMaterialPlanVersion",version}};
+        check(source_plan_version(request)==version.get<int>());check(source_plan_execution(request));
+    }
+    for(const auto& version:std::vector<SourcePlanJson>{0,-1,3,1.0,2.0,1.5,2.5,true,false,"1","2",nullptr,
+            SourcePlanJson::array(),SourcePlanJson::object(),uint64_t(-1),int64_t(9223372036854775807LL),
+            std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()}){
+        bool denied=false;try{source_plan_version({{"sourceMaterialPlanVersion",version}});}
+        catch(const std::runtime_error& e){denied=std::string(e.what())=="SOURCE_MATERIAL_PLAN_VERSION_REQUIRED";}check(denied);
+    }
+    auto expanded=bindings;
+    for(size_t i=0;i<3;++i)expanded.push_back({{"materialId",5+i},{"slot",3+i},{"tool",3+i},{"color","#FFFFFF"},{"purpose",i==2?"support":"model"}});
+    const auto execution=source_execution_materials(plan,expanded,2);
+    check(execution.size()==8);check(SourcePlanJson(execution.begin(),execution.begin()+5)==plan);
+    check(source_physical_closure(execution,{3,4,7})==std::set<unsigned int>({0,1,2,7}));
+    validate_source_support_routes({{"bodyMaterialId",0},{"interfaceMaterialId",7}},execution);check(true);
+    // Exercise the exact production selector conversion used by assembly.
+    for(const auto& body:SourcePlanJson::array({nullptr,0}))
+      for(const auto& interface:SourcePlanJson::array({nullptr,7})){
+        const SourcePlanJson routes{{"bodyMaterialId",body},{"interfaceMaterialId",interface}};
+        validate_source_support_routes(routes,execution);
+        check(source_support_native_selector(body)==(body.is_null()?0:1));
+        check(source_support_native_selector(interface)==(interface.is_null()?0:8));
+        check(SourcePlanJson::parse(routes.dump())==routes);
+    }
+    for(const auto* key:{"bodyMaterialId","interfaceMaterialId"})
+      for(const auto& value:SourcePlanJson::array({-1,1.0,true,"0",SourcePlanJson::array(),SourcePlanJson::object(),3,4,8,33})){
+        SourcePlanJson routes{{"bodyMaterialId",nullptr},{"interfaceMaterialId",nullptr}};routes[key]=value;
+        bool denied=false;try{validate_source_support_routes(routes,execution);}catch(const std::exception&){denied=true;}check(denied);
+    }
+    for(const auto& routes:SourcePlanJson::array({nullptr,SourcePlanJson::array(),SourcePlanJson::object(),
+        {{"bodyMaterialId",nullptr}},{{"interfaceMaterialId",nullptr}},
+        {{"bodyMaterialId",nullptr},{"interfaceMaterialId",nullptr},{"extra",nullptr}}})){
+        bool denied=false;try{validate_source_support_routes(routes,execution);}catch(const std::exception&){denied=true;}check(denied);
+    }
+    auto reverse=expanded;std::reverse(reverse.begin(),reverse.end());check(source_execution_materials(plan,reverse,2)==execution);
+    for(int variant=0;variant<8;++variant){
+        auto invalid=expanded;int version=2;
+        if(variant==0)version=1;
+        if(variant==1)invalid[3]["materialId"]=8;
+        if(variant==2)invalid[3]["tool"]=6;
+        if(variant==3)invalid[3]["slot"]=0;
+        if(variant==4)invalid[3]["tool"]=0;
+        if(variant==5)invalid.erase(invalid.begin());
+        if(variant==6)invalid[3]["purpose"]="unknown";
+        if(variant==7)invalid[0]["materialId"]=3;
+        bool denied=false;try{source_execution_materials(plan,invalid,version);}catch(const std::exception&){denied=true;}check(denied);
+    }
+    for(const auto& routes:SourcePlanJson::array({{{"bodyMaterialId",3},{"interfaceMaterialId",7}},
+        {{"bodyMaterialId",7},{"interfaceMaterialId",8}},{{"bodyMaterialId",7}},{{"bodyMaterialId",-1},{"interfaceMaterialId",7}}})){
+        bool denied=false;try{validate_source_support_routes(routes,execution);}catch(const std::exception&){denied=true;}check(denied);
+    }
     check(source_recipe_key("filament_mixed_gradient_range"));check(!source_recipe_key("filament_density"));
     const SourcePlanJson cap{{"processOverrideKeys",{"layer_height","enable_support"}},{"machineOverrideKeys",{"nozzle_diameter"}}};
     validate_source_plan_overrides({{"processOverrides",{{"layer_height",.2}}},{"machineOverrides",{{"nozzle_diameter",{.4}}}}},cap);check(true);

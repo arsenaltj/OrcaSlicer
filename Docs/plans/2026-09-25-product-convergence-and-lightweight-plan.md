@@ -1,3 +1,19 @@
+# 源材料支撑执行域（2026-12-11）
+
+PR114-001／R114-V1-SUPPORT-001为同一兼容问题，本次fix1保v1原direct support目的及原materialId+1双selector；PR114-002 fix1统一严格JSON整数1/2版本，浮点2.0亦拒，缺字段ordinary不提升source，prepare仍显式版本。R114-MERGE-001通过正式merge57ee（8656ab1）保双方有效源任务与GUI事项。14真实Native选项/路由、155契约、296原域、51回读主机检查通过；完整配置helper仅TU编译通过，host完整链接仍缺原38符号未执行，不替代SDK制造。新合成public v1/reordered/tool5与版本边界输入待最终新source review→host QA→实际SDK构建/派生/审批→公开CABI验证。旧82e已有145/6slice及原九库61f批准仅适用82e，不借给本次新源码；用户原件/正式App/组合SDK未验，旧失败与001～003历史保留。
+
+R-SDK-SOURCE-READBACK-DOMAIN-003初反馈round0→fix1：实际r4第10调用slice报SOURCE_PLAN_ACTUAL_TOOL_UNBOUND，源码证明Native统计/move已逻辑域，engine两次消费却又按physical tool逆映。修复由统一生产helper在原域保留ID并核direct/Print physical closure/唯一实体绑定/CoreRouting，不改工具期望、Native温度映射或G-code物理T。task-20261211-source-support-execution-palette同worktree；原001/002关闭和d67旧制品审批仅限原字节保留，新提交需独立review/QA、新source增量构建身份与shipping审批后再隔离目标运行。r4没有offending ID观测，7/tool5只作为源码反例，不冒真实新slice/usage通过。
+
+R-SDK-SUPPORT-INHERIT-002 round1补桌面body/interface独立current：v2显式两字段对象内null映射Native0，direct0映射Native1，extras不接受缺整体对象。保001原域保护与全部实体/叠色；plan/config/指纹和actual evidence均绑定routes。主机helper、Native选项/装配编译、完整链接/SDK/runtime分别验；源码修后重新独立review→QA再构建，不以子集自测冒完成。
+
+用户实际失败MATERIAL_ROUTE_OUT_OF_RANGE与“参考桌面端，实体槽位与叠色逻辑”由关联task-20261211-source-support-execution-palette处理。保原五逻辑与paint，确认库存六实体与两虚拟混色各保身份；显式v2执行域及supportRoutes闭合预设/温度/flush/恢复/usage/ORCAPV，禁止按物理tool猜逻辑ID。[契约](../../docs/mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。生产函数主机测试与TU、完整新SDK编译、真实C ABI切片、用户原件真机分别验证；Mobile配套与新runtime审批由父流协调，旧失败历史不清零。
+
+同R-SDK-SOURCE-SELECTOR-DOMAIN-001初次检视round0后，round1补统一九selector全作用域与真实MMU paint原材料域检查；仅全局支撑允许显式v2替换，descriptor只提示待确认不授制造许可。主机边界/编译与完整runtime继续分列，待原review复检后才QA/build。
+
+---
+
+---
+
 <a id="windows-648202-restore-paint"></a>
 
 # 648202｜Windows 恢复绘制
