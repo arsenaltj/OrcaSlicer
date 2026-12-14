@@ -1,9 +1,11 @@
 #pragma once
 #include "RedesignTheme.hpp"
 #include "RedesignPaintPanel.hpp"
+#include "../DiagnosticStageTimer.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/panel.h>
 #include <wx/dcbuffer.h>
+#include <wx/dcmemory.h>
 #include <wx/graphics.h>
 #include <wx/image.h>
 #include <wx/fontenum.h>
@@ -54,7 +56,12 @@ public:
         paint_owns_background();
         SetBackgroundColour(flow_background_colour());
         Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
-            Refresh(false);
+            schedule_artwork();
+            event.Skip();
+        });
+        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+            SetMinSize(wxSize(-1, FromDIP(259)));
+            schedule_artwork();
             event.Skip();
         });
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) { paint(); });
@@ -182,7 +189,7 @@ private:
                     y + height - FromDIP(12 * scale) - count_height);
     }
 
-    void draw_rotated_design(wxAutoBufferedPaintDC& dc, int x, int y, int width, int height)
+    void draw_rotated_design(wxMemoryDC& dc, int x, int y, int width, int height)
     {
         // The exported PNG contains a 264x344 opaque card inside transparent
         // shadow padding. Match that card to Figma's rotated 132x172 inner
@@ -215,17 +222,80 @@ private:
             gc->Rotate(2.3 * M_PI / 180.0);
             gc->DrawBitmap(bitmap, -card_centre_x, -card_centre_y, image_width, image_height);
         }
+        gc.reset();
         dc.DestroyClippingRegion();
     }
 
     void paint()
     {
-        wxAutoBufferedPaintDC dc(this);
+        wxPaintDC dc(this);
+        prepare_artwork();
+        if (m_artwork.IsOk())
+            dc.DrawBitmap(m_artwork, 0, 0);
+        else {
+            dc.SetBackground(wxBrush(flow_background_colour()));
+            dc.Clear();
+        }
+    }
+
+    void schedule_artwork()
+    {
+        if (std::exchange(m_artwork_scheduled, true)) return;
+        CallAfter([this] {
+            m_artwork_scheduled = false;
+            prepare_artwork();
+            Refresh(false);
+        });
+    }
+
+    void prepare_artwork()
+    {
+        const auto size = GetClientSize();
+        const auto dpi = GetDPI();
+        const int reference = m_reference_width ? m_reference_width() : size.x;
+        if (m_artwork.IsOk() && size == m_artwork_size && dpi == m_artwork_dpi &&
+            reference == m_artwork_reference)
+            return;
+
+        m_artwork = wxNullBitmap;
+        if (size.x <= 0 || size.y <= 0) return;
+        DiagnosticStageTimer timing("ORCASLICER_UI_LATENCY_TRACE", "CreationGuidePaint");
+        if (!m_artwork.CreateWithDIPSize(size, GetContentScaleFactor())) return;
+        wxMemoryDC dc(m_artwork);
+        render_artwork(dc, size);
+        dc.SelectObject(wxNullBitmap);
+        m_artwork_size = size;
+        m_artwork_dpi = dpi;
+        m_artwork_reference = reference;
+        timing("cached");
+    }
+
+#ifdef __WXMSW__
+    WXLRESULT MSWWindowProc(WXUINT msg, WXWPARAM param, WXLPARAM data) override
+    {
+        if ((msg == WM_PRINTCLIENT || msg == WM_ERASEBKGND) && param) {
+            const auto dc = reinterpret_cast<HDC>(param);
+            const auto size = GetClientSize();
+            if (m_artwork.IsOk() && size == m_artwork_size && GetDPI() == m_artwork_dpi) {
+                wxMemoryDC source(m_artwork);
+                if (::BitBlt(dc, 0, 0, size.x, size.y, reinterpret_cast<HDC>(source.GetHDC()), 0, 0, SRCCOPY))
+                    return 1;
+            }
+            const auto colour = flow_background_colour();
+            const auto brush = ::CreateSolidBrush(RGB(colour.Red(), colour.Green(), colour.Blue()));
+            const RECT bounds {0, 0, size.x, size.y};
+            ::FillRect(dc, &bounds, brush);
+            ::DeleteObject(brush);
+            return 1;
+        }
+        return RedesignPaintPanel::MSWWindowProc(msg, param, data);
+    }
+#endif
+
+    void render_artwork(wxMemoryDC& dc, const wxSize& client)
+    {
         dc.SetBackground(wxBrush(flow_background_colour()));
         dc.Clear();
-        const wxSize client = GetClientSize();
-        if (client.x <= 0 || client.y <= 0)
-            return;
 
         // Use the drawer-closed width for artwork and fonts. Opening the
         // drawer changes only the column spacing, not the element scale.
@@ -290,5 +360,9 @@ private:
     wxImage m_model_rear;
     wxImage m_model_front;
     wxImage m_arrow;
+    wxBitmap m_artwork;
+    wxSize m_artwork_size, m_artwork_dpi;
+    int m_artwork_reference {0};
+    bool m_artwork_scheduled {false};
 };
 }

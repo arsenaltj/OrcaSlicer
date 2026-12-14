@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <memory>
 #include <wx/panel.h>
-#include <wx/dcbuffer.h>
+#include "../Widgets/ClientBufferedPaintDC.hpp"
 #include <wx/graphics.h>
 #include <wx/control.h>
 #include <wx/sizer.h>
@@ -21,7 +21,7 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         preserve_restore_colour();
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(GetBackgroundColour()));
             dc.Clear();
         });
@@ -43,7 +43,7 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(surrounding);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(m_surrounding));
             dc.Clear();
             const wxSize size = GetClientSize();
@@ -91,7 +91,7 @@ inline wxBoxSizer* layout(wxWindow& parent, wxWindow* smart, wxWindow* advanced)
 
 inline void paint(wxWindow& button, bool selected, bool hovered, bool pressed)
 {
-    wxAutoBufferedPaintDC dc(&button);
+    ClientBufferedPaintDC dc(&button);
     dc.SetBackground(wxBrush(button.GetBackgroundColour()));
     dc.Clear();
     const auto size = button.GetClientSize();
@@ -207,7 +207,7 @@ private:
             CreationModeButtonStyle::paint(*this, m_primary, m_hovered, m_pressed);
             return;
         }
-        wxAutoBufferedPaintDC dc(this);
+        ClientBufferedPaintDC dc(this);
         dc.SetBackground(wxBrush(GetBackgroundColour()));
         dc.Clear();
         const wxSize size = GetClientSize();

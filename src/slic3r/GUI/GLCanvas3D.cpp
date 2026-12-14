@@ -108,6 +108,7 @@
 #include "GUI_Colors.hpp"
 #include "Mouse3DController.hpp"
 #include "I18N.hpp"
+#include "Redesign/RedesignRestorePresentation.hpp"
 #include "SliceDiagnostics.hpp"
 #include "format.hpp"
 #include "NotificationManager.hpp"
@@ -3217,6 +3218,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     if (only_init)
         return;
 
+    const auto restore_generation = RedesignRestoreFrameObserver::begin_frame();
     trace_stage("preflight");
 
 #if ENABLE_ENVIRONMENT_MAP
@@ -3508,12 +3510,14 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // belongs to: on Mesa/X11 that is a fatal BadMatch, not the no-op it is on other platforms. Draws
     // already issued before this point cannot be redirected - only this swap is protected.
     if (m_canvas->IsShownOnScreen() && _set_current()) {
-        m_canvas->SwapBuffers();
+        const bool submitted = m_canvas->SwapBuffers();
         ++m_rendered_frames;
         m_frame_profiler.mark("swap");
         if (!overlay_tick)
             m_render_stats.increment_fps_counter();
         m_presented_signature = signature;
+        if (submitted && !overlay_tick)
+            RedesignRestoreFrameObserver::submitted(restore_generation, *m_canvas);
     }
     else {
         if (m_canvas->IsShownOnScreen()) {

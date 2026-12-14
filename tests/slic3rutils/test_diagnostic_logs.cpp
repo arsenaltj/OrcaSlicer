@@ -1,12 +1,14 @@
 #include "slic3r/Utils/DiagnosticLogs.hpp"
 #include "slic3r/Utils/ZipArchive.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
 #include <wx/log.h>
 #include <nlohmann/json.hpp>
+#include <ctime>
 #include <map>
 #ifdef _WIN32
 #include <windows.h>
@@ -64,7 +66,7 @@ TEST_CASE("Log snapshots export only current diagnostic logs and a readable mani
     root.put(fs::path(L"log/服务.log"),"diagnostic_id=chinese-log\n");
     root.put("models/history.log","private model");root.put("accounts/store.json","credentials");root.put("log/account.json","private config");
     const auto target=root.path/fs::path(L"中文目录")/fs::path(L"中文日志.zip");fs::create_directory(target.parent_path());std::atomic_bool cancel {false};
-    const auto result=export_logs(root.path,target,"test-version",cancel);
+    const auto result=export_logs(root.path / "log",target,"test-version",cancel);
     REQUIRE(result.success);REQUIRE(result.omitted.empty());REQUIRE(result.files.size()==4);REQUIRE(no_staging(target.parent_path()));
     const auto archive=unzip(target);REQUIRE(archive.size()==5);REQUIRE(archive.count("manifest.json")==1);
     const auto manifest=nlohmann::json::parse(archive.at("manifest.json"));
@@ -74,6 +76,60 @@ TEST_CASE("Log snapshots export only current diagnostic logs and a readable mani
     REQUIRE(archive.at("logs/orca-ai-sidecar.log").find("TOKEN_VALUE")==std::string::npos);
     REQUIRE(archive.at("logs/orca-ai-sidecar.log").find("ai-456")!=std::string::npos);
 }
+TEST_CASE("Diagnostic exports read the configured directory", "[DiagnosticLogs]")
+{
+    LogsDirectory root;
+    root.put("log/old.log", "previous directory");
+    root.put("selected logs/active.log", "active diagnostics");
+    const auto target = root.path / "export.zip";
+    std::atomic_bool cancel{false};
+    REQUIRE(export_logs(root.path / "selected logs", target, "test-version", cancel).success);
+    const auto files = unzip(target);
+    CHECK(files.count("logs/old.log") == 0);
+    CHECK(files.at("logs/active.log") == "active diagnostics");
+}
+
+TEST_CASE("Native log cleanup keeps the newest logs and preserves other files", "[DiagnosticLogs]")
+{
+    LogsDirectory root;
+    const fs::path directory = fs::path(L"诊断日志") / "Honor Forge Studio Logs";
+    const auto keep = GENERATE(1, 30);
+    const std::time_t now = std::time(nullptr);
+    std::vector<fs::path> native_logs;
+    for (int rotation = 0; rotation < 32; ++rotation) {
+        const auto file = directory / ("debug_Mon_Dec_14_12_00_00_1234.log." + std::to_string(rotation));
+        root.put(file, "native log");
+        fs::last_write_time(root.path / file, now - 100 + rotation);
+        native_logs.push_back(file);
+    }
+    const std::vector<fs::path> retained{
+        directory / "backup.zip",
+        directory / fs::path(L"故障记录.txt"),
+        directory / "debug_Mon_Dec_14_12_00_00_1234.log.1.bak",
+        directory / "test.log",
+        directory / "crash_Mon_Dec_14_12_00_00_0.log",
+        directory / "orca-ai-sidecar.log",
+        directory / "debug_Mon_Dec_14_12_00_00_1234.log.100" / "nested.txt"
+    };
+    for (const auto& file : retained) {
+        root.put(file, "preserved");
+        fs::last_write_time(root.path / file, now - 200);
+    }
+    root.put("outside.txt", "outside");
+    const auto link = root.path / directory / "debug_Mon_Dec_14_12_00_00_1234.log.101";
+    boost::system::error_code link_error;
+    fs::create_symlink(root.path / "outside.txt", link, link_error);
+
+    prune_native_logs(root.path / directory, keep);
+    for (std::size_t index = 0; index < native_logs.size(); ++index)
+        CHECK(fs::exists(root.path / native_logs[index]) == (index >= native_logs.size() - keep));
+    for (const auto& file : retained)
+        CHECK(read(root.path / file) == "preserved");
+    if (!link_error)
+        CHECK(fs::is_symlink(fs::symlink_status(link)));
+    CHECK(read(root.path / "outside.txt") == "outside");
+}
+
 TEST_CASE("Diagnostic exports include only generated smart slice snapshots from their dedicated directory", "[DiagnosticLogs]")
 {
     LogsDirectory root;
@@ -83,7 +139,7 @@ TEST_CASE("Diagnostic exports include only generated smart slice snapshots from 
     root.put("log/other/smart-slice-1796400000000-aabbccdd.json", "wrong directory");
     std::atomic_bool cancel{false};
     const auto target = root.path / "smart-slice-diagnostics.zip";
-    const auto result = export_logs(root.path, target, "test-version", cancel);
+    const auto result = export_logs(root.path / "log", target, "test-version", cancel);
     REQUIRE(result.success);
     CHECK(result.files.size() == 1);
     const auto archive = unzip(target);
@@ -96,27 +152,27 @@ TEST_CASE("Diagnostic exports include only generated smart slice snapshots from 
 TEST_CASE("Running logs use a finite snapshot and late cancellation protects an existing archive", "[DiagnosticLogs]") {
     LogsDirectory root;root.put("log/current.log","first line\n");root.put("target.zip","original archive");
     fs::ofstream running(root.path/"log/current.log",std::ios::binary|std::ios::app);running<<"running line\n";running.flush();
-    std::atomic_bool cancel {false};auto result=export_logs(root.path,root.path/"target.zip","version",cancel);
+    std::atomic_bool cancel {false};auto result=export_logs(root.path / "log",root.path/"target.zip","version",cancel);
     REQUIRE(result.success);REQUIRE(unzip(root.path/"target.zip").at("logs/current.log").find("running line")!=std::string::npos);
     const auto original=read(root.path/"target.zip");
-    result=export_logs(root.path,root.path/"target.zip","version",cancel,[&](const std::string& stage){if(stage.find("完成")!=std::string::npos) cancel=true;});
+    result=export_logs(root.path / "log",root.path/"target.zip","version",cancel,[&](const std::string& stage){if(stage.find("完成")!=std::string::npos) cancel=true;});
     REQUIRE(result.cancelled);REQUIRE_FALSE(result.success);REQUIRE(read(root.path/"target.zip")==original);REQUIRE(no_staging(root.path));
 }
 TEST_CASE("Early cancellation invalid paths and empty logs leave no temporary or replacement files", "[DiagnosticLogs]") {
     LogsDirectory root;std::atomic_bool cancel {false};const auto target=root.path/"existing.zip";root.put("existing.zip","old bytes");
-    REQUIRE(export_logs(root.path,target,"version",cancel).empty);REQUIRE(read(target)=="old bytes");
+    REQUIRE(export_logs(root.path / "log",target,"version",cancel).empty);REQUIRE(read(target)=="old bytes");
     root.put("log/active.log","error\n");
-    const auto stopped=export_logs(root.path,target,"version",cancel,[&](const std::string&){cancel=true;});
+    const auto stopped=export_logs(root.path / "log",target,"version",cancel,[&](const std::string&){cancel=true;});
     REQUIRE(stopped.cancelled);REQUIRE(read(target)=="old bytes");REQUIRE(no_staging(root.path));cancel=false;
-    const auto bad=export_logs(root.path,root.path/"missing"/"target.zip","version",cancel);
+    const auto bad=export_logs(root.path / "log",root.path/"missing"/"target.zip","version",cancel);
     REQUIRE_FALSE(bad.success);REQUIRE_FALSE(bad.error.empty());REQUIRE_FALSE(fs::exists(root.path/"missing"));
-    const auto directory=export_logs(root.path,root.path/"log","version",cancel);
+    const auto directory=export_logs(root.path / "log",root.path/"log","version",cancel);
     REQUIRE_FALSE(directory.success);REQUIRE(fs::exists(root.path/"log/active.log"));REQUIRE(no_staging(root.path));
 }
 TEST_CASE("Rotated or locked logs are reported as omissions while readable diagnostics survive", "[DiagnosticLogs]") {
     LogsDirectory root;root.put("log/rotating.log","will rotate\n");root.put("log/stable.log","stable context\n");
     std::atomic_bool cancel {false};bool removed=false;
-    const auto result=export_logs(root.path,root.path/"target.zip","version",cancel,[&](const std::string& stage) {
+    const auto result=export_logs(root.path / "log",root.path/"target.zip","version",cancel,[&](const std::string& stage) {
         if(!removed && stage.find("rotating.log")!=std::string::npos) {fs::remove(root.path/"log/rotating.log");removed=true;}
     });
     REQUIRE(result.success);REQUIRE(result.omitted.size()==1);REQUIRE(result.files.size()==1);
@@ -130,7 +186,7 @@ TEST_CASE("An exclusively locked destination preserves its original ZIP on publi
     const auto target=root.path/"target.zip";std::atomic_bool cancel {false};
     HANDLE locked=CreateFileW(target.wstring().c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     REQUIRE(locked!=INVALID_HANDLE_VALUE);
-    const auto result=export_logs(root.path,target,"version",cancel);CloseHandle(locked);
+    const auto result=export_logs(root.path / "log",target,"version",cancel);CloseHandle(locked);
     REQUIRE_FALSE(result.success);REQUIRE_FALSE(result.error.empty());REQUIRE(read(target)=="original bytes");REQUIRE(no_staging(root.path));
 }
 TEST_CASE("An exclusively locked log is omitted without blocking other program diagnostics", "[DiagnosticLogs]") {
@@ -138,7 +194,7 @@ TEST_CASE("An exclusively locked log is omitted without blocking other program d
     const auto source=root.path/"log/locked.log";std::atomic_bool cancel {false};
     HANDLE locked=CreateFileW(source.wstring().c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     REQUIRE(locked!=INVALID_HANDLE_VALUE);
-    const auto result=export_logs(root.path,root.path/"target.zip","version",cancel);CloseHandle(locked);
+    const auto result=export_logs(root.path / "log",root.path/"target.zip","version",cancel);CloseHandle(locked);
     REQUIRE(result.success);REQUIRE(result.omitted.size()==1);REQUIRE(result.files.size()==1);
     REQUIRE(unzip(root.path/"target.zip").at("logs/available.log")=="available context\n");
 }

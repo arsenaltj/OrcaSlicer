@@ -1,5 +1,6 @@
 #pragma once
 #include <boost/nowide/cstdio.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/nowide/fstream.hpp>
 #include "StackWalker.h"
 #include <eh.h>
@@ -21,8 +22,7 @@ public:
 	static LONG WINAPI UnhandledExceptionFilter(PEXCEPTION_POINTERS pExceptionInfo);
 	static LONG WINAPI UnhandledExceptionFilter2(PEXCEPTION_POINTERS pExceptionInfo);
 	static void STF(unsigned int ui,  PEXCEPTION_POINTERS pEp);
-	//BBS set crash log folder
-	static void set_log_folder(std::string log_folder);
+	static void set_log_folder(boost::filesystem::path log_folder);
 protected:
 	PEXCEPTION_POINTERS m_pEp;
 	boost::nowide::ofstream *output_file;

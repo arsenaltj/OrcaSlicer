@@ -2,6 +2,7 @@
 #include <windows.h>
 #endif
 
+#include "Redesign/RedesignPaintPanel.hpp"
 #include "Presentation/UiRuntime.hpp"
 #include "Redesign/GenerationForeground.hpp"
 #include "CloudProvider.hpp"
@@ -13,6 +14,7 @@
 #include "libslic3r/Format/ExternalModelFileTypes.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
+#include "slic3r/Utils/DiagnosticLogs.hpp"
 #include "ApplicationUpdatePolicy.hpp"
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
@@ -1020,6 +1022,7 @@ public:
         if (RedesignFeatureFlags::surface_enabled("STARTUP_BUFFER")) {
             SetBackgroundColour(RedesignTheme::flow_background_colour());
             SetBackgroundStyle(wxBG_STYLE_PAINT);
+            prepare_redesign_restore_background(this);
             Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
                 wxAutoBufferedPaintDC dc(this);
                 dc.SetBackground(wxBrush(GetBackgroundColour()));
@@ -1029,6 +1032,7 @@ public:
             m_review = review_env && std::string_view(review_env) == "1";
             auto* layout = new wxBoxSizer(wxVERTICAL);
             m_buffer = new StartupBufferView(this, static_cast<wxTopLevelWindow*>(parent));
+            prepare_redesign_restore_background(m_buffer);
             layout->Add(m_buffer, 1, wxEXPAND);
             SetSizer(layout);
             SetSize(parent->GetClientRect());
@@ -1104,7 +1108,8 @@ public:
 #ifdef __WXMSW__
         if (m_buffer && GetHandle()) {
             clip_siblings();
-            ::RedrawWindow(GetHandle(), nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+            ::RedrawWindow(GetHandle(), nullptr, nullptr,
+                RDW_INVALIDATE | RDW_NOERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
             return;
         }
 #endif
@@ -1391,7 +1396,6 @@ void GUI_App::advance_startup(wxTimerEvent&)
                 log_stage("selected_page_frame");
             }
             m_startup_stage = StartupStage::Ready;
-            mainframe->set_workspace_enabled(true);
 #ifdef __WXMSW__
             if (open_workbench_file) {
                 // Open the target page and its loading card while the startup
@@ -1401,16 +1405,17 @@ void GUI_App::advance_startup(wxTimerEvent&)
                     << (mainframe->selected_tab_id() == TAB_ID_GENERATE_3D ? "workbench" : "unavailable");
             }
 #endif
+            mainframe->Layout();
             if (m_startup_loading) {
                 m_startup_loading->Hide();
                 m_startup_loading->Destroy();
                 m_startup_loading = nullptr;
             }
+            mainframe->set_workspace_enabled(true);
             // The home page starts its visible timeout from idle after the
             // notebook is enabled and the native startup cover is gone.
             wxWakeUpIdle();
-            mainframe->Layout();
-            mainframe->Refresh();
+            mainframe->Refresh(false);
             update_publish_status();
             log_startup_timing("workspace_revealed");
             if (m_redesign_restore_pending && mainframe->is_redesign_shell_active())
@@ -1734,40 +1739,7 @@ void GUI_App::finish_post_init()
                 mainframe->refresh_plugin_tips();
         });
 
-    // remove old log files over LOG_FILES_MAX_NUM
-    std::string log_addr = data_dir();
-    if (!log_addr.empty()) {
-        auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
-           std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
-               auto temp_path = it.path();
-               try {
-                   if (it.status().type() == boost::filesystem::regular_file) {
-                       std::time_t lw_t = boost::filesystem::last_write_time(temp_path) ;
-                       files_vec.push_back({ lw_t, temp_path.filename().string() });
-                   }
-               } catch (const std::exception &) {
-               }
-           }
-           std::sort(files_vec.begin(), files_vec.end(), [](
-               std::pair<time_t, std::string> &a, std::pair<time_t, std::string> &b) {
-               return a.first > b.first;
-           });
-
-           while (files_vec.size() > LOG_FILES_MAX_NUM) {
-               auto full_path = log_folder / boost::filesystem::path(files_vec[files_vec.size() - 1].second);
-               BOOST_LOG_TRIVIAL(info) << "delete log file over " << LOG_FILES_MAX_NUM << ", filename: "<< files_vec[files_vec.size() - 1].second;
-               try {
-                   boost::filesystem::remove(full_path);
-               }
-               catch (const std::exception& ex) {
-                   BOOST_LOG_TRIVIAL(error) << "failed to delete log file: "<< files_vec[files_vec.size() - 1].second << ". Error: " << ex.what();
-               }
-               files_vec.pop_back();
-           }
-        }
-    }
+    Diagnostics::prune_native_logs(diagnostic_log_directory(), LOG_FILES_MAX_NUM);
     if (m_startup_cloud_report)
         std::exchange(m_startup_cloud_report, nullptr)();
 
@@ -3423,6 +3395,10 @@ void GUI_App::init_app_config()
     set_log_path_and_level(log_filename, 3);
 #endif
 
+#ifdef WIN32
+    CBaseException::set_log_folder(diagnostic_log_directory());
+#endif
+
     BOOST_LOG_TRIVIAL(info) << boost::format("gui mode, Current OrcaSlicer Version %1% build %2%") % SoftFever_VERSION % build_commit_hash();
 
     //BBS: remove GCodeViewer as seperate APP logic
@@ -3883,11 +3859,6 @@ bool GUI_App::on_init_inner()
                 return;
             g_log_default_handler(log_domain, log_level, message, user_data);
         }, nullptr);
-#endif
-
-#ifdef WIN32
-    //BBS set crash log folder
-    CBaseException::set_log_folder(data_dir());
 #endif
 
     wxGetApp().Bind(wxEVT_QUERY_END_SESSION, [this](auto & e) {

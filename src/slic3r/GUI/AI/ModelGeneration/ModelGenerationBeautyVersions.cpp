@@ -834,7 +834,7 @@ void ModelGenerationPanel::accept_model_finishing(std::optional<AI::ModelMatched
                 self->m_workbench_operation_notice = topology_candidate ? "修复已接受并保存" : "新版本已保存";
                 self->finish_printer_filament_application(true);
                 self->m_workbench_history_filter = self->m_workbench_history_page = 0;
-                if (self->m_workbench_history_search) self->m_workbench_history_search->ChangeValue(wxEmptyString);
+                if (self->m_workbench_history.search) self->m_workbench_history.search->ChangeValue(wxEmptyString);
                 self->cancel_library_loading();
                 self->load_library_entries(self->m_finishing_workbench);
                 self->refresh_controls();

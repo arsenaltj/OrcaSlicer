@@ -18,6 +18,7 @@
 #include <pybind11/embed.h>
 
 #include <boost/log/trivial.hpp>
+#include <filesystem>
 #include <boost/filesystem.hpp>
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/nowide/convert.hpp>
@@ -269,7 +270,7 @@ void restore_python_stream(PyObject* sys, const char* name)
     Py_DECREF(original);
 }
 
-// Tee Python sys.stderr to <data_dir>/log/python_*.log so plugin errors are
+// Tee Python sys.stderr to the active log directory so plugin errors are
 // persisted. Uncaught exceptions in plugin-spawned threads never cross the
 // pybind11 boundary back into C++ — CPython's default threading.excepthook
 // prints them to sys.stderr and lets the thread die — so capturing stderr is
@@ -281,11 +282,12 @@ void install_python_stderr_redirect()
     std::tm* now  = std::localtime(&t);
     std::ostringstream name;
     name << std::put_time(now, "python_%a_%b_%d_%H_%M_%S_") << get_current_pid() << ".log";
-    const std::string log_path = (boost::filesystem::path(data_dir()) / "log" / name.str()).generic_string();
+    const auto log_path = diagnostic_log_directory() / name.str();
+    pybind11::module_::import("__main__").attr("_ORCA_PYTHON_LOG") =
+        pybind11::str(std::filesystem::path(log_path.native()).u8string());
 
     const std::string redirect_script =
         "import io, os, sys, threading\n"
-        "_ORCA_PYTHON_LOG = \"" + log_path + "\"\n"
         + std::string(R"REDIRECT_SCRIPT(
 class _OrcaTeeStderr(io.TextIOBase):
     def __init__(self, original, path):
@@ -313,8 +315,12 @@ class _OrcaTeeStderr(io.TextIOBase):
         except Exception:
             pass
 
-os.makedirs(os.path.dirname(_ORCA_PYTHON_LOG), exist_ok=True)
+try:
+    os.makedirs(os.path.dirname(_ORCA_PYTHON_LOG), exist_ok=True)
+except OSError:
+    pass
 sys.stderr = _OrcaTeeStderr(sys.__stderr__, _ORCA_PYTHON_LOG)
+del _ORCA_PYTHON_LOG
 del _OrcaTeeStderr
 )REDIRECT_SCRIPT");
 

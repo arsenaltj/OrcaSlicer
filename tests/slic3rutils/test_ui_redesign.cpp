@@ -930,11 +930,16 @@ TEST_CASE("Redesign page transitions reject overlap and ignore late readiness ca
     const auto first = transition.begin({1, 0}, {2, 1});
     REQUIRE(first);
     CHECK(transition.active());
+    CHECK(transition.phase() == RedesignPageTransition::Phase::Preparing);
     CHECK_FALSE(transition.begin({1, 0}, {3, 0}));
     CHECK_FALSE(transition.commit(*first));
     REQUIRE(transition.mark_ready(*first));
+    CHECK(transition.phase() == RedesignPageTransition::Phase::Ready);
+    REQUIRE(transition.begin_reveal(*first));
+    CHECK(transition.phase() == RedesignPageTransition::Phase::Revealing);
     CHECK(transition.commit(*first));
     CHECK_FALSE(transition.active());
+    CHECK(transition.phase() == RedesignPageTransition::Phase::Idle);
 
     const auto second = transition.begin({2, 1}, {3, 0});
     REQUIRE(second);
@@ -943,6 +948,20 @@ TEST_CASE("Redesign page transitions reject overlap and ignore late readiness ca
     CHECK_FALSE(transition.rollback(*first));
     CHECK(transition.rollback(*second));
     CHECK_FALSE(transition.current(*second));
+}
+
+TEST_CASE("Redesign page reveal requires a ready current transition",
+          "[UiRedesign][WorkbenchNavigation]")
+{
+    RedesignPageTransition transition;
+    const auto token = transition.begin({1, 0}, {2, 0});
+    REQUIRE(token);
+    CHECK_FALSE(transition.begin_reveal(*token));
+    CHECK_FALSE(transition.begin_reveal(*token + 1));
+    REQUIRE(transition.mark_ready(*token));
+    CHECK(transition.begin_reveal(*token));
+    CHECK_FALSE(transition.begin_reveal(*token));
+    CHECK(transition.rollback(*token));
 }
 
 TEST_CASE("Workbench import reveals only a new frame at the fitted layout",
@@ -1052,6 +1071,38 @@ TEST_CASE("A staged slice handoff highlights Workbench until its first frame com
     REQUIRE(coordinator.transition().mark_ready(*retry));
     REQUIRE(coordinator.transition().commit(*retry));
     CHECK(coordinator.navigation_page() == Page::Slice);
+}
+
+TEST_CASE("A page transition dispatches only the last queued route after it settles",
+          "[UiRedesign][WorkbenchNavigation]")
+{
+    using Page = RedesignWorkspacePage;
+    using View = RedesignModelView;
+    const bool ready = GENERATE(true, false);
+    const bool last_route_fades = GENERATE(true, false);
+    RedesignPageCoordinator coordinator;
+    auto& transition = coordinator.transition();
+    const auto token = transition.begin({int(Page::Assets), int(View::Workbench)},
+                                        {int(Page::Image), int(View::Workbench)}, true);
+    REQUIRE(token);
+    CHECK(transition.fade_requested());
+    transition.cancel_fade();
+    CHECK_FALSE(transition.fade_requested());
+    REQUIRE(transition.mark_ready(*token));
+    REQUIRE(transition.begin_reveal(*token));
+    coordinator.queue_navigation(Page::Print, View::Workbench, !last_route_fades);
+    CHECK_FALSE(coordinator.take_queued_navigation());
+    coordinator.queue_navigation(Page::Slice, View::Preview, last_route_fades);
+    CHECK_FALSE(coordinator.take_queued_navigation());
+    const bool settled = ready ? transition.commit(*token) : transition.rollback(*token);
+    REQUIRE(settled);
+
+    const auto next = coordinator.take_queued_navigation();
+    REQUIRE(next);
+    CHECK(next->page == Page::Slice);
+    CHECK(next->view == View::Preview);
+    CHECK(next->fade == last_route_fades);
+    CHECK_FALSE(coordinator.take_queued_navigation());
 }
 
 TEST_CASE("Print preparation requires a valid result and returns to the matching slicing stage",

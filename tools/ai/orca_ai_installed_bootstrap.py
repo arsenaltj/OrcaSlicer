@@ -119,9 +119,10 @@ def load_internal_defaults(defaults_path: Path | None = None) -> tuple[str, ...]
 def configure_runtime(data_directory: str) -> tuple[Path, Path]:
     data_dir = Path(data_directory).expanduser().resolve()
     output_dir = data_dir / "generated_models"
-    log_dir = data_dir / "log"
+    configured = os.environ.get("ORCASLICER_AI_LOG_DIR")
+    override = Path(configured) if configured else None
+    log_dir = override if override is not None and override.is_absolute() else data_dir / "log"
     output_dir.mkdir(parents=True, exist_ok=True)
-    log_dir.mkdir(parents=True, exist_ok=True)
 
     os.environ.setdefault("ORCASLICER_AI_OUTPUT_DIR", str(output_dir))
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
@@ -130,6 +131,7 @@ def configure_runtime(data_directory: str) -> tuple[Path, Path]:
 
 
 def redirect_output(log_path: Path) -> TextIO:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
     rotate_log(log_path)
     stream = log_path.open("a", encoding="utf-8", buffering=1)
     sys.stdout = stream
@@ -156,6 +158,7 @@ def rotate_log(log_path: Path, max_bytes: int = MAX_LOG_BYTES, backups: int = LO
 def log_bootstrap_failure(log_path: Path, code: str) -> None:
     """Best-effort preflight logging before stdout/stderr can be redirected."""
     try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         rotate_log(log_path)
         payload = {"level": "ERROR", "event": "bootstrap.failed", "code": code}
         with log_path.open("a", encoding="utf-8") as stream:
@@ -192,7 +195,10 @@ def run_installed_sidecar(data_directory: str) -> None:
             raise RuntimeError("Installed AI Sidecar internal defaults are invalid.")
     os.environ["ORCASLICER_AI_REQUIRE_SESSION"] = "1"
     os.environ["PYTHONNOUSERSITE"] = "1"
-    stream = redirect_output(log_path)
+    try:
+        stream = redirect_output(log_path)
+    except OSError:
+        stream = sys.stderr
     script_path = Path(__file__).with_name("orca_ai_sidecar.py").resolve()
     if not script_path.is_file():
         print(f"Installed AI Sidecar is missing: {script_path}", file=stream)

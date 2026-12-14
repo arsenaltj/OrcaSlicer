@@ -380,7 +380,7 @@ void AIServiceManager::try_autostart_local_sidecar()
     ++m_autostart_attempts;
     try {
         BOOST_LOG_TRIVIAL(info) << "Starting packaged AI sidecar, attempt=" << m_autostart_attempts
-                                << ", diagnostics=" << Slic3r::data_dir() << "/log/orca-ai-sidecar.log";
+                                << ", diagnostics=" << into_u8(from_path(diagnostic_log_directory() / "orca-ai-sidecar.log"));
         namespace process = boost::process;
         const std::string session_token = AISidecarClient::session_token_for_child();
         if (session_token.empty()) {
@@ -395,6 +395,7 @@ void AIServiceManager::try_autostart_local_sidecar()
         child_environment["PYTHONNOUSERSITE"] = "1";
         process::wenvironment launch_environment(child_environment);
         ai_model_output_directory().configure_child_environment(launch_environment);
+        launch_environment[L"ORCASLICER_AI_LOG_DIR"] = diagnostic_log_directory().wstring();
         auto owned = std::make_unique<SidecarProcess>();
         owned->child = std::make_unique<process::child>(
             python.GetFullPath().ToStdWstring(),

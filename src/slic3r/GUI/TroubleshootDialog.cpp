@@ -1,4 +1,5 @@
 #include "TroubleshootDialog.hpp"
+#include "slic3r/Utils/DiagnosticLogs.hpp"
 #include "slic3r/Utils/ZipArchive.hpp"
 #include "I18N.hpp"
 #include "slic3r/BuildInfo.hpp"
@@ -366,13 +367,12 @@ TroubleshootDialog::TroubleshootDialog()
     auto log_pack_szr = create_label(_L("Stored logs"), _L("Packs all stored logs onto a ZIP archive."));
     auto log_pack_btn = create_btn(_L("Pack") + "...", "");
     log_pack_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
-        auto data_dir   = boost::filesystem::path(Slic3r::data_dir());
-        ExportAsZip({wxString((data_dir / "log").string())}, "OrcaSlicer_Logs_" + GetTimestamp());
+        ExportAsZip({from_path(diagnostic_log_directory())}, "OrcaSlicer_Logs_" + GetTimestamp());
     });
     log_pack_szr->Add(log_pack_btn, 0, wxALIGN_CENTER_VERTICAL);
 
     auto log_clear_szr = create_label("-", "", &m_logs_storage);
-    auto log_clear_btn = create_btn(_L("Clear"), "");
+    auto log_clear_btn = create_btn(_L("Clear"), _L("清理旧的原生日志，保留最新一份。"));
     log_clear_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
         ClearLogs();
     });
@@ -1163,44 +1163,13 @@ bool TroubleshootDialog::RestartApplication()
 
 void TroubleshootDialog::ClearLogs()
 {
-    // Same method with GUI_App::post_init() only LOG_FILES_MAX_NUM replaced with 1
-    auto data_dir = boost::filesystem::path(Slic3r::data_dir());
-    auto log_folder = data_dir / "log";
-    if (boost::filesystem::exists(log_folder)) {
-       std::vector<std::pair<time_t, std::string>> files_vec;
-       for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
-           auto temp_path = it.path();
-           try {
-               if (it.status().type() == boost::filesystem::regular_file) {
-                   std::time_t lw_t = boost::filesystem::last_write_time(temp_path) ;
-                   files_vec.push_back({ lw_t, temp_path.filename().string() });
-               }
-           } catch (const std::exception &) {
-           }
-       }
-       std::sort(files_vec.begin(), files_vec.end(), [](
-           std::pair<time_t, std::string> &a, std::pair<time_t, std::string> &b) {
-           return a.first > b.first;
-       });
-
-       while (files_vec.size() > 1) {
-           auto full_path = log_folder / boost::filesystem::path(files_vec[files_vec.size() - 1].second);
-           BOOST_LOG_TRIVIAL(info) << "delete log file over " << LOG_FILES_MAX_NUM << ", filename: "<< files_vec[files_vec.size() - 1].second;
-           try {
-               boost::filesystem::remove(full_path);
-           }
-           catch (const std::exception& ex) {
-               BOOST_LOG_TRIVIAL(error) << "failed to delete log file: "<< files_vec[files_vec.size() - 1].second << ". Error: " << ex.what();
-           }
-           files_vec.pop_back();
-        }
-    }
+    Diagnostics::prune_native_logs(diagnostic_log_directory(), 1);
     UpdateLogsStorage();
 }
 
 void TroubleshootDialog::UpdateLogsStorage()
 {
-    boost::filesystem::path logs_path = boost::filesystem::path(Slic3r::data_dir()) / "log";
+    const auto logs_path = diagnostic_log_directory();
     
     uintmax_t total_bytes = 0;
     int file_count = 0;

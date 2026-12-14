@@ -603,6 +603,11 @@ void ModelGenerationFeatureHost::present_workbench_restore_frame()
     if (m_impl->workbench) m_impl->workbench->present_workbench_restore_frame();
 }
 
+void ModelGenerationFeatureHost::request_workbench_viewport_refresh()
+{
+    if (m_impl->workbench) m_impl->workbench->request_workbench_viewport_refresh();
+}
+
 void ModelGenerationFeatureHost::prepare_workbench_presentation(std::function<void(bool)> complete)
 {
     m_impl->workbench->prepare_workbench_presentation(std::move(complete));
@@ -621,8 +626,7 @@ wxWindow* ModelGenerationFeatureHost::workbench_import_viewport() const { return
 wxWindow* ModelGenerationFeatureHost::workbench_import_history() const { return m_impl->workbench->workbench_import_history(); }
 void ModelGenerationFeatureHost::mount_workbench_import_history(wxWindow* parent) { m_impl->workbench->mount_workbench_import_history(parent); }
 void ModelGenerationFeatureHost::restore_workbench_import_history() { m_impl->workbench->restore_workbench_import_history(); }
-void ModelGenerationFeatureHost::mount_workbench_history_sidebar(wxWindow* parent) { m_impl->workbench->mount_workbench_history_sidebar(parent); }
-void ModelGenerationFeatureHost::restore_workbench_history_sidebar() { m_impl->workbench->restore_workbench_history_sidebar(); }
+void ModelGenerationFeatureHost::set_creation_history_sidebar(wxWindow* parent) { m_impl->workbench->set_creation_history_sidebar(parent); }
 void ModelGenerationFeatureHost::set_workbench_import_feedback(bool active) { m_impl->workbench->set_workbench_import_feedback(active); }
 void ModelGenerationFeatureHost::mount_assets(wxWindow* parent) { m_impl->capabilities->mount_assets(parent); }
 void ModelGenerationFeatureHost::unmount_assets() { m_impl->capabilities->unmount_assets(); }

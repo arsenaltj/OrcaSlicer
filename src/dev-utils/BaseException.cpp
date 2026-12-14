@@ -5,6 +5,7 @@
 #include <iostream>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <boost/nowide/convert.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
 #include <mutex>
@@ -13,7 +14,7 @@
 #include "libslic3r_version.h"
 #include "slic3r/BuildInfo.hpp"
 
-static std::string g_log_folder;
+static boost::filesystem::path g_log_folder;
 static std::atomic<int> g_crash_log_count = 0;
 static std::mutex g_dump_mutex;
 
@@ -32,13 +33,11 @@ CBaseException::CBaseException(HANDLE hProcess, WORD wPID, LPCTSTR lpSymbolPath,
 
 	if (!g_log_folder.empty()) {
 		buf << std::put_time(now_time, "crash_%a_%b_%d_%H_%M_%S_") <<g_crash_log_count++ <<".log";
-		auto log_folder = (boost::filesystem::path(g_log_folder) / "log").make_preferred();
-		if (!boost::filesystem::exists(log_folder)) {
-		    boost::filesystem::create_directory(log_folder);
-	    }
-		auto crash_log_path = boost::filesystem::path(log_folder / buf.str()).make_preferred();
-		std::string log_filename = crash_log_path.string();
-		output_file->open(log_filename, std::ios::out | std::ios::app);
+        boost::system::error_code error;
+        boost::filesystem::create_directories(g_log_folder, error);
+        if (error) return;
+        const auto crash_log_path = g_log_folder / buf.str();
+        output_file->open(boost::nowide::narrow(crash_log_path.native()), std::ios::out | std::ios::app);
 
 		// Output app build info in crash log so we could look for the correct PDB files
         OutputString(_T(SLIC3R_APP_NAME " " SoftFever_VERSION " Build %s\n\n"),
@@ -56,9 +55,9 @@ CBaseException::~CBaseException(void)
 
 
 //BBS set crash log folder
-void CBaseException::set_log_folder(std::string log_folder)
+void CBaseException::set_log_folder(boost::filesystem::path log_folder)
 {
-	g_log_folder = log_folder;
+	g_log_folder = std::move(log_folder);
 }
 
 void CBaseException::OutputString(LPCTSTR lpszFormat, ...)
@@ -280,10 +279,15 @@ LONG WINAPI CBaseException::UnhandledExceptionFilter(PEXCEPTION_POINTERS pExcept
 		//BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": got an ExceptionCode %1%, skip it!") % pExceptionInfo->ExceptionRecord->ExceptionCode;
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
-    g_dump_mutex.lock();
-	CBaseException base(GetCurrentProcess(), GetCurrentProcessId(), NULL, pExceptionInfo);
-	base.ShowExceptionInformation();
-    g_dump_mutex.unlock();
+    std::unique_lock<std::mutex> lock(g_dump_mutex, std::try_to_lock);
+    if (lock.owns_lock()) {
+        try {
+            CBaseException base(GetCurrentProcess(), GetCurrentProcessId(), NULL, pExceptionInfo);
+            base.ShowExceptionInformation();
+        } catch (...) {
+            // Preserve the original exception when writing its report fails.
+        }
+    }
 
 	return EXCEPTION_CONTINUE_SEARCH;
 }

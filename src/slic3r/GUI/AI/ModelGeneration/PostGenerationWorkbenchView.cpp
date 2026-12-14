@@ -6,7 +6,9 @@
 #include "BeautyWorkbenchControls.hpp"
 #include "BeautyWorkbenchTransactionController.hpp"
 #include "WorkbenchStyle.hpp"
+#include "WorkbenchPopupMotion.hpp"
 #include "slic3r/GUI/Redesign/RedesignFeatureFlags.hpp"
+#include "slic3r/GUI/Redesign/RedesignPaintPanel.hpp"
 #include "slic3r/GUI/Redesign/HonorBrandMark.hpp"
 #include "slic3r/GUI/Redesign/StartupSetupDialog.hpp"
 #include "slic3r/GUI/AI/Model/BeautyDocument.hpp"
@@ -314,7 +316,8 @@ void ModelGenerationPanel::build_workbench_overview(wxWindow* viewport)
     m_beauty_entry_button->use_keyboard_focus_cue();
     m_beauty_entry_button->SetCornerRadius(FromDIP(16));
     m_beauty_entry_button->set_scaled_icon("figma-ux/workbench-overview-beauty", 20);
-    m_beauty_entry_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { request_enter_beauty(); });
+    bind_workbench_popup_activation(*m_beauty_entry_button,
+        [this](const WorkbenchPopupOrigin& origin) { request_enter_beauty(&origin); });
     m_beauty_entry_button->Disable();
     action_row->Add(m_beauty_entry_button, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(6));
 
@@ -450,8 +453,8 @@ void ModelGenerationPanel::layout_workbench_overview()
         (m_workbench_presented || m_workbench_preparing);
     const bool comparing = m_model_preview->original_comparison_enabled();
     auto* overlay = m_workbench_overview_actions->GetParent();
-    m_model_preview->set_workbench_backdrop(overview, m_workbench_history_panel->IsShown() &&
-        m_workbench_history_panel->GetParent() == m_workbench_stage);
+    m_model_preview->set_workbench_backdrop(overview, m_workbench_history.panel->IsShown() &&
+        m_workbench_history.panel->GetParent() == m_workbench_stage);
     auto* canvas = m_model_preview->workbench_viewport_window();
     const wxRect viewport = canvas->GetRect();
     wxRect visible = viewport;
@@ -609,6 +612,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     };
     auto* settings = new WorkbenchPaintedPanel(shell, wxColour(32, 32, 35), 12);
     settings->clip_to_canvas();
+    prepare_redesign_restore_background(settings, true);
     m_workbench_settings = settings;
     settings->SetMinSize(FromDIP(wxSize(workbench_overview_settings_width, -1)));
     auto* settings_root = new wxBoxSizer(wxVERTICAL);
@@ -616,6 +620,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     m_workbench_settings_scroll = scroll;
     scroll->SetScrollRate(0, FromDIP(12));
     scroll->SetBackgroundColour(wxColour(32, 32, 35));
+    prepare_redesign_restore_background(scroll, true);
     auto* sections = m_workbench_settings_sections = new wxBoxSizer(wxVERTICAL);
     for (auto& group : m_workbench_settings_groups) {
         group = new wxBoxSizer(wxVERTICAL);
@@ -722,10 +727,15 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     controls->Add(m_model_preview->build_workbench_palette(scroll), 0, wxEXPAND | wxBOTTOM, FromDIP(12));
     auto* palette_details = workbench_button(scroll, _L("色卡详情"));
     style_workbench_overview_action(palette_details, "figma-ux/workbench-overview-palette-details", 14);
-    palette_details->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+    palette_details->use_keyboard_focus_cue();
+    palette_details->SetTextColor(StateColor(
+        std::pair<wxColour, int>(wxColour(105, 105, 110), StateColor::Disabled),
+        std::pair<wxColour, int>(workbench_selected_blue, StateColor::Checked),
+        std::pair<wxColour, int>(wxColour(235, 235, 235), StateColor::Normal)));
+    bind_workbench_popup_activation(*palette_details, [this](const WorkbenchPopupOrigin& origin) {
         const auto state = post_generation_ui_state();
         if (m_workbench_presented && state.can_edit && m_finishing_candidate.empty())
-            m_model_preview->show_workbench_palette_details();
+            m_model_preview->show_workbench_palette_details(origin);
     });
     controls->Add(palette_details, 0, wxEXPAND);
     m_workbench_palette_details = palette_details;
@@ -992,6 +1002,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
 
     auto* stage = m_workbench_stage = new WorkbenchPaintedPanel(shell, workbench_overview_card_fill, 16);
     stage->SetName("ai_workbench_surface");
+    prepare_redesign_restore_background(stage, true);
 #ifdef __WXMSW__
     // WS_EX_COMPOSITED repaints the native GL child through the stage and can
     // cover its swap with a black or stale frame. The painted panels buffer their own paint.
@@ -1005,6 +1016,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
     auto* workspace = m_workbench_view_host = new wxPanel(stage, wxID_ANY, wxDefaultPosition,
         wxDefaultSize, wxTAB_TRAVERSAL | wxCLIP_CHILDREN | wxCLIP_SIBLINGS);
     workspace->SetBackgroundColour(workbench_overview_card_fill);
+    prepare_redesign_restore_background(workspace, true);
     workspace->SetName("ai_workbench_surface");
     auto* workspace_sizer = new wxBoxSizer(wxVERTICAL);
     m_workbench_footer = new WorkbenchPanel(m_finishing_panel);
@@ -1017,9 +1029,15 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
         FromDIP(8));
     workspace->SetSizer(workspace_sizer);
     stage_row->Add(workspace, 1, wxEXPAND);
-    stage_row->Add(build_workbench_history(stage), 0, wxEXPAND);
+    stage_row->Add(build_workbench_history(stage, m_workbench_history), 0, wxEXPAND);
     shell->SetSizer(row);
     auto* parameter_host = m_model_preview->workbench_overlay_parent();
+    const std::array<wxWindow*, 4> preview_surfaces {m_model_preview, parameter_host->GetParent(),
+        parameter_host, m_model_preview->workbench_viewport_window()};
+    for (auto* surface : preview_surfaces) {
+        surface->SetBackgroundColour(workbench_overview_card_fill);
+        prepare_redesign_restore_background(surface, true);
+    }
     build_workbench_overview(parameter_host);
     build_beauty_overlay(parameter_host);
     m_model_preview->attach_workbench_navigation(workspace, m_model_preview->workbench_viewport_window());
@@ -1040,7 +1058,7 @@ wxWindow* ModelGenerationPanel::build_post_generation_workbench(wxWindow* parent
         queue_workbench_surface_refresh(); event.Skip();
     });
     shell->set_viewport_layout_callback([this] {
-        if (!m_workbench_history_sidebar_mounted && !m_shutdown)
+        if (!m_shutdown)
             queue_workbench_surface_refresh();
     });
 #ifdef __WXMSW__

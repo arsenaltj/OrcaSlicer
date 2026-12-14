@@ -1,3 +1,43 @@
+<a id="workbench-sync-mainline-20261214"></a>
+
+# 工作台验证分支同步团队主线
+
+在 `task/workbench-ai-color-mixing@e94f177188` 依次合入团队主线 `c233670002` 和 `79691f61a3`。后一批包含 PR #119 的 YOYOClaw 桌面授权与会话恢复。色卡详情沿用浮窗分批准备与复用，锁色沿用主线区域更新。切片统计使用当前工程修订判断匹配，导入取消同时释放加载状态和待提交的切片交接记录。验证版产品版本为 `1.0.0.7`。
+
+[合并与验证记录](/D:/TEST/artifacts/workbench-sync-mainline-20261214/evidence/verification.md)
+
+<a id="pr120-review-fixes"></a>
+
+## PR #120 独立审查复核
+
+- PR120-001。启动和故障排查清理共用原生日志文件识别与保留逻辑。自定义目录里的归档、崩溃报告、辅助日志及链接保留在原处。
+- PR120-002。主窗恢复仍等待当前尺寸和 DPI 的有效帧。若渲染或布局迟迟未就绪，3 秒后释放遮罩和等待该帧的观察者。
+- PR120-003。美颜收到当前画布的首帧失败回调时，撤下遮罩并注销观察者。未编辑的美颜会话通过现有返回路径回到总览，可重新打开。已有修改交给用户通过返回流程处理。
+
+本轮按隔离日志目录、持续等帧、失效帧和美颜回退验证。现场合盖唤醒与隔夜场景沿原问题实测。
+
+---
+
+<a id="honor-forge-1-0-0-7-validation"></a>
+
+# Honor Forge Studio 1.0.0.7 本地验证
+
+在 `task/workbench-ai-color-mixing@315d16bfac` 合入 `task/upstream-backport-followups-20261205@2d716d8372` 和该工作树的未提交改动，包括工作台浮窗的两个新源码文件。保留当前侧日志目录和写入故障恢复。产品版本由 `config/product.json` 的构建号生成。
+
+验收使用对应版本的 Windows Release、独立配置和样本，覆盖启动、页面切换、工作台浮窗、日志目录及显示版本。记录运行文件校验和测试结果。 [验证记录](D:/TEST/artifacts/honor-forge-1-0-0-7-validation/evidence/verification.md)
+
+---
+
+<a id="honor-forge-diagnostic-log-directory"></a>
+
+# Honor Forge 诊断日志目录与写入保护
+
+基于 `task/workbench-ai-color-mixing@315d16bfac` 的本地改动。设置 → 开发者 → 更改日志目录保存上级目录，重启后写入其下的 `Honor Forge Studio Logs`。启动环境变量 `ORCASLICER_LOG_ROOT` 优先于保存项。自定义目录不可写时使用默认目录，日志导出读取生效目录。
+
+原生日志打开、写入或轮转失败时暂停磁盘写入，30 秒后随下一条日志重试。Windows Release 整机构建、7 项隔离实窗、设置保存重启、10 项导出、5 项原生故障及 15 项侧车回归通过。12 月 13 日隔夜异常待原机定位。 [验证记录](D:/TEST/artifacts/honor-forge-diagnostic-log-directory/evidence/verification.md)
+
+---
+
 # 源材料支撑执行域（2026-12-11）
 
 PR114-001／R114-V1-SUPPORT-001为同一兼容问题，本次fix1保v1原direct support目的及原materialId+1双selector；PR114-002 fix1统一严格JSON整数1/2版本，浮点2.0亦拒，缺字段ordinary不提升source，prepare仍显式版本。R114-MERGE-001通过正式merge57ee（8656ab1）保双方有效源任务与GUI事项。14真实Native选项/路由、155契约、296原域、51回读主机检查通过；完整配置helper仅TU编译通过，host完整链接仍缺原38符号未执行，不替代SDK制造。新合成public v1/reordered/tool5与版本边界输入待最终新source review→host QA→实际SDK构建/派生/审批→公开CABI验证。旧82e已有145/6slice及原九库61f批准仅适用82e，不借给本次新源码；用户原件/正式App/组合SDK未验，旧失败与001～003历史保留。
@@ -9,9 +49,6 @@ R-SDK-SUPPORT-INHERIT-002 round1补桌面body/interface独立current：v2显式�
 用户实际失败MATERIAL_ROUTE_OUT_OF_RANGE与“参考桌面端，实体槽位与叠色逻辑”由关联task-20261211-source-support-execution-palette处理。保原五逻辑与paint，确认库存六实体与两虚拟混色各保身份；显式v2执行域及supportRoutes闭合预设/温度/flush/恢复/usage/ORCAPV，禁止按物理tool猜逻辑ID。[契约](../../docs/mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。生产函数主机测试与TU、完整新SDK编译、真实C ABI切片、用户原件真机分别验证；Mobile配套与新runtime审批由父流协调，旧失败历史不清零。
 
 同R-SDK-SOURCE-SELECTOR-DOMAIN-001初次检视round0后，round1补统一九selector全作用域与真实MMU paint原材料域检查；仅全局支撑允许显式v2替换，descriptor只提示待确认不授制造许可。主机边界/编译与完整runtime继续分列，待原review复检后才QA/build。
-
----
-
 ---
 
 <a id="windows-648202-restore-paint"></a>
@@ -68,6 +105,59 @@ PR112 本轮按用户要求正常合入最新目标 `ac75460b00859eff325f4070061
 
 根授权窗口 2026-12-03 00:33:36—08:33:36 Asia/Shanghai，跨对话/Agent 全局<=10，每流至多一个活跃 review 或 QA；窗口不是完成证明。原 MAINLINE-BUGFIX 等历史目标/授权/阻塞保留，不作为本任务自动执行队列。
 ---
+<a id="retained-workspace-pages-20261210"></a>
+
+# UX/REDESIGN-PAGE-TRANSITION-20261210｜常驻已排版页面
+
+本轮在 `task/upstream-backport-followups-20261205@1e3a3d071d` 的本地工作树实施。RedesignShell 页面协调器保留导航、布局和焦点。普通页展示之前，在首屏之后分批预排版，边界或 DPI 变化时更新受影响的布局。AI 创作和工作台的历史栏共用数据、筛选和操作，各自持有控件和滚动位置。模型库在空闲时预热本地 WebView。
+
+原生 Plater 继续持有工程、盘位和刀路。预览复用已呈现的刀路和匹配的画布几何。失效时使用局部遮罩等待有效帧，导入与历史加载卡保留 300 ms 门槛。侧栏蓝条跟随已提交页，动效约 140 ms，遵循 Windows 动画设置。Windows 主窗保留自绘标题栏，最小化、最大化和还原交给系统。
+
+旧候选同一小样本的工作台 → AI 创作准备耗时 268–469 ms，揭示 P95 为 497 ms，共 16 次。新版验收要求普通页稳定尺寸往返时无同步准备，首个可见反馈 ≤50 ms，热切页揭示目标 P95 ≤50 ms、门槛 180 ms。另记录首次进入、3D 有效首帧、启动、内存及实窗焦点、连点、DPI、窗口动效和无闪帧表现。 [对照基线](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/retained-page-verification/baseline-timings.json) · [隔离验证说明](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/README.md)
+
+## Windows 自绘标题栏、侧栏蓝条与白闪修复
+
+上一隔离候选记录到 30 次普通页热切换均复用布局，应用侧揭示 P95 为 13 ms。实窗录屏确认激活或还原期间曾露出经典 Windows 标题栏，AI 设置区与模型历史栏也出现白块。
+
+主窗在首次显示前配置原生窗口样式，统一两种非客户区计算和标题栏绘制。左侧蓝条在现有宽度内使用独立的 2 DIP 绘制区，跟随已提交页面和系统动画偏好。启动缓冲及出现白闪的区域在创建后接管背景绘制。冷启动交接提交自绘标题栏和已选工作区，任务栏还原走合并后的局部重绘，GL 画布使用现有首帧保护。
+
+第一次实窗复测确认蓝条已经显示，经典标题栏和展开白闪仍可见。AI 创作、工作台切换的提交耗时为 13–18 ms，随后仍有约 400 ms 的界面事件间隔。后续候选在尺寸或 DPI 变化时预绘 AI 引导图，绘制消息复用缓存。工作台随页面保留视口和内部控件。深色设置区及历史栏直接处理 Windows 的背景擦除请求。原生窗口动效与非客户区绘制通过各自的 Windows 路径控制。 [第一次实窗日志](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/retained-page-verification/profile/log/debug_Thu_Dec_10_19_14_27_7120.log.0:4384)
+
+原生控件在重新显示时仍会收到绘制请求。Windows 隔离实窗采样定位到小控件多次清理和复制大尺寸共享 DIB。AI 创作与工作台的自绘控件使用当前控件尺寸的双缓冲。历史栏创建时同步搜索框的内外底色，200% 实窗已验证搜索、过滤和切回焦点。 [搜索框截图](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-visual-verification/ai-history-search-200.png) · [测试和采样记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-visual-verification/verification.md)
+
+最新 Windows Release 的 DLL SHA-256 前缀为 `76b8400aef00`。同一样本记录到 67 次切换复用布局，其中进入模型库和 AI 创作 30 次，提交 P95 为 25 ms，最慢 30 ms。进工作台后仍有 172–236 ms 界面事件间隔，蓝条也有慢样本。录屏逐帧确认的首个可见反馈和无闪帧验收继续待办。 [隔离验证统计](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-visual-verification/client-sized-buffer-timings.json)
+
+使用同一隔离样本在 125%／200% 验收冷启动、最小化／还原、最大化／还原、失焦／激活和减少动画。稳定尺寸下覆盖鼠标、键盘和快速连点，复核前述热切换门槛。 [实窗反馈基线](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/retained-page-verification/profile/log/debug_Thu_Dec_10_18_39_17_46408.log.0:4372)
+
+## 最大化与任务栏还原白闪、切页淡出
+
+用户确认任务栏还原仍闪白，切页仍卡顿。旧候选 `9e847ce23d36` 的 125% 窗口录到工作台画布、设置区与历史卡片先后露白。17 次普通页热切提交 P95 为 20 ms，零同步布局准备。预览回工作台附近仍出现 1,040 ms 界面线程事件间隔。 [复现短片](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/maximize-fade-verification/9e847ce2-125-taskbar-restore-reproduction.mp4) · [计时](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/maximize-fade-verification/9e847ce2-user-reproduction-timings.json)
+
+最新候选为实际露白的视口和历史控件指定主题底色，同尺寸还原复用现有布局。切页时把目标页放到最前再隐藏来源页，工作台按内容与视口的变更范围刷新。已接入 15% 暗层和 120 ms 淡出，以进程开关试用。Windows Release、189 项定向 C++ 回归及 AI 集成检查通过。独立运行目录绑定 DLL `125724f119af`，旧隔离窗口仍可继续使用。 [构建与验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/maximize-fade-verification/verification.md)
+
+新版隔离入口默认关闭淡出，待人工打开后继续 125%／200% 的最大化、还原和首个可见反馈复测。保持每种淡出模式至少 20 次热切换的对照门槛。 [新版验证入口](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/打开页面切换验证.cmd)
+
+## 任务栏深色还原与侧栏 DPI
+
+Windows 主窗在执行最小化前提交深色客户区。深色层由主窗的分层子窗口持有，随系统还原动画移动。普通控件与当前 GL 帧就绪后一次揭示，超过 300 ms 显示恢复提示，1 秒后允许先揭示已就绪的普通控件。快速往返、尺寸及 DPI 变化会使旧帧回调失效。
+
+200% 隔离实窗的十次还原中，九次先录到完整深色客户区，另一次的首次可判读样本在应用揭示后。记录中未见旧版的大块控件露白。200% 转 125% 复现账号头像消失和底部位图尺寸异常，已按新 DPI 更新账号头像、通知、设置和帮助图标。最新版 DLL 前缀 `eebd890cd601` 已绑定原验证入口，200% 桌面已恢复，Windows Release、193 项界面与恢复回归和 5 项生命周期回归通过。 [实窗、构建与回归](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/dark-restore-verification/verification.md)
+
+新版的 125% 逐帧还原和侧栏往返仍需实窗复核。淡出关闭时，25 次普通页热切换应用提交 P95 为 70 ms，稳定尺寸零同步准备。保留 50 ms 优化目标及淡出开关配对验收。
+
+## 主窗四周白边与 Windows 任务栏图标
+
+在同一分支接管自绘主窗的非客户区边条。常规重绘、窗口激活和快照均按实际客户区外缘填主题色。Windows 支持时关闭合成器细轮廓。系统 DPI 变化后从现有品牌图标组重新提交窗口大小图标。
+
+隔离 DLL `e6a7014a68f0` 通过 Windows Release 与 187 项定向回归，原验证入口已更新。125% 与 200% 下四边取样均无白像素，两档 DPI 的 EXE 与窗口图标为荣耀标识。200% 核对了窗口快照、四边四角缩放命中和最大化后恢复普通窗，125% 核对了从最小化恢复后窗口的四边。125% 最大化及原生任务栏还原动画的逐帧复核继续待验。 [四边对照与验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-border-verification/verification.md)
+
+<a id="workbench-popup-motion-20261211"></a>
+
+## 美颜工作台和色卡详情从点击处展开
+
+工作台为这两个入口记录鼠标触发点，键盘操作取按钮中心。Windows 主题圆角层在 120 ms 或 140 ms 内展开，分别交给现有色卡浮窗和美颜工作台。色卡在总览空闲时分批建控件并预排版，关闭后保留布局。美颜先完成耗材核对，使用总览空闲时预备的虚化背景，画布等最终尺寸下的有效 GL 首帧。系统关闭动画时直接呈现，窗口状态变化会结束临时动效。
+
+验证覆盖 125%／200% DPI、鼠标、键盘、连点、Esc、系统减少动画和慢 GL 首帧。首个可见反馈目标为 50 ms 以内，色卡内容完整揭示在 180 ms 以内。 [隔离验证记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-popup-motion-20261211/verification.md)
 
 <a id="workspace-tabs-20261208"></a>
 
@@ -458,6 +548,8 @@ Windows Release 构建及 8 项定向测试通过。四档 DPI 冷启动的实�
 
 ## 工作台 AI 配色与荣耀套装叠色
 
+2026-12-11 在 `task/upstream-backport-followups-20261205` 先以 `d1f92ade23b` 固化常驻页面、Windows 还原和边框修复，再本地合入 `task/workbench-ai-color-mixing@d59758c0e3`。来源包含配色快照 `2125932dc3` 及团队同步中的人物参考图肤色还原。工作台使用常驻历史栏和对照标题的视口内布局。 [合并验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-merge-20261211/verification.md)
+
 - 基线为 `f55ea0aa8db`，实现分支为 `task/workbench-ai-color-mixing`。工作台统一呈现自动推荐与手动改色，沿用历史色卡的原色分组和锁定信息。
 - 荣耀人物及萌宠套装在已应用的模型实体槽上生成叠色候选。保留语义与局部涂色。候选使用原生耗材槽号，经显式应用进入工程和切片。
 - Windows Release 和 186 项定向测试通过，覆盖旧色卡、耗材事务、双盘 3MF 和 Honor Forge 虚拟槽的实际刀路。萌宠样本实窗完成 5→8→5，应用后以桌面「打开工程」重开，恢复六实体槽和三条叠色配方。人物样本实窗测试覆盖近色回退，目标 10 色时实际使用 7 色。语义命中后的实窗效果和打印色差待补验。 [打印与颜色边界](../domain/printing-color-boundaries.md#荣耀套装叠色)
@@ -467,7 +559,7 @@ Windows Release 构建及 8 项定向测试通过。四档 DPI 冷启动的实�
 
 - 原色对照在左右视口内显示「当前模型」和「原贴图」，出入对照时使用相同的画布边界。对照期间收起模型信息和检查结果，退出时根据当前模型状态恢复。导入记录标明无原始颜色时停用对照。Windows 实窗覆盖历史栏收展、无原色 STL 和美颜返回。
 
-- PR #113 审查修复。荣耀套装确认「去切片」时，耗材配方和模型追加进入同一撤销记录。外部 3MF 的未编辑盘沿用源颜色，缺少或存在多个精确匹配时交给原生耗材映射确认。共用对象的实例按各盘使用的色卡拆分。
+- PR #113 审查修复。荣耀套装确认「去切片」时，耗材配方和模型追加进入同一撤销记录。外部 3MF 的未编辑盘沿用源颜色，缺少或存在多个精确匹配时交给原生耗材映射确认。共用对象的实例按各盘使用的色卡拆分。 该批工作区改动已纳入 	ask/upstream-backport-followups-20261205 的本地组合版。 [隔离验证记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-refresh-20261211/verification.md)
 
 <a id="external-3mf-workbench-handoff-20261210"></a>
 

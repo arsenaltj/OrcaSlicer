@@ -116,7 +116,7 @@ bool ModelGenerationPanel::delete_library_entry(const GeneratedModelEntry& selec
     if (flow->current) {
         std::vector<std::string> order;
         const auto filtered = filtered_workbench_history_entries(m_library_entries,
-            m_workbench_history_search ? m_workbench_history_search->GetValue().Lower() : wxString(), m_workbench_history_filter);
+            m_workbench_history.search ? m_workbench_history.search->GetValue().Lower() : wxString(), m_workbench_history_filter);
         for (const auto* item : filtered) order.push_back(m_library_removals->key(*item));
         flow->fallback = workbench_history_fallback_keys(order, m_library_removals->key(entry));
     }

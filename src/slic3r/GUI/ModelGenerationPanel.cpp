@@ -1534,7 +1534,7 @@ wxWindow* ModelGenerationPanel::build_workflow_panel(wxWindow* parent)
     m_import->Bind(wxEVT_BUTTON, &ModelGenerationPanel::on_import, this);
     m_discard->Bind(wxEVT_BUTTON, &ModelGenerationPanel::on_discard, this);
     open_diagnostics->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
-        const boost::filesystem::path log_directory = boost::filesystem::path(Slic3r::data_dir()) / "log";
+        const auto log_directory = diagnostic_log_directory();
         boost::system::error_code ec;
         boost::filesystem::create_directories(log_directory, ec);
         wxString path = from_path(log_directory);

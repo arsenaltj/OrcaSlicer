@@ -3,8 +3,10 @@
 #include "ModelGenerationPresentation.hpp"
 #include "ModelPreview3D.hpp"
 #include "BeautyWorkbenchControls.hpp"
+#include "BeautyCandidateSnapshot.hpp"
 #include "BeautyWorkbenchTransactionController.hpp"
 #include "WorkbenchStyle.hpp"
+#include "WorkbenchPopupMotion.hpp"
 #include "slic3r/GUI/AI/Model/BeautyDocument.hpp"
 #include "slic3r/GUI/AI/Model/BeautySurface.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
@@ -55,11 +57,21 @@ constexpr std::array beauty_overlay_gestures{BeautyGesture::LassoPaint, BeautyGe
 constexpr int beauty_swatch_dip = 16;
 const wxColour beauty_canvas_fill(32, 32, 37);
 
+#ifdef __WXMSW__
+class BeautyCanvasCover final : public wxWindow {
+public:
+    explicit BeautyCanvasCover(wxWindow& canvas)
+        : wxWindow(&canvas, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE) {}
+
+    bool AcceptsFocus() const override { return false; }
+};
+#endif
+
 class BeautyWorkbenchBackdrop final : public wxPanel {
 public:
     explicit BeautyWorkbenchBackdrop(wxWindow* parent)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                  wxTAB_TRAVERSAL | wxCLIP_CHILDREN | wxCLIP_SIBLINGS)
+                  wxTAB_TRAVERSAL | wxCLIP_CHILDREN | wxCLIP_SIBLINGS), m_capture_timer(this)
     {
         SetName("beauty-workbench-backdrop");
         SetBackgroundStyle(wxBG_STYLE_PAINT);
@@ -85,34 +97,172 @@ public:
             event.Skip();
             CallAfter([this] { if (IsShown()) layout_stage(); });
         });
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+            auto request = std::exchange(m_capture_pending, {});
+            auto current = std::exchange(m_capture_current, {});
+            if (!request || !current || !current() || IsShown() || m_origin ||
+                request->bounds != GetParent()->GetScreenRect()) return;
+            request->bitmap = capture_background(request->bounds);
+            if (request->bitmap.IsOk()) m_prepared = std::move(request);
+        }, m_capture_timer.GetId());
+        m_owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
+        if (m_owner) m_owner->Bind(wxEVT_CHAR_HOOK, &BeautyWorkbenchBackdrop::on_open_key, this);
         Hide();
     }
 
-    void capture()
+    ~BeautyWorkbenchBackdrop() override
     {
-        m_snapshot = wxNullBitmap;
+        if (m_owner && !m_owner->IsBeingDeleted())
+            m_owner->Unbind(wxEVT_CHAR_HOOK, &BeautyWorkbenchBackdrop::on_open_key, this);
+    }
+
+    void prepare_background(const Presentation::PresentationStamp& stamp, std::function<bool()> current)
+    {
+#ifdef __WXMSW__
+        const auto bounds = GetParent()->GetScreenRect();
+        if (IsShown() || m_origin || bounds.IsEmpty()) return;
+        const auto matches = [&](const auto& background) {
+            return background && background->bounds == bounds && background->stamp == stamp;
+        };
+        if (matches(m_prepared) || matches(m_capture_pending)) return;
+        m_capture_pending = Background{bounds, stamp, wxNullBitmap};
+        m_capture_current = std::move(current);
+        m_capture_timer.StartOnce(160);
+#else
+        (void)stamp;
+        (void)current;
+#endif
+    }
+
+    void use_background(const Presentation::PresentationStamp& stamp)
+    {
+        const auto bounds = GetParent()->GetScreenRect();
+#ifdef __WXMSW__
+        m_snapshot = m_prepared && m_prepared->bounds == bounds && m_prepared->stamp == stamp
+            ? m_prepared->bitmap : wxNullBitmap;
+#else
+        (void)stamp;
+        m_snapshot = capture_background(bounds);
+#endif
+    }
+
+    void remember_origin(const WorkbenchPopupOrigin& origin, std::function<void()> escape)
+    {
+        m_origin = origin;
+        m_escape = std::move(escape);
+        m_capture_timer.Stop();
+        m_capture_pending.reset();
+        m_capture_current = {};
+    }
+
+    bool animate_open(std::function<void(bool)> complete)
+    {
+        if (!m_origin || !m_owner) return false;
+        trace_workbench_popup("beauty", "colours-checked", m_origin->clicked);
+        auto bounds = GetParent()->GetScreenRect();
+        const int margin = FromDIP(10);
+        const int top = FromDIP(60);
+        bounds.x += margin;
+        bounds.y += top;
+        bounds.width -= 2 * margin;
+        bounds.height -= margin + top;
+        if (bounds.width <= 0 || bounds.height <= 0) return false;
+        return m_opening.start(*m_owner, *m_origin, bounds, beauty_canvas_fill, 12,
+            std::chrono::milliseconds(140), "beauty", std::move(complete));
+    }
+
+    void cancel_open()
+    {
+        m_opening.cancel();
+        m_origin.reset();
+        m_escape = {};
+    }
+
+    void cover_canvas(wxWindow& canvas, std::uint64_t model)
+    {
+#ifdef __WXMSW__
+        if (!m_canvas_cover) {
+            auto* cover = new BeautyCanvasCover(canvas);
+            cover->SetBackgroundColour(beauty_canvas_fill);
+            cover->SetBackgroundStyle(wxBG_STYLE_PAINT);
+            cover->Bind(wxEVT_ERASE_BACKGROUND, [cover](wxEraseEvent& event) {
+                if (auto* dc = event.GetDC()) {
+                    dc->SetBackground(wxBrush(cover->GetBackgroundColour()));
+                    dc->Clear();
+                }
+            });
+            cover->Bind(wxEVT_PAINT, [cover](wxPaintEvent&) {
+                wxPaintDC dc(cover);
+                dc.SetBackground(wxBrush(cover->GetBackgroundColour()));
+                dc.Clear();
+            });
+            wxWeakRef<wxWindow> weak_cover(cover);
+            canvas.Bind(wxEVT_SIZE, [weak_cover](wxSizeEvent& event) {
+                event.Skip();
+                if (weak_cover && weak_cover->IsShown())
+                    weak_cover->SetSize(weak_cover->GetParent()->GetClientRect());
+            });
+            m_canvas_cover = cover;
+        }
+        m_frame_started = WorkbenchPopupClock::now();
+        m_cover_model = model;
+        frame_stamp.reset();
+        m_canvas_cover->SetSize(canvas.GetClientRect());
+        m_canvas_cover->Show();
+        m_canvas_cover->Raise();
+#else
+        (void)canvas;
+        (void)model;
+#endif
+    }
+
+    bool canvas_covered() const { return m_canvas_cover && m_canvas_cover->IsShown(); }
+    bool canvas_model_is(std::uint64_t model) const { return model == m_cover_model; }
+
+    void uncover_canvas(bool rendered = false)
+    {
+        if (rendered) trace_workbench_popup("beauty", "valid-gl-first-frame", m_frame_started);
+        if (m_canvas_cover) m_canvas_cover->Hide();
+        frame_stamp.reset();
+    }
+
+    std::optional<Presentation::PresentationStamp> frame_stamp;
+
+private:
+    void on_open_key(wxKeyEvent& event)
+    {
+        if (event.GetKeyCode() == WXK_ESCAPE && m_escape) {
+            auto escape = m_escape;
+            escape();
+            return;
+        }
+        event.Skip();
+    }
+
+    wxBitmap capture_background(const wxRect& bounds)
+    {
         auto* root = GetParent();
-        auto* frame = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(root));
-        const auto bounds = root->GetScreenRect();
-        if (!frame || !frame->IsActive() || !root->IsShownOnScreen() || bounds.IsEmpty()) return;
-        wxBitmap bitmap(bounds.width, bounds.height);
-        if (!bitmap.IsOk()) return;
+        if (!m_owner || !m_owner->IsActive() || !root->IsShownOnScreen() || bounds.IsEmpty()) return wxNullBitmap;
+        const int reduction = std::max(1, FromDIP(4));
+        const wxSize size(std::max(1, bounds.width / reduction), std::max(1, bounds.height / reduction));
+        wxBitmap bitmap(size.x, size.y);
+        if (!bitmap.IsOk()) return wxNullBitmap;
         wxMemoryDC memory(bitmap);
         wxScreenDC screen;
-        const bool captured = memory.Blit(0, 0, bounds.width, bounds.height, &screen, bounds.x, bounds.y);
+        const bool captured = memory.StretchBlit(0, 0, size.x, size.y, &screen,
+            bounds.x, bounds.y, bounds.width, bounds.height);
         memory.SelectObject(wxNullBitmap);
-        if (!captured) return;
-        const int reduction = std::max(1, FromDIP(4));
-        auto image = bitmap.ConvertToImage().Scale(std::max(1, bounds.width / reduction),
-            std::max(1, bounds.height / reduction)).Blur(3);
-        if (!image.IsOk()) return;
+        if (!captured) return wxNullBitmap;
+        auto image = bitmap.ConvertToImage().Blur(3);
+        if (!image.IsOk()) return wxNullBitmap;
         const size_t bytes = size_t(image.GetWidth()) * image.GetHeight() * 3;
         auto* pixels = image.GetData();
         for (size_t i = 0; i < bytes; ++i)
             pixels[i] = static_cast<unsigned char>(8 + pixels[i] * 0.48);
-        m_snapshot = wxBitmap(image);
+        return wxBitmap(image);
     }
 
+public:
     void present(wxWindow* stage)
     {
         m_stage = stage;
@@ -129,6 +279,7 @@ public:
 
     void dismiss()
     {
+        uncover_canvas();
         Hide();
         m_stage = nullptr;
         m_snapshot = wxNullBitmap;
@@ -155,6 +306,21 @@ private:
     wxWeakRef<wxWindow> m_stage;
     wxBitmap m_snapshot;
     std::vector<wxWeakRef<wxWindow>> m_underlay;
+    struct Background {
+        wxRect bounds;
+        Presentation::PresentationStamp stamp;
+        wxBitmap bitmap;
+    };
+    wxTimer m_capture_timer;
+    std::optional<Background> m_prepared, m_capture_pending;
+    std::function<bool()> m_capture_current;
+    wxWeakRef<wxTopLevelWindow> m_owner;
+    WorkbenchPopupMotion m_opening;
+    std::optional<WorkbenchPopupOrigin> m_origin;
+    std::function<void()> m_escape;
+    wxWeakRef<wxWindow> m_canvas_cover;
+    std::uint64_t m_cover_model {0};
+    WorkbenchPopupClock::time_point m_frame_started;
 };
 
 class BeautyWorkbenchTitle final : public wxControl {
@@ -926,13 +1092,151 @@ wxWindow* ModelGenerationPanel::build_model_finishing(wxWindow* parent)
     return panel;
 }
 
+void ModelGenerationPanel::prepare_beauty_backdrop()
+{
+#ifdef __WXMSW__
+    if (!m_beauty_overlay_root || !m_beauty_overlay_bar || !m_model_preview || !m_workbench_presented || m_workbench_editing ||
+        !m_model_preview_ready || m_preview_loading || m_beauty_entry_pending) return;
+    if (!m_beauty_backdrop) m_beauty_backdrop = new BeautyWorkbenchBackdrop(m_beauty_overlay_root.get());
+    const auto stamp = m_model_preview->presentation_stamp(m_workbench_presentation_sequence, m_workbench_surface_revision);
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    const auto model = m_sequence;
+    static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get())->prepare_background(stamp, [weak, stamp, model] {
+        return weak && !weak->m_shutdown && weak->m_workbench_presented && !weak->m_workbench_editing &&
+            !weak->m_beauty_entry_pending && !weak->m_preview_loading && weak->m_sequence == model && weak->m_model_preview &&
+            stamp == weak->m_model_preview->presentation_stamp(
+                weak->m_workbench_presentation_sequence, weak->m_workbench_surface_revision);
+    });
+#endif
+}
+
+void ModelGenerationPanel::remember_beauty_popup(const WorkbenchPopupOrigin& origin)
+{
+    if (!m_beauty_overlay_root || !m_beauty_entry_button) return;
+    if (!m_beauty_backdrop) m_beauty_backdrop = new BeautyWorkbenchBackdrop(m_beauty_overlay_root.get());
+    auto* backdrop = static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get());
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    backdrop->remember_origin(origin, [weak] {
+        if (!weak || !weak->m_beauty_entry_pending) return;
+        weak->cancel_beauty_color_gate();
+        weak->refresh_model_finishing();
+        weak->refresh_post_generation_workbench();
+        if (weak->m_beauty_entry_button->IsShownOnScreen() && weak->m_beauty_entry_button->IsEnabled())
+            weak->m_beauty_entry_button->SetFocus();
+    });
+    m_beauty_entry_button->Enable(false);
+    m_beauty_entry_button->Refresh(false);
+    m_beauty_entry_button->Update();
+    trace_workbench_popup("beauty", "button-feedback", origin.clicked);
+}
+
+void ModelGenerationPanel::present_beauty_popup()
+{
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    const auto request = m_beauty_color_gate_request;
+    const auto model = m_sequence;
+    auto reveal = [weak, request, model](bool presented) {
+        if (!weak || weak->m_shutdown || !weak->m_beauty_entry_pending ||
+            weak->m_beauty_color_gate_request != request || weak->m_sequence != model) return;
+        weak->cancel_beauty_popup();
+        if (!presented || !weak->m_workbench_presented) {
+            weak->cancel_beauty_color_gate();
+            weak->refresh_model_finishing();
+            weak->refresh_post_generation_workbench();
+        } else if (!weak->beauty_color_match_current()) {
+            weak->request_beauty_color_gate(true);
+        } else {
+            weak->complete_beauty_popup();
+        }
+    };
+    auto* backdrop = static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get());
+    if (!backdrop || !backdrop->animate_open(reveal)) {
+        cancel_beauty_popup();
+        complete_beauty_popup();
+    }
+}
+
+void ModelGenerationPanel::complete_beauty_popup()
+{
+    const auto started = WorkbenchPopupClock::now();
+    m_beauty_entry_pending = false;
+    if (m_beauty_overlay_bar && !mount_beauty_overlay_host()) {
+        m_status->SetLabel(_L("无法打开美颜工作台，请重试。"));
+        refresh_model_finishing();
+        refresh_post_generation_workbench();
+        return;
+    }
+    // Region restore, discard and history share the baseline before the
+    // canvas or the tools accept the first edit.
+    m_beauty_compare_draft.reset();
+    m_beauty_session->start_draft(std::make_shared<BeautyCandidateSnapshot>(capture_beauty_candidate()));
+    m_workbench_editing = true;
+    m_finishing_selection_open = false;
+    update_finishing_selection();
+    refresh_model_finishing();
+    refresh_post_generation_workbench();
+    trace_workbench_popup("beauty", "tools-shown", started);
+}
+
+void ModelGenerationPanel::cancel_beauty_popup()
+{
+    if (m_beauty_backdrop)
+        static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get())->cancel_open();
+}
+
+void ModelGenerationPanel::watch_beauty_canvas_frame()
+{
+    auto* backdrop = static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get());
+    if (!backdrop || !backdrop->canvas_covered() || !m_workbench_editing || !m_model_preview) return;
+    if (!backdrop->canvas_model_is(m_sequence)) {
+        backdrop->uncover_canvas();
+        m_model_preview->observe_presentation_frame({});
+        return;
+    }
+    const auto current = m_model_preview->presentation_stamp(m_workbench_presentation_sequence, m_workbench_surface_revision);
+    if (backdrop->frame_stamp && *backdrop->frame_stamp == current) return;
+    const auto stamp = std::make_shared<Presentation::PresentationStamp>();
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    wxWeakRef<BeautyWorkbenchBackdrop> covered(backdrop);
+    m_model_preview->observe_presentation_frame([weak, covered, stamp](bool rendered) {
+        if (!weak || weak->m_shutdown || !weak->m_model_preview || !covered ||
+            !covered->canvas_covered() || !weak->m_workbench_editing ||
+            !weak->m_workbench_presented || !covered->canvas_model_is(weak->m_sequence)) return;
+        if (!(*stamp == weak->m_model_preview->presentation_stamp(
+                weak->m_workbench_presentation_sequence, weak->m_workbench_surface_revision))) {
+            weak->request_workbench_viewport_refresh();
+            return;
+        }
+        weak->m_model_preview->observe_presentation_frame({});
+        covered->uncover_canvas(rendered);
+        if (!rendered) {
+            const bool returned = !weak->m_finishing_before && !weak->beauty_session_has_changes() &&
+                weak->request_return_overview();
+            if (!weak || weak->m_shutdown || !weak->m_workbench_presented) return;
+            RedesignConfirmationOptions options;
+            options.actions = {{wxID_OK, _L("关闭"), true}};
+            show_redesign_confirmation(weak.get(),
+                returned ? _L("美颜预览未能绘制。请在模型总览重新打开美颜工作台。")
+                         : _L("美颜预览未能绘制。可使用返回按钮处理当前修改。"),
+                _L("美颜预览失败"), options);
+            return;
+        }
+        auto* owner = wxDynamicCast(wxGetTopLevelParent(weak.get()), wxTopLevelWindow);
+        if (owner && owner->IsActive()) weak->m_model_preview->focus_beauty_canvas();
+    });
+    *stamp = m_model_preview->presentation_stamp(m_workbench_presentation_sequence, m_workbench_surface_revision);
+    backdrop->frame_stamp = *stamp;
+}
+
 bool ModelGenerationPanel::mount_beauty_overlay_host()
 {
     if (m_beauty_overlay_mount.active()) return true;
     if (!m_beauty_overlay_root || !m_workbench_stage) return false;
     if (!m_beauty_backdrop) m_beauty_backdrop = new BeautyWorkbenchBackdrop(m_beauty_overlay_root.get());
     auto* backdrop = static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get());
-    backdrop->capture();
+    backdrop->use_background(m_model_preview->presentation_stamp(
+        m_workbench_presentation_sequence, m_workbench_surface_revision));
+    if (auto* canvas = m_model_preview->workbench_viewport_window()) backdrop->cover_canvas(*canvas, m_sequence);
     if (!m_beauty_overlay_mount.mount(m_workbench_stage, backdrop, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM,
             backdrop->FromDIP(10))) {
         backdrop->dismiss();
@@ -944,8 +1248,11 @@ bool ModelGenerationPanel::mount_beauty_overlay_host()
 
 void ModelGenerationPanel::restore_beauty_overlay_host()
 {
+    cancel_beauty_popup();
     if (!m_beauty_overlay_mount.active() || !m_beauty_backdrop) return;
     auto* backdrop = static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get());
+    if (backdrop->canvas_covered() && m_model_preview)
+        m_model_preview->observe_presentation_frame({});
     if (m_beauty_overlay_mount.restore()) {
         backdrop->dismiss();
         m_workbench_shell->Layout();
@@ -1261,7 +1568,8 @@ void ModelGenerationPanel::refresh_beauty_overlay()
             m_beauty_overlay_size_value->SetLabel("11");
             m_finishing_status->SetLabel(wxEmptyString);
             select_beauty_overlay_tool(0);
-            m_model_preview->focus_beauty_canvas();
+            if (!m_beauty_backdrop || !static_cast<BeautyWorkbenchBackdrop*>(m_beauty_backdrop.get())->canvas_covered())
+                m_model_preview->focus_beauty_canvas();
             return;
         } else {
             m_model_preview->cancel_beauty_edit_input();

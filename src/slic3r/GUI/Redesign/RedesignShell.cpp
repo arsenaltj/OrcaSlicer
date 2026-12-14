@@ -19,6 +19,7 @@
 #include "RedesignFeatureFlags.hpp"
 #include "RedesignMessageDialog.hpp"
 #include "RedesignModelRoute.hpp"
+#include "../DiagnosticStageTimer.hpp"
 #include "RedesignWidgets.hpp"
 #include "SmartCreationControls.hpp"
 #include "AdvancedCreationWorkspace.hpp"
@@ -45,7 +46,6 @@
 #include <cstring>
 #include <functional>
 #include <memory>
-#include <wx/dcbuffer.h>
 #include <wx/activityindicator.h>
 #include <wx/graphics.h>
 
@@ -87,6 +87,21 @@
 
 namespace Slic3r::GUI {
 namespace {
+
+int navigation_indicator_width(const wxWindow& window)
+{
+    return window.FromDIP(2);
+}
+
+bool navigation_motion_enabled()
+{
+#ifdef __WXMSW__
+    BOOL animations = TRUE;
+    if (::SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))
+        return animations != FALSE;
+#endif
+    return true;
+}
 
 constexpr int model_details_heading_point_size = 12;
 
@@ -212,7 +227,7 @@ public:
         m_indicator->SetBackgroundStyle(wxBG_STYLE_PAINT);
         m_indicator->SetMinSize(FromDIP(wxSize(14, 14)));
         m_indicator->Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(m_indicator);
+            ClientBufferedPaintDC dc(m_indicator);
             dc.SetBackground(wxBrush(m_indicator->GetBackgroundColour()));
             dc.Clear();
             std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(dc));
@@ -371,23 +386,30 @@ wxImage resource_image(const char* name)
     return wxImage(wxString::FromUTF8((Slic3r::resources_dir() + "/images/" + name).c_str()));
 }
 
+constexpr int navigation_account_button_dip = 48;
+constexpr int navigation_account_icon_dip = 32;
+
 // Keep Button's mouse capture, keyboard activation and focus handling while
 // painting the small, retained navigation controls to match the design.
 class ShellNavigationButton final : public Button {
 public:
     ShellNavigationButton(wxWindow* parent, const wxString& caption, const char* icon)
-        : Button(parent, caption), m_icon_name(icon)
+        : Button(parent, caption), m_icon_name(icon), m_press_feedback_timer(this)
     {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
+        SetBackgroundColour(RedesignTheme::panel_colour());
+        prepare_redesign_restore_background(this, true);
         SetName(caption);
         SetPaddingSize(wxSize(0, 0));
-        SetMinSize(FromDIP(wxSize(60, 60)));
+        rescale();
         SetCursor(wxCursor(wxCURSOR_HAND));
         style_text(this, secondary_text_colour(), 9);
         load_icon();
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             const auto size = GetClientSize();
+            const int gutter = navigation_indicator_width(*this);
+            const int centre = (size.x - gutter) / 2;
             const auto* navigation = static_cast<RoundedPanel*>(GetParent());
             const wxColour face = navigation->face_colour();
             dc.SetBackground(wxBrush(face));
@@ -395,17 +417,16 @@ public:
             if (GetValue()) {
                 dc.GradientFillLinear(GetClientRect(), wxColour(28, 43, 67),
                                       face, wxEAST);
-                dc.SetPen(*wxTRANSPARENT_PEN);
-                dc.SetBrush(wxBrush(wxColour(37, 111, 255)));
-                dc.DrawRoundedRectangle(0, 0, FromDIP(2), size.y, FromDIP(1));
+            } else if (m_press_feedback_timer.IsRunning()) {
+                dc.GradientFillLinear(GetClientRect(), wxColour(28, 43, 67), face, wxEAST);
             }
             const auto& icon = GetValue() ? m_selected_icon : m_icon;
             if (icon.IsOk())
-                dc.DrawBitmap(icon, (size.x - icon.GetLogicalWidth()) / 2,
+                dc.DrawBitmap(icon, centre - icon.GetLogicalWidth() / 2,
                     FromDIP(22) - icon.GetLogicalHeight() / 2, true);
             dc.SetFont(GetFont());
             dc.SetTextForeground(GetValue() ? wxColour(37, 111, 255) : wxColour(140, 140, 143));
-            dc.DrawLabel(GetLabel(), wxRect(0, FromDIP(35), size.x, FromDIP(16)), wxALIGN_CENTER);
+            dc.DrawLabel(GetLabel(), wxRect(0, FromDIP(35), size.x - gutter, FromDIP(16)), wxALIGN_CENTER);
             if (HasFocus() && m_keyboard_focus) {
                 dc.SetPen(wxPen(wxColour(37, 111, 255), 1, wxPENSTYLE_DOT));
                 dc.SetBrush(*wxTRANSPARENT_BRUSH);
@@ -414,7 +435,7 @@ public:
         });
         Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
             load_icon();
-            SetMinSize(FromDIP(wxSize(60, 60)));
+            rescale();
             event.Skip();
         });
         Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& event) {
@@ -431,8 +452,23 @@ public:
             m_keyboard_focus = true;
             event.Skip();
         });
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { Refresh(false); }, m_press_feedback_timer.GetId());
+    }
+
+    void show_press_feedback(RedesignWorkspacePage page)
+    {
+        DiagnosticStageTimer timing("ORCASLICER_UI_LATENCY_TRACE", "WorkspaceNavigation", std::to_string(int(page)));
+        m_press_feedback_timer.StartOnce(120);
+        Refresh(false);
+        Update();
+        timing("feedback-painted");
     }
 private:
+    void rescale()
+    {
+        SetMinSize(wxSize(FromDIP(60) - navigation_indicator_width(*this), FromDIP(60)));
+    }
+
     void load_icon()
     {
         const std::string name(m_icon_name);
@@ -459,8 +495,101 @@ private:
     }
 
     const char* m_icon_name;
+    wxTimer m_press_feedback_timer;
     wxBitmap m_icon, m_selected_icon;
     bool m_keyboard_focus {true};
+};
+
+class ShellNavigationIndicator final : public wxPanel {
+public:
+    explicit ShellNavigationIndicator(RoundedPanel* rail)
+        : wxPanel(rail, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE), m_motion(this)
+    {
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        SetBackgroundColour(rail->face_colour());
+        rescale();
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxPaintDC dc(this);
+            dc.SetBackground(wxBrush(GetBackgroundColour()));
+            dc.Clear();
+            if (m_marker.IsEmpty()) return;
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(wxColour(37, 111, 255)));
+            dc.DrawRectangle(m_marker);
+        });
+        Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+            rescale();
+            event.Skip();
+        });
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+            constexpr auto duration = std::chrono::milliseconds(140);
+            constexpr auto interval = std::chrono::milliseconds(16);
+            const auto now = std::chrono::steady_clock::now();
+            const auto delta = m_last_tick ? now - *m_last_tick : interval;
+            m_last_tick = now;
+            // Keep the slide visible when presenting a page briefly delays
+            // the GUI timer. Normal delivery still completes in about 140 ms.
+            m_elapsed += std::min(delta, std::chrono::duration_cast<decltype(m_elapsed)>(2 * interval));
+            const double fraction = std::min(1., std::chrono::duration<double>(m_elapsed) /
+                std::chrono::duration<double>(duration));
+            const double remaining = 1. - fraction;
+            auto marker = m_target;
+            marker.y += int(std::lround((m_source_y - marker.y) * remaining * remaining * remaining));
+            set_marker(marker);
+            if (fraction == 1.) {
+                m_motion.Stop();
+                DiagnosticStageTimer("ORCASLICER_UI_LATENCY_TRACE", "WorkspaceNavigationIndicator",
+                    {}, m_started)("settled");
+            }
+        }, m_motion.GetId());
+    }
+
+    bool AcceptsFocus() const override { return false; }
+
+    void follow(wxWindow* button, bool animate = true)
+    {
+        wxRect target;
+        if (button && !button->GetRect().IsEmpty())
+            target = wxRect(0, button->GetPosition().y - GetPosition().y,
+                GetClientSize().x, button->GetSize().y).Intersect(GetClientRect());
+        if (target == m_target) return;
+        m_target = target;
+        m_motion.Stop();
+        if (animate && IsShownOnScreen() && !target.IsEmpty() && !m_marker.IsEmpty() && m_marker.y != target.y &&
+            navigation_motion_enabled()) {
+            m_source_y = m_marker.y;
+            m_started = std::chrono::steady_clock::now();
+            m_last_tick.reset();
+            m_elapsed = {};
+            if (m_motion.Start(16)) {
+                DiagnosticStageTimer("ORCASLICER_UI_LATENCY_TRACE", "WorkspaceNavigationIndicator",
+                    {}, m_started)("started");
+                return;
+            }
+        }
+        set_marker(target);
+    }
+
+private:
+    void rescale()
+    {
+        SetMinSize(wxSize(navigation_indicator_width(*this), -1));
+    }
+
+    void set_marker(const wxRect& marker)
+    {
+        if (m_marker == marker) return;
+        const auto dirty = m_marker.Union(marker);
+        m_marker = marker;
+        RefreshRect(dirty, false);
+    }
+
+    wxTimer m_motion;
+    wxRect m_marker, m_target;
+    int m_source_y {0};
+    std::chrono::steady_clock::time_point m_started;
+    std::optional<std::chrono::steady_clock::time_point> m_last_tick;
+    std::chrono::steady_clock::duration m_elapsed {};
 };
 
 class ShellModeButton final : public Button {
@@ -468,6 +597,7 @@ public:
     ShellModeButton(wxWindow* parent, const wxString& caption, bool selected) : Button(parent, caption)
     {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
+        prepare_redesign_restore_background(this);
         SetName(caption);
         SetPaddingSize(wxSize(0, 0));
         SetCursor(wxCursor(wxCURSOR_HAND));
@@ -735,7 +865,7 @@ public:
 private:
     void paint()
     {
-        wxAutoBufferedPaintDC dc(this);
+        ClientBufferedPaintDC dc(this);
         dc.SetBackground(wxBrush(panel_colour()));
         dc.Clear();
         const wxSize size = GetClientSize();
@@ -842,7 +972,7 @@ public:
                 badge->SetFont(owner->GetFont());
                 badge->Bind(wxEVT_PAINT, [badge, caption = owner->m_status_caption,
                                         ready = owner->m_status_ready](wxPaintEvent&) {
-                    wxAutoBufferedPaintDC dc(badge);
+                    ClientBufferedPaintDC dc(badge);
                     dc.SetBackground(wxBrush(badge->GetBackgroundColour()));
                     dc.Clear();
                     auto gc = std::unique_ptr<wxGraphicsContext>(wxGraphicsContext::Create(dc));
@@ -883,7 +1013,7 @@ public:
         SetSize(wxSize(owner->GetSize().x,
                        owner->FromDIP(20 + static_cast<int>(choices.size()) * 41)));
         Bind(wxEVT_PAINT, [this, owner](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(wxColour(38, 38, 38)));
             dc.Clear();
             auto gc = std::unique_ptr<wxGraphicsContext>(wxGraphicsContext::Create(dc));
@@ -973,7 +1103,7 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(flow_background_colour());
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(flow_background_colour()));
             dc.Clear();
             if (m_bitmap.IsOk())
@@ -1007,7 +1137,7 @@ public:
         content->Add(count, 0, wxALIGN_RIGHT | wxRIGHT | wxBOTTOM, FromDIP(12));
 
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(wxColour(32, 32, 35)));
             dc.Clear();
             dc.SetPen(wxPen(wxColour(98, 98, 101), FromDIP(1), wxPENSTYLE_SHORT_DASH));
@@ -1032,7 +1162,7 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(flow_background_colour());
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(flow_background_colour()));
             dc.Clear();
             const wxSize size = GetClientSize();
@@ -1079,7 +1209,7 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(flow_background_colour());
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(flow_background_colour()));
             dc.Clear();
             const wxSize size = GetClientSize();
@@ -1128,7 +1258,7 @@ public:
         SetBackgroundColour(parent->GetBackgroundColour());
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(GetBackgroundColour()));
             dc.Clear();
             if (!m_bitmap.IsOk()) return;
@@ -1220,7 +1350,7 @@ public:
             });
         }
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             ++m_paint_count;
             dc.SetBackground(wxBrush(background_colour()));
             dc.Clear();
@@ -1433,6 +1563,143 @@ private:
     std::uint64_t m_paint_count {0}, m_progress_updates {0};
 };
 
+#ifdef __WXMSW__
+class RedesignPageFade final : public wxEvtHandler {
+public:
+    explicit RedesignPageFade(wxWindow& owner) : m_timer(this)
+    {
+        const auto instance = ::GetModuleHandleW(nullptr);
+        static const ATOM window_class = [instance] {
+            WNDCLASSW definition {};
+            definition.hInstance = instance;
+            definition.lpfnWndProc = paint_surface;
+            definition.lpszClassName = L"HonorForge.PageFade";
+            return ::RegisterClassW(&definition);
+        }();
+        if (window_class) {
+            m_window = ::CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                MAKEINTATOM(window_class), L"", WS_POPUP, 0, 0, 0, 0, owner.GetHandle(), nullptr, instance, nullptr);
+        }
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { tick(); }, m_timer.GetId());
+    }
+
+    ~RedesignPageFade() override
+    {
+        stop();
+        if (m_window) ::DestroyWindow(m_window);
+    }
+
+    void show(wxWindow& page, wxWindow* reserved_viewport, RedesignPageTransition::Token token)
+    {
+        stop();
+        if (!m_window || !navigation_motion_enabled()) return;
+        const auto bounds = page.GetScreenRect();
+        if (bounds.IsEmpty()) return;
+        wxRegion region(0, 0, bounds.width, bounds.height);
+        exclude_viewports(page, bounds, region);
+        if (reserved_viewport) exclude_viewport(*reserved_viewport, bounds, region);
+        if (region.IsEmpty()) return;
+
+        auto shape = ::CreateRectRgn(0, 0, 0, 0);
+        if (!shape) return;
+        if (::CombineRgn(shape, reinterpret_cast<HRGN>(region.GetHRGN()), nullptr, RGN_COPY) == ERROR ||
+            !::SetWindowRgn(m_window, shape, FALSE)) {
+            ::DeleteObject(shape);
+            return;
+        }
+        if (!::SetLayeredWindowAttributes(m_window, 0, initial_alpha, LWA_ALPHA) ||
+            !::SetWindowPos(m_window, HWND_TOP, bounds.x, bounds.y, bounds.width, bounds.height,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW))
+            return;
+        m_started = Clock::now();
+        m_token = token;
+        if (!m_timer.Start(16)) {
+            ::ShowWindow(m_window, SW_HIDE);
+            return;
+        }
+        log("started");
+    }
+
+    void stop(const char* stage = "cancelled")
+    {
+        if (!m_timer.IsRunning()) return;
+        m_timer.Stop();
+        ::ShowWindow(m_window, SW_HIDE);
+        log(stage);
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto duration = std::chrono::milliseconds(120);
+    static constexpr BYTE initial_alpha = 38;
+
+    static void fill(HDC dc, const RECT& area)
+    {
+        const auto colour = RedesignTheme::background_colour();
+        ::SetDCBrushColor(dc, RGB(colour.Red(), colour.Green(), colour.Blue()));
+        ::FillRect(dc, &area, static_cast<HBRUSH>(::GetStockObject(DC_BRUSH)));
+    }
+
+    static LRESULT CALLBACK paint_surface(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+    {
+        if (message == WM_NCHITTEST) return HTTRANSPARENT;
+        if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+        if (message == WM_PAINT) {
+            PAINTSTRUCT paint {};
+            if (const auto dc = ::BeginPaint(hwnd, &paint)) fill(dc, paint.rcPaint);
+            ::EndPaint(hwnd, &paint);
+            return 0;
+        }
+        if ((message == WM_ERASEBKGND || message == WM_PRINTCLIENT) && wparam) {
+            RECT area {};
+            ::GetClientRect(hwnd, &area);
+            fill(reinterpret_cast<HDC>(wparam), area);
+            return message == WM_ERASEBKGND ? 1 : 0;
+        }
+        return ::DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+
+    static void exclude_viewport(wxWindow& viewport, const wxRect& bounds, wxRegion& region)
+    {
+        auto rect = viewport.GetScreenRect();
+        rect.Intersect(bounds);
+        if (rect.IsEmpty()) return;
+        rect.Offset(-bounds.GetPosition());
+        region.Subtract(rect);
+    }
+
+    static void exclude_viewports(wxWindow& parent, const wxRect& bounds, wxRegion& region)
+    {
+        for (auto* child : parent.GetChildren()) {
+            if (child->IsTopLevel() || !child->IsShown()) continue;
+            if (dynamic_cast<wxGLCanvas*>(child))
+                exclude_viewport(*child, bounds, region);
+            else exclude_viewports(*child, bounds, region);
+        }
+    }
+
+    void tick()
+    {
+        const auto elapsed = Clock::now() - m_started;
+        if (elapsed >= duration) return stop("settled");
+        if (!navigation_motion_enabled()) return stop();
+        const auto remaining = std::chrono::duration<double>(duration - elapsed) / duration;
+        if (!::SetLayeredWindowAttributes(m_window, 0, static_cast<BYTE>(initial_alpha * remaining), LWA_ALPHA))
+            stop();
+    }
+
+    void log(const char* stage)
+    {
+        DiagnosticStageTimer("ORCASLICER_UI_LATENCY_TRACE", "WorkspacePageFade", std::to_string(m_token), m_started)(stage);
+    }
+
+    HWND m_window {nullptr};
+    wxTimer m_timer;
+    Clock::time_point m_started;
+    RedesignPageTransition::Token m_token {0};
+};
+#endif
+
 wxPanel* RedesignShell::create_slicing_recommendation_source(wxWindow* parent)
 {
     auto* picker = new StylePicker(parent, {_L("本地智能推荐"), _L("云端 AI 推荐")},
@@ -1461,21 +1728,31 @@ RedesignShell::RedesignShell(wxWindow* parent, ModelGenerationFeatureHost* model
     SetBackgroundColour(background_colour());
     SetBackgroundStyle(wxBG_STYLE_ERASE);
     SetSizer(m_sizer);
+#ifdef __WXMSW__
+    wxString fade;
+    if (wxGetEnv("ORCASLICER_UI_PAGE_EXIT_FADE", &fade) && fade == "1")
+        m_page_fade = std::make_unique<RedesignPageFade>(*wxGetTopLevelParent(this));
+#endif
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) { update_preview_bitmap(); }, m_preview_resize_timer.GetId());
     Bind(wxEVT_TIMER, &RedesignShell::update_workbench_presentation, this, m_workbench_transition_timer.GetId());
     build_image_workspace();
     configure_page_lifecycle();
     connect_model_generation_host();
     build_model_workflow();
+    Bind(wxEVT_IDLE, &RedesignShell::prewarm_workspace_pages, this);
+    m_content_host->Bind(wxEVT_SIZE, [](wxSizeEvent& event) {
+        event.Skip();
+        wxWakeUpIdle();
+    });
     m_account_started = true;
     m_account_workspace->start();
 }
 
 RedesignShell::~RedesignShell()
 {
+    cancel_page_fade();
     Presentation::background_tasks().remove_shutdown_hook(this);
     m_surface_refresh.stop();
-    m_creation_history_refresh.stop();
     m_design_image_scope.cancel();
     m_page_coordinator.dispose();
     if (m_advanced_workspace) m_advanced_workspace->shutdown();
@@ -1492,7 +1769,7 @@ void RedesignShell::configure_page_lifecycle()
 {
     Presentation::background_tasks().on_shutdown(this, [this] {
         m_presentation_stopping = true;
-        m_surface_refresh.stop(); m_creation_history_refresh.stop();
+        m_surface_refresh.stop();
         m_design_image_scope.cancel();
         m_preview_resize_timer.Stop(); m_workbench_transition_timer.Stop();
         if (m_smart_generation_view) m_smart_generation_view->shutdown();
@@ -1508,18 +1785,6 @@ void RedesignShell::configure_page_lifecycle()
         auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
         return IsShownOnScreen() && (!owner || !owner->IsIconized());
     }, [this](Dirty flags) { commit_active_page(flags); }, "shell");
-    m_creation_history_refresh.configure([this] {
-        auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
-        return creation_history_sidebar_active(m_page_coordinator.page(), m_smart_creation, m_page_coordinator.advanced()) &&
-            !m_page_coordinator.transition().active() && !m_workbench_transition && !m_import_in_progress &&
-            m_model_generation_host && m_smart_model_history_host && m_smart_model_history_host->IsShownOnScreen() &&
-            (!owner || !owner->IsIconized());
-    }, [this](Dirty flags) {
-        auto* root = m_smart_model_history_host;
-        m_model_generation_host->mount_workbench_history_sidebar(root);
-        root->Refresh(false);
-        if (Presentation::has(flags, Dirty::Barrier)) root->Update();
-    }, "smart-history");
     for (const auto page : {Page::Assets, Page::Image, Page::Print, Page::Account}) {
         Adapter adapter;
         if (page == Page::Assets) {
@@ -1531,7 +1796,7 @@ void RedesignShell::configure_page_lifecycle()
             adapter.hidden = [this] { if (m_print_page) m_print_page->set_active(false); };
         }
         if (page == Page::Image) {
-            adapter.presented = [this] { refresh_inline_generation(); };
+            adapter.presented = [this] { present_image_page(); };
             adapter.hidden = [this] {
                 if (m_model_generation_host) m_model_generation_host->set_smart_creation_presented(false);
                 if (m_smart_generation_view) m_smart_generation_view->set_presented(false);
@@ -1659,7 +1924,7 @@ void RedesignShell::disconnect_model_generation_host()
     if (m_model_generation_host != nullptr) {
         m_model_generation_host->set_creation_workflow_listener({});
         m_model_generation_host->set_import_navigation_guard({});
-        restore_smart_model_history();
+        m_model_generation_host->set_creation_history_sidebar(nullptr);
         m_model_generation_host->set_workbench_presented(false);
         m_model_generation_host->set_workbench_listener({});
         m_model_generation_host->set_workbench_return_to_design_handler({});
@@ -1725,31 +1990,41 @@ void RedesignShell::switch_creation_mode(bool advanced)
         m_advanced_workspace->set_text_polish_available(m_prompt_polish_available);
         m_advanced_workspace->set_creation_return_handler([this] { return_to_image_design(); },
             [this] { return can_return_to_image_design(); });
-        m_content_host->GetSizer()->Add(m_advanced_workspace, 1, wxEXPAND);
+        add_workspace_page(m_advanced_workspace, Page::Image);
+        m_advanced_workspace->Hide();
         const auto status = static_cast<AIServiceStatus>(m_last_service_status);
         m_advanced_workspace->set_service_available(status == AIServiceStatus::Connected ||
                                                    status == AIServiceStatus::GenerationUnavailable);
         m_advanced_host->set_service_available(status == AIServiceStatus::Connected ||
                                                 status == AIServiceStatus::GenerationUnavailable);
     }
-    {
-        wxWindowUpdateLocker lock(this);
-        ++m_creation_navigation_epoch;
-        if (m_generation_toast) m_generation_toast->dismiss();
-        m_page_coordinator.select_mode(advanced);
-        // Each mode retains its own widgets, session, history and in-flight client.
-        // The existing smart input and options are never copied to advanced state.
-        const bool creation_visible = m_page_coordinator.page() == Page::Image;
-        m_image_page->Show(creation_visible && !advanced);
-        if (m_advanced_workspace) m_advanced_workspace->Show(creation_visible && advanced);
-        m_image_settings_panel->Show(creation_visible && !advanced);
-        sync_smart_model_history();
-        m_content_host->Layout(); m_content_host->GetParent()->Layout(); Layout();
+    auto* source = active_page_focus_root();
+    ++m_creation_navigation_epoch;
+    if (m_generation_toast) m_generation_toast->dismiss();
+    m_page_coordinator.select_mode(advanced);
+    if (m_page_coordinator.page() == Page::Image) {
+        prepare_workspace_page(Page::Image, ModelView::Workbench);
+        show_workspace_page(source, active_page_focus_root());
     }
     if (m_advanced_workspace && advanced) m_advanced_workspace->render();
     refresh_inline_generation();
-    queue_creation_history_refresh();
     present_active_page();
+}
+
+void RedesignShell::refresh_account_navigation_icon()
+{
+    const wxSize dip(navigation_account_icon_dip, navigation_account_icon_dip);
+    if (m_platform_account) {
+        const auto avatar = AccountAvatar::circle(m_platform_account->avatar().image,
+            m_account_nav->FromDIP(navigation_account_icon_dip));
+        if (avatar.IsOk()) {
+            wxBitmap icon(avatar);
+            icon.SetScaleFactor(m_account_nav->GetDPIScaleFactor());
+            m_account_nav->set_icon(icon);
+            return;
+        }
+    }
+    m_account_nav->set_icon(resource_bitmap(m_account_nav, "account_guest_avatar.png", dip));
 }
 
 void RedesignShell::build_image_workspace()
@@ -1762,102 +2037,166 @@ void RedesignShell::build_image_workspace()
     navigation->SetMinSize(wxSize(FromDIP(60), -1));
     auto* navigation_sizer = new wxBoxSizer(wxVERTICAL);
     navigation->SetSizer(navigation_sizer);
-    workspace->Add(navigation, 0, wxEXPAND | wxRIGHT, FromDIP(12));
+    workspace->Add(navigation, 0, wxEXPAND | wxRIGHT, FromDIP(8));
 
     auto* logo = new wxStaticBitmap(navigation, wxID_ANY,
                                     resource_bitmap(navigation, "honor_navigation_logo.png", wxSize(36, 36)));
     navigation_sizer->Add(logo, 0, wxALIGN_CENTER | wxTOP, FromDIP(16));
     navigation_sizer->AddStretchSpacer(1);
 
+    auto* navigation_tabs = new wxBoxSizer(wxHORIZONTAL);
+    auto* navigation_buttons = new wxBoxSizer(wxVERTICAL);
+    m_navigation_indicator = new ShellNavigationIndicator(navigation);
+    navigation_tabs->Add(m_navigation_indicator, 0, wxEXPAND);
+    navigation_tabs->Add(navigation_buttons, 1, wxEXPAND);
+    navigation_sizer->Add(navigation_tabs, 0, wxEXPAND);
     for (std::size_t index = 0; index < redesign_navigation_items.size(); ++index) {
         const auto& navigation_item = redesign_navigation_items[index];
         auto* item = new ShellNavigationButton(navigation, text(navigation_item.label), navigation_item.icon);
         m_nav_buttons[index] = item;
-        navigation_sizer->Add(item, 0, wxEXPAND | wxBOTTOM,
+        navigation_buttons->Add(item, 0, wxEXPAND | wxBOTTOM,
             FromDIP(index + 1 == redesign_navigation_items.size() ? 0 : 4));
         const Page page = navigation_item.page;
-        item->Bind(wxEVT_BUTTON, [this, page](wxCommandEvent&) {
+        item->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent& event) {
+            remember_active_page_focus();
+            event.Skip();
+        });
+        item->Bind(wxEVT_BUTTON, [this, item, page](wxCommandEvent&) {
+            cancel_page_fade();
+            item->show_press_feedback(page);
             if (page == Page::Image)
-                navigate_to_image_view();
+                navigate_to_impl(page, true, true);
             else if (page == Page::Model)
-                navigate_to_workbench();
+                navigate_to_workbench(true);
             else if (page == Page::Slice)
-                navigate_to_slice();
+                navigate_to_slice(true);
             else
-                navigate_to(page);
+                navigate_to_impl(page, false, true);
         });
     }
-    navigation_sizer->AddStretchSpacer(1);
-    const std::array<const char*, 4> footer_icons = {"account_guest_avatar.png", "redesign_nav_notification.png",
-                                                      "redesign_nav_settings.png", "redesign_nav_help.png"};
-    const std::array<wxSize, 4> footer_sizes = {
-        wxSize(32, 32),
-        wxSize(29, 29),
-        wxSize(31, 31),
-        wxSize(31, 31)};
-    for (std::size_t index = 0; index < footer_icons.size(); ++index) {
-        if (index == 0) {
-            m_account_nav = new RoundedActionButton(navigation, wxEmptyString, false, 48);
-            m_account_nav->SetMinSize(FromDIP(wxSize(48, 48)));
-            m_account_nav->SetMaxSize(FromDIP(wxSize(48, 48)));
-            m_account_nav->SetBackgroundColour(wxColour(33, 33, 35));
-            m_account_nav->set_secondary_face(wxColour(33, 33, 35));
-            m_account_nav->set_icon(resource_bitmap(navigation, footer_icons[index], wxSize(32, 32)));
-            m_account_nav->SetName(text("我的账号"));
-#if wxUSE_ACCESSIBILITY
-            m_account_nav->SetAccessible(new CreationIconActionAccessible(m_account_nav,
-                wxROLE_SYSTEM_PUSHBUTTON, text("打开账号")));
-#endif
-            m_account_nav->SetToolTip(text("我的账号 · 未登录"));
-            m_account_nav->SetCursor(wxCursor(wxCURSOR_HAND));
-            m_account_nav->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
-                if (m_account_nav->IsEnabled() && event.GetModifiers() == wxMOD_NONE &&
-                    (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER)) {
-                    navigate_to(Page::Account);
+    const auto position_indicator = [this] {
+        wxWeakRef<RedesignShell> weak(this);
+        CallAfter([weak] {
+            if (!weak || !weak->m_navigation_indicator) return;
+            auto* indicator = static_cast<ShellNavigationIndicator*>(weak->m_navigation_indicator);
+            const auto page = weak->m_page_coordinator.navigation_page();
+            for (std::size_t i = 0; i < redesign_navigation_items.size(); ++i) {
+                if (redesign_navigation_items[i].page == page) {
+                    indicator->follow(weak->m_nav_buttons[i], false);
                     return;
                 }
-                event.Skip();
-            });
-            m_account_nav->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { navigate_to(Page::Account); });
-            navigation_sizer->Add(m_account_nav, 0, wxALIGN_CENTER | wxBOTTOM, FromDIP(24));
-            continue;
+            }
+            indicator->follow(nullptr, false);
+        });
+    };
+    m_navigation_indicator->Bind(wxEVT_SIZE, [position_indicator](wxSizeEvent& event) {
+        event.Skip();
+        position_indicator();
+    });
+    navigation->Bind(wxEVT_SIZE, [position_indicator](wxSizeEvent& event) {
+        event.Skip();
+        position_indicator();
+    });
+    navigation_sizer->AddStretchSpacer(1);
+    m_account_nav = new RoundedActionButton(navigation, wxEmptyString, false, navigation_account_button_dip);
+    const auto account_size = navigation->FromDIP(wxSize(navigation_account_button_dip, navigation_account_button_dip));
+    m_account_nav->SetMinSize(account_size);
+    m_account_nav->SetMaxSize(account_size);
+    m_account_nav->SetBackgroundColour(wxColour(33, 33, 35));
+    m_account_nav->set_secondary_face(wxColour(33, 33, 35));
+    refresh_account_navigation_icon();
+    m_account_nav->SetName(text("我的账号"));
+#if wxUSE_ACCESSIBILITY
+    m_account_nav->SetAccessible(new CreationIconActionAccessible(m_account_nav,
+        wxROLE_SYSTEM_PUSHBUTTON, text("打开账号")));
+#endif
+    m_account_nav->SetToolTip(text("我的账号 · 未登录"));
+    m_account_nav->SetCursor(wxCursor(wxCURSOR_HAND));
+    m_account_nav->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
+        if (m_account_nav->IsEnabled() && event.GetModifiers() == wxMOD_NONE &&
+            (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER)) {
+            navigate_to(Page::Account);
+            return;
         }
+        event.Skip();
+    });
+    m_account_nav->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { navigate_to(Page::Account); });
+    navigation_sizer->Add(m_account_nav, 0, wxALIGN_CENTER | wxBOTTOM, FromDIP(24));
+
+    constexpr std::array<const char*, 3> footer_icons = {
+        "redesign_nav_notification.png", "redesign_nav_settings.png", "redesign_nav_help.png"};
+    const std::array<wxSize, 3> footer_sizes = {wxSize(29, 29), wxSize(31, 31), wxSize(31, 31)};
+    std::array<wxStaticBitmap*, footer_icons.size()> footer_items {};
+    for (std::size_t index = 0; index < footer_icons.size(); ++index) {
         auto* item = new wxStaticBitmap(navigation, wxID_ANY,
                                         resource_bitmap(navigation, footer_icons[index], footer_sizes[index]));
+        footer_items[index] = item;
         // RoundedPanel paints its face separately from its inherited surrounding colour.
         // Match the child background to the face so transparent icon assets do not show a square.
         item->SetBackgroundColour(wxColour(33, 33, 35));
-        if (index == 2) {
+        if (index == 1) {
             item->SetName(text("设置"));
             item->SetToolTip(text("设置"));
             item->SetCursor(wxCursor(wxCURSOR_HAND));
             item->Bind(wxEVT_LEFT_UP, [](wxMouseEvent&) { wxGetApp().open_preferences(); });
         }
-        navigation_sizer->Add(item, 0, wxALIGN_CENTER | wxBOTTOM, FromDIP(index == 3 ? 21 : 40));
+        navigation_sizer->Add(item, 0, wxALIGN_CENTER | wxBOTTOM, FromDIP(index == 2 ? 21 : 40));
     }
+    const auto rescale_rail = [this, navigation, logo, footer_items, footer_icons, footer_sizes] {
+        logo->SetBitmap(resource_bitmap(logo, "honor_navigation_logo.png", wxSize(36, 36)));
+        for (std::size_t index = 0; index < footer_items.size(); ++index)
+            footer_items[index]->SetBitmap(resource_bitmap(footer_items[index], footer_icons[index], footer_sizes[index]));
+        const auto size = m_account_nav->FromDIP(wxSize(navigation_account_button_dip, navigation_account_button_dip));
+        m_account_nav->SetMinSize(size);
+        m_account_nav->SetMaxSize(size);
+        refresh_account_navigation_icon();
+        navigation->Layout();
+    };
+    navigation->Bind(wxEVT_DPI_CHANGED, [navigation, rescale_rail](wxDPIChangedEvent& event) {
+        event.Skip();
+        // wxWidgets rescales the native controls and sizer before this pass.
+        navigation->CallAfter(rescale_rail);
+    });
+
+    m_content_host = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                 wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
+    m_content_host->SetBackgroundColour(background_colour());
+    m_content_host->SetBackgroundStyle(wxBG_STYLE_ERASE);
+    prepare_redesign_restore_background(m_content_host);
+    workspace->Add(m_content_host, 1, wxEXPAND);
+    auto* content_host_sizer = new wxBoxSizer(wxVERTICAL);
+    m_content_host->SetSizer(content_host_sizer);
+
+    m_creation_page = new wxPanel(m_content_host, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                  wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
+    m_creation_page->SetBackgroundColour(background_colour());
+    prepare_redesign_restore_background(m_creation_page);
+    auto* creation_layout = new wxBoxSizer(wxHORIZONTAL);
+    m_creation_page->SetSizer(creation_layout);
+    add_workspace_page(m_creation_page, Page::Image);
+    m_creation_page->Hide();
 
     const int sidebar_padding = m_smart_creation ? 16 : 21;
     const wxColour input_colour = m_smart_creation ? wxColour(21, 21, 23) : control_colour();
-    m_image_settings_panel = new RoundedPanel(this, wxDefaultSize, panel_colour(), background_colour(), 12);
+    m_image_settings_panel = new RoundedPanel(m_creation_page, wxDefaultSize, panel_colour(), background_colour(), 12);
     auto* settings_panel = m_image_settings_panel;
     settings_panel->SetBackgroundColour(panel_colour());
+    prepare_redesign_restore_background(settings_panel, true);
     settings_panel->SetMinSize(wxSize(FromDIP(m_smart_creation ? 344 : 373), -1));
     auto* settings_sizer = new wxBoxSizer(wxVERTICAL);
     settings_panel->SetSizer(settings_sizer);
-    workspace->Add(settings_panel, 0, wxEXPAND | wxRIGHT, FromDIP(16));
+    creation_layout->Add(settings_panel, 0, wxEXPAND | wxRIGHT, FromDIP(16));
 
     m_image_settings_scroll = new wxScrolledWindow(settings_panel, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                                    wxVSCROLL | wxBORDER_NONE);
+                                                    wxVSCROLL | wxBORDER_NONE | wxCLIP_CHILDREN);
     auto* settings_scroll = m_image_settings_scroll;
-#ifdef __WXMSW__
-    // Composite the card child windows together within this sidebar.
-    settings_scroll->SetDoubleBuffered(true);
-#endif
     settings_scroll->SetBackgroundColour(panel_colour());
+    prepare_redesign_restore_background(settings_scroll, true);
     settings_scroll->SetScrollRate(0, FromDIP(12));
     settings_scroll->ShowScrollbars(wxSHOW_SB_NEVER, wxSHOW_SB_NEVER);
     auto* settings_content_host = m_image_settings_content = new wxPanel(settings_scroll, wxID_ANY);
     settings_content_host->SetBackgroundColour(panel_colour());
+    prepare_redesign_restore_background(settings_content_host, true);
     auto* settings_content = new wxBoxSizer(wxVERTICAL);
     settings_content_host->SetSizer(settings_content);
     settings_sizer->Add(settings_scroll, 1, wxEXPAND);
@@ -2030,6 +2369,7 @@ void RedesignShell::build_image_workspace()
     prompt_surface->SetSizer(prompt_sizer);
     m_prompt = new PromptTextCtrl(prompt_surface, wxSize(-1, FromDIP(m_smart_creation ? 22 : 118)));
     m_prompt->SetBackgroundColour(section_colour);
+    prepare_redesign_restore_background(m_prompt, true);
     style_text(m_prompt, wxColour(230, 230, 233), 10);
     if (m_smart_creation) {
         prompt_surface->SetMinSize(wxSize(-1, FromDIP(120)));
@@ -2306,27 +2646,21 @@ void RedesignShell::build_image_workspace()
     }
     settings_sizer->Add(action_panel, 0, wxEXPAND);
 
-    m_content_host = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                                 wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
-    m_content_host->SetBackgroundColour(background_colour());
-    m_content_host->SetBackgroundStyle(wxBG_STYLE_ERASE);
-    workspace->Add(m_content_host, 1, wxEXPAND);
-    auto* content_host_sizer = new wxBoxSizer(wxVERTICAL);
-    m_content_host->SetSizer(content_host_sizer);
-
-    m_image_page = new wxPanel(m_content_host, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+    m_image_page = new wxPanel(m_creation_page, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
     m_image_page->SetBackgroundColour(background_colour());
     m_image_page->SetBackgroundStyle(wxBG_STYLE_ERASE);
+    prepare_redesign_restore_background(m_image_page);
     // The guide and previews alternate in the flexible center; history stays
     // beside either view and stretches vertically, never below the content.
     auto* content_sizer = new wxBoxSizer(wxHORIZONTAL);
     m_image_page->SetSizer(content_sizer);
-    content_host_sizer->Add(m_image_page, 1, wxEXPAND);
+    creation_layout->Add(m_image_page, 1, wxEXPAND);
 
     auto* image_center = new wxPanel(m_image_page, wxID_ANY, wxDefaultPosition, wxDefaultSize,
         wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
     image_center->SetBackgroundColour(background_colour());
+    prepare_redesign_restore_background(image_center);
     image_center->SetMinSize(wxSize(0, 0));
     auto* image_center_sizer = new wxBoxSizer(wxVERTICAL);
     image_center->SetSizer(image_center_sizer);
@@ -2336,6 +2670,7 @@ void RedesignShell::build_image_workspace()
 
     m_guide_panel = new wxPanel(image_center, wxID_ANY);
     m_guide_panel->SetBackgroundColour(flow_background_colour());
+    prepare_redesign_restore_background(m_guide_panel);
     m_guide_panel->SetMinSize(wxSize(FromDIP(ImageWorkspaceLayout::center_min_width), 0));
     auto* guide_sizer = new wxBoxSizer(wxVERTICAL);
     m_guide_panel->SetSizer(guide_sizer);
@@ -2356,6 +2691,7 @@ void RedesignShell::build_image_workspace()
 
     m_preview_host = new wxPanel(image_center, wxID_ANY);
     m_preview_host->SetBackgroundColour(background_colour());
+    prepare_redesign_restore_background(m_preview_host);
     m_preview_host->SetMinSize(wxSize(FromDIP(ImageWorkspaceLayout::center_min_width), 0));
     auto* preview_sizer = new wxBoxSizer(wxVERTICAL);
     m_preview_host->SetSizer(preview_sizer);
@@ -2394,6 +2730,7 @@ void RedesignShell::build_image_workspace()
         m_smart_model_history_host = new wxPanel(m_image_page, wxID_ANY, wxDefaultPosition, wxDefaultSize,
             wxTAB_TRAVERSAL | wxCLIP_CHILDREN);
         m_smart_model_history_host->SetBackgroundColour(background_colour());
+        prepare_redesign_restore_background(m_smart_model_history_host);
         m_smart_model_history_host->SetSizer(new wxBoxSizer(wxHORIZONTAL));
         content_sizer->Add(m_smart_model_history_host, 0, wxEXPAND | wxLEFT, FromDIP(12));
     } else {
@@ -2436,10 +2773,10 @@ void RedesignShell::build_image_workspace()
     // compositing exposes a pale intermediate surface when the page restores.
     m_assets_page->SetDoubleBuffered(true);
 #endif
-    m_content_host->GetSizer()->Add(m_assets_page, 1, wxEXPAND);
+    add_workspace_page(m_assets_page, Page::Assets);
     m_assets_page->Hide();
     m_pages[static_cast<std::size_t>(Page::Assets)] = m_assets_page;
-    m_pages[static_cast<std::size_t>(Page::Image)] = m_image_page;
+    m_pages[static_cast<std::size_t>(Page::Image)] = m_creation_page;
     // The actual editing root is registered by build_model_workflow().
     m_print_page = new PrinterWorkspace(m_content_host, m_plater);
     m_print_page->set_interactive_preview_handler([this](bool active, bool layers, bool support) {
@@ -2451,10 +2788,10 @@ void RedesignShell::build_image_workspace()
     m_print_page->SetDoubleBuffered(false);
 #endif
     m_pages[static_cast<std::size_t>(Page::Print)] = m_print_page;
-    m_content_host->GetSizer()->Add(m_print_page, 1, wxEXPAND);
+    add_workspace_page(m_print_page, Page::Print);
     m_print_page->Hide();
     m_account_workspace = new AccountWorkspace(m_content_host,
-        [this](const HonorAccount::Snapshot& state, const wxBitmap& avatar) {
+        [this](const HonorAccount::Snapshot& state, const wxBitmap&) {
             const bool initial_ready = m_account_startup && !state.busy();
             const bool login_completed = m_account_was_exchanging && state.state == HonorAccount::State::SignedIn;
             m_account_was_exchanging = state.state == HonorAccount::State::Exchanging;
@@ -2463,8 +2800,7 @@ void RedesignShell::build_image_workspace()
             m_account_nav->SetName(text("我的账号 · ") + label);
             m_account_nav->SetToolTip(text("我的账号 · ") + label +
                 (state.state == HonorAccount::State::Offline ? text("（离线，待验证）") : wxEmptyString));
-            if (avatar.IsOk())
-                m_account_nav->set_icon(wxBitmap(avatar.ConvertToImage().Scale(FromDIP(32), FromDIP(32), wxIMAGE_QUALITY_HIGH)));
+            refresh_account_navigation_icon();
             if (initial_ready) {
                 m_account_startup = false;
                 if (state.state == HonorAccount::State::SignedIn || state.state == HonorAccount::State::Offline)
@@ -2478,7 +2814,7 @@ void RedesignShell::build_image_workspace()
             else navigate_to_image_view();
         }, m_platform_account);
     m_pages[static_cast<std::size_t>(Page::Account)] = m_account_workspace;
-    m_content_host->GetSizer()->Add(m_account_workspace, 1, wxEXPAND);
+    add_workspace_page(m_account_workspace, Page::Account);
     m_account_workspace->Hide();
     // Start on the image workspace while the account session refreshes in
     // the background; its initial result must not change the selected page.
@@ -2576,7 +2912,7 @@ void RedesignShell::connect_model_generation_host()
             return weak && !weak->m_presentation_stopping && weak->m_page_coordinator.epoch() == epoch;
         };
     });
-    sync_smart_model_history();
+    m_model_generation_host->set_creation_history_sidebar(m_smart_model_history_host);
     m_model_generation_host->set_history_navigation_handler([weak](bool design) {
         if (!weak || !weak->m_model_generation_host) return;
         if (!design && weak->m_smart_creation && !weak->m_page_coordinator.advanced() &&
@@ -2598,40 +2934,6 @@ void RedesignShell::connect_model_generation_host()
             weak->apply_model_generation_state(state);
         });
     });
-}
-
-void RedesignShell::mount_smart_model_history()
-{
-    if (!creation_history_sidebar_active(m_page_coordinator.page(), m_smart_creation, m_page_coordinator.advanced()) ||
-        m_workbench_transition || m_import_in_progress || !m_smart_model_history_host || !m_model_generation_host)
-        return;
-    m_model_generation_host->mount_workbench_history_sidebar(m_smart_model_history_host);
-    m_model_generation_host->request_refresh_history();
-    m_smart_model_history_host->Layout();
-}
-
-void RedesignShell::restore_smart_model_history()
-{
-    // The shared drawer must be returned even if a future mode switch has
-    // already changed m_smart_creation to the advanced presentation.
-    if (m_model_generation_host)
-        m_model_generation_host->restore_workbench_history_sidebar();
-}
-
-void RedesignShell::sync_smart_model_history()
-{
-    // Import and first-frame preparation own their temporary parents until
-    // commit/rollback. Normal navigation has already passed its busy gates.
-    if (m_workbench_transition || m_import_in_progress) return;
-    if (creation_history_sidebar_active(m_page_coordinator.page(), m_smart_creation, m_page_coordinator.advanced()))
-        mount_smart_model_history();
-    else
-        restore_smart_model_history();
-}
-
-void RedesignShell::queue_creation_history_refresh()
-{
-    m_creation_history_refresh.request(Presentation::Dirty::Layout | Presentation::Dirty::Overlay | Presentation::Dirty::Paint);
 }
 
 void RedesignShell::apply_model_generation_state(const ModelGenerationUIState& state)
@@ -3805,21 +4107,16 @@ bool RedesignShell::navigate_to(Page page)
 
 void RedesignShell::update_navigation()
 {
-    const bool overview = (m_page_coordinator.page() == Page::Model || m_page_coordinator.page() == Page::Slice ||
-        m_page_coordinator.page() == Page::Print) && m_workbench_page;
-    if (auto* sizer = m_navigation_rail ? m_navigation_rail->GetContainingSizer() : nullptr) {
-        if (auto* item = sizer->GetItem(m_navigation_rail)) {
-            const int gap = FromDIP(overview ? 8 : 12);
-            if (item->GetBorder() != gap) {
-                item->SetBorder(gap);
-                sizer->Layout();
-            }
-        }
-    }
     const auto selected = m_page_coordinator.navigation_page();
-    for (std::size_t i = 0; i < m_nav_buttons.size(); ++i)
-        if (m_nav_buttons[i])
-            static_cast<Button*>(m_nav_buttons[i])->SetValue(redesign_navigation_items[i].page == selected);
+    wxWindow* active = nullptr;
+    for (std::size_t i = 0; i < m_nav_buttons.size(); ++i) {
+        if (!m_nav_buttons[i]) continue;
+        const bool current = redesign_navigation_items[i].page == selected;
+        static_cast<Button*>(m_nav_buttons[i])->SetValue(current);
+        if (current) active = m_nav_buttons[i];
+    }
+    if (m_navigation_indicator)
+        static_cast<ShellNavigationIndicator*>(m_navigation_indicator)->follow(active);
 }
 
 wxWindow* RedesignShell::page_route_root(Page page, ModelView) const
@@ -3857,22 +4154,119 @@ void RedesignShell::restore_active_page_focus()
         focus->SetFocus();
 }
 
-bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
+void RedesignShell::add_workspace_page(wxWindow* root, Page page)
 {
+    const bool inset = page == Page::Assets || page == Page::Image || page == Page::Account;
+    m_content_host->GetSizer()->Add(root, 1, wxEXPAND | (inset ? wxLEFT : 0), inset ? FromDIP(4) : 0);
+}
+
+bool RedesignShell::prepare_workspace_page(Page page, ModelView view)
+{
+    auto* root = page_route_root(page, view);
+    if (!root || !m_content_host || root->GetParent() != m_content_host) return false;
+    auto bounds = m_content_host->GetClientRect();
+    if (bounds.IsEmpty()) return false;
+    const auto dpi = m_content_host->GetDPI();
+    auto& layout = m_workspace_page_layout[RedesignPageCoordinator::key(page, ModelView::Slicing,
+                                                                    m_page_coordinator.advanced())];
+    auto* item = m_content_host->GetSizer()->GetItem(root);
+    if (!item) return false;
+    if (item->GetFlag() & wxLEFT) {
+        const int inset = FromDIP(4);
+        item->SetBorder(inset);
+        bounds.x += inset;
+        bounds.width = std::max(0, bounds.width - inset);
+    }
+    if (layout.bounds == bounds && layout.dpi == dpi && root->GetRect() == bounds) return false;
+    layout = {bounds, dpi};
+    if (page == Page::Slice) m_presented_preview_size = wxSize();
+    const bool size_changed = root->GetSize() != bounds.GetSize();
+    if (root->GetRect() != bounds) root->SetSize(bounds);
+    if (!size_changed) root->Layout();
+    return true;
+}
+
+void RedesignShell::prewarm_workspace_pages(wxIdleEvent& event)
+{
+    event.Skip();
+    if (m_presentation_stopping || !IsEnabled() || !IsShownOnScreen() ||
+        m_page_coordinator.transition().active()) return;
+    auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
+    if (owner && owner->IsIconized()) return;
+    for (std::size_t i = 0; i < m_pages.size(); ++i) {
+        const auto page = static_cast<Page>(i);
+        if (prepare_workspace_page(page, m_page_coordinator.view())) {
+            if (page == Page::Assets && m_assets_workspace) m_assets_workspace->prepare();
+            event.RequestMore();
+            break;
+        }
+    }
+}
+
+void RedesignShell::show_workspace_page(wxWindow* source, wxWindow* target)
+{
+#ifdef __WXMSW__
+    if (source != target && m_page_fade) m_page_fade->stop();
+#endif
+    if (target && !target->IsShown()) {
+        target->Raise();
+        target->Show();
+    }
+    if (source && source != target) source->Hide();
+}
+
+void RedesignShell::cancel_page_fade()
+{
+    m_page_coordinator.transition().cancel_fade();
+#ifdef __WXMSW__
+    if (m_page_fade) m_page_fade->stop();
+#endif
+}
+
+void RedesignShell::begin_page_fade([[maybe_unused]] RedesignPageTransition::Token token)
+{
+#ifdef __WXMSW__
+    if (!m_page_fade) return;
+    auto* root = active_page_focus_root();
+    auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
+    if (!root || !root->IsShownOnScreen() || !owner || !owner->IsActive() || owner->IsIconized()) return;
+    // The printing presenter can mount the native canvas after this route
+    // commits. Keep its reserved viewport clear even before it is mounted.
+    wxWindow* reserved_viewport = m_page_coordinator.page() == Page::Print && m_print_page
+        ? m_print_page->preview_host() : nullptr;
+    m_page_fade->show(*root, reserved_viewport, token);
+#endif
+}
+
+void RedesignShell::trace_page_transition(RedesignPageTransition::Token token, const char* stage) const
+{
+    if (!std::getenv("ORCASLICER_UI_LATENCY_TRACE")) return;
+    const auto& transition = m_page_coordinator.transition();
+    const auto source = transition.source();
+    const auto target = transition.target();
+    const auto route = std::to_string(source.page) + "." + std::to_string(source.view) + "-" +
+        std::to_string(target.page) + "." + std::to_string(target.view) + "#" + std::to_string(token);
+    DiagnosticStageTimer("ORCASLICER_UI_LATENCY_TRACE", "WorkspacePageTransition",
+        route, m_page_transition_requested)(stage);
+}
+
+bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view, bool fade)
+{
+    const auto requested = std::chrono::steady_clock::now();
     if (m_presentation_stopping) return false;
     if (m_page_coordinator.advanced() && m_advanced_workspace && !m_advanced_workspace->navigation_allowed()) return false;
     const bool keeps_presented_workbench = page == Page::Model &&
         m_page_coordinator.page() == Page::Model && m_page_coordinator.view() == ModelView::Workbench;
     wxWeakRef<RedesignShell> weak(this);
-    if (block_workbench_navigation(!keeps_presented_workbench, [weak, page, allow_locked_image_view] {
-            if (weak) weak->navigate_to_impl(page, allow_locked_image_view);
+    if (block_workbench_navigation(!keeps_presented_workbench, [weak, page, allow_locked_image_view, fade] {
+            if (weak) weak->navigate_to_impl(page, allow_locked_image_view, fade);
         })) return false;
     release_navigation_waits();
     if (m_page_coordinator.transition().active()) {
-        queue_navigation(page, m_page_coordinator.view());
+        m_page_coordinator.queue_navigation(page, ModelView::Workbench, fade);
         return true;
     }
-    m_queued_navigation.reset();
+    m_page_coordinator.clear_queued_navigation();
     const std::size_t index = static_cast<std::size_t>(page);
     if (index >= m_pages.size() || m_pages[index] == nullptr)
         return false;
@@ -3884,82 +4278,45 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view)
         m_page_coordinator.select_route(Page::Slice, m_plater->is_preview_shown() && plate && plate->is_slice_result_valid()
             ? ModelView::Preview : ModelView::Slicing);
     }
+    const auto former = m_page_coordinator.page();
+    auto* source = active_page_focus_root();
+    auto* target = page_route_root(page, ModelView::Workbench);
+    if (!target) return false;
+    const bool view_only = page == Page::Image && m_model_generation_host &&
+        m_model_generation_host->creation_editing_locked();
+    if (former == page && target->IsShown() && m_image_page_view_only == view_only)
+        return true;
+
     remember_active_page_focus();
     const auto transition = m_page_coordinator.transition().begin(
-        {int(m_page_coordinator.page()), int(m_page_coordinator.view())},
-        {int(page), int(ModelView::Workbench)});
+        {int(former), int(m_page_coordinator.view())}, {int(page), int(ModelView::Workbench)}, fade);
     if (!transition) return false;
-    // Retained pages own their business state. A completed hidden layout (or
-    // its already-painted empty/error placeholder) is enough to commit.
-    auto* target_root = page_route_root(page, m_page_coordinator.view());
-    if (!target_root) {
-        m_page_coordinator.transition().rollback(*transition);
-        return false;
+    m_page_transition_requested = requested;
+    trace_page_transition(*transition, prepare_workspace_page(page, ModelView::Workbench)
+        ? "layout-prepared" : "layout-reused");
+    m_page_coordinator.transition().mark_ready(*transition);
+    m_image_page_view_only = view_only;
+    m_page_coordinator.select_route(page);
+    switch (page) {
+    case Page::Assets: m_active_tab_id = wxString::FromUTF8(kRedesignAssetsTabId); break;
+    case Page::Image: m_active_tab_id = TAB_ID_HOME; break;
+    case Page::Model: m_active_tab_id = TAB_ID_GENERATE_3D; break;
+    case Page::Print: m_active_tab_id = TAB_ID_MONITOR; break;
+    case Page::Account: m_active_tab_id = "honor-account"; break;
+    case Page::Slice:
+    case Page::Count: break;
     }
-    if (m_content_host) target_root->SetSize(m_content_host->GetClientRect());
-    target_root->Layout();
-    if (!m_page_coordinator.transition().mark_ready(*transition)) {
-        m_page_coordinator.transition().rollback(*transition);
-        return false;
-    }
-
-    {
-        wxWindowUpdateLocker lock(this);
-        m_image_page_view_only = page == Page::Image && m_model_generation_host && m_model_generation_host->creation_editing_locked();
-        m_page_coordinator.select_route(page);
-        switch (page) {
-        case Page::Assets:
-            m_active_tab_id = wxString::FromUTF8(kRedesignAssetsTabId);
-            refresh_project_save_actions();
-            break;
-        case Page::Image:
-            m_active_tab_id = TAB_ID_HOME;
-            break;
-        case Page::Model:
-            m_active_tab_id = TAB_ID_GENERATE_3D;
-            break;
-        case Page::Slice:
-        case Page::Count:
-            break;
-        case Page::Print:
-            m_active_tab_id = TAB_ID_MONITOR;
-            break;
-        case Page::Account:
-            m_active_tab_id = "honor-account";
-            break;
-        }
-        for (std::size_t i = 0; i < m_pages.size(); ++i) {
-            if (m_pages[i] != nullptr) m_pages[i]->Show(i == index);
-        }
-        refresh_navigation();
-        if (m_advanced_workspace) m_advanced_workspace->Show(page == Page::Image && m_page_coordinator.advanced());
-        if (m_page_coordinator.advanced()) m_image_page->Hide();
-        sync_page_settings_visibility(page);
-        sync_smart_model_history();
-        if (m_content_host != nullptr) m_content_host->Layout();
-        if (m_content_host != nullptr && m_content_host->GetParent() != nullptr)
-            m_content_host->GetParent()->Layout();
-        Layout();
-        refresh_workflow_layout();
-    }
-    if (!m_page_coordinator.transition().commit(*transition)) {
-        m_page_coordinator.transition().rollback(*transition);
-        return false;
-    }
-    if (m_print_page) m_print_page->set_active(page == Page::Print);
-    present_active_page();
-    if (native_workspace_visible()) refresh_print_preparation_action();
+    show_workspace_page(source, target);
+    if (!end_page_transition(*transition, true)) return false;
     ++m_creation_navigation_epoch;
-    if (m_model_generation_host)
-        m_model_generation_host->set_workbench_presented(page == Page::Model &&
-            m_page_coordinator.view() == ModelView::Workbench);
-    if (page == Page::Assets && m_model_generation_host)
-        m_model_generation_host->request_refresh_history();
-    if (page == Page::Image) {
-        m_preview_resize_timer.StartOnce(1);
-        queue_creation_history_refresh();
-    }
+    refresh_navigation();
     restore_active_page_focus();
+    trace_page_transition(*transition, "revealed");
+
+    // Visibility is committed before notifying presenters. State and geometry
+    // updates use their existing schedulers and may be coalesced with a new route.
+    m_workflow_layout_pending |= former == Page::Slice || former == Page::Print || page == Page::Print;
+    m_surface_refresh.request(Presentation::Dirty::Visibility);
     if (m_account_started) m_account_startup = false;
     return true;
 }
@@ -3973,8 +4330,11 @@ void RedesignShell::refresh_navigation()
 
 bool RedesignShell::navigate_to_image_view()
 {
-    const bool navigated = navigate_to_impl(Page::Image, true);
-    if (!navigated) return false;
+    return navigate_to_impl(Page::Image, true);
+}
+
+void RedesignShell::present_image_page()
+{
     if (m_smart_history_input && m_page_coordinator.page() == Page::Image && !m_page_coordinator.advanced() &&
         generation_input_editable()) {
         auto input = image_design_input_for_editing(std::move(*m_smart_history_input));
@@ -3990,10 +4350,10 @@ bool RedesignShell::navigate_to_image_view()
         m_model_generation_host->note_smart_input_tab_changed();
         synchronize_generation_input();
         update_image_state();
-    } else {
-        apply_model_generation_state(m_model_generation_state);
     }
-    return true;
+    // Live publishers already apply newer snapshots. Returning to an existing
+    // page only updates the visibility of its retained preview.
+    refresh_inline_generation();
 }
 
 bool RedesignShell::navigate_to_tab(const wxString& id)

@@ -1,19 +1,70 @@
 namespace {
 
 #ifdef __WXMSW__
-constexpr const wchar_t* redesign_restore_pending = L"HonorForge.RestorePresentationPending";
-constexpr const wchar_t* redesign_iconized = L"HonorForge.Iconized";
+RECT main_frame_sizing_border(HWND hwnd, int dpi = 0)
+{
+    RECT border {};
+    const DWORD style = static_cast<DWORD>(::GetWindowLongPtr(hwnd, GWL_STYLE)) & ~WS_CAPTION;
+    using AdjustForDpi = BOOL (WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    static const auto adjust_for_dpi = reinterpret_cast<AdjustForDpi>(
+        ::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "AdjustWindowRectExForDpi"));
+    if (dpi > 0 && adjust_for_dpi && adjust_for_dpi(&border, style, FALSE, 0, static_cast<UINT>(dpi)))
+        return border;
+    border = {};
+    ::AdjustWindowRectEx(&border, style, FALSE, 0);
+    return border;
+}
 
-bool set_redesign_window_cloaked(HWND hwnd, bool cloak)
+void paint_redesign_frame_border(HWND hwnd, HWND titlebar, HDC target = nullptr)
+{
+    WINDOWINFO info {};
+    info.cbSize = sizeof(info);
+    if (!hwnd || ::IsIconic(hwnd) || !::GetWindowInfo(hwnd, &info)) return;
+
+    const auto& bounds = info.rcWindow;
+    const RECT frame {0, 0, bounds.right - bounds.left, bounds.bottom - bounds.top};
+    RECT client = info.rcClient;
+    ::OffsetRect(&client, -bounds.left, -bounds.top);
+    if (!::IntersectRect(&client, &client, &frame)) return;
+
+    RECT caption {};
+    const LONG caption_bottom = titlebar && ::GetWindowRect(titlebar, &caption)
+        ? std::clamp(caption.bottom - bounds.top, client.top, client.bottom) : client.top;
+    const HDC dc = target ? target : ::GetWindowDC(hwnd);
+    if (!dc) return;
+
+    const HBRUSH brush = static_cast<HBRUSH>(::GetStockObject(DC_BRUSH));
+    const auto fill = [dc, brush](const RECT& strip) {
+        if (!::IsRectEmpty(&strip)) ::FillRect(dc, &strip, brush);
+    };
+    const auto title = RedesignTheme::panel_colour();
+    const auto background = RedesignTheme::background_colour();
+    const auto previous = ::SetDCBrushColor(dc, RGB(title.Red(), title.Green(), title.Blue()));
+    fill({0, 0, frame.right, client.top});
+    fill({0, client.top, client.left, caption_bottom});
+    fill({client.right, client.top, frame.right, caption_bottom});
+    ::SetDCBrushColor(dc, RGB(background.Red(), background.Green(), background.Blue()));
+    fill({0, caption_bottom, client.left, client.bottom});
+    fill({client.right, caption_bottom, frame.right, client.bottom});
+    fill({0, client.bottom, frame.right, frame.bottom});
+    if (previous != CLR_INVALID) ::SetDCBrushColor(dc, previous);
+    if (!target) ::ReleaseDC(hwnd, dc);
+}
+
+bool set_redesign_dwm_attribute(HWND hwnd, DWORD attribute, DWORD value)
 {
     using SetAttribute = HRESULT (WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
     static const auto set_attribute = [] {
         const auto library = ::LoadLibraryW(L"dwmapi.dll");
         return library ? reinterpret_cast<SetAttribute>(::GetProcAddress(library, "DwmSetWindowAttribute")) : nullptr;
     }();
+    return set_attribute && SUCCEEDED(set_attribute(hwnd, attribute, &value, sizeof(value)));
+}
+
+bool set_redesign_window_cloaked(HWND hwnd, bool cloak)
+{
     constexpr DWORD cloak_attribute = 13; // DWMWA_CLOAK, Windows 8 and later.
-    const BOOL value = cloak;
-    return set_attribute && SUCCEEDED(set_attribute(hwnd, cloak_attribute, &value, sizeof(value)));
+    return set_redesign_dwm_attribute(hwnd, cloak_attribute, cloak ? TRUE : FALSE);
 }
 
 bool flush_redesign_composition()
@@ -26,64 +77,26 @@ bool flush_redesign_composition()
     return true;
 }
 
-void finish_redesign_restore(wxWindow* root)
-{
-    const auto hwnd = root->GetHandle();
-    if (!::GetPropW(hwnd, redesign_restore_pending) || ::IsIconic(hwnd)) return;
-    const auto started = std::chrono::steady_clock::now();
-    ::GdiFlush();
-    const auto gdi_done = std::chrono::steady_clock::now();
-    const bool flushed = flush_redesign_composition();
-    const auto dwm_done = std::chrono::steady_clock::now();
-    set_redesign_window_cloaked(hwnd, false);
-    ::RemovePropW(hwnd, redesign_restore_pending);
-    if (redesign_restore_trace_enabled())
-        BOOST_LOG_TRIVIAL(info) << "[UiRedesignRestore] id=" << redesign_restore_snapshot_count()
-            << " phase=final_commit final_gdi_flushes=1 dwm_flushes=" << (flushed ? 1 : 0)
-            << " final_gdi_ms=" << std::chrono::duration<double, std::milli>(gdi_done - started).count()
-            << " dwm_ms=" << std::chrono::duration<double, std::milli>(dwm_done - gdi_done).count()
-            << " reveal_ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - dwm_done).count();
-    BOOST_LOG_TRIVIAL(info) << "[UiRedesignRestore] restored content presented at "
-        << root->GetClientSize().x << 'x' << root->GetClientSize().y;
-}
+
 #endif
 
-void present_redesign_workspace(wxWindow* root, RedesignShell* shell, double queue_ms)
+void present_redesign_workspace(wxWindow* root, RedesignShell* shell, bool geometry_changed, double queue_ms)
 {
     auto* frame = dynamic_cast<wxTopLevelWindow*>(root);
     if (!frame || frame->IsIconized() || !shell) return;
 #ifdef __WXMSW__
-    // wx may already report a restored window while the native client still
-    // has the iconic 290x37 bounds. Keep the presentation gate until Windows
-    // commits a usable size; the following size event will request the paint.
-    RECT bounds {};
-    const auto minimum = frame->GetMinSize();
-    if (::IsIconic(root->GetHandle()) || !::GetWindowRect(root->GetHandle(), &bounds) ||
-        bounds.right - bounds.left < minimum.x || bounds.bottom - bounds.top < minimum.y)
-        return;
+    if (::IsIconic(root->GetHandle())) return;
 #endif
+    const auto size = root->GetClientSize();
+    if (size.x <= 0 || size.y <= 0) return;
     const auto started = std::chrono::steady_clock::now();
-    root->Layout();
-    const auto layout_done = std::chrono::steady_clock::now();
-    // The shell coordinates each surface's own restore barrier. Top-level
-    // recovery paints only its background, never flushes a second child tree.
-    root->Refresh(false);
-    root->Update();
-    shell->present_restore_frame();
-    const auto request_done = std::chrono::steady_clock::now();
-#ifdef __WXMSW__
-    if (::GetPropW(root->GetHandle(), redesign_restore_pending))
-        finish_redesign_restore(root);
-    release_redesign_restore_frames(root);
-#endif
+    if (geometry_changed) root->Layout();
+    shell->present_restore_frame(geometry_changed);
     wxString trace;
     if (wxGetEnv("ORCASLICER_UI_LATENCY_TRACE", &trace) && trace == "1")
-        BOOST_LOG_TRIVIAL(info) << "[UiRedesignRestore] id=" << redesign_restore_snapshot_count()
-            << " phase=host_present queue_ms=" << queue_ms << " layout_ms="
-            << std::chrono::duration<double, std::milli>(layout_done - started).count()
-            << " presenter_ms=" << std::chrono::duration<double, std::milli>(request_done - layout_done).count()
-            << " native_ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - request_done).count()
-            << " elapsed_ms=" << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        BOOST_LOG_TRIVIAL(info) << "[UiRedesignRestore] phase=host_scheduled queue_ms=" << queue_ms
+            << " geometry_changed=" << geometry_changed << " elapsed_ms="
+            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }
 
 }
@@ -137,28 +150,69 @@ void MainFrame::show_startup_loading(wxWindow& loading, const std::function<void
 
 void MainFrame::bind_workspace_window_events()
 {
-#ifdef __WXMSW__
-    defer_dpi_layout([this] {
-        Refresh(false);
-        if (m_redesign_shell) m_redesign_shell->request_viewport_frame();
-        wxWakeUpIdle();
-    });
-#endif
     if (m_redesign_shell_requested && wxGetApp().is_editor()) {
         // Own the uncovered client surface before the first editor layout.
         // GL children keep their own swap chains; do not enable compositing.
-        SetWindowStyleFlag(GetWindowStyleFlag() | wxCLIP_CHILDREN);
+        long style = GetWindowStyleFlag() | wxCLIP_CHILDREN;
+#ifdef __WXMSW__
+        style |= wxCAPTION | wxSYSTEM_MENU;
+#endif
+        SetWindowStyleFlag(style);
         SetBackgroundStyle(wxBG_STYLE_ERASE);
         SetBackgroundColour(RedesignTheme::background_colour());
         m_tabpanel->SetBackgroundColour(RedesignTheme::background_colour());
         m_plater->SetBackgroundColour(RedesignTheme::background_colour());
+        prepare_redesign_restore_background(m_tabpanel, true);
+        prepare_redesign_restore_background(m_plater, true);
+#ifndef __APPLE__
+        prepare_redesign_restore_background(m_topbar);
+#endif
     }
 #ifdef __WXMSW__
+    if (m_redesign_shell_requested && wxGetApp().is_editor())
+        RedesignWindowRestore::attach(*this, _L("正在恢复界面…"), flush_redesign_composition);
     if (GetTitle().empty()) SetTitle(wxString::FromUTF8(SLIC3R_APP_NAME));
     if (HWND hwnd = GetHandle()) {
         // Apply the taskbar style after wx has applied the workspace styles above.
         const LONG_PTR extended_style = ::GetWindowLongPtr(hwnd, GWL_EXSTYLE);
         ::SetWindowLongPtr(hwnd, GWL_EXSTYLE, extended_style | WS_EX_APPWINDOW);
+        if (m_redesign_shell_requested) {
+            // Keep the styles that admit native window transitions. Both NC
+            // size messages expose the client-drawn caption at the same inset.
+            const auto style = ::GetWindowLongPtr(hwnd, GWL_STYLE);
+            const auto frame_style = style | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+            if (style != frame_style) ::SetWindowLongPtr(hwnd, GWL_STYLE, frame_style);
+            // Window transitions still use the compositor. Suppress its
+            // non-client frame independently of those transitions.
+            constexpr DWORD nc_rendering_policy = 2; // DWMWA_NCRENDERING_POLICY
+            constexpr DWORD nc_rendering_disabled = 1; // DWMNCRP_DISABLED
+            set_redesign_dwm_attribute(hwnd, nc_rendering_policy, nc_rendering_disabled);
+            constexpr DWORD immersive_dark_mode = 20; // DWMWA_USE_IMMERSIVE_DARK_MODE
+            constexpr DWORD border_color = 34; // DWMWA_BORDER_COLOR
+            constexpr DWORD no_border = 0xfffffffe; // DWMWA_COLOR_NONE
+            set_redesign_dwm_attribute(hwnd, immersive_dark_mode, TRUE);
+            set_redesign_dwm_attribute(hwnd, border_color, no_border);
+            ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        }
+    }
+    if (!m_redesign_shell_requested) {
+        // The legacy borderless frame still needs the work-area adjustment.
+        this->Bind(wxEVT_MAXIMIZE, [this](auto &e) {
+            wxDisplay display(this);
+            auto      size = display.GetClientArea().GetSize();
+            auto      pos  = display.GetClientArea().GetPosition();
+            HWND      hWnd = GetHandle();
+            RECT      borderThickness;
+            SetRectEmpty(&borderThickness);
+            AdjustWindowRectEx(&borderThickness, GetWindowLongPtr(hWnd, GWL_STYLE), FALSE, 0);
+            const auto max_size = size + wxSize{-borderThickness.left + borderThickness.right, -borderThickness.top + borderThickness.bottom};
+            const auto current_size = GetSize();
+            SetSize({std::min(max_size.x, current_size.x), std::min(max_size.y, current_size.y)});
+            Move(pos + wxPoint{borderThickness.left, borderThickness.top});
+            e.Skip();
+        });
     }
     // OrcaSlicer.rc embeds icon group 2 in the executable at several sizes.
     SetIcons(wxIconBundle(wxS("#2"), ::GetModuleHandleW(nullptr)));
@@ -166,30 +220,63 @@ void MainFrame::bind_workspace_window_events()
     SetIcon(wxIcon(Slic3r::var("OrcaSlicer_128px.png"), wxBITMAP_TYPE_PNG));
 #endif
     const auto pending = std::make_shared<bool>(false);
-    const auto present_workspace = [this, pending] {
-        if (!m_redesign_shell || IsIconized() || *pending) return;
-        *pending = true;
+    const auto restore_requested = std::make_shared<bool>(false);
+    const auto last_geometry = std::make_shared<std::pair<wxSize, wxSize>>();
+    const auto present_workspace = [this, pending, restore_requested, last_geometry](bool restored) {
+        if (!m_redesign_shell || IsIconized()) return;
+        *restore_requested |= restored;
+        if (std::exchange(*pending, true)) return;
         // wx commits deferred child positions after the size event returns.
         // Coalesce nested size/iconize events and paint at the final viewport.
         const auto queued = std::chrono::steady_clock::now();
-        CallAfter([this, pending, queued] {
-            present_redesign_workspace(this, m_redesign_shell,
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - queued).count());
+        CallAfter([this, pending, restore_requested, last_geometry, queued] {
             *pending = false;
+            const bool restored = std::exchange(*restore_requested, false);
+            const auto geometry = std::make_pair(GetClientSize(), GetDPI());
+            if (!m_redesign_shell || IsIconized() || geometry.first.x <= 0 || geometry.first.y <= 0) return;
+            const bool geometry_changed = geometry != *last_geometry;
+            bool restore_waits_for_layout = false;
+#ifdef __WXMSW__
+            if (const auto* restore = RedesignWindowRestore::find(*this))
+                restore_waits_for_layout = restore->awaiting_layout();
+#endif
+            if (!geometry_changed && !restored && !restore_waits_for_layout) return;
+            *last_geometry = geometry;
+            if (geometry_changed) {
+#ifndef __APPLE__
+                if (IsMaximized()) m_topbar->SetWindowSize();
+                else m_topbar->SetMaximizedSize();
+#endif
+                fit_tab_labels();
+#ifdef __WXGTK__
+                update_edge_panels();
+#endif
+                if (m_prebuild_started) m_idle.start();
+            }
+            present_redesign_workspace(this, m_redesign_shell, geometry_changed,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - queued).count());
+            if (geometry_changed && is_prepare_or_preview_tab() && wxGetApp().plater())
+                wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_NOTICE_CHILDE_SIZE_CHANGED));
+#ifdef __WXMSW__
+            if (auto* restore = RedesignWindowRestore::find(*this)) restore->layout_finished(restored);
+#endif
         });
     };
-    Bind(wxEVT_SIZE, [this, present_workspace, last_layout = wxSize()](wxSizeEvent&) mutable {
-        const auto size = GetClientSize();
-        if (m_redesign_shell_active) {
-            if (IsIconized() || size.x <= 0 || size.y <= 0) return;
-            if (size == last_layout) {
 #ifdef __WXMSW__
-                // Restoring to the same dimensions still needs fresh controls.
-                if (::GetPropW(GetHandle(), redesign_restore_pending)) present_workspace();
+    defer_dpi_layout([this, present_workspace] {
+        if (m_redesign_shell_active) present_workspace(false);
+        else {
+            Refresh(false);
+            if (m_redesign_shell) m_redesign_shell->request_viewport_frame();
+        }
+        wxWakeUpIdle();
+    });
 #endif
-                return;
-            }
-            last_layout = size;
+    Bind(wxEVT_SIZE, [this, present_workspace](wxSizeEvent&) {
+        if (m_redesign_shell_active && m_redesign_shell) {
+            m_redesign_shell->cancel_page_fade();
+            present_workspace(false);
+            return;
         }
             BOOST_LOG_TRIVIAL(trace) << "mainframe: size changed, is maximized = " << this->IsMaximized();
 #ifndef __APPLE__
@@ -199,15 +286,12 @@ void MainFrame::bind_workspace_window_events()
                 m_topbar->SetMaximizedSize();
             }
 #endif
-        if (m_redesign_shell_active) present_workspace();
-        else {
-            Layout();
-            Refresh();
-        }
+        Layout();
+        Refresh();
 #ifdef __WXGTK__
         update_edge_panels();
 #endif
-        if ((!m_redesign_shell_active || is_prepare_or_preview_tab()) && wxGetApp().plater() != nullptr) wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_NOTICE_CHILDE_SIZE_CHANGED));
+        if (wxGetApp().plater() != nullptr) wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_NOTICE_CHILDE_SIZE_CHANGED));
 
         fit_tab_labels(); // ORCA on resize
         // Restarts the idle build so a hidden Prepare page is laid out at the new size.
@@ -216,9 +300,13 @@ void MainFrame::bind_workspace_window_events()
     });
     Bind(wxEVT_ICONIZE, [this, present_workspace](wxIconizeEvent& event) {
         event.Skip();
-        if (!event.IsIconized() && m_redesign_shell_active) {
-            present_workspace();
-        }
+        if (!m_redesign_shell_active || !m_redesign_shell) return;
+        m_redesign_shell->cancel_page_fade();
+        if (!event.IsIconized()) present_workspace(true);
+    });
+    Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
+        event.Skip();
+        if (!event.GetActive() && m_redesign_shell) m_redesign_shell->cancel_page_fade();
     });
 }
 
@@ -268,6 +356,11 @@ bool ui_redesign_drag_trace_enabled()
 
 void MainFrame::on_dpi_changed(const wxRect& suggested_rect)
 {
+    if (m_redesign_shell) m_redesign_shell->cancel_page_fade();
+#ifdef __WXMSW__
+    // Re-select the embedded small and large taskbar icons at the new DPI.
+    if (m_redesign_shell_requested && !GetIcons().IsEmpty()) SetIcons(GetIcons());
+#endif
     wxGetApp().update_fonts(this);
     this->SetFont(this->normal_font());
     if (m_ai_feature_host) refresh_ai_appearance(m_ai_feature_host->model_generation_panel());
@@ -380,6 +473,13 @@ bool MainFrame::MSWPrintChild(WXHDC dc, wxWindow* child)
 WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam)
 {
     HWND hWnd = GetHandle();
+    const bool custom_caption = m_redesign_shell_requested || m_redesign_shell_active;
+    // UxTheme can issue these NC draw messages independently of WM_NCPAINT.
+    constexpr UINT theme_draw_caption = 0x00AE; // WM_NCUAHDRAWCAPTION
+    constexpr UINT theme_draw_frame = 0x00AF;   // WM_NCUAHDRAWFRAME
+    const auto paint_border = [this, hWnd](HDC target = nullptr) {
+        paint_redesign_frame_border(hWnd, m_topbar && m_topbar->IsShown() ? m_topbar->GetHandle() : nullptr, target);
+    };
     // The main frame owns the one native move loop on this GUI thread. Emit a
     // bounded summary, not one synchronous log write per mouse/window message.
     struct DragSample {
@@ -418,57 +518,34 @@ WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
             if (elapsed>drag.max_message_ms) { drag.max_message_ms=elapsed; drag.slowest_message=message; }
         }
     } message_sample {drag,nMsg,drag.active};
-    const auto* position = nMsg == WM_WINDOWPOSCHANGING ? reinterpret_cast<const WINDOWPOS*>(lParam) : nullptr;
-    // Windows may clear WS_MINIMIZE before WINDOWPOSCHANGING. Remember the
-    // iconize event, and exclude the tiny iconic bounds and z-order-only moves.
-    const bool restoring_size = position && (::IsIconic(hWnd) || ::GetPropW(hWnd, redesign_iconized)) &&
-        !(position->flags & (SWP_NOSIZE | SWP_HIDEWINDOW)) && position->cx > 160 && position->cy > 160;
-    if (m_redesign_shell_active && (nMsg == WM_QUERYOPEN || restoring_size)) {
-        if (!::GetPropW(hWnd, redesign_restore_pending) && set_redesign_window_cloaked(hWnd, true)) {
-            if (!::SetPropW(hWnd, redesign_restore_pending, reinterpret_cast<HANDLE>(1))) {
-                set_redesign_window_cloaked(hWnd, false);
-            } else {
-                BOOST_LOG_TRIVIAL(info) << "[UiRedesignRestore] preparing restored content, message=" << nMsg;
-                // wx size/iconize events share the single presentation queue,
-                // including restores that preserve the remembered client size.
-            }
-        }
-    }
-    if (nMsg == WM_SIZE) {
-        if (wParam == SIZE_MINIMIZED) ::SetPropW(hWnd, redesign_iconized, reinterpret_cast<HANDLE>(1));
-        else ::RemovePropW(hWnd, redesign_iconized);
-    }
-    if (nMsg == WM_NCDESTROY) {
-        release_redesign_restore_frames(this);
-        ::RemovePropW(hWnd, redesign_restore_pending);
-        ::RemovePropW(hWnd, redesign_iconized);
-    }
     /* When we have a custom titlebar in the window, we don't need the non-client area of a normal window
      * to be painted. In order to achieve this, we handle the "WM_NCCALCSIZE" which is responsible for the
      * size of non-client area of a window and set the return value to 0. Also we have to tell the
      * application to not paint this area on activate and deactivation events so we also handle
      * "WM_NCACTIVATE" message. */
     switch (nMsg) {
-    case WM_SYSCOMMAND:
-        if (m_redesign_shell_active && ((wParam & 0xfff0) == SC_MINIMIZE ||
-            (wParam & 0xfff0) == SC_MAXIMIZE || (wParam & 0xfff0) == SC_RESTORE))
-            retain_redesign_restore_frames_once(this,
-                (wParam & 0xfff0) == SC_MINIMIZE ? "minimize" :
-                (wParam & 0xfff0) == SC_MAXIMIZE ? "maximize" : "restore", "system_command");
-        break;
     case WM_ENTERSIZEMOVE:
         // Native movement preserves client dimensions and pixels. It must not
         // synchronously read back every image/control or a GL front buffer.
         break;
     case WM_PRINT:
-        // WM_PRINT can draw a classic caption directly into its snapshot DC.
-        // Our titlebar is part of the client and is included by PRF_CHILDREN.
-        if (m_redesign_shell_active) lParam &= ~PRF_NONCLIENT;
+        if (custom_caption) {
+            const auto result = wxFrame::MSWWindowProc(nMsg, wParam, lParam & ~PRF_NONCLIENT);
+            if (wParam && (lParam & PRF_NONCLIENT) &&
+                (!(lParam & PRF_CHECKVISIBLE) || ::IsWindowVisible(hWnd)))
+                paint_border(reinterpret_cast<HDC>(wParam));
+            return result;
+        }
         break;
     case WM_NCPAINT:
-        // The client owns the titlebar. Native frame painting also occurs in
-        // restore snapshots, independently of WM_NCACTIVATE.
-        if (m_redesign_shell_active) return 0;
+    case theme_draw_frame:
+        if (custom_caption) {
+            paint_border();
+            return 0;
+        }
+        break;
+    case theme_draw_caption:
+        if (custom_caption) return 0;
         break;
     case WM_PRINTCLIENT:
         if (m_redesign_shell_active && wParam) {
@@ -487,44 +564,35 @@ WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
         desirable. However When a visual style is not active (?) for this window, "lParam" is a handle to an
         optional update region for the nonclient area of the window. If this parameter is set to -1,
         DefWindowProc does not repaint the nonclient area to reflect the state change. */
+        if (custom_caption) {
+            paint_border();
+            return TRUE;
+        }
         lParam = -1;
         break;
     }
-    /* To remove the standard window frame, you must handle the WM_NCCALCSIZE message, specifically when
-    its wParam value is TRUE and the return value is 0 */
     case WM_NCCALCSIZE:
-        if (wParam) {
-            WINDOWPLACEMENT wPos;
-            // GetWindowPlacement fail if this member is not set correctly.
-            wPos.length = sizeof(wPos);
-            GetWindowPlacement(hWnd, &wPos);
-            NCCALCSIZE_PARAMS *sz = reinterpret_cast<NCCALCSIZE_PARAMS *>(lParam);
-            RECT borderThickness;
-            SetRectEmpty(&borderThickness);
-            // Use & ~WS_CAPTION to get only the border thickness, not the caption height.
-            // wxWidgets 3.3 adds WS_CAPTION when wxMINIMIZE_BOX/wxMAXIMIZE_BOX/wxCLOSE_BOX is set,
-            // but we use a custom titlebar so we must exclude the caption from NC area calculations.
-            AdjustWindowRectEx(&borderThickness, GetWindowLongPtr(hWnd, GWL_STYLE) & ~WS_CAPTION, FALSE, NULL);
-            borderThickness.left *= -1;
-            borderThickness.top *= -1;
-            if (wPos.showCmd != SW_SHOWMAXIMIZED) {
-                // Add 1 pixel to the top border to make the window resizable from the top border
-                sz->rgrc[0].top += 1;
-            } else {
-                // When maximized, Windows extends the window beyond the screen by the border thickness.
-                // Strip the full border overshoot so the client area matches the work area.
-                sz->rgrc[0].top += borderThickness.top;
-            }
-            sz->rgrc[0].left += borderThickness.left;
-            sz->rgrc[0].right -= borderThickness.right;
-            sz->rgrc[0].bottom -= borderThickness.bottom;
+        if (lParam && (wParam || custom_caption)) {
+            RECT& client = wParam ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam)->rgrc[0]
+                                  : *reinterpret_cast<RECT*>(lParam);
+            const auto border = main_frame_sizing_border(hWnd, custom_caption ? GetDPI().x : 0);
+            client.left -= border.left;
+            client.right -= border.right;
+            client.top += ::IsZoomed(hWnd) ? -border.top : 1;
+            client.bottom -= border.bottom;
             return 0;
         }
         break;
 
+    case WM_WINDOWPOSCHANGING:
+        if (m_redesign_shell && lParam) {
+            const auto flags = reinterpret_cast<const WINDOWPOS*>(lParam)->flags;
+            if (!(flags & SWP_NOMOVE) || !(flags & SWP_NOSIZE) || (flags & SWP_HIDEWINDOW))
+                m_redesign_shell->cancel_page_fade();
+        }
+        break;
     case WM_NCLBUTTONDOWN:
     case WM_EXITSIZEMOVE:
-    case WM_WINDOWPOSCHANGING:
     case WM_WINDOWPOSCHANGED:
     case WM_SIZE:
     case WM_PAINT:
@@ -543,16 +611,12 @@ WXLRESULT MainFrame::MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam
             // beginning a move, which makes this path a suspect for drag latency.
             const wxPoint mouse_pos(screen_x, screen_y);
             if (m_topbar->GetScreenRect().GetBottom() >= mouse_pos.y) {
-                RECT borderThickness;
-                SetRectEmpty(&borderThickness);
-                AdjustWindowRectEx(&borderThickness, GetWindowLongPtr(hWnd, GWL_STYLE) & ~WS_CAPTION, FALSE, NULL);
-                borderThickness.left *= -1;
-                borderThickness.top *= -1;
+                const auto border = main_frame_sizing_border(hWnd, custom_caption ? GetDPI().x : 0);
                 const wxPoint client_pos = this->ScreenToClient(mouse_pos);
-                const bool on_top_border = client_pos.y <= borderThickness.top;
-                if (client_pos.x <= borderThickness.left)
+                const bool on_top_border = client_pos.y <= -border.top;
+                if (client_pos.x <= -border.left)
                     result = on_top_border ? HTTOPLEFT : HTLEFT;
-                else if (client_pos.x >= GetClientSize().x - borderThickness.right)
+                else if (client_pos.x >= GetClientSize().x - border.right)
                     result = on_top_border ? HTTOPRIGHT : HTRIGHT;
                 else
                     result = on_top_border ? HTTOP : HTCAPTION;
@@ -837,9 +901,19 @@ void MainFrame::focus_workspace_navigation()
 
 void MainFrame::set_workspace_enabled(bool enabled)
 {
-    if (m_redesign_shell_active && m_redesign_shell != nullptr)
+    if (m_redesign_shell_active && m_redesign_shell != nullptr) {
         m_redesign_shell->Enable(enabled);
-    else if (m_tabpanel != nullptr)
+#ifdef __WXMSW__
+        if (enabled && !IsIconized() && IsShownOnScreen()) {
+            // The startup cover has just been hidden. Commit the exposed
+            // client surfaces before returning to the Windows message loop.
+            constexpr UINT redraw = RDW_INVALIDATE | RDW_NOERASE | RDW_ALLCHILDREN | RDW_UPDATENOW;
+            ::RedrawWindow(m_topbar->GetHandle(), nullptr, nullptr, redraw);
+            ::RedrawWindow(m_redesign_shell->GetHandle(), nullptr, nullptr, redraw);
+            ::GdiFlush();
+        }
+#endif
+    } else if (m_tabpanel != nullptr)
         m_tabpanel->Enable(enabled);
 }
 
