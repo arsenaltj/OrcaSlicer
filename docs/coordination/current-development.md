@@ -8,6 +8,10 @@
 
 ---
 
+## YOYOClaw 桌面认证
+
+[主计划与用例](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#yoyoclaw-desktop-auth-20261213) 当前范围为 Windows SN 和 Sidecar Token 复用。登录采用原三个 JSON 字段及原 `X-Client-ID`。单机真实服务四个业务入口的可用性查询只登录一次。Windows 实窗已修复 `pythonw` 读取 SN 的无效标准输入句柄。10/10 次真实请求均为 200，其中 1 次登录。文字润色、云端推荐到 140 层刀路及图像和 3D 目录通过。累计 46/50 次真实 HTTP 请求。原单图 3D 任务 `1523873871912034304` 已完成，GLB 下载并在主窗口工作台导入预览和检查通过。高级主视角历史重开、局部重生成、纯文字和图文润色通过。待验高级多图、智能 3D、其余生图组合、双机及自然刷新。候选交付分支 `codex/task/yoyoclaw-desktop-auth-20261214`，团队集成基线 `c233670002`。
+
 # SOURCE-SUPPORT-EXECUTION｜实体槽与叠色执行域（2026-12-11）
 
 当前PR114兼容fix1：001同R114-V1-SUPPORT-001恢复v1 support目的及原逻辑ID双selector；002统一整数版本门禁，浮点2.0拒，ordinary缺字段不晋级。最新integration57ee已正式merge8656ab1，双方GUI/source事项保留。14/155/296/51主机检查通过；完整配置helper TU编译过而链接仍缺原38符号未执行。新source制品和新增v1公开CABI链待独立review/QA后构建验证；旧82e的145/6slice与61f九库资格仅限旧source/字节，不冒新源码已制造成功。

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 import base64
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -17,10 +20,13 @@ from tools.ai.model_provider_gateway import (
 )
 from tools.ai.ai_diagnostics import diagnostic_context
 from tools.ai.yoyoclaw_client import (
+    YoYoClawAuthentication,
     YoYoClawClient,
     YoYoClawConfig,
     YoYoClawError,
     _image_generation_payload,
+    _read_windows_serial_number,
+    _Tokens,
 )
 from tools.ai.yoyoclaw_provider_gateway import (
     GEOMETRY_LIBRARY,
@@ -144,6 +150,9 @@ class _Clock:
 class YoYoClawConfigTests(unittest.TestCase):
     def setUp(self):
         self.defaults = _configured_yoyoclaw_config()
+        serial = mock.patch("tools.ai.yoyoclaw_client._read_windows_serial_number", return_value=self.defaults.serial_number)
+        self.read_serial = serial.start()
+        self.addCleanup(serial.stop)
         for field in self.defaults.__dataclass_fields__:
             patcher = mock.patch(
                 "tools.ai.yoyoclaw_client.DEFAULT_" + field.upper(),
@@ -151,6 +160,25 @@ class YoYoClawConfigTests(unittest.TestCase):
             )
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_hardware_reader_reuses_result_and_filters_invalid_serials(self):
+        # Exercise the reader itself with a process fake rather than the config-level mock.
+        self.addCleanup(_read_windows_serial_number.cache_clear)
+        with mock.patch("tools.ai.yoyoclaw_client.subprocess.CREATE_NO_WINDOW", 0, create=True), mock.patch(
+                "tools.ai.yoyoclaw_client.subprocess.run") as run:
+            for stdout, expected in ((" device-42\n", "device-42"), ("To Be Filled By O.E.M.", ""),
+                                     ("0000-0000", ""), ("\n", "")):
+                with self.subTest(stdout=stdout):
+                    _read_windows_serial_number.cache_clear()
+                    run.reset_mock()
+                    run.return_value.stdout = stdout
+                    self.assertEqual(_read_windows_serial_number(), expected)
+                    self.assertEqual(_read_windows_serial_number(), expected)
+                    run.assert_called_once()
+                    self.assertEqual(run.call_args.kwargs["stdin"], subprocess.DEVNULL)
+            _read_windows_serial_number.cache_clear()
+            run.side_effect = subprocess.TimeoutExpired("powershell", 5)
+            self.assertEqual(_read_windows_serial_number(), "")
 
     def test_client_uses_environment_overrides_and_keeps_explicit_config(self):
         expected = YoYoClawConfig(
@@ -216,6 +244,17 @@ class YoYoClawConfigTests(unittest.TestCase):
                 config = YoYoClawConfig.from_environment()
         self.assertEqual(config.access_key, "script-key")
         self.assertEqual(config.client_id, "script-client")
+
+    def test_windows_uses_hardware_serial_only_without_an_override(self):
+        self.read_serial.return_value = "hardware-serial"
+        with mock.patch("tools.ai.yoyoclaw_client.sys.platform", "win32"):
+            with mock.patch.dict(os.environ, {"YOYOCLAW_SERIAL_NUMBER": " configured-serial "}, clear=True):
+                self.assertEqual(YoYoClawConfig.from_environment().serial_number, "configured-serial")
+            self.read_serial.assert_not_called()
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(YoYoClawConfig.from_environment().serial_number, "hardware-serial")
+                self.read_serial.return_value = ""
+                self.assertFalse(YoYoClawConfig.from_environment().configured)
 
     def test_authentication_failure_preserves_environment_credentials(self):
         session = _TransportSession([_TransportResponse(403, {"code": "access_denied"})])
@@ -609,6 +648,9 @@ class YoYoClawTransportTests(unittest.TestCase):
         self.assertEqual((login_method, login_url), ("POST", "https://yoyoclaw.example.invalid/yoyoclaw/auth/login"))
         self.assertIn("X-HMAC-SIGNATURE", login_kwargs["headers"])
         self.assertEqual(login_kwargs["headers"]["X-HMAC-ACCESS-KEY"], "access-key")
+        self.assertEqual(login_kwargs["headers"]["X-Client-ID"], "client-id")
+        self.assertEqual(set(json.loads(login_kwargs["data"])),
+                         {"device_name_ciphertext", "sn_ciphertext", "user_id_ciphertext"})
         self.assertTrue(session.gets[0][0].endswith("/model.glb"))
 
     def test_transport_rejects_unsafe_download_urls(self):
@@ -617,6 +659,110 @@ class YoYoClawTransportTests(unittest.TestCase):
             with self.assertRaises(YoYoClawError) as raised:
                 client.download("file:///secret/model.glb", Path(directory) / "model.glb", 100)
         self.assertEqual(raised.exception.code, "unsafe_artifact")
+
+
+class YoYoClawSharedAuthenticationTests(unittest.TestCase):
+    def test_concurrent_clients_share_one_login_and_one_refresh(self):
+        clock = _Clock()
+        config = _configured_yoyoclaw_config()
+        auth = YoYoClawAuthentication()
+        libraries = ("model-library", IMAGE_LIBRARY, GEOMETRY_LIBRARY)
+
+        for operation, payload, current_access in (
+            ("login", {"access_token": "first", "refresh_token": "first-refresh", "expires_in": 120}, "first"),
+            ("refresh", {"access_token": "second", "refresh_token": "rotated-refresh", "expires_in": 120}, "second"),
+        ):
+            with self.subTest(operation=operation):
+                seen = []
+                starts = threading.Event()
+                joined = threading.Event()
+                release = threading.Event()
+
+                class Session:
+                    def request(self, method, url, **kwargs):
+                        seen.append((method, url, kwargs))
+                        if url.endswith(f"/auth/{operation}"):
+                            starts.set()
+                            if not release.wait(5):
+                                raise AssertionError("authentication owner was not released")
+                            return _TransportResponse(200, payload)
+                        self_test.assertEqual(method, "GET")
+                        return _TransportResponse(200, {"models": []})
+
+                self_test = self
+                clients = [YoYoClawClient(config, authentication=auth, session=Session(), monotonic=clock.monotonic)
+                           for _ in libraries]
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    owner = pool.submit(clients[0].whitelist_catalog, libraries[0])
+                    try:
+                        self.assertTrue(starts.wait(5))
+                        flight = clients[0]._auth.pending
+                        wait_result = flight.result
+
+                        def observe_wait(*args, **kwargs):
+                            joined.set()
+                            return wait_result(*args, **kwargs)
+
+                        with mock.patch.object(flight, "result", side_effect=observe_wait):
+                            waiters = [pool.submit(client.whitelist_catalog, library)
+                                       for client, library in zip(clients[1:], libraries[1:])]
+                            self.assertTrue(joined.wait(5))
+                            release.set()
+                            for waiter in waiters:
+                                waiter.result(timeout=5)
+                        owner.result(timeout=5)
+                    finally:
+                        release.set()
+                requests = [(method, url, kwargs) for method, url, kwargs in seen if method == "POST"]
+                self.assertEqual(len(requests), 1)
+                self.assertTrue(requests[0][1].endswith(f"/auth/{operation}"))
+                if operation == "refresh":
+                    self.assertEqual(json.loads(requests[0][2]["data"]), {"refresh_token": "first-refresh"})
+                    self.assertEqual(clients[0]._auth.tokens.refresh, "rotated-refresh")
+                self.assertEqual([kw["headers"]["Authorization"] for method, _, kw in seen if method == "GET"],
+                                 [f"Bearer {current_access}"] * len(libraries))
+                clock.now += 60
+
+    def test_waiting_client_times_out_without_cancelling_shared_login(self):
+        config = _configured_yoyoclaw_config()
+        auth = YoYoClawAuthentication()
+        client = YoYoClawClient(config, authentication=auth, session=_TransportSession([]))
+        flight = client._auth.pending = Future()
+        with self.assertRaises(YoYoClawError) as raised:
+            client.login(deadline=client._monotonic() + 0.02)
+        self.assertEqual(raised.exception.code, "provider_timeout")
+        self.assertIs(client._auth.pending, flight)
+        self.assertFalse(flight.done())
+
+    def test_identity_and_provider_configuration_isolate_cached_tokens(self):
+        config = _configured_yoyoclaw_config()
+        auth = YoYoClawAuthentication()
+        for i, candidate in enumerate((config, replace(config, serial_number="sn-2"),
+                                        replace(config, user_id="user-2"), replace(config, client_id="client-2"),
+                                        replace(config, hmac_secret="secret-2"),
+                                        replace(config, base_url="https://other.example.invalid"))):
+            session = _TransportSession([_TransportResponse(200, {"access_token": f"token-{i}"}),
+                                         _TransportResponse(200, {"models": []})])
+            YoYoClawClient(candidate, authentication=auth, session=session).whitelist_catalog(IMAGE_LIBRARY)
+            self.assertTrue(session.requests[0][1].endswith("/auth/login"))
+            self.assertEqual(session.requests[1][2]["headers"]["Authorization"], f"Bearer token-{i}")
+
+    def test_rejected_generation_expires_token_for_next_operation_without_replaying(self):
+        config = _configured_yoyoclaw_config()
+        auth = YoYoClawAuthentication()
+        session = _TransportSession([
+            _TransportResponse(200, {"access_token": "first", "refresh_token": "refresh"}),
+            _TransportResponse(401, {"code": "invalid_token"}),
+            _TransportResponse(200, {"access_token": "second"}),
+            _TransportResponse(200, {"models": []}),
+        ])
+        client = YoYoClawClient(config, authentication=auth, session=session)
+        with self.assertRaises(YoYoClawError):
+            client.api("POST", "/yoyoclaw/model/chat/completions", {}, creation=True)
+        self.assertEqual(len(session.requests), 2)
+        YoYoClawClient(config, authentication=auth, session=session).whitelist_catalog(IMAGE_LIBRARY)
+        self.assertTrue(session.requests[2][1].endswith("/auth/refresh"))
+        self.assertEqual(session.requests[3][2]["headers"]["Authorization"], "Bearer second")
 
 
 class YoYoClawTaskQueryTests(unittest.TestCase):
@@ -628,8 +774,7 @@ class YoYoClawTaskQueryTests(unittest.TestCase):
             monotonic=clock.monotonic, sleep=clock.sleep,
         )
         if authenticated:
-            client._access_token = "private-access-token"
-            client._expires_at = 3600
+            client._auth.tokens = _Tokens("private-access-token", "", 3540)
         return client, session, clock
 
     @staticmethod
@@ -753,18 +898,17 @@ class YoYoClawTaskQueryTests(unittest.TestCase):
         self.assertTrue(all(r[1].endswith("/auth/login") for r in session.requests[:2]))
         self.assertIn("/tasks/saved-task?", session.requests[2][1])
 
-    def test_temporary_refresh_failure_can_reauthenticate_and_continue_same_task(self):
+    def test_temporary_refresh_failure_retries_refresh_and_continues_same_task(self):
         client, session, clock = self.client([
             _TransportResponse(502, ValueError("not JSON")),
             _TransportResponse(200, {"access_token": "new-access-token"}),
             self.completed(),
         ])
-        client._refresh_token = "private-refresh-token"
-        client._expires_at = 30
+        client._auth.tokens = _Tokens("private-access-token", "private-refresh-token", 0)
         with mock.patch.object(client, "_login_payload", return_value={}):
             self.assertEqual(client.wait_3d("model", "saved-task")["status"], "completed")
         self.assertTrue(session.requests[0][1].endswith("/auth/refresh"))
-        self.assertTrue(session.requests[1][1].endswith("/auth/login"))
+        self.assertTrue(session.requests[1][1].endswith("/auth/refresh"))
         self.assertIn("/tasks/saved-task?", session.requests[2][1])
         self.assertEqual(clock.sleeps, [2])
 

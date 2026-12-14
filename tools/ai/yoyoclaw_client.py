@@ -8,18 +8,24 @@ submitting a second task.
 from __future__ import annotations
 
 import base64
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
+import subprocess
+import sys
+from threading import Lock
 import time
 from email.utils import format_datetime
+from functools import lru_cache
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -195,6 +201,35 @@ def _is_requests_timeout(error: BaseException) -> bool:
     return requests is not None and isinstance(error, requests.Timeout)
 
 
+_WINDOWS_SERIAL_LOCK = Lock()
+
+
+@lru_cache(maxsize=1)
+def _read_windows_serial_number() -> str:
+    powershell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    try:
+        result = subprocess.run(
+            [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+             "$ErrorActionPreference = 'Stop'; "
+             "(Get-CimInstance -ClassName Win32_ComputerSystemProduct).IdentifyingNumber"],
+            # pythonw can inherit an invalid stdin handle from the desktop.
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=5, check=True,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    serial = result.stdout.strip()
+    if not serial or len(serial) > 128 or not serial.isprintable():
+        return ""
+    placeholder = re.sub(r"[^a-z0-9]", "", serial.casefold())
+    if (not placeholder or re.fullmatch(r"(?:0+|f+|0123456789|123456789)", placeholder)
+            or placeholder in {"tobefilledbyoem", "defaultstring", "systemserialnumber",
+                               "serialnumber", "unknown", "none", "notspecified", "na",
+                               "notapplicable", "notavailable", "oem"}):
+        return ""
+    return serial
+
+
 @dataclass(frozen=True)
 class YoYoClawConfig:
     base_url: str = DEFAULT_BASE_URL
@@ -232,6 +267,14 @@ class YoYoClawConfig:
                     return configured
             return default
 
+        serial_number = value("", "YOYOCLAW_SERIAL_NUMBER")
+        if not serial_number:
+            if sys.platform == "win32":
+                with _WINDOWS_SERIAL_LOCK:
+                    serial_number = _read_windows_serial_number()
+            else:
+                serial_number = DEFAULT_SERIAL_NUMBER
+
         return cls(
             base_url=value(DEFAULT_BASE_URL, "YOYOCLAW_BASE_URL"),
             root_secret=value(DEFAULT_ROOT_SECRET, "YOYOCLAW_ROOT_SECRET"),
@@ -240,7 +283,7 @@ class YoYoClawConfig:
             hmac_secret=value(DEFAULT_HMAC_SECRET, "YOYOCLAW_HMAC_SECRET"),
             client_id=value(DEFAULT_CLIENT_ID, "YOYOCLAW_HMAC_CLIENT_ID", "YOYOCLAW_CLIENT_ID"),
             device_name=value(DEFAULT_DEVICE_NAME, "YOYOCLAW_DEVICE_NAME"),
-            serial_number=value(DEFAULT_SERIAL_NUMBER, "YOYOCLAW_SERIAL_NUMBER"),
+            serial_number=serial_number,
             user_id=value(DEFAULT_USER_ID, "YOYOCLAW_USER_ID"),
         )
 
@@ -405,12 +448,41 @@ def _image_generation_payload(model: str, prompt: str, image_paths: tuple[Path, 
     }
 
 
+@dataclass(frozen=True, repr=False)
+class _Tokens:
+    access: str
+    refresh: str
+    refresh_at: float
+
+
+class _AuthenticationState:
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.tokens: _Tokens | None = None
+        self.pending: Future[_Tokens] | None = None
+
+
+class YoYoClawAuthentication:
+    """Own in-memory sessions scoped to the Sidecar and effective provider configuration."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._states: dict[YoYoClawConfig, _AuthenticationState] = {}
+
+    def state_for(self, config: YoYoClawConfig) -> _AuthenticationState:
+        with self._lock:
+            if config not in self._states:
+                self._states[config] = _AuthenticationState()
+            return self._states[config]
+
+
 class YoYoClawClient:
     def __init__(
         self,
         config: YoYoClawConfig | None = None,
         *,
         session: Any | None = None,
+        authentication: YoYoClawAuthentication | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -421,10 +493,8 @@ class YoYoClawClient:
             self._session = requests.Session()
         self._monotonic = monotonic
         self._sleep = sleep
-        self._access_token = ""
-        self._refresh_token = ""
-        self._expires_at = 0.0
-        self._fingerprint = ""
+        self._auth = authentication.state_for(self.config) if authentication is not None else _AuthenticationState()
+        self._fingerprint = hashlib.sha256(self.config.user_id.encode("utf-8")).hexdigest() if self.config.user_id else ""
 
     def close(self) -> None:
         close = getattr(self._session, "close", None)
@@ -433,7 +503,9 @@ class YoYoClawClient:
 
     @property
     def authenticated(self) -> bool:
-        return bool(self._access_token)
+        with self._auth.lock:
+            tokens = self._auth.tokens
+            return tokens is not None and self._monotonic() < tokens.refresh_at
 
     def _login_payload(self) -> dict[str, str]:
         cfg = self.config
@@ -559,57 +631,89 @@ class YoYoClawClient:
             return response
         return result.get("data", result) if unwrap_data else dict(result)
 
-    def _set_tokens(self, data: Any) -> None:
-        if not isinstance(data, Mapping) or not isinstance(data.get("access_token"), str) or not data["access_token"]:
-            raise YoYoClawError("YOYOClaw authentication response did not contain an access token.", code="authentication_failed", category="authentication")
-        self._access_token = data["access_token"]
-        refresh = data.get("refresh_token")
-        if isinstance(refresh, str) and refresh:
-            self._refresh_token = refresh
-        try:
-            expires = float(data.get("expires_in", 3600))
-        except (TypeError, ValueError):
-            expires = 3600.0
-        self._expires_at = self._monotonic() + max(60.0, expires)
-
-    def login(self, *, deadline: float | None = None) -> None:
+    def _request_tokens(self, previous: _Tokens | None, *, deadline: float | None) -> _Tokens:
         if not self.config.configured:
             raise YoYoClawError("YOYOClaw credentials are not configured.", code="provider_not_configured", category="configuration")
         _require_http_url(self.base_url, https=True)
-        self._fingerprint = hashlib.sha256(self.config.user_id.encode("utf-8")).hexdigest()
-        body = _json_bytes(self._login_payload())
-        data = self._request("POST", "/yoyoclaw/auth/login", body=body, headers=self._login_headers(body), timeout=60, creation=False, deadline=deadline)
-        self._set_tokens(data)
-
-    def _refresh(self, *, deadline: float | None = None) -> None:
-        if not self._refresh_token:
-            self.login(deadline=deadline)
-            return
+        refresh = previous.refresh if previous is not None else ""
+        operation = "refresh" if refresh else "login"
+        started = self._monotonic()
+        body = _json_bytes({"refresh_token": refresh} if refresh else self._login_payload())
+        data = self._request("POST", f"/yoyoclaw/auth/{operation}", body=body,
+                             headers=None if refresh else self._login_headers(body), timeout=60, deadline=deadline)
+        if not isinstance(data, Mapping) or not isinstance(data.get("access_token"), str) or not data["access_token"]:
+            raise YoYoClawError("YOYOClaw authentication response did not contain an access token.",
+                                code="authentication_failed", category="authentication")
+        rotated = data.get("refresh_token")
+        if isinstance(rotated, str) and rotated:
+            refresh = rotated
         try:
-            data = self._request("POST", "/yoyoclaw/auth/refresh", body=_json_bytes({"refresh_token": self._refresh_token}), timeout=60, deadline=deadline)
-            self._set_tokens(data)
-        except YoYoClawError:
-            self._access_token = ""
-            self._refresh_token = ""
-            raise
+            expires = float(data.get("expires_in", 3600))
+        except (TypeError, ValueError, OverflowError):
+            expires = 3600.0
+        if not math.isfinite(expires) or expires <= 0:
+            expires = 3600.0
+        diagnostic_event("yoyoclaw.authentication.succeeded", operation=operation,
+                         elapsed_ms=max(0, round((self._monotonic() - started) * 1000)))
+        return _Tokens(data["access_token"], refresh, self._monotonic() + expires - min(60.0, expires / 2))
 
-    def _ensure_token(self, *, deadline: float | None = None) -> None:
-        if not self._access_token:
-            self.login(deadline=deadline)
-        elif self._monotonic() >= self._expires_at - 60:
-            self._refresh(deadline=deadline)
+    def login(self, *, deadline: float | None = None) -> None:
+        self._ensure_token(deadline=deadline)
+
+    def _ensure_token(self, *, deadline: float | None = None) -> _Tokens:
+        remaining = None if deadline is None else deadline - self._monotonic()
+        if remaining is not None and remaining <= 0:
+            raise _poll_timeout_error()
+        with self._auth.lock:
+            previous = self._auth.tokens
+            if previous is not None and self._monotonic() < previous.refresh_at:
+                return previous
+            pending = self._auth.pending
+            owner = pending is None
+            if pending is None:
+                pending = self._auth.pending = Future()
+        if not owner:
+            try:
+                return pending.result(timeout=remaining)
+            except FutureTimeout:
+                raise _poll_timeout_error() from None
+        try:
+            tokens = self._request_tokens(previous, deadline=deadline)
+        except BaseException as error:
+            with self._auth.lock:
+                # A temporary refresh error leaves the refresh token available to retry.
+                if isinstance(error, YoYoClawError) and error.category == "authentication":
+                    self._auth.tokens = None
+                self._auth.pending = None
+                pending.set_exception(error)
+            raise
+        with self._auth.lock:
+            self._auth.tokens = tokens
+            self._auth.pending = None
+            pending.set_result(tokens)
+        return tokens
+
+    def _expire_rejected_token(self, tokens: _Tokens) -> None:
+        with self._auth.lock:
+            if self._auth.tokens is tokens:
+                self._auth.tokens = _Tokens(tokens.access, tokens.refresh, 0.0)
 
     def api(self, method: str, path: str, payload: Mapping[str, Any] | None = None, *, timeout: float = 180, creation: bool = False, deadline: float | None = None, unwrap_data: bool = True) -> Any:
-        self._ensure_token(deadline=deadline)
-        return self._request(
-            method, path,
-            body=None if payload is None else _json_bytes(payload),
-            headers={"Authorization": f"Bearer {self._access_token}"},
-            timeout=timeout,
-            creation=creation,
-            deadline=deadline,
-            unwrap_data=unwrap_data,
-        )
+        tokens = self._ensure_token(deadline=deadline)
+        try:
+            return self._request(
+                method, path,
+                body=None if payload is None else _json_bytes(payload),
+                headers={"Authorization": f"Bearer {tokens.access}"},
+                timeout=timeout,
+                creation=creation,
+                deadline=deadline,
+                unwrap_data=unwrap_data,
+            )
+        except YoYoClawError as error:
+            if error.status == 401:
+                self._expire_rejected_token(tokens)
+            raise
 
     def whitelist_catalog(self, library: str) -> dict[str, Any]:
         if library not in {"model-library", "image-model-library", "3d-model-library"}:
@@ -787,7 +891,7 @@ class YoYoClawClient:
         self, model: str, messages: list[dict[str, Any]], *, timeout: float = 180.0,
         diagnostics: TextRequestDiagnostics | None = None,
     ) -> str:
-        self._ensure_token()
+        tokens = self._ensure_token()
         payload = {
             "provider": "model-library",
             "model": model,
@@ -801,7 +905,7 @@ class YoYoClawClient:
         headers = {
             "Accept": "text/event-stream, application/json",
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._access_token}",
+            "Authorization": f"Bearer {tokens.access}",
         }
         if self._fingerprint:
             headers["X-HCLAW-Device-Fingerprint"] = self._fingerprint
@@ -830,6 +934,8 @@ class YoYoClawClient:
             if diagnostics is not None:
                 diagnostics.record("http_response", http_status=status)
             if not 200 <= status < 300:
+                if status == 401:
+                    self._expire_rejected_token(tokens)
                 try:
                     result = response.json()
                 except (ValueError, TypeError):

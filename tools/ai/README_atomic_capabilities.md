@@ -54,6 +54,7 @@ flowchart TD
 高级多视角使用独立 `AdvancedCreationSession`／`AdvancedCreationFeatureHost`／`AdvancedCreationWorkspace`。侧车由 `advanced_multiview_runtime.py` 组装应用、仓库及供应商端口，认证入口是 `/v1/orcaslicer/advanced-multiview`，不经旧单图创建设计接口：
 
 - `GET /capabilities` 查询具名多参考、当前图编辑及`model_providers.*.supported_image_counts`；旧`named_four_view_model`保留四图语义，不推定其它张数。
+- Windows 上的 YOYOClaw 默认使用整机序列号，`YOYOCLAW_SERIAL_NUMBER` 可显式覆盖。设备序列号加密后使用原登录请求体的 `sn_ciphertext` 字段。系统序列号缺失或为占位值时，通过 `YOYOCLAW_SERIAL_NUMBER` 提供有效值。文本润色、在线切片建议、图片和 3D 通过 Sidecar 按有效配置共用内存 Token。相同配置的并发登录和临期刷新分别由一个请求完成。
 - YOYOClaw图像目录来自实时白名单。桌面仅在选择YOYOClaw时显示模型下拉框，保存完整canonical ID而只在界面移除`-PC-YOYO`；新草稿仅在精确`image-model-library/Qwen-Image-3.0-PC-YOYO`存在时默认选择它，不回落到其它模型。目录未配置、空或失败时不回落GPT并禁止2D生成。
 - `POST /groups` 接受JSON纯文字或multipart具名 `front_image/left_image/back_image/right_image`；`front_image`是兼容字段名，语义为必填主参考相机0°，其它字段分别指主体左侧／背面／主体右侧，各槽一张，受原20MiB及解码校验约束。
 - `POST /groups/<id>/plans` 准备2D范围及最大调用数；显式确认后用 `/operations` 执行。首次图片输入仅取已上传方向，纯文字取正左后右；操作冻结`design_targets`、主参考0°及各相机方向和当前图／只读上下文。每个目标最多一次图像创建调用；失败后只有显式新操作才产生新调用。

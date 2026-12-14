@@ -223,6 +223,8 @@ from yoyoclaw_provider_gateway import (
     generate_design_image as generate_yoyoclaw_design_image,
 )
 from yoyoclaw_client import DEFAULT_BASE_URL as YOYOCLAW_DEFAULT_BASE_URL
+from yoyoclaw_client import YoYoClawAuthentication, YoYoClawClient
+from yoyoclaw_text_gateway import YoYoClawTextGateway, select_slicing_text_model
 from model_quality_workflow import ModelQualityWorkflow, ModelQualityWorkflowPorts
 from model_refinement import build_model_refinement_advice
 from model_request import (
@@ -348,7 +350,14 @@ from typing import Any, BinaryIO, Callable, Mapping
 # Compatibility exports for existing consumers; implementation lives in the atoms.
 
 _MODEL_PROVIDER_GATEWAY = ModelProviderGateway()
-_YOYOCLAW_PROVIDER_GATEWAY = YoYoClawModelProviderGateway()
+_YOYOCLAW_AUTHENTICATION = YoYoClawAuthentication()
+
+
+def _yoyoclaw_client() -> YoYoClawClient:
+    return YoYoClawClient(authentication=_YOYOCLAW_AUTHENTICATION)
+
+
+_YOYOCLAW_PROVIDER_GATEWAY = YoYoClawModelProviderGateway(_yoyoclaw_client)
 
 
 def _model_gateway(provider: str):
@@ -398,7 +407,7 @@ def _generate_design_image_for_job(
     model = model or (job.design_model if job is not None else "")
     if provider == "yoyoclaw":
         prompt = _unrestricted_creation_prompt(instruction, style, custom_style, from_image=False)
-        return generate_yoyoclaw_design_image(model, prompt, output_path)
+        return generate_yoyoclaw_design_image(model, prompt, output_path, client_factory=_yoyoclaw_client)
     return generate_geometry_reference_image(
         instruction, output_path, style, custom_style, palette=palette, palette_roles=palette_roles
     )
@@ -429,7 +438,7 @@ def _edit_design_image_for_job(
             print_settings=print_settings, preprocessing_options=preprocessing_options,
         )
         result = generate_yoyoclaw_design_image(
-            model, prompt, output_path, image_path=Path(input_path)
+            model, prompt, output_path, image_path=Path(input_path), client_factory=_yoyoclaw_client
         )
         if geometry_output_path is not None:
             try:
@@ -446,7 +455,10 @@ def _edit_design_image_for_job(
 HOST = os.environ.get("ORCASLICER_AI_SIDECAR_HOST", "127.0.0.1")
 PORT = int(os.environ.get("ORCASLICER_AI_SIDECAR_PORT", "18764"))
 SIDECAR_VERSION = "orcaslicer-ai-sidecar-v11"
-_TEXT_CAPABILITIES = TextCapabilityApplication(); _SLICING_RECOMMENDATIONS = SlicingRecommendationApplication()
+_TEXT_CAPABILITIES = TextCapabilityApplication(lambda: YoYoClawTextGateway(_yoyoclaw_client))
+_SLICING_RECOMMENDATIONS = SlicingRecommendationApplication(
+    lambda: YoYoClawTextGateway(_yoyoclaw_client, model_selector=select_slicing_text_model)
+)
 SIDECAR_INSTANCE_ID = str(uuid.uuid4())
 SIDECAR_SESSION_NONCE = secrets.token_hex(32)
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
