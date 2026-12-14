@@ -105,6 +105,8 @@ class YoYoClawTextGateway:
         client = self._client_factory()
         try:
             if not client.config.configured:
+                if getattr(client.config, "device_identity_failure", ""):
+                    raise client.config.configuration_error()
                 return {"available": False, "code": "provider_not_configured"}
             model = self._model_selector(
                 client.whitelist_catalog(TEXT_LIBRARY)["models"], requires_image=requires_image
@@ -122,6 +124,8 @@ class YoYoClawTextGateway:
         client = self._client_factory()
         try:
             if not client.config.configured:
+                if getattr(client.config, "device_identity_failure", ""):
+                    raise client.config.configuration_error()
                 raise YoYoClawError(
                     "YOYOClaw credentials are not configured.",
                     code="provider_not_configured", category="configuration",

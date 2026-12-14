@@ -223,7 +223,9 @@ from yoyoclaw_provider_gateway import (
     generate_design_image as generate_yoyoclaw_design_image,
 )
 from yoyoclaw_client import DEFAULT_BASE_URL as YOYOCLAW_DEFAULT_BASE_URL
-from yoyoclaw_client import YoYoClawAuthentication, YoYoClawClient
+from yoyoclaw_client import (
+    YoYoClawAuthentication, YoYoClawClient, YoYoClawConfig, prepare_yoyoclaw_device_identity,
+)
 from yoyoclaw_text_gateway import YoYoClawTextGateway, select_slicing_text_model
 from model_quality_workflow import ModelQualityWorkflow, ModelQualityWorkflowPorts
 from model_refinement import build_model_refinement_advice
@@ -357,7 +359,9 @@ def _yoyoclaw_client() -> YoYoClawClient:
     return YoYoClawClient(authentication=_YOYOCLAW_AUTHENTICATION)
 
 
-_YOYOCLAW_PROVIDER_GATEWAY = YoYoClawModelProviderGateway(_yoyoclaw_client)
+_YOYOCLAW_PROVIDER_GATEWAY = YoYoClawModelProviderGateway(
+    _yoyoclaw_client, availability_probe=YoYoClawConfig.availability_hint,
+)
 
 
 def _model_gateway(provider: str):
@@ -1960,6 +1964,7 @@ def main() -> int:
             daemon=True,
         ).start()
         parent_handle = None  # The monitor thread owns and closes this handle.
+    prepare_yoyoclaw_device_identity()
     _resume_restored_jobs(restored_jobs)
     diagnostic_event("sidecar.listening", endpoint=safe_endpoint(f"http://{HOST}:{PORT}"))
     try:

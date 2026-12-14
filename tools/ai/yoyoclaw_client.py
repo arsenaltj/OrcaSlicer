@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 from concurrent.futures import Future, TimeoutError as FutureTimeout
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -22,7 +22,8 @@ import re
 import secrets
 import subprocess
 import sys
-from threading import Lock
+from tempfile import NamedTemporaryFile
+from threading import Lock, Thread
 import time
 from email.utils import format_datetime
 from functools import lru_cache
@@ -201,7 +202,11 @@ def _is_requests_timeout(error: BaseException) -> bool:
     return requests is not None and isinstance(error, requests.Timeout)
 
 
-_WINDOWS_SERIAL_LOCK = Lock()
+_DEVICE_IDENTITY_SCHEMA = 1
+_DEVICE_LOCK_TIMEOUT = 6.0
+_DEVICE_IDENTITY_WAIT = 12.0
+DEVICE_IDENTITY_ERROR = "provider_device_identity_unavailable"
+_DEVICE_IDENTITY_HELP = "Set YOYOCLAW_SERIAL_NUMBER or check the local YOYOClaw device identity file."
 
 
 @lru_cache(maxsize=1)
@@ -218,7 +223,10 @@ def _read_windows_serial_number() -> str:
         )
     except (OSError, subprocess.SubprocessError):
         return ""
-    serial = result.stdout.strip()
+    return _valid_device_serial(result.stdout.strip())
+
+
+def _valid_device_serial(serial: str) -> str:
     if not serial or len(serial) > 128 or not serial.isprintable():
         return ""
     placeholder = re.sub(r"[^a-z0-9]", "", serial.casefold())
@@ -228,6 +236,114 @@ def _read_windows_serial_number() -> str:
                                "notapplicable", "notavailable", "oem"}):
         return ""
     return serial
+
+
+@contextmanager
+def _device_identity_lock(path: Path):
+    import msvcrt
+
+    deadline = time.monotonic() + _DEVICE_LOCK_TIMEOUT
+    with path.open("a+b") as handle:
+        handle.seek(0)
+        while True:
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError from None
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _random_device_serial() -> str:
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    while True:
+        value = "".join(secrets.choice(alphabet) for _ in range(16))
+        if any(ch.isalpha() for ch in value) and any(ch.isdigit() for ch in value):
+            return value
+
+
+def _load_or_create_device_serial(path: Path) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _device_identity_lock(path.with_suffix(".lock")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        else:
+            serial = data.get("serial_number") if isinstance(data, dict) else None
+            if (not isinstance(serial, str) or serial != serial.strip() or not _valid_device_serial(serial)
+                    or type(data.get("version")) is not int or data["version"] != _DEVICE_IDENTITY_SCHEMA):
+                raise ValueError("invalid device identity record")
+            return serial
+
+        serial = _read_windows_serial_number() or _random_device_serial()
+        temporary = None
+        try:
+            with NamedTemporaryFile(dir=path.parent, prefix="device-identity-", suffix=".tmp",
+                                    mode="w", encoding="utf-8", delete=False) as output:
+                temporary = Path(output.name)
+                json.dump({"version": _DEVICE_IDENTITY_SCHEMA, "serial_number": serial}, output)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return serial
+
+
+def _configured_device_serial() -> str:
+    return os.environ.get("YOYOCLAW_SERIAL_NUMBER", "").strip()
+
+
+class _WindowsDeviceIdentity:
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._pending: Future[tuple[str, str]] | None = None
+
+    def start(self) -> Future[tuple[str, str]]:
+        with self._lock:
+            if self._pending is None:
+                self._pending = Future()
+                Thread(target=self._prepare, args=(self._pending,), daemon=True,
+                       name="yoyoclaw-device-identity").start()
+            return self._pending
+
+    @staticmethod
+    def _prepare(pending: Future[tuple[str, str]]) -> None:
+        try:
+            local_data = Path(os.environ.get("LOCALAPPDATA", ""))
+            if not local_data.is_absolute():
+                pending.set_result(("", "local_app_data_unavailable"))
+                return
+            path = local_data / "HonorForgeStudio" / "YOYOClaw" / "device-identity.json"
+            pending.set_result((_load_or_create_device_serial(path), ""))
+        except TimeoutError:
+            pending.set_result(("", "device_identity_lock_timeout"))
+        except ValueError:
+            pending.set_result(("", "device_identity_record_invalid"))
+        except OSError:
+            pending.set_result(("", "device_identity_storage_unavailable"))
+
+    def resolve(self, *, wait: bool = True) -> tuple[str, str]:
+        try:
+            return self.start().result(timeout=_DEVICE_IDENTITY_WAIT if wait else 0)
+        except FutureTimeout:
+            return "", "device_identity_prepare_timeout" if wait else ""
+
+
+_WINDOWS_DEVICE_IDENTITY = _WindowsDeviceIdentity()
+
+
+def prepare_yoyoclaw_device_identity() -> None:
+    if sys.platform == "win32" and not _configured_device_serial():
+        _WINDOWS_DEVICE_IDENTITY.start()
 
 
 @dataclass(frozen=True)
@@ -240,6 +356,7 @@ class YoYoClawConfig:
     device_name: str = DEFAULT_DEVICE_NAME
     serial_number: str = DEFAULT_SERIAL_NUMBER
     user_id: str = DEFAULT_USER_ID
+    device_identity_failure: str = ""
 
     @classmethod
     def defaults(cls) -> "YoYoClawConfig":
@@ -255,7 +372,7 @@ class YoYoClawConfig:
         )
 
     @classmethod
-    def from_environment(cls) -> "YoYoClawConfig":
+    def from_environment(cls, *, wait_for_device: bool = True) -> "YoYoClawConfig":
         """Use nonblank environment values, with independent code defaults."""
         def value(default: str, *names: str) -> str:
             for name in names:
@@ -267,11 +384,13 @@ class YoYoClawConfig:
                     return configured
             return default
 
-        serial_number = value("", "YOYOCLAW_SERIAL_NUMBER")
+        serial_number = _configured_device_serial()
+        identity_failure = ""
         if not serial_number:
             if sys.platform == "win32":
-                with _WINDOWS_SERIAL_LOCK:
-                    serial_number = _read_windows_serial_number()
+                serial_number, identity_failure = _WINDOWS_DEVICE_IDENTITY.resolve(wait=wait_for_device)
+                if identity_failure and wait_for_device:
+                    diagnostic_event("yoyoclaw.device_identity.unavailable", reason=identity_failure)
             else:
                 serial_number = DEFAULT_SERIAL_NUMBER
 
@@ -284,11 +403,30 @@ class YoYoClawConfig:
             client_id=value(DEFAULT_CLIENT_ID, "YOYOCLAW_HMAC_CLIENT_ID", "YOYOCLAW_CLIENT_ID"),
             device_name=value(DEFAULT_DEVICE_NAME, "YOYOCLAW_DEVICE_NAME"),
             serial_number=serial_number,
+            device_identity_failure=identity_failure,
             user_id=value(DEFAULT_USER_ID, "YOYOCLAW_USER_ID"),
         )
 
+    def configuration_error(self) -> YoYoClawError:
+        if self.device_identity_failure:
+            return YoYoClawError(f"YOYOClaw device identity is unavailable ({self.device_identity_failure}). "
+                                 f"{_DEVICE_IDENTITY_HELP}", code=DEVICE_IDENTITY_ERROR, category="configuration")
+        return YoYoClawError("YOYOClaw credentials are not configured.",
+                             code="provider_not_configured", category="configuration")
+
+    @classmethod
+    def availability_hint(cls) -> bool:
+        # The health capability is a configuration hint. A real request must
+        # resolve the device identity before it can enter the authentication cache.
+        config = cls.from_environment(wait_for_device=False)
+        return config._credentials_configured and not config.device_identity_failure
+
     @property
     def configured(self) -> bool:
+        return bool(self.serial_number) and self._credentials_configured
+
+    @property
+    def _credentials_configured(self) -> bool:
         return bool(
             self.base_url
             and self.root_secret
@@ -296,7 +434,6 @@ class YoYoClawConfig:
             and self.hmac_secret
             and self.client_id
             and self.device_name
-            and self.serial_number
             and self.user_id
         )
 
@@ -633,7 +770,7 @@ class YoYoClawClient:
 
     def _request_tokens(self, previous: _Tokens | None, *, deadline: float | None) -> _Tokens:
         if not self.config.configured:
-            raise YoYoClawError("YOYOClaw credentials are not configured.", code="provider_not_configured", category="configuration")
+            raise self.config.configuration_error()
         _require_http_url(self.base_url, https=True)
         refresh = previous.refresh if previous is not None else ""
         operation = "refresh" if refresh else "login"
@@ -681,8 +818,9 @@ class YoYoClawClient:
             tokens = self._request_tokens(previous, deadline=deadline)
         except BaseException as error:
             with self._auth.lock:
-                # A temporary refresh error leaves the refresh token available to retry.
-                if isinstance(error, YoYoClawError) and error.category == "authentication":
+                if isinstance(error, YoYoClawError) and (
+                    (previous is not None and previous.refresh) or error.category == "authentication"
+                ):
                     self._auth.tokens = None
                 self._auth.pending = None
                 pending.set_exception(error)
