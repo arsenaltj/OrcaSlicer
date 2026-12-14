@@ -153,7 +153,8 @@ bool Plater::priv::import_external_3mf(const fs::path& path)
 }
 
 bool Plater::priv::commit_external_3mf(StagedGeometryFile& prepared, const std::function<bool(int)>& progress,
-    wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot, const HonorSuiteMix* honor_mix)
+    wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot,
+    const PresetBundle* filaments, const std::vector<PrinterFilamentSlotRemap::Change>& changes)
 {
     const auto fail = [&](const wxString& message) {
         if (import_error) *import_error = message;
@@ -192,8 +193,7 @@ bool Plater::priv::commit_external_3mf(StagedGeometryFile& prepared, const std::
             !q->latest_main_snapshot_identity(action, identity))
             return fail(_L("The file could not be imported."));
         if (import_snapshot) *import_snapshot = identity;
-        if (honor_mix && !q->commit_printer_filament_config(
-                *honor_mix->configuration, honor_mix->changes, failure, true))
+        if (filaments && !q->commit_printer_filament_config(*filaments, changes, failure, true))
             throw std::runtime_error(failure);
         for (size_t plate = 0; plate < additional_plates; ++plate) {
             const int created = partplate_list.create_plate();

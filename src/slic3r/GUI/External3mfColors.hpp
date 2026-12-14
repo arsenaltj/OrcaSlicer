@@ -67,4 +67,20 @@ inline void prepare_external_3mf_colors(Model& model, const DynamicPrintConfig& 
     }
 }
 
+inline bool bind_external_3mf_colors(Model& model, const std::map<int, int>& bindings,
+    const std::function<bool()>& canceled, const std::set<const ModelObject*>& project_objects = {})
+{
+    for (const ModelObject* object : model.objects) {
+        if (canceled()) return false;
+        if (project_objects.count(object)) continue;
+        for (const int slot : external_3mf_color_slots(*object))
+            if (slot > 0 && !bindings.count(slot - 1)) return false;
+    }
+    for (ModelObject* object : model.objects) {
+        if (canceled()) return false;
+        if (!project_objects.count(object)) remap_object_filament_slots(*object, bindings);
+    }
+    return true;
+}
+
 } // namespace Slic3r::GUI

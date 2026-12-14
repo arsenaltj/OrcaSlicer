@@ -68,6 +68,7 @@ struct NativeSource {
     Model model;
     std::vector<NativePlate> plates;
     std::vector<std::string> colors;
+    std::vector<std::string> materials;
     bool project = false;
 };
 
@@ -90,6 +91,8 @@ NativeSource read_source(const fs::path& path, Desktop3mfIdentity identity, cons
             [&](int, int, int, bool& stop) { stop = canceled && canceled(); });
         if (const auto* colors = config.option<ConfigOptionStrings>("filament_colour"))
             result.colors = colors->values;
+        if (const auto* materials = config.option<ConfigOptionStrings>("filament_type"))
+            result.materials = materials->values;
         for (const auto* plate : plates)
             if (plate && !plate->objects_and_instances.empty())
                 result.plates.push_back({plate->plate_index, plate->objects_and_instances});
@@ -481,6 +484,48 @@ bool external_workbench_is_3mf(const Json& document)
         boost::iends_with(source->get_ref<const std::string&>(), ".3mf");
 }
 
+std::vector<External3mfSourceFilament> external_workbench_source_filaments(const Json& document,
+    const fs::path& root, const std::function<bool()>& canceled)
+{
+    std::vector<External3mfSourceFilament> result;
+    if (!external_workbench_is_3mf(document) || document.value("project", false)) return result;
+    if (const auto entries = document.find("source_filaments"); entries != document.end() && entries->is_array()) {
+        for (const auto& entry : *entries)
+            if (entry.is_object() && entry.contains("slot") && entry["slot"].is_number_integer() &&
+                entry.contains("color") && entry["color"].is_string() &&
+                entry.contains("material") && entry["material"].is_string())
+                result.push_back({entry["slot"].get<int>(), entry["color"].get<std::string>(),
+                    entry["material"].get<std::string>()});
+        return result;
+    }
+
+    // Older archives did not store source material types. The original is
+    // still available and can be decoded on the same background path.
+    const auto path = external_workbench_path(root, document.at("source").get<std::string>());
+    const auto expected = document.at("sha256").get<std::string>();
+    if (expected.empty() || AI::model_artifact_sha256(path, canceled) != expected)
+        throw std::runtime_error("The archived 3MF changed or could not be read.");
+    const auto native = read_source(path, Desktop3mfIdentity::External, canceled);
+    if (native.colors.empty()) return result;
+    std::set<int> slots;
+    for (const auto& plate : native.plates) {
+        const auto geometry = preview_plate(native.model, plate.members, true, true, canceled);
+        slots.insert(geometry.slots.begin(), geometry.slots.end());
+    }
+    for (const auto* object : native.model.objects)
+        for (const auto* volume : object->volumes) if (volume->is_model_part()) {
+            const auto referenced = volume->get_extruders();
+            slots.insert(referenced.begin(), referenced.end());
+        }
+    for (const auto slot : slots) {
+        if (slot < 1) continue;
+        const auto index = size_t(slot - 1);
+        result.push_back({slot - 1, index < native.colors.size() ? native.colors[index] : std::string(),
+            index < native.materials.size() ? native.materials[index] : std::string()});
+    }
+    return result;
+}
+
 void bind_external_workbench_paint(Json& plate, const std::string& source_hash,
     size_t source_face_count, const std::map<size_t, size_t>& source_face_extra_triangles)
 {
@@ -549,6 +594,7 @@ Json archive_external_workbench_model(const fs::path& source, const fs::path& pr
     const auto native = read_source(is_3mf ? archived : source, identity, canceled);
     const bool expand_native_paint = is_3mf && !native.colors.empty();
     Json plates = Json::array();
+    std::set<int> source_slots;
     for (size_t i = 0; i < native.plates.size(); ++i) {
         const auto& plate = native.plates[i];
         const auto geometry = preview_plate(native.model, plate.members, !native.colors.empty(), expand_native_paint, canceled);
@@ -590,6 +636,7 @@ Json archive_external_workbench_model(const fs::path& source, const fs::path& pr
                 else slot_runs.emplace_back(1, slot);
             }
             entry["native_slot_runs"] = std::move(slot_runs);
+            source_slots.insert(geometry.slots.begin(), geometry.slots.end());
         }
         plates.push_back(std::move(entry));
     }
@@ -602,6 +649,22 @@ Json archive_external_workbench_model(const fs::path& source, const fs::path& pr
     published = true;
     Json document = {{"source", relative_name(archived, root)}, {"sha256", hash},
         {"project", native.project}, {"native_paint_preview", expand_native_paint}, {"plates", std::move(plates)}};
+    if (is_3mf && !native.project) {
+        auto& filaments = document["source_filaments"] = Json::array();
+        if (expand_native_paint)
+            for (const auto* object : native.model.objects)
+                for (const auto* volume : object->volumes) if (volume->is_model_part()) {
+                    const auto referenced = volume->get_extruders();
+                    source_slots.insert(referenced.begin(), referenced.end());
+                }
+        for (const auto slot : source_slots) {
+            if (slot < 1) continue;
+            const auto index = size_t(slot - 1);
+            filaments.push_back({{"slot", slot - 1},
+                {"color", index < native.colors.size() ? native.colors[index] : std::string()},
+                {"material", index < native.materials.size() ? native.materials[index] : std::string()}});
+        }
+    }
     if (needs_confirmation)
         document["geometry_fallback_confirmed"] = true;
     return document;
@@ -831,7 +894,8 @@ std::set<const ModelObject*> apply_instance_edits(Model& model, InstancePaint& p
 
 std::set<const ModelObject*> apply_external_workbench_edits(Model& model, const Json& document, const fs::path& root,
     const std::vector<std::string>& filament_colors, const std::function<bool()>& canceled,
-    const PlateDataPtrs& plates, std::optional<size_t> base_plate, const AI::ModelMatchedColors* selected_match)
+    const PlateDataPtrs& plates, std::optional<size_t> base_plate, const AI::ModelMatchedColors* selected_match,
+    const std::map<int, int>* source_slots)
 {
     const bool project = document.value("project", false);
     const bool external_3mf = external_workbench_is_3mf(document);
@@ -998,6 +1062,12 @@ std::set<const ModelObject*> apply_external_workbench_edits(Model& model, const 
                 slot = configured->second;
             else if (project && appearance_unchanged)
                 slot = old_slot;
+            else if (source_slots && appearance_unchanged) {
+                const auto target = source_slots->find(old_slot - 1);
+                if (target == source_slots->end())
+                    throw std::runtime_error("The 3MF material draft does not cover an original face.");
+                slot = target->second + 1;
+            }
             if (!project || slot != old_slot)
                 changed[index].insert(native_face);
             mapped.push_back({index, native_face, face, EnforcerBlockerType(slot)});

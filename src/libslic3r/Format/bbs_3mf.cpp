@@ -2216,18 +2216,19 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     _extract_project_config_from_archive(archive, stat, config, config_substitutions, model);
                 }
                 else if (m_external_geometry && boost::algorithm::iequals(name, BBS_PROJECT_CONFIG_FILE)) {
-                    // Only the palette is data here. Do not deserialize any of the foreign print config.
+                    // Read source material descriptions without loading foreign presets.
                     constexpr mz_uint64 max_palette_source_size = 16 * 1024 * 1024;
                     if (stat.m_uncomp_size > 0 && stat.m_uncomp_size <= max_palette_source_size) {
                         std::string text(static_cast<size_t>(stat.m_uncomp_size), '\0');
                         if (mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, text.data(), text.size(), 0)) {
                             const auto project_json = nlohmann::json::parse(text, nullptr, false);
-                            const auto palette = project_json.find("filament_colour");
-                            if (palette != project_json.end() && palette->is_array()) {
-                                std::vector<std::string> colors;
-                                for (const auto& color : *palette)
-                                    colors.push_back(color.is_string() ? color.get<std::string>() : std::string());
-                                config.set_key_value("filament_colour", new ConfigOptionStrings(std::move(colors)));
+                            for (const char* key : {"filament_colour", "filament_type"}) {
+                                const auto values = project_json.find(key);
+                                if (values == project_json.end() || !values->is_array()) continue;
+                                std::vector<std::string> entries;
+                                for (const auto& value : *values)
+                                    entries.push_back(value.is_string() ? value.get<std::string>() : std::string());
+                                config.set_key_value(key, new ConfigOptionStrings(std::move(entries)));
                             }
                         }
                     }

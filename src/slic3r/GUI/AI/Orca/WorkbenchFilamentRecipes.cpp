@@ -307,8 +307,12 @@ static std::optional<size_t> append_recipe(PresetBundle& candidate, const std::v
 // identities and material/temperature compatibility before publishing the copy.
 bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets,
     std::vector<size_t>& bindings, std::string& error, const std::vector<size_t>& preferred,
-    const std::set<size_t>* retained_mixed)
+    const std::set<size_t>* retained_mixed, const std::vector<std::string>& materials)
 {
+    if (!materials.empty() && materials.size() != targets.size()) {
+        error = "目标色与材料数量不一致";
+        return false;
+    }
     PresetBundle candidate(staged);
     std::vector<size_t> result;
     // A color-card entry represents one independent output slot. Never bind
@@ -342,10 +346,22 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
     refresh_mixed_colors(candidate);
     for (size_t target_index = 0; target_index < targets.size(); ++target_index) {
         const auto& target = targets[target_index];
+        const auto matches_type = [&](unsigned id) {
+            return materials.empty() || std::any_of(physical.begin(), physical.end(), [&](const auto& spool) {
+                return spool.filament_index == id && spool.type == materials[target_index];
+            });
+        };
+        const auto matches_recipe = [&](size_t slot) {
+            if (!valid_recipe(candidate, slot)) return false;
+            const auto ids = parse_mixed_components(
+                candidate.project_config.opt_string("filament_mixed_components", unsigned(slot)));
+            return !ids.empty() && matches_type(ids.front());
+        };
         ColorDecomposeRgb rgb;
         if (!color_decompose_hex_to_rgb(target, rgb)) { error = "目标色无效"; return false; }
         std::optional<size_t> exact;
-        for (const auto& spool : physical) if (!used_slots.count(spool.filament_index - 1) && distance(target, spool.color_hex) == 0) {
+        for (const auto& spool : physical) if (matches_type(spool.filament_index) &&
+            !used_slots.count(spool.filament_index - 1) && distance(target, spool.color_hex) == 0) {
             if (!exact) exact = spool.filament_index - 1;
             if (target_index < preferred.size() && preferred[target_index] == spool.filament_index - 1)
                 exact = preferred[target_index];
@@ -358,7 +374,7 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
         // keep those native slot identities stable.
         std::optional<size_t> exact_recipe;
         for (size_t i = 0; i < candidate.filament_presets.size(); ++i) {
-            if (used_slots.count(i) || !valid_recipe(candidate, i) ||
+            if (used_slots.count(i) || !matches_recipe(i) ||
                 distance(target, candidate.project_config.opt_string("filament_colour", unsigned(i))) != 0.)
                 continue;
             exact_recipe = i;
@@ -377,7 +393,8 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
         // recommender intentionally returns a one-component exact match.
         std::optional<size_t> duplicate_slot;
         for (size_t earlier = target_index; earlier-- > 0;) {
-            if (targets[earlier] == target && earlier < result.size()) {
+            if (targets[earlier] == target && earlier < result.size() &&
+                (materials.empty() || materials[earlier] == materials[target_index])) {
                 duplicate_slot = result[earlier];
                 break;
             }
@@ -429,6 +446,7 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
         ColorDecomposeRecipeResult best;
         double best_error = std::numeric_limits<double>::max();
         for (size_t seed = 0; seed < physical.size(); ++seed) {
+            if (!matches_type(physical[seed].filament_index)) continue;
             std::vector<ColorDecomposePhysicalFilament> group {physical[seed]};
             std::vector<unsigned> ids {physical[seed].filament_index};
             for (size_t at = 0; at < physical.size(); ++at) if (at != seed) {
@@ -446,7 +464,7 @@ bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets
         // Prefer existing legal recipes when they reproduce this target at
         // least as well as a new estimate, retaining native slot identities.
         std::optional<size_t> existing;
-        for (size_t i = 0; i < candidate.filament_presets.size(); ++i) if (!used_slots.count(i) && valid_recipe(candidate, i)) {
+        for (size_t i = 0; i < candidate.filament_presets.size(); ++i) if (!used_slots.count(i) && matches_recipe(i)) {
             ColorDecomposeRgb stored;
             const auto hex = candidate.project_config.opt_string("filament_colour", unsigned(i));
             if (!color_decompose_hex_to_rgb(hex, stored)) continue;

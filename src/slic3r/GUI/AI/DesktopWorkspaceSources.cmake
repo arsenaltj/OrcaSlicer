@@ -7,6 +7,7 @@ set(ORCA_DESKTOP_WORKSPACE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/Orca/OrcaPrintConfirmation.cpp
     ${CMAKE_CURRENT_LIST_DIR}/Orca/OrcaPrintConfirmation.hpp
     ${CMAKE_CURRENT_LIST_DIR}/Orca/WorkbenchFilamentRecipes.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/Orca/External3mfFilamentDraft.cpp
     ${CMAKE_CURRENT_LIST_DIR}/Orca/OrcaFilamentSelection.cpp
     ${CMAKE_CURRENT_LIST_DIR}/Orca/OrcaFilamentSelection.hpp
     ${CMAKE_CURRENT_LIST_DIR}/SmartSlicing/SlicingRecommendationClient.cpp

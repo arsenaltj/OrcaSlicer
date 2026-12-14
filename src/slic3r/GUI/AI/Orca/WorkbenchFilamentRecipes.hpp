@@ -19,7 +19,7 @@ std::set<size_t> changed_project_slots(const PresetBundle& live, const PresetBun
 void refresh_mixed_colors(PresetBundle& staged);
 bool stage_targets(PresetBundle& staged, const std::vector<std::string>& targets,
     std::vector<size_t>& bindings, std::string& error, const std::vector<size_t>& preferred = {},
-    const std::set<size_t>* retained_mixed = nullptr);
+    const std::set<size_t>* retained_mixed = nullptr, const std::vector<std::string>& materials = {});
 struct HonorMixTargets {
     std::shared_ptr<PresetBundle> configuration;
     std::vector<std::optional<size_t>> bindings;

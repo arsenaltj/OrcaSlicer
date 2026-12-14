@@ -52,7 +52,7 @@ struct Plater::priv::ExternalWorkbenchSource {
 
 std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_external_workbench_source(
     const AI::ModelImportRequest& request, const fs::path& root, const std::vector<std::string>& colors,
-    const Vec2d& position, const std::function<bool()>& canceled)
+    const Vec2d& position, const std::function<bool()>& canceled, const External3mfFilamentDraft* draft)
 {
     const auto& document = request.external_workbench_source;
     if (!external_workbench_model(document))
@@ -61,6 +61,8 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
     prepared->path = external_workbench_path(root, document.at("source").get<std::string>());
     prepared->is_3mf = external_workbench_is_3mf(document);
     const auto source_hash = document.at("sha256").get<std::string>();
+    if (draft && (!prepared->is_3mf || draft->source_hash != source_hash))
+        throw std::runtime_error("The material draft belongs to another 3MF.");
     const auto verify_source = [&] {
         const auto hash = AI::model_artifact_sha256(prepared->path, canceled);
         if (canceled()) throw ProjectOpenCancelled{};
@@ -92,11 +94,19 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
             auto geometry = document;
             geometry["project"] = false;
             project_objects = apply_external_workbench_edits(
-                file.model, geometry, root, colors, canceled, file.plates, base_plate, matched);
+                file.model, geometry, root, colors, canceled, file.plates, base_plate, matched,
+                draft ? &draft->source_slots : nullptr);
         } else if (base_plate) {
             apply_external_workbench_base(file.model, document, *base_plate, file.plates, canceled);
         }
-        prepare_external_3mf_colors(file.model, file.config, colors, canceled, project_objects);
+        if (draft) {
+            if (!bind_external_3mf_colors(file.model, draft->source_slots, canceled, project_objects)) {
+                if (canceled()) return {};
+                throw std::runtime_error("The material draft does not cover every 3MF model color.");
+            }
+        } else {
+            prepare_external_3mf_colors(file.model, file.config, colors, canceled, project_objects);
+        }
         prepare_external_3mf_groups(file, true, canceled);
     } else {
         file.read_preserved(prepared->path, LoadStrategy::Silence, reading);
@@ -110,14 +120,17 @@ std::unique_ptr<Plater::priv::ExternalWorkbenchSource> Plater::priv::prepare_ext
 
 AI::ModelImportResult Plater::priv::commit_external_workbench_source(ExternalWorkbenchSource& prepared,
     const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot,
-    const HonorSuiteMix* honor_mix)
+    const HonorSuiteMix* honor_mix, const External3mfFilamentDraft* draft)
 {
     AI::ModelImportResult result;
     try {
         auto& file = *prepared.file;
         if (prepared.is_3mf) {
             wxString error;
-            if (commit_external_3mf(file, progress, &error, import_snapshot, honor_mix))
+            const auto* configuration = draft ? draft->configuration.get() : honor_mix ? honor_mix->configuration.get() : nullptr;
+            const std::vector<PrinterFilamentSlotRemap::Change> no_changes;
+            const auto& changes = draft ? draft->changes : honor_mix ? honor_mix->changes : no_changes;
+            if (commit_external_3mf(file, progress, &error, import_snapshot, configuration, changes))
                 result.outcome = AI::ModelImportOutcome::Imported;
             else if (!error.empty())
                 result.error = into_u8(error);

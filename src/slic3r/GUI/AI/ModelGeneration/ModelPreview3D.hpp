@@ -91,6 +91,7 @@
 
 namespace Slic3r::GUI {
 struct BeautyPaintGeometry;
+struct External3mfFilamentDraft;
 struct WorkbenchRegionColors;
 
 class ModelPreview3D final : public wxPanel
@@ -3396,7 +3397,7 @@ public:
             m_printer_filament_restore->color_trial);
     }
     WorkbenchSurfacePalette workbench_surface_palette(bool include_honor_mix = true, bool staged_honor_mix = false) const;
-    static std::set<size_t> project_filament_references();
+    static std::set<size_t> project_filament_references(bool protect_support = false);
     void request_honor_mix_preview(int count);
     void clear_honor_mix();
     bool install_honor_mix(std::shared_ptr<const HonorSuiteMix> appearance);
@@ -3577,9 +3578,12 @@ public:
         rebuild_semantic_preview_from_cached_result();
     }
     void set_external_workbench_colors(bool external, bool has_texture) {
+        clear_external_3mf_filament_preview();
         m_external_workbench = external;
         m_color_trial->set_external_workbench_colors(external, has_texture);
     }
+    bool show_external_3mf_filament_preview(const nlohmann::json& runs, const External3mfFilamentDraft& draft);
+    void clear_external_3mf_filament_preview();
     void set_workbench_palette_editable(bool editable) { m_color_trial->set_workbench_editable(editable); }
     bool workbench_palette_details_available() const {
         return m_has_model && m_color_trial->workbench_palette_details_available();
@@ -5054,12 +5058,15 @@ private:
                         for (const std::unique_ptr<GLModel>& model : m_models) model->render(shader);
                     }
                     const bool regions = !source_view && !diagnostic && region_colors_active();
-                    if (regions || (!source_view && (m_honor_mix_model || m_manual_color_model) && !diagnostic)) {
+                    const bool draft = !source_view && !diagnostic && !m_color_trial_enabled &&
+                        m_external_filament_model && m_external_filament_geometry == m_geometry_id;
+                    if (regions || draft || (!source_view && (m_honor_mix_model || m_manual_color_model) && !diagnostic)) {
                         shader->set_uniform("preview_texture_enabled", false);
                         GLint depth_func = GL_LESS;
                         glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
                         glsafe(::glDepthFunc(GL_LEQUAL));
                         if (regions) m_region_color_model->render(shader);
+                        if (draft) m_external_filament_model->render(shader);
                         if (m_honor_mix_model) m_honor_mix_model->render(shader);
                         if (m_manual_color_model) m_manual_color_model->render(shader);
                         glsafe(::glDepthFunc(depth_func));
@@ -5389,6 +5396,10 @@ private:
     Presentation::TaskScope m_honor_mix_tasks;
     std::shared_ptr<const HonorSuiteMix> m_honor_mix, m_applied_honor_mix;
     std::unique_ptr<GLModel> m_honor_mix_model;
+    std::unique_ptr<GLModel> m_external_filament_model;
+    std::string m_external_filament_geometry;
+    std::vector<uint8_t> m_external_filament_faces;
+    std::vector<PreviewPalette::Color> m_external_filament_colors;
     wxString m_honor_mix_notice;
     bool m_honor_mix_busy {false};
     std::shared_ptr<const PortraitShapeDetails> m_portrait_shapes;

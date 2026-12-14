@@ -8,17 +8,20 @@
 #include "WorkbenchPopupMotion.hpp"
 #include "WorkbenchImportColorDialog.hpp"
 #include "slic3r/GUI/ColorPickerDialog.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/Redesign/RedesignMessageDialog.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"
 #include "slic3r/GUI/AI/Orca/OrcaFilamentSelection.hpp"
+#include "slic3r/GUI/AI/Orca/External3mfFilamentDraft.hpp"
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Widgets/PopupWindow.hpp"
 #include "slic3r/GUI/AI/Orca/OrcaPrintPaletteSnapshot.hpp"
 #include "slic3r/GUI/Presentation/UiRuntime.hpp"
 #include <wx/display.h>
+#include <wx/choicdlg.h>
 #include <wx/menu.h>
 #include <wx/sizer.h>
 #include <wx/toplevel.h>
@@ -1439,7 +1442,7 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
     if (m_shutdown || m_beauty_restore_running || !m_model_preview || !wxGetApp().preset_bundle) return false;
     const auto* live = wxGetApp().preset_bundle;
     const auto mix = import ? import->honor_mix() : nullptr;
-    if (mix && !import->honor_mix_current()) return false;
+    if (mix && !import->filaments_current()) return false;
     auto request = capture_beauty_color_gate_request(mix ? *mix->configuration : *live, *m_model_preview,
         m_model_preview->model_sha256(), {}, bool(mix));
     const auto task = m_beauty_restore_scope.begin(m_displayed_model_path.string(), Presentation::TaskLifetime::Transaction);
@@ -1491,7 +1494,7 @@ bool ModelGenerationPanel::request_workbench_filament_match(std::function<void(B
             }
             Match match = outcome.value ? std::move(*outcome.value) : Match{};
             if (outcome.canceled || outcome.error || !wxGetApp().preset_bundle ||
-                (import && !import->honor_mix_current()) ||
+                (import && !import->filaments_current()) ||
                 PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature != signature ||
                 !match.files || !match.files->current()) {
                 match.result = {};
@@ -1753,8 +1756,179 @@ bool ModelGenerationPanel::warn_about_filament_edit(size_t slot)
     return bundle && warn_about_referenced_filaments(WorkbenchFilamentRecipes::slots_affected_by_spool(*bundle, slot));
 }
 
+bool ModelGenerationPanel::uses_external_3mf_filaments() const
+{
+    const auto* bundle = wxGetApp().preset_bundle;
+    return !m_shutdown && m_model_preview_ready && m_model_preview && !m_workbench_editing &&
+        !m_model_preview->color_trial_state().enabled && has_external_workbench_model() &&
+        external_workbench_is_3mf(m_external_workbench_model) &&
+        !m_external_workbench_model.value("project", false) &&
+        bundle && supports_external_3mf_filament_draft(*bundle);
+}
+
+void ModelGenerationPanel::refresh_external_3mf_filaments()
+{
+    if (m_external_filaments_applying || m_workbench_import_running || m_preview_loading) return;
+    if (!uses_external_3mf_filaments()) {
+        if (!m_external_filament_key.empty()) {
+            m_external_filament_scope.cancel();
+            m_external_filament_key.clear();
+            m_external_filaments.reset();
+            m_external_filaments_busy = false;
+            if (m_model_preview) m_model_preview->clear_external_3mf_filament_preview();
+        }
+        return;
+    }
+    const auto source = m_external_workbench_model.value("sha256", std::string());
+    const auto& live = *wxGetApp().preset_bundle;
+    const auto signature = PrinterFilamentConfig::capture(live).signature;
+    const auto references = ModelPreview3D::project_filament_references(true);
+    if (m_external_material_source != source) {
+        m_external_material_source = source;
+        m_external_material_choices.clear();
+    }
+    const auto key = nlohmann::json::array({source, signature, references, m_external_material_choices}).dump();
+    if (key == m_external_filament_key) {
+        if (m_external_filament_preview_sequence != m_sequence && m_external_filaments &&
+            m_external_filaments->configuration && m_external_workbench_plate < m_external_workbench_model["plates"].size()) {
+            const auto& plate = m_external_workbench_model["plates"][m_external_workbench_plate];
+            m_external_filament_preview_sequence = m_sequence;
+            const auto runs = plate.find("native_slot_runs");
+            if (runs != plate.end() && plate.value("sha256", std::string()) == m_model_preview->model_sha256())
+                m_model_preview->show_external_3mf_filament_preview(*runs, *m_external_filaments);
+        }
+        return;
+    }
+    m_external_filament_key = key;
+    m_external_filaments.reset();
+    m_external_filament_preview_sequence = 0;
+    m_model_preview->clear_external_3mf_filament_preview();
+    const auto task = m_external_filament_scope.begin(source);
+    m_external_filaments_busy = true;
+    wxWeakRef<ModelGenerationPanel> weak(this);
+    const bool accepted = Presentation::background_tasks().submit(task,
+        [document = m_external_workbench_model, bundle = std::make_shared<PresetBundle>(live),
+         source, signature, references, choices = m_external_material_choices](const Presentation::TaskContext& context) {
+            const auto canceled = [&] { return context.cancellation->load(); };
+            External3mfFilamentDraft draft;
+            try {
+                auto filaments = external_workbench_source_filaments(document, ModelGenerationPresentation::generated_models_root(), canceled);
+                for (auto& filament : filaments)
+                    if (const auto replacement = choices.find(filament.material); replacement != choices.end())
+                        filament.material = replacement->second;
+                draft = stage_external_3mf_filaments(*bundle, std::move(filaments), references, canceled);
+            } catch (const std::exception& error) {
+                draft.error = error.what();
+            }
+            draft.source_hash = source;
+            draft.configuration_signature = signature;
+            draft.project_references = references;
+            return draft;
+        }, [weak, task, key](Presentation::TaskResult<External3mfFilamentDraft> result) {
+            if (!weak || weak->m_shutdown || !weak->m_external_filament_scope.owns(task) ||
+                weak->m_external_filament_key != key) return;
+            weak->m_external_filaments_busy = false;
+            if (result.canceled) return;
+            if (!result.value) {
+                weak->m_external_filament_key.clear();
+                return;
+            }
+            weak->m_external_filaments = std::make_shared<External3mfFilamentDraft>(std::move(*result.value));
+            weak->refresh_external_3mf_filaments();
+            weak->refresh_post_generation_workbench();
+            weak->publish_workbench_state();
+        }, Presentation::TaskPriority::Visible);
+    if (!accepted) {
+        m_external_filaments_busy = false;
+        m_external_filament_key.clear();
+    }
+}
+
+bool ModelGenerationPanel::external_3mf_filaments_current(const External3mfFilamentDraft& draft) const
+{
+    return uses_external_3mf_filaments() && m_external_filaments.get() == &draft &&
+        !m_external_filaments_busy && !m_preview_loading &&
+        draft.source_hash == m_external_workbench_model.value("sha256", std::string()) &&
+        draft.configuration_signature == PrinterFilamentConfig::capture(*wxGetApp().preset_bundle).signature &&
+        draft.project_references == ModelPreview3D::project_filament_references(true);
+}
+
+wxString ModelGenerationPanel::external_3mf_filament_status() const
+{
+    if (!uses_external_3mf_filaments()) return {};
+    if (m_external_filaments_busy) return _L("正在准备 3MF 耗材草稿…");
+    if (!m_external_filaments) return {};
+    const auto& draft = *m_external_filaments;
+    if (!draft.error.empty()) return from_u8(draft.error);
+    if (!draft.configuration) return {};
+    std::set<int> slots;
+    for (const auto& [source, native] : draft.source_slots) slots.insert(native);
+    return wxString::Format(_L("3MF 耗材草稿 · %u 个实体色 · %u 个叠色"),
+        unsigned(draft.physical_colors), unsigned(slots.size() - draft.physical_colors));
+}
+
+bool ModelGenerationPanel::confirm_external_3mf_filaments(const std::shared_ptr<const External3mfFilamentDraft>& draft)
+{
+    if (!draft || !external_3mf_filaments_current(*draft)) {
+        refresh_external_3mf_filaments();
+        refresh_post_generation_workbench();
+        return false;
+    }
+    if (warn_about_referenced_filaments(draft->affected_slots)) return false;
+    if (draft->configuration) return true;
+    if (!draft->unmatched_material.empty()) {
+        std::set<std::string> names;
+        for (const auto& preset : wxGetApp().preset_bundle->filaments.get_presets()) {
+            const auto* type = preset.config.option<ConfigOptionStrings>("filament_type");
+            if (preset.is_compatible && preset.is_visible && type && !type->values.empty() && !type->values.front().empty())
+                names.insert(type->values.front());
+        }
+        wxArrayString choices;
+        for (const auto& name : names) choices.Add(from_u8(name));
+        if (!choices.empty()) {
+            const auto choice = wxGetSingleChoice(from_u8(draft->error), _L("选择本机兼容材料"), choices, this);
+            if (!choice.empty() && external_3mf_filaments_current(*draft)) {
+                m_external_material_choices[draft->unmatched_material] = into_u8(choice);
+                refresh_external_3mf_filaments();
+                refresh_post_generation_workbench();
+            }
+            return false;
+        }
+    }
+    if (!draft->error.empty()) {
+        RedesignConfirmationOptions options;
+        options.actions = {{wxID_OK, _L("关闭"), true}};
+        show_redesign_confirmation(this, from_u8(draft->error), _L("3MF 耗材草稿"), options);
+    }
+    return false;
+}
+
+bool ModelGenerationPanel::apply_external_3mf_filaments()
+{
+    const auto draft = m_external_filaments;
+    if (!workbench_snapshot().can_edit_project_colors || !confirm_external_3mf_filaments(draft)) return false;
+    auto* plater = wxGetApp().plater();
+    if (!plater) return false;
+    std::string error;
+    m_external_filaments_applying = true;
+    set_project_color_sync_suspended(true);
+    const bool applied = plater->apply_printer_filament_config(*draft->configuration, draft->changes, error);
+    set_project_color_sync_suspended(false);
+    m_external_filaments_applying = false;
+    m_workbench_printer_filament_error = applied ? std::string() : error;
+    if (applied) m_beauty_color_gate_cache.reset();
+    synchronize_workbench_project_palette(false);
+    refresh_post_generation_workbench();
+    return applied;
+}
+
 void ModelGenerationPanel::toggle_printer_filament_trial()
 {
+    if (uses_external_3mf_filaments() && (m_external_filaments_busy ||
+        (m_external_filaments && (m_external_filaments->configuration || !m_external_filaments->error.empty())))) {
+        if (!m_external_filaments_busy) apply_external_3mf_filaments();
+        return;
+    }
     if (m_model_preview && m_model_preview->honor_mix_busy()) return;
     if (m_printer_filament_trial_active && (!m_model_preview || !m_model_preview->honor_mix_pending()))
         exit_printer_filament_trial();
@@ -2348,7 +2522,12 @@ void ModelGenerationPanel::synchronize_workbench_project_palette(bool activate_p
         }
         m_printer_filament_trial_signature = state.signature;
     }
-    if (!changed) return;
+    const auto previous_draft_key = m_external_filament_key;
+    refresh_external_3mf_filaments();
+    if (!changed) {
+        if (previous_draft_key != m_external_filament_key) refresh_post_generation_workbench();
+        return;
+    }
     m_workbench_filament_signature = state.signature;
     m_workbench_project_palette = snapshot.project_palette;
     m_workbench_project_channels = snapshot.project_channels;
@@ -2375,14 +2554,20 @@ void ModelGenerationPanel::refresh_workbench_filament_rows(const PostGenerationW
     if (m_shutdown || !m_workbench_project_colors) return;
     const auto mix = m_model_preview && m_model_preview->honor_mix_pending()
         ? m_model_preview->honor_mix_preview() : nullptr;
-    const bool preview = mix && mix->configuration && !mix->blocked_by_project() &&
+    const auto draft = uses_external_3mf_filaments() ? m_external_filaments : nullptr;
+    const bool external_preview = draft && draft->configuration &&
+        draft->configuration_signature == snapshot.printer_filaments.signature;
+    const bool honor_preview = mix && mix->configuration && !mix->blocked_by_project() &&
         mix->configuration_signature == snapshot.printer_filaments.signature &&
         mix->geometry == m_model_preview->geometry_id() &&
         mix->leaf_revision == m_model_preview->leaf_edit_revision();
-    const auto* bundle = preview ? mix->configuration.get() : wxGetApp().preset_bundle;
+    const bool preview = external_preview || honor_preview;
+    const auto* bundle = external_preview ? draft->configuration.get() :
+        honor_preview ? mix->configuration.get() : wxGetApp().preset_bundle;
     const auto state = preview ? PrinterFilamentConfig::capture(*bundle) : snapshot.printer_filaments;
     const auto signature = state.signature + (preview ? " preview" : " project") +
-        (snapshot.can_edit_project_colors ? " editable" : " locked");
+        (snapshot.can_edit_project_colors ? " editable" : " locked") +
+        (external_preview ? draft->source_hash : std::string());
     if (signature == m_workbench_filament_display_signature) return;
     m_workbench_filament_display_signature = signature;
     const std::string layout = workbench_filament_layout(state, bundle) + (preview ? " preview" : "");
@@ -2648,12 +2833,24 @@ void ModelGenerationPanel::refresh_workbench_filament_rows(const PostGenerationW
         auto* row = find_row(mix.slot, true);
         if (!row) continue;
         const wxString text = wxString::FromUTF8(mix.recipe);
-        const wxString tooltip = text + "\n" + _L("预估叠色；实物色准需打印验证") +
+        wxString source;
+        if (external_preview) {
+            const auto original = std::find_if(draft->source_filaments.begin(), draft->source_filaments.end(),
+                [&](const auto& entry) {
+                    const auto target = draft->source_slots.find(entry.slot);
+                    return target != draft->source_slots.end() && target->second == int(mix.slot);
+                });
+            if (original != draft->source_filaments.end())
+                source = wxString::Format(_L("3MF 源色 %s，预估色 %s"), from_u8(original->color), from_u8(mix.color)) + "\n";
+        }
+        const wxString description = source + text + "\n" + _L("预估叠色，实物色准需打印验证");
+        const wxString tooltip = description +
             "\n" + wxString::FromUTF8(mix.reason);
         update_swatch(row->swatch, row->color, mix.color);
         update_text(row->preset, row->label, text);
         if (row->tooltip != tooltip) {
-            row->swatch->SetToolTip(text + "\n" + _L("预估叠色；实物色准需打印验证"));
+            row->panel->SetToolTip(description);
+            row->swatch->SetToolTip(description);
             row->preset->SetToolTip(tooltip);
             row->tooltip = tooltip;
         }

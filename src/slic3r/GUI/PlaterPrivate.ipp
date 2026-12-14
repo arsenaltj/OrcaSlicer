@@ -305,14 +305,14 @@ struct Plater::priv
     bool import_external_3mf(const fs::path& path);
     bool commit_external_3mf(StagedGeometryFile& prepared, const std::function<bool(int)>& progress,
         wxString* import_error, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr,
-        const HonorSuiteMix* honor_mix = nullptr);
+        const PresetBundle* filaments = nullptr, const std::vector<PrinterFilamentSlotRemap::Change>& changes = {});
     struct ExternalWorkbenchSource;
     static std::unique_ptr<ExternalWorkbenchSource> prepare_external_workbench_source(
         const AI::ModelImportRequest& request, const fs::path& root, const std::vector<std::string>& colors,
-        const Vec2d& position, const std::function<bool()>& canceled);
+        const Vec2d& position, const std::function<bool()>& canceled, const External3mfFilamentDraft* draft = nullptr);
     AI::ModelImportResult commit_external_workbench_source(ExternalWorkbenchSource& prepared,
         const std::function<bool(int)>& progress, UndoRedo::ActionSnapshotIdentity* import_snapshot = nullptr,
-        const HonorSuiteMix* honor_mix = nullptr);
+        const HonorSuiteMix* honor_mix = nullptr, const External3mfFilamentDraft* draft = nullptr);
     bool has_pending_3mf_colors(bool all_plates) const;
     bool resolve_pending_3mf_colors();
     std::vector<size_t> load_model_objects(const ModelObjectPtrs& model_objects, bool allow_negative_z = false, bool split_object = false,

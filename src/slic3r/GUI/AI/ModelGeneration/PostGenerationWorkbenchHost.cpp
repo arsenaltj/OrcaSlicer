@@ -6,6 +6,7 @@
 #include "BeautyWorkbenchTransactionController.hpp"
 #include "ModelPreview3D.hpp"
 #include "slic3r/GUI/AI/Orca/OrcaWorkspaceAdapter.hpp"
+#include "slic3r/GUI/AI/Orca/External3mfFilamentDraft.hpp"
 #include "slic3r/GUI/AI/Orca/WorkbenchPrinterFilaments.hpp"
 #include "slic3r/GUI/AI/Orca/OrcaPrintPaletteSnapshot.hpp"
 #include "ModelGenerationPresentation.hpp"
@@ -709,6 +710,25 @@ bool ModelGenerationPanel::request_workbench_color_matching()
     const auto state = workbench_snapshot();
     if (!state.can_import_for_slicing || (!m_color_matching && !m_workbench_import) ||
         m_model_preview->honor_mix_busy()) return false;
+    std::shared_ptr<const External3mfFilamentDraft> source_filaments;
+    const auto model_sequence = m_sequence;
+    if (state.external_model && m_workbench_import && uses_external_3mf_filaments()) {
+        refresh_external_3mf_filaments();
+        if (m_external_filaments_busy) return true;
+        if (m_external_filaments && (m_external_filaments->configuration || !m_external_filaments->error.empty())) {
+            source_filaments = m_external_filaments;
+            if (!confirm_external_3mf_filaments(source_filaments)) return true;
+            RedesignConfirmationOptions options;
+            options.style = 0;
+            options.dismiss_result = wxID_CANCEL;
+            style_workbench_color_confirmation(options);
+            options.actions = {{wxID_OK, _L("应用耗材草稿并去切片"), true},
+                               {wxID_CANCEL, _L("返回工作台"), false}};
+            if (show_redesign_confirmation(this, external_3mf_filament_status(), _L("应用 3MF 耗材草稿"), options) != wxID_OK ||
+                m_sequence != model_sequence || !external_3mf_filaments_current(*source_filaments))
+                return true;
+        }
+    }
     const auto mix = m_model_preview->honor_mix_pending() ? m_model_preview->honor_mix_preview() : nullptr;
     std::function<bool()> mix_current;
     if (mix) {
@@ -753,7 +773,22 @@ bool ModelGenerationPanel::request_workbench_color_matching()
         request.apply_round_base_preparation = m_model_preview->round_base_preview_enabled() &&
             external_workbench_supports_base(m_external_workbench_model, m_external_workbench_plate);
         m_model_preview->close_workbench_palette_popups();
-        return m_workbench_import([request = std::move(request)](const auto&, WorkbenchImportPrepared prepared) {
+        wxWeakRef<ModelGenerationPanel> weak(this);
+        return m_workbench_import([weak, request = std::move(request), source_filaments, model_sequence](
+            const auto& session, WorkbenchImportPrepared prepared) {
+            if (source_filaments) {
+                const auto current = [weak, source_filaments, model_sequence] {
+                    return weak && weak->m_sequence == model_sequence && weak->external_3mf_filaments_current(*source_filaments);
+                };
+                if (!current()) return false;
+                session->set_external_filaments(source_filaments, current, [weak](bool accepted) {
+                    if (!weak || weak->m_shutdown) return;
+                    weak->set_project_color_sync_suspended(false);
+                    if (accepted) weak->m_beauty_color_gate_cache.reset();
+                    weak->synchronize_workbench_project_palette(false);
+                });
+                weak->set_project_color_sync_suspended(true);
+            }
             prepared(request);
             return true;
         });

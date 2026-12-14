@@ -100,6 +100,7 @@ struct SemanticRegionEvidence;
 struct SecondaryRegionEvidence;
 class Plater;
 class WorkbenchImportSession;
+struct External3mfFilamentDraft;
 struct BeautyRestorePreparation;
 
 class ModelGenerationPanel : public wxPanel
@@ -1052,6 +1053,20 @@ private:
     boost::filesystem::path m_color_intent_path;
     nlohmann::json m_external_workbench_model;
     size_t m_external_workbench_plate {0};
+    Presentation::TaskScope m_external_filament_scope;
+    std::shared_ptr<const External3mfFilamentDraft> m_external_filaments;
+    std::string m_external_filament_key;
+    std::string m_external_material_source;
+    std::map<std::string, std::string> m_external_material_choices;
+    uint64_t m_external_filament_preview_sequence {0};
+    bool m_external_filaments_busy {false};
+    bool m_external_filaments_applying {false};
+    bool uses_external_3mf_filaments() const;
+    void refresh_external_3mf_filaments();
+    bool external_3mf_filaments_current(const External3mfFilamentDraft& draft) const;
+    bool confirm_external_3mf_filaments(const std::shared_ptr<const External3mfFilamentDraft>& draft);
+    bool apply_external_3mf_filaments();
+    wxString external_3mf_filament_status() const;
     WorkbenchChoice* m_workbench_plate_selector {nullptr};
     void refresh_workbench_plate_selector(bool compact);
     bool has_external_workbench_model() const;

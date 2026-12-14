@@ -3,6 +3,7 @@
 #include "AI/Model/ModelFilePath.hpp"
 #include "AI/ModelGeneration/ExternalWorkbenchModel.hpp"
 #include "AI/ModelGeneration/HonorSuiteMix.hpp"
+#include "AI/Orca/External3mfFilamentDraft.hpp"
 #include "External3mfColors.hpp"
 #include "Plater.hpp"
 #include "DiagnosticStageTimer.hpp"

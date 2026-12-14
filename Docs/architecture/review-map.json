@@ -478,6 +478,12 @@
       "detail": "The workbench history transaction owns the source archive and per-plate previews. Detached import applies versioned paint per native instance, groups matching variants, and rebinds plate membership and layer profiles before publication."
     },
     {
+      "id": "external_3mf_filament_draft",
+      "path": "src/slic3r/GUI/AI/Orca/External3mfFilamentDraft.cpp",
+      "needle": "External3mfFilamentDraft stage_external_3mf_filaments(",
+      "detail": "Honor Forge staging matches source material types to installed presets and binds source colors to physical slots or native recipes. The workbench previews the draft and passes the same bindings to the project import transaction."
+    },
+    {
       "id": "external_workbench_handoff",
       "path": "src/slic3r/GUI/PlaterWorkbenchImportAsync.ipp",
       "needle": "bool Plater::import_workbench_model_async(",

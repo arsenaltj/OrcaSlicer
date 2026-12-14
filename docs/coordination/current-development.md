@@ -1,3 +1,13 @@
+# 外部 3MF 六头耗材草稿
+
+**焦点**　工作台外部 3MF 原色与材料同步、六头叠色及原生槽位交接。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-3mf-six-head-filaments-20261214)
+
+**验证**　Windows Release 与 75 项定向 CTest 通过。源样本覆盖 1、5、6、7 色，Honor Forge 刀路测试覆盖实体头和原生叠色组件。
+
+**下一步**　自动启动被执行工具策略拦截。打开隔离实例后检查预览、显式应用、双盘交接和工程保存重开。[验证入口](<D:/TEST/artifacts/external-3mf-six-head-filaments-20261214/evidence/Honor Forge 六头验证.lnk>)
+
+---
+
 # 工作台验证分支同步团队主线
 
 **当前焦点**　PR #120 复核处理日志误删和两处 GL 恢复遮罩。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#pr120-review-fixes)

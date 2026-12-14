@@ -31,6 +31,13 @@ boost::filesystem::path external_workbench_path(const boost::filesystem::path& r
 
 bool external_workbench_model(const nlohmann::json& document);
 bool external_workbench_is_3mf(const nlohmann::json& document);
+struct External3mfSourceFilament {
+    int slot; // Zero-based native source slot.
+    std::string color;
+    std::string material;
+};
+std::vector<External3mfSourceFilament> external_workbench_source_filaments(const nlohmann::json& document,
+    const boost::filesystem::path& root, const std::function<bool()>& canceled);
 bool external_workbench_has_texture(const nlohmann::json& document, size_t plate);
 bool external_workbench_supports_base(const nlohmann::json& document, size_t plate);
 size_t external_workbench_plate(const nlohmann::json& document, const boost::filesystem::path& root,
@@ -45,7 +52,8 @@ void bind_external_workbench_paint(nlohmann::json& plate, const std::string& sou
 std::set<const ModelObject*> apply_external_workbench_edits(Model& model, const nlohmann::json& document,
     const boost::filesystem::path& root, const std::vector<std::string>& filament_colors,
     const std::function<bool()>& canceled, const std::vector<PlateData*>& plates = {},
-    std::optional<size_t> base_plate = {}, const AI::ModelMatchedColors* selected_match = nullptr);
+    std::optional<size_t> base_plate = {}, const AI::ModelMatchedColors* selected_match = nullptr,
+    const std::map<int, int>* source_slots = nullptr);
 void apply_external_workbench_base(Model& model, const nlohmann::json& document,
     size_t plate, const std::vector<PlateData*>& plates, const std::function<bool()>& canceled = {});
 
