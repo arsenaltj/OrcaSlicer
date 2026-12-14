@@ -37,8 +37,10 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
             self.assertNotIn("BRANCHING_RULE_EDIT_SENTINEL", api.build_geometry_reference_prompt("gear with tree engraving", "realistic"))
             self.assertNotIn("BRANCHING_RULE_EDIT_SENTINEL", api.build_geometry_reference_prompt("rabbit", "realistic"))
 
-    def test_face_base_color_reaches_new_realistic_image_requests(self):
-        base_color = rules.PORTRAIT_RULES["face_base_color"]
+    def test_whole_portrait_base_color_reaches_new_realistic_image_requests(self):
+        general_lighting = rules.COMMON_RULES["print_color_lighting"]
+        base_color = rules.PORTRAIT_RULES["material_base_color"].format(
+            general_lighting=general_lighting.strip())
         source_lighting = rules.PORTRAIT_RULES["source_lighting"]
         cases = (
             ("adult portrait", "realistic", True),
@@ -64,12 +66,34 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
                         prompt = edit.call_args.args[1]
                         self.assertEqual(prompt.count(base_color), int(applies))
                         self.assertNotIn(source_lighting, prompt)
+                        if applies:
+                            self.assertNotIn(general_lighting, prompt)
+                            self.assertIn("entire visible subject", prompt)
+                            self.assertIn("jawline, chin and neck", prompt)
+                            self.assertIn("clothing, collars", prompt)
+                            self.assertIn("stubble and glasses", prompt)
+                            self.assertIn("under the chin", prompt)
+                            self.assertNotIn(rules.PORTRAIT_RULES["surface_lighting"], prompt)
+                            self.assertNotIn(rules.MATERIAL_RULES["legacy_preview_colors"], prompt)
+                            self.assertNotIn(rules.COMMON_RULES["legacy_geometry_lighting"], prompt)
 
         existing_view = api.build_geometry_reference_prompt(
             "adult portrait", "realistic", apply_print_color_lighting=False)
         self.assertIn(source_lighting, existing_view)
         self.assertNotIn(base_color, existing_view)
         self.assertNotIn(base_color, api.build_text_geometry_reference_prompt("adult portrait", "realistic"))
+
+    def test_existing_or_generated_references_keep_the_original_lighting(self):
+        for prompt in (
+            api.build_geometry_reference_prompt("portrait", "realistic", source_is_upload=False),
+            api.build_geometry_reference_prompt("portrait", "realistic", apply_print_color_lighting=False),
+            api.build_geometry_reference_prompt("portrait", "portrait_sketch"),
+            api.build_text_geometry_reference_prompt("portrait", "realistic"),
+        ):
+            with self.subTest(prompt=prompt[:80]):
+                self.assertIn(rules.PORTRAIT_RULES["surface_lighting"], prompt)
+                self.assertIn(rules.MATERIAL_RULES["unrestricted_creation"], prompt)
+                self.assertNotIn(rules.MATERIAL_RULES["intrinsic_colors"], prompt)
 
     def test_layers_identify_the_actual_style_support_material_and_text_entry(self):
         layers = api.build_geometry_reference_prompt_layers("logo badge", "ink_relief")
@@ -81,10 +105,10 @@ class ImagePreprocessingPromptTests(unittest.TestCase):
         matte = api.build_geometry_reference_prompt_layers("glass vase", "realistic", preprocessing_options={"material_proxy": True})
         self.assertEqual(next(layer["rule"] for layer in matte if layer["id"] == "material.reference"), "MATERIAL_RULES.matte_proxy")
         self.assertNotIn(rules.COMMON_RULES["print_color_lighting"], "".join(layer["text"] for layer in matte))
-        self.assertNotIn(rules.PORTRAIT_RULES["face_base_color"], "".join(layer["text"] for layer in matte))
+        self.assertNotIn("portrait.material_base_color", [layer["id"] for layer in matte])
 
     def test_layer_composition_covers_routes_aliases_custom_and_portrait_crop(self):
-        lighting_rule = rules.COMMON_RULES["print_color_lighting"]
+        lighting_rule = rules.COMMON_RULES["print_color_lighting"].strip()
         for subject in ("adult portrait", "rabbit", "castle", "umbrella", "bonsai", "logo", "scene", "smoke", "unspecified subject"):
             for style in (*api.STYLE_PROFILES, "custom"):
                 with self.subTest(subject=subject, style=style):

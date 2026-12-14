@@ -209,9 +209,11 @@ PORTRAIT_RULES = {'display_base': 'Portrait base policy: every generated portrai
             'age cues, characteristic creases, moles, freckles and deliberate makeup. Do not smooth away '
             'the eyelid rim, nostril boundary, lip edge or the individual shape of the mouth. Keep lips, '
             'eyebrows, irises, sclera, hairline and clothing boundaries distinct at the intended '
-            'reference-image scale without enlarging or outlining them. Use neutral white-balanced, broad '
-            'diffuse illumination: enough gentle shading to read facial planes, with no colored rim light, '
-            'hard cast shadow across the face, oily highlight or beauty-filter whitening. Keep the '
+            'reference-image scale without enlarging or outlining them. ',
+ 'surface_lighting': 'Use neutral white-balanced, broad diffuse illumination: enough gentle shading to '
+                     'read facial planes, with no colored rim light, hard cast shadow across the face, '
+                     'oily highlight or beauty-filter whitening. ',
+ 'complexion': 'Keep the '
             "person's natural skin hue consistent across face, ears, neck and visible hands, including "
             'shaded areas; preserve natural local variation rather than making skin one flat swatch. '
             'Lighting darkness must not be interpreted as a different skin material, painted dirt, a deep '
@@ -225,15 +227,20 @@ PORTRAIT_RULES = {'display_base': 'Portrait base policy: every generated portrai
                     'freckles, lip color, makeup, clothing patterns, and gentle three-dimensional '
                     'shading. Preserve soft, even lighting when these artifacts are absent. Honor '
                     'explicitly requested lighting or intentional color. ',
- 'face_base_color': ' For a reference showing one human portrait or bust with a clearly visible face, use the '
-                    'following base-color treatment for exposed facial skin. Apply the general lighting rule to all '
-                    'other subjects and surfaces. Remove visible lighting-only color changes on skin, including cast '
-                    'shadows, glare, and color casts, using the base skin color from a clearly unaffected area of the '
-                    "same person's skin. Keep true local variation, the depth of the original skin tone, freckles, "
-                    'moles, makeup, brows, beard, and the edges of eyes, lips, hair, and glasses. Keep the source color '
-                    'where a reliable skin-color reference is unavailable or the difference could be an actual feature, '
-                    'including around glasses, stubble, or beard edges. Keep the shape readable through the original '
-                    'contours, facial structure, and occlusion. Honor explicitly requested lighting and intentional color. ',
+ 'material_base_color': '\nChoose exactly one lighting treatment from the uploaded image. '
+                        'If it is NOT a single portrait or bust with a clearly visible human face, '
+                        'use this treatment only: {general_lighting}\n'
+                        'For a single clear human portrait or bust, return an unlit material base-color (albedo) '
+                        'geometry reference for the entire visible subject. Sample unaffected skin of this person '
+                        'and carry its true complexion across forehead, temples, cheeks, nose, ears, jawline, chin '
+                        'and neck wherever the skin is naturally the same. Remove illumination from both sides of '
+                        'the face, under glasses, under the chin and inside the ears. Leave no painted highlight, '
+                        'shadow band, reflected tint or ambient occlusion in the skin color. Keep the original '
+                        'silhouette, facial planes, wrinkles and folds readable through shape and contours. '
+                        'Keep real complexion differences, freckles, moles, eyebrows, eyes, nostrils, lips, '
+                        'makeup, beard, stubble and glasses distinct. Keep hair, clothing, collars and accessories '
+                        'in their own intrinsic colors. Preserve uncertain marks and colors when no reliable '
+                        'same-material reference exists. Honor explicitly requested lighting and color. ',
  'source_crop': 'Apply these source-dependent framing rules: if the complete person, animal, or object is '
                 'visible, preserve the complete head-to-toe or whole-object form and its existing pose. If '
                 'a person is cropped before the knees or only the upper body is visible, create a '
@@ -344,6 +351,9 @@ MATERIAL_RULES = {'legacy_preview_colors': 'Use coherent natural colors that fit
  'nonportrait_natural': 'Preserve natural colors, continuous gradients, texture and material detail. There '
                         'is no printer color palette or color-count limit. Do not quantize, posterize or '
                         'flatten colors. ',
+ 'intrinsic_colors': ' Preserve natural colors, continuous gradients inherent to the material, texture, '
+                     'markings and patterns. Keep real boundaries and openings. There is no printer color '
+                     'palette or color-count limit. Do not quantize or posterize. ',
  'unrestricted_creation': ' Preserve natural colors, continuous gradients, texture, subtle skin tones and '
                           'material detail. There is no printer color palette or color-count limit. Do not '
                           'quantize, posterize, flatten colors, or impose solid-color regions for '

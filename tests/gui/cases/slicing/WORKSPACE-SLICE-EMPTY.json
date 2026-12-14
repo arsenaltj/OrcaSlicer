@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "WORKSPACE-SLICE-EMPTY",
+  "title": "空切片工程释放画布区域",
+  "source": {
+    "path": "Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210",
+    "label": "WORKSPACE-TABS 切片入口验收"
+  },
+  "fixture": "clean-creation-profile-v1",
+  "steps": [
+    {
+      "action": "workspace_slice.empty_start",
+      "expect": [
+        "workspace_slice.empty_clean"
+      ]
+    },
+    {
+      "action": "workspace_slice.empty_again",
+      "expect": [
+        "workspace_slice.empty_after_delete"
+      ]
+    }
+  ],
+  "execution": "supervised",
+  "profile": "offline"
+}

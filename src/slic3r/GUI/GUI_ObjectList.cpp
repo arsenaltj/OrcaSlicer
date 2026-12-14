@@ -155,17 +155,28 @@ static void take_snapshot(const std::string& snapshot_name)
 
 class wxRenderer : public wxDelegateRendererNative
 {
+    static bool uses_workbench_theme(const wxWindow* window)
+    {
+        for (auto* parent = window; parent; parent = parent->GetParent()) {
+            if (dynamic_cast<const ObjectList*>(parent)) return parent->GetName() == "ai_content_color";
+            if (parent->IsTopLevel()) break;
+        }
+        return false;
+    }
+
 public:
     wxRenderer() : wxDelegateRendererNative(wxRendererNative::Get()) {}
     virtual void DrawItemSelectionRect(wxWindow *win, wxDC& dc, const wxRect& rect, int flags = 0) override
     {   // ORCA draw selection background to improve consistency between platforms
-        dc.SetBrush(StateColor::darkModeColorFor(wxColour("#BFE1DE")));
+        const bool themed = uses_workbench_theme(win);
+        if (themed) dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(themed ? wxColour(82, 68, 43) : StateColor::darkModeColorFor(wxColour("#BFE1DE")));
         dc.DrawRectangle(rect);
         //GetGeneric().DrawItemSelectionRect(win, dc, rect, flags);
     }
     virtual void DrawFocusRect(        wxWindow *win, wxDC& dc, const wxRect& rect, int flags = 0) override
     {   // ORCA draw focus rectangle to improve consistency between platforms
-        dc.SetPen(  StateColor::darkModeColorFor(wxColour("#009688")));
+        dc.SetPen(uses_workbench_theme(win) ? wxColour(255, 196, 60) : StateColor::darkModeColorFor(wxColour("#009688")));
         dc.DrawRectangle(rect);
     }
     virtual void DrawTreeItemButton(   wxWindow *win, wxDC& dc, const wxRect& rect, int flags = 0) override
@@ -193,7 +204,9 @@ public:
     ) override
     {   // ORCA draw custom text to improve consistency between platforms
         //dc.SetFont(win->GetFont()); Without SetFont it pulls font from window
-        dc.SetTextForeground(StateColor::darkModeColorFor(wxColour("#262E30"))); // use same color for selected / non-selected
+        const bool themed = uses_workbench_theme(win);
+        dc.SetTextForeground(themed ? ((flags & wxCONTROL_DISABLED) ? wxColour(147, 147, 153) : wxColour(230, 230, 233))
+                                    : StateColor::darkModeColorFor(wxColour("#262E30")));
         dc.DrawText(text,wxPoint(rect.x, rect.y));
     }
 };

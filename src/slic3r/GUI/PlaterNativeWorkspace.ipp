@@ -1,4 +1,44 @@
 // Native workspace setup, appearance and slice cancellation.
+wxWindow* Sidebar::process_controls() const { return p->process_controls; }
+
+void Sidebar::use_workbench_process_layout(bool mounted)
+{
+    auto* sizer = p->process_controls->GetSizer();
+    auto* objects = sizer->GetItem(p->sizer_params);
+    if (mounted) {
+        if (!p->native_object_list_min_size) p->native_object_list_min_size = p->m_object_list->GetMinSize();
+        p->m_object_list->SetMinSize(wxSize(-1, p->m_object_list->FromDIP(92)));
+        // The outer workbench scrolls the process page. Keep the independently
+        // scrollable tree from growing in proportion to a long process category.
+        objects->SetProportion(0);
+    } else if (p->native_object_list_min_size) {
+        p->m_object_list->SetMinSize(*p->native_object_list_min_size);
+        p->native_object_list_min_size.reset();
+        objects->SetProportion(2);
+    }
+    p->process_controls->InvalidateBestSize();
+    p->process_controls->Layout();
+}
+
+void Sidebar::dismiss_object_search()
+{
+    if (p->dia && p->dia->IsShown()) p->dia->Die();
+}
+
+bool Sidebar::show_object_list(bool show) const
+{
+    p->m_search_bar->Show(show);
+    if (!p->m_object_list->Show(show))
+        return false;
+    if (!show)
+        p->object_layers->Show(false);
+    else
+        p->m_object_list->part_selection_changed();
+    p->process_controls->Layout();
+    p->scrolled->Layout();
+    return true;
+}
+
 void Plater::priv::schedule_auto_reslice_if_needed()
 {
     if (smart_slicing_host && smart_slicing_host->workbench_active()) return;

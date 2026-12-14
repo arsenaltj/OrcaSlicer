@@ -1,3 +1,17 @@
+# 工作台验证分支同步团队主线
+
+**主线**　`task/workbench-ai-color-mixing`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-sync-mainline-20261214)
+
+**本轮**　接入 `c233670002` 的配色区域和切片交接修复，保留 1.0.0.7 的工作台浮窗和日志功能。
+
+**未结**　浮窗各档 DPI 的人工验收与隔夜报错沿各自问题记录。
+
+**下一步**　核对合并版的 Windows 运行结果。 [验证记录](/D:/TEST/artifacts/workbench-sync-mainline-20261214/evidence/verification.md)
+
+**计划变更**　记录合并来源和双方重叠的行为。
+
+---
+
 # Honor Forge Studio 1.0.0.7 本地验证
 
 **主线**　`task/workbench-ai-color-mixing`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#honor-forge-1-0-0-7-validation)
@@ -23,6 +37,30 @@
 **下一步**　用本地候选按现场条件复测长时间待机。
 
 **计划变更**　新增日志目录设置、启动覆盖和原生文件写入故障恢复。
+
+---
+
+# WORKSPACE-TABS｜单盘切片与工作台交接
+
+**焦点**　`PR111-002` 本地修复通过 Windows Release、22 项定向测试和层高及剖切实窗复验。智能与原生双向重切主流程通过。 [复验报告](../../.tmp/dev/evidence/pr111-native-tools-fix-20261212/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#pr111-native-tool-exit-20261212)
+
+**返回点**　`SLICE-03` 的独立对象场景通过。共享实例 Z 同步与刀路失效已在 [OrcaSlicer 2.5.3 原版实窗](../../.tmp/dev/evidence/orca-253-shared-instance-20261212/index.html) 复现。原生导出后立即切回智能的组合、`PR111-003`、目标笔记本及跨屏 DPI、团队基线 CMake 问题保留在各自记录。
+
+**下一步**　按用户决定沿用 Orca 原生的共享实例 Z 同步。将 `PR111-002` 修复提交到原 PR #111。
+
+---
+
+# SOURCE-SUPPORT-EXECUTION｜实体槽与叠色执行域（2026-12-11）
+
+当前PR114兼容fix1：001同R114-V1-SUPPORT-001恢复v1 support目的及原逻辑ID双selector；002统一整数版本门禁，浮点2.0拒，ordinary缺字段不晋级。最新integration57ee已正式merge8656ab1，双方GUI/source事项保留。14/155/296/51主机检查通过；完整配置helper TU编译过而链接仍缺原38符号未执行。新source制品和新增v1公开CABI链待独立review/QA后构建验证；旧82e的145/6slice与61f九库资格仅限旧source/字节，不冒新源码已制造成功。
+
+R-SDK-SOURCE-READBACK-DOMAIN-003 fix1：r4真实slice在Native回读后失败；统计和预览move已是logical filament域，SDK二次按tool逆映是源缺陷。统一生产helper保逻辑ID，严核direct/已验证物理闭包/唯一绑定/CoreRouting双向一致，实际G-code物理T不变。旧001/002及r4失败保留；主机helper、原125/296与新SDK制品/目标制造分列，待独立review→QA→新source构建/审批/运行。
+
+R-SDK-SUPPORT-INHERIT-002 round1：v2完整supportRoutes两字段各自可null/current（Native0），direct ID0仍Native1；完整库存仍要求显式对象，旧原域/v1门禁保留。prepare/配置/plan指纹与actual evidence绑定相同routes。主机生产helper与Native选项验证、完整装配链接及实际SDK/runtime分别记录，待独立review→QA。
+
+关联 task-20261211-source-support-execution-palette，自63712ce保原3MF逻辑/paint/配方，按桌面六实体与虚拟混色分别计数；v2保全部确认实体库存，显式supportRoutes，原3direct+2mixed可执行为6direct+2mixed。[协议](../mobile-slicing/SOURCE-MATERIAL-PLAN-v1.md)。主机生产函数与定向TU验证、完整SDK构建/实际C ABI切片/目标设备分列；独立review→QA→冻结后协调者正式构建，尚无原件制造通过结论。
+
+同R-SDK-SOURCE-SELECTOR-DOMAIN-001初次检视round0后，round1补统一九selector全作用域与真实MMU paint原材料域检查；仅全局支撑允许显式v2替换，descriptor只提示待确认不授制造许可。主机边界/编译与完整runtime继续分列，待原review复检后才QA/build。
 
 ---
 
@@ -268,12 +306,23 @@
 
 ---
 
+# 工作台原生切片三处控件接入（2026-12-09）
+
+**主线**　[原生控件可行性与拟验收范围](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-native-controls-20261209)。
+**本轮**　24 项 Windows 用例通过，16 双槽回读、19 热切 DPI、21 同一工程往返和正常关闭均已补验。最终 Release 同步到 `.tmp/dev/run`，系统缩放已恢复 200%。[逐项证据](../../.tmp/dev/evidence/workbench-native-controls-20261209/index.html)。
+**未结**　本轮计划用例已结清。高级创作审查沿原记录跟踪。
+**下一步**　以完成验收的 Windows Release 运行树为交接版本。
+**计划变更**　主计划记录最终构建、实窗及集成检查。
+
+---
+
 # UX/ADVANCED-MULTIVIEW-20261107｜智能与高级创作 PR #104（2026-12-08）
 
 **主线**　[同步、验证和审查状态](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#creation-input-pr-104-20261208)。
 **本轮**　`PR105-001` 已修复并通过 Windows 实窗验收。旧主图在重开历史、新尝试及停止后均可见，3D 计划引用原版本。C++ 125 项、Sidecar 118 项通过。[验收证据](../../.tmp/dev/evidence/pr105-pure-text-fix-20261209/index.html)。
-**未结**　当前修复候选待提交，其他原审查条目继续按主计划跟踪。
-**下一步**　需要提交时复核当前工作区差异及验收版本。
+**未结**　`PR105-002` 和 `PR105-003` 沿原处置跟踪。
+**下一步**　使用本地 `.tmp/dev/run` 运行已合入版本。
+**计划变更**　PR #107 已合入。Windows Release 运行树已更新到远端集成 `7cca436b80`，启动和 Python 环境检查通过。[构建记录](../../.tmp/dev/logs/20261209-113507-303/result.json)。
 
 ---
 

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "WORKSPACE-SLICE-NAV-DPI",
+  "title": "切片导航和保存入口适配窗口尺寸",
+  "source": {
+    "path": "Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workspace-tabs-export-menu-20261210",
+    "label": "WORKSPACE-TABS 切片入口验收"
+  },
+  "fixture": "clean-creation-profile-v1",
+  "steps": [
+    {
+      "action": "workspace_slice.switch_and_resize",
+      "expect": [
+        "workspace_slice.nav_dpi_ready"
+      ]
+    }
+  ],
+  "execution": "supervised",
+  "profile": "offline"
+}

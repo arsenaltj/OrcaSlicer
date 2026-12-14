@@ -238,6 +238,10 @@ public:
             m_swatches[i]->SetMaxSize(wxSize(FromDIP(128), FromDIP(34)));
             m_swatches[i]->SetName("ai_content_color");
             m_locks[i] = new wxCheckBox(this, wxID_ANY, _L("保留"));
+            m_locks[i]->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& event) {
+                if (on_locks_changed) on_locks_changed();
+                event.Skip();
+            });
             col->Add(m_swatches[i], 0, wxALIGN_LEFT);
             col->Add(m_locks[i], 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(3));
             swatches->Add(col, 0, wxRIGHT, FromDIP(8));
@@ -1061,6 +1065,7 @@ public:
     std::function<void(bool)> on_semantic_mode;
     std::function<void()> on_semantic_cancel;
     std::function<void()> on_changed;
+    std::function<void()> on_locks_changed;
     std::function<void()> on_region_changed;
     std::function<void()> on_project_colors_changed;
     std::function<void(size_t)> on_project_color_edit;

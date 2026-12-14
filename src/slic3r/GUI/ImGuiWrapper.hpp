@@ -414,7 +414,7 @@ public:
 
     //BBS
     static void on_change_color_mode(bool is_dark);
-    static void push_toolbar_style(const float scale);
+    static void push_toolbar_style(const float scale, std::optional<bool> dark_mode = std::nullopt);
     static void pop_toolbar_style();
     static void push_menu_style(const float scale);
     static void pop_menu_style();

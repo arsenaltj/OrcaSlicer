@@ -67,7 +67,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                         if (session->cancelled() || !ui_guard->current()) return false;
                         if (percent < 99) return true;
                         if (!session->advance(WorkbenchImportPhase::Committing)) return false;
-                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot));
+                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot, session));
                         if (progress) progress(WorkbenchImportPhase::Committing, {});
                         return session->valid();
                     }, import_snapshot.get(), honor_mix.get());
@@ -346,7 +346,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                     const auto started = std::chrono::steady_clock::now();
                     try {
                         auto import_snapshot = std::make_shared<UndoRedo::ActionSnapshotIdentity>();
-                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot));
+                        session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot, session));
                         if (ui_guard->window()->commit_local_print_model(*prepared->model->objects.front(),
                                 prepared->bundle.get(), index, prepared->result.error, import_snapshot.get(), honor_mix.get()))
                             prepared->result.outcome = AI::ModelImportOutcome::Imported;

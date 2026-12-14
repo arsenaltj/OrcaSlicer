@@ -48,7 +48,10 @@ class FixtureTests(unittest.TestCase):
 class PilotCaseTests(unittest.TestCase):
     def test_pilot_cases_match_executable_action_and_assertion_sets(self):
         cases = qa.load_catalog()
-        self.assertTrue(all(pilot_actions.supports(case) for case in cases.values()))
+        supervised = {name for name, case in cases.items() if case.get("execution") == "supervised"}
+        self.assertEqual(supervised, {f"WORKSPACE-SLICE-{name}" for name in (
+            "DIRECT-GCODE", "EMPTY", "GCODE-PLATES", "GCODE-RETRY", "NAV-DPI", "PRINT-EXPORT", "PROJECT-SAVE")})
+        self.assertTrue(all(pilot_actions.supports(case) for name, case in cases.items() if name not in supervised))
         case = cases["CRE-MODE-SWITCH-EXIT"]
         case["steps"][0]["expect"]["workbench.active_model_matches_fixture"] = "unexpected extra assertion"
         self.assertFalse(pilot_actions.supports(case))

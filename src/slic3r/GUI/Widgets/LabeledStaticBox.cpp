@@ -175,14 +175,17 @@ void LabeledStaticBox::PickDC(wxDC& dc)
 
 void LabeledStaticBox::DrawBorderAndLabel(wxDC& dc)
 {
-    // fill full background
-    dc.SetBackground(wxBrush(background_color.colorForStates(0)));
+    // The workbench theme lease supplies the wx colours of mounted controls.
+    const bool workbench = GetName() == "ai_content_color";
+    const wxColour surface = workbench ? GetBackgroundColour() : background_color.colorForStates(0);
+    dc.SetBackground(wxBrush(surface));
     dc.Clear();
 
     wxSize wSz = GetSize();
 
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
-    dc.SetPen(wxPen(border_color.colorForStates(state_handler.states()), m_border_width, wxPENSTYLE_SOLID));
+    const wxColour border = workbench ? surface.ChangeLightness(120) : border_color.colorForStates(state_handler.states());
+    dc.SetPen(wxPen(border, m_border_width, wxPENSTYLE_SOLID));
     dc.DrawRoundedRectangle( // Border
         std::max(0, m_pos.x),
         std::max(0, m_pos.y) + m_label_height * .5,
@@ -194,10 +197,10 @@ void LabeledStaticBox::DrawBorderAndLabel(wxDC& dc)
     if (!m_label.IsEmpty()) {
         dc.SetFont(m_font);
         dc.SetPen(*wxTRANSPARENT_PEN);
-        dc.SetBrush(wxBrush(background_color.colorForStates(0)));
+        dc.SetBrush(wxBrush(surface));
         dc.DrawRectangle(wxRect(7 * m_scale,0 , m_label_width + 7 * m_scale, m_label_height)); // text background
         // NEEDFIX if text lenght > client size 
-        dc.SetTextForeground(text_color.colorForStates(state_handler.states()));
+        dc.SetTextForeground(workbench ? GetForegroundColour() : text_color.colorForStates(state_handler.states()));
         dc.DrawText(m_label, wxPoint(10 * m_scale, 0));
     }
 }

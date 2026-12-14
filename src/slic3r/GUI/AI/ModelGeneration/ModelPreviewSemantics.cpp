@@ -1,4 +1,5 @@
 #include "ModelPreview3D.hpp"
+#include "WorkbenchRegionColors.hpp"
 #include "BeautyColorPaint.hpp"
 #include "BeautySurfacePaint.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -10,6 +11,89 @@
 #include <wx/stdpaths.h>
 
 namespace Slic3r::GUI {
+void ModelPreview3D::PreparedModel::prepare_region_colors(const std::function<bool()>& stopped)
+{
+    region_colors.reset();
+    if (!native_portrait_partition || !automatic_color_units || !direct_original_source ||
+        !has_source_appearance || baked_surface_paint || color_trial || history_colors ||
+        printer_filament_restore || color_blocks || shape_details || !face_color_overrides.empty() ||
+        !saved_semantic_faces.empty() || !saved_semantic_subfaces.empty() || !leaf_edits.empty()) return;
+    const auto& partition = *native_portrait_partition;
+    const auto count = PreviewPalette::default_ai_palette_colors;
+    if (partition.geometry_id != geometry_id || partition.painted.indices.size() != triangles ||
+        triangles > 1100000 || (stopped && stopped())) return;
+
+    const auto start = std::chrono::steady_clock::now();
+    try {
+        const auto reduction = NativePortrait::reduce_workbench_automatic_palette(partition, count);
+        std::vector<PreviewPalette::Color> centers;
+        for (size_t cluster : reduction.group_cluster_ids) {
+            const auto& rgb = partition.painted.cluster_colors.at(cluster);
+            centers.push_back({rgb[0]/255.f, rgb[1]/255.f, rgb[2]/255.f});
+        }
+        auto result = PreviewPalette::ColorRegions::prepare(partition.painted, *automatic_color_units,
+            centers, [this](size_t face) { return direct_original_source->has_exact_binding(face); }, stopped);
+        if (model_prepare_timing_enabled())
+            BOOST_LOG_TRIVIAL(info) << "AI automatic region cleanup: faces=" << triangles
+                << ", changed=" << result.changes.size() << ", elapsed_ms="
+                << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        if (!result.changes.empty())
+            region_colors = std::make_shared<WorkbenchRegionColors>(
+                WorkbenchRegionColors{partition.partition_digest, std::move(result)});
+    } catch (const std::exception& error) {
+        // This optional refinement must never prevent loading the original palette.
+        if (!stopped || !stopped())
+            BOOST_LOG_TRIVIAL(warning) << "AI automatic region cleanup skipped: " << error.what();
+    }
+}
+
+bool ModelPreview3D::region_colors_active() const
+{
+    return m_region_color_model && m_region_colors && m_native_portrait_partition &&
+        m_region_colors->partition_digest == m_native_portrait_partition->partition_digest &&
+        !has_native_portrait_partition_conflict() && !m_color_blocks && !m_semantic_ready &&
+        !m_honor_mix && !m_baked_surface_paint && m_color_trial_enabled;
+}
+
+// Locks and the pre-printer source can change without a new palette.
+// Reuse the prepared corrections and invalidate consumers only when the
+// overlay enters or leaves the displayed and exported surface.
+void ModelPreview3D::refresh_region_color_inputs()
+{
+    if (!m_region_colors) return;
+    const bool was_active = region_colors_active();
+    refresh_region_colors();
+    if (was_active == region_colors_active()) return;
+    ++m_color_trial_revision;
+    m_round_base_material_color.reset();
+    if (m_canvas) m_canvas->Refresh(false);
+    if (m_color_trial_changed) m_color_trial_changed(m_trial_palette.size());
+}
+
+void ModelPreview3D::refresh_region_colors()
+{
+    m_region_color_model.reset();
+    if (!m_region_colors || !m_semantic_source || !m_native_portrait_partition ||
+        !m_color_trial || !m_color_trial_enabled || !m_canvas || !m_context) return;
+    const auto trial = m_color_trial->state();
+    const auto* original = m_printer_filament_restore && m_printer_filament_restore->geometry_id == m_geometry_id
+        ? &m_printer_filament_restore->color_trial : nullptr;
+    if (!m_region_colors->matches(trial, original) || !m_canvas->SetCurrent(*m_context)) return;
+    try {
+        FaceColorOverrides colors;
+        colors.reserve(m_region_colors->corrections.changes.size());
+        m_region_colors->for_each(trial, [&](size_t face, const auto& color, auto) {
+            colors.emplace_back(face, color);
+        });
+        auto overlay = std::make_unique<GLModel>();
+        overlay->init_from(ModelPreviewGeometry::manual_color_geometry(
+            m_semantic_source->mesh, m_manual_corner_normals, colors));
+        m_region_color_model = std::move(overlay);
+    } catch (const std::exception& error) {
+        BOOST_LOG_TRIVIAL(warning) << "AI automatic region preview skipped: " << error.what();
+    }
+}
+
 void ModelPreview3D::clear_honor_mix()
 {
     m_honor_mix_tasks.cancel();
@@ -609,6 +693,12 @@ ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palett
         }
         result.faces.push_back(map_source(color));
     }
+    // Same source slots as the sparse preview. Keep the physical channel
+    // identity even for duplicate filament colors. Explicit edits win below.
+    if (region_colors_active())
+        m_region_colors->for_each(trial, [&](size_t face, const auto& color, auto slot) {
+            result.faces.at(face) = {color, slot};
+        });
     for (const auto& item : import_face_color_overrides(true)) {
         if (item.first >= result.faces.size()) {
             result.faces.clear();
@@ -660,6 +750,10 @@ ModelPreview3D::FaceColorOverrides ModelPreview3D::printer_filament_export_faces
         return result;
     }
     if (trial.source != 1 || !project_matching_valid()) return result;
+    if (region_colors_active())
+        m_region_colors->for_each(trial, [&](size_t face, const auto& color, auto) {
+            result.emplace_back(face, color);
+        });
     const auto& mesh = m_semantic_source ? m_semantic_source->mesh :
         m_region_editor->ready() ? m_region_editor->mesh() : m_pending_mesh;
     const auto& vertex = m_semantic_source ? m_semantic_source->vertex_colors :

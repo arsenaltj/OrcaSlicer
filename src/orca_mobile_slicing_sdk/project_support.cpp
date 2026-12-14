@@ -4,6 +4,7 @@
 #include "parameter_tokens.hpp"
 #include "typed_config_restore.hpp"
 #include "parameter_contract.hpp"
+#include "material_selector_domain.hpp"
 #include "textured_source_contract.hpp"
 #include "geometry_tools_support.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -559,7 +560,7 @@ void validate_material_assignments(const LoadedProject& project)
     // PrintObject/PrintRegion normalize invalid selectors to material 1. Reject
     // raw global/object/part/range values before Print::apply can hide them.
     const auto validateRoutes=[slots](const DynamicPrintConfig& config,const std::string& scope,bool baseExplicitlyRemapped=false) {
-        for(const char* key:{"extruder","support_filament","support_interface_filament","sparse_infill_filament_id","internal_solid_filament_id","top_surface_filament_id","bottom_surface_filament_id","outer_wall_filament_id","inner_wall_filament_id"}) {
+        for(const char* key:detail::material_selector_keys) {
             if(baseExplicitlyRemapped && std::string_view(key)=="extruder") continue;
             const auto* raw=config.option(key);if(!raw) continue;
             const auto* selector=dynamic_cast<const ConfigOptionInt*>(raw);

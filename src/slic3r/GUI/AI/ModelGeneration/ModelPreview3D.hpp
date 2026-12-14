@@ -91,6 +91,7 @@
 
 namespace Slic3r::GUI {
 struct BeautyPaintGeometry;
+struct WorkbenchRegionColors;
 
 class ModelPreview3D final : public wxPanel
 {
@@ -223,6 +224,7 @@ public:
             return m_printer_filament_restore && m_printer_filament_restore->geometry_id == m_geometry_id
                 ? &m_printer_filament_restore->color_trial : nullptr;
         };
+        m_color_trial->on_locks_changed = [this] { refresh_region_color_inputs(); };
         m_color_trial->on_changed = [this] {
             ++m_color_trial_revision;
             m_round_base_material_color.reset();
@@ -243,6 +245,7 @@ public:
                 m_color_trial->set_semantic_mode(false);
                 m_color_trial->set_semantic_status(_L("已使用原生 AI 配色区域；语义只在自动划区时作为选区标签。"), false);
             }
+            refresh_region_colors();
             m_canvas->Refresh(false);
             if (m_color_trial_changed) m_color_trial_changed(m_trial_palette.size());
             BOOST_LOG_TRIVIAL(info) << "AI color trial toggled: enabled=" << m_color_trial_enabled
@@ -578,6 +581,8 @@ public:
                 if (stopped()) throw std::runtime_error("模型预览准备已取消。");
             };
             check_canceled();
+            prepare_region_colors(stopped);
+            check_canceled();
             // Build a complete payload locally. A cancellation or exception must
             // never expose a partially prepared texture/geometry set to the GUI.
             if (has_source_appearance && !face_color_overrides.empty())
@@ -696,6 +701,8 @@ public:
         std::string original_appearance_error;
         nlohmann::json leaf_edits;
 
+        std::shared_ptr<const WorkbenchRegionColors> region_colors;
+        void prepare_region_colors(const std::function<bool()>& stopped);
         void prepare_default_workbench_palette()
         {
             if (baked_surface_paint || !has_source_appearance || !trial_histogram || color_trial || history_colors ||
@@ -1482,6 +1489,7 @@ public:
         m_printer_filament_restore = std::move(prepared.printer_filament_restore);
         auto loaded_color_blocks = std::move(prepared.color_blocks);
         m_native_portrait_partition = std::move(prepared.native_portrait_partition);
+        m_region_colors = std::move(prepared.region_colors);
         m_native_workbench_partition_reference =
             std::move(prepared.native_workbench_partition_reference);
         m_native_workbench_checkpoint = std::move(prepared.native_workbench_checkpoint);
@@ -1521,6 +1529,7 @@ public:
         const bool default_palette_applied = m_color_trial->enabled();
         if (default_palette_applied) {
             m_color_trial_enabled = true;
+            refresh_region_colors();
             m_trial_palette = m_color_trial->colors();
             m_trial_toggle_started = std::chrono::steady_clock::now();
         }
@@ -1652,6 +1661,7 @@ public:
         m_printer_filament_restore = std::move(cached->printer_filament_restore);
         auto loaded_color_blocks = std::move(cached->color_blocks);
         m_native_portrait_partition = std::move(cached->native_portrait_partition);
+        m_region_colors = std::move(cached->region_colors);
         m_native_workbench_partition_reference =
             std::move(cached->native_workbench_partition_reference);
         m_native_workbench_checkpoint = std::move(cached->native_workbench_checkpoint);
@@ -1832,6 +1842,7 @@ private:
         m_direct_original_sha256.clear();
         m_direct_original_geometry_id.clear();
         m_original_comparison_error.clear();
+        m_region_color_model.reset(); m_region_colors.reset();
         m_manual_color_model.reset(); m_manual_corner_normals.clear();
         m_surface_vertices.clear();
         m_original_surface_colors.clear();
@@ -3025,7 +3036,12 @@ public:
     bool recolor_portrait_color_block(uint32_t,const std::array<float,3>&);
     nlohmann::json portrait_color_blocks_metadata() const;
     std::optional<PrinterFilamentRestoreSnapshot> printer_restore_snapshot() const {return m_printer_filament_restore;}
-    void restore_printer_restore_snapshot(std::optional<PrinterFilamentRestoreSnapshot> state) {m_printer_filament_restore=std::move(state);}
+    void restore_printer_restore_snapshot(std::optional<PrinterFilamentRestoreSnapshot> state) {
+        m_printer_filament_restore = std::move(state);
+        // Undo/redo and rollback may restore the bound trial before its source.
+        if (m_color_trial && m_color_trial->current_source() == 1)
+            refresh_region_color_inputs();
+    }
     bool has_portrait_color_block_contract() const {return bool(m_color_blocks) || (m_printer_filament_restore && bool(m_printer_filament_restore->color_blocks));}
     FaceColorOverrides import_face_color_overrides(bool use_current_trial = true) const {
         (void)use_current_trial;
@@ -3792,6 +3808,7 @@ private:
         std::unique_ptr<GLModel> direct_original_model;
         std::unique_ptr<ModelPreviewTexture> direct_original_texture_model;
         std::unique_ptr<GLModel> manual_color_model;
+        std::shared_ptr<const WorkbenchRegionColors> region_colors;
         std::vector<Vec3f> manual_corner_normals;
         indexed_triangle_set mesh;
         std::vector<RGBA> vertex_colors;
@@ -3931,6 +3948,7 @@ private:
         m_cached_preview->printer_filament_restore = m_printer_filament_restore;
         m_cached_preview->color_blocks=m_color_blocks;
         m_cached_preview->native_portrait_partition=m_native_portrait_partition;
+        m_cached_preview->region_colors = m_region_colors;
         m_cached_preview->native_workbench_partition_reference =
             m_native_workbench_partition_reference;
         m_cached_preview->native_workbench_checkpoint = m_native_workbench_checkpoint;
@@ -4804,7 +4822,7 @@ private:
         if (m_gpu_upload_pending) {
             const auto step = [this] {
                 for (auto& model : m_models) if (model && !model->upload_step()) return false;
-                for (auto* model : {m_current_appearance_model.get(), m_direct_original_model.get(), m_manual_color_model.get()})
+                for (auto* model : {m_current_appearance_model.get(), m_direct_original_model.get(), m_region_color_model.get(), m_manual_color_model.get()})
                     if (model && !model->upload_step()) return false;
                 for (auto* texture : {m_texture_model.get(), m_current_appearance_texture_model.get(), m_direct_original_texture_model.get()})
                     if (texture && !texture->upload_step()) return false;
@@ -5035,11 +5053,13 @@ private:
                     } else {
                         for (const std::unique_ptr<GLModel>& model : m_models) model->render(shader);
                     }
-                    if (!source_view && (m_honor_mix_model || m_manual_color_model) && !diagnostic) {
+                    const bool regions = !source_view && !diagnostic && region_colors_active();
+                    if (regions || (!source_view && (m_honor_mix_model || m_manual_color_model) && !diagnostic)) {
                         shader->set_uniform("preview_texture_enabled", false);
                         GLint depth_func = GL_LESS;
                         glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
                         glsafe(::glDepthFunc(GL_LEQUAL));
+                        if (regions) m_region_color_model->render(shader);
                         if (m_honor_mix_model) m_honor_mix_model->render(shader);
                         if (m_manual_color_model) m_manual_color_model->render(shader);
                         glsafe(::glDepthFunc(depth_func));
@@ -5446,6 +5466,11 @@ private:
     bool m_direct_original_reuses_current {false};
     std::unique_ptr<GLModel> m_selection_model;
     std::unique_ptr<GLModel> m_workbench_issue_model;
+    void refresh_region_colors();
+    void refresh_region_color_inputs();
+    bool region_colors_active() const;
+    std::shared_ptr<const WorkbenchRegionColors> m_region_colors;
+    std::unique_ptr<GLModel> m_region_color_model;
     std::unique_ptr<GLModel> m_manual_color_model;
     std::vector<Vec3f> m_manual_corner_normals;
     std::function<void(const std::vector<size_t>&, bool)> m_paint_commit;

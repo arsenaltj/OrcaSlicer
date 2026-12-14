@@ -193,3 +193,148 @@ void Plater::reslice()
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": finished, started slicing for plate %1%") % p->partplate_list.get_curr_plate_index();
 }
+
+bool Plater::priv::export_gcode(fs::path output_path, bool output_path_on_removable_media,
+                               const std::function<bool()>& result_is_current)
+{
+    wxCHECK_MSG(!output_path.empty(), false, "export_gcode: output_path empty");
+
+    BOOST_LOG_TRIVIAL(trace) << boost::format("export_gcode: output_path %1%")%output_path.string();
+    if (model.objects.empty())
+        return false;
+
+    if (background_process.is_export_scheduled()) {
+        GUI::show_error(q, _L("Another export job is running."));
+        return false;
+    }
+
+    // bitmask of UpdateBackgroundProcessReturnState
+    unsigned int state = update_background_process(true);
+    if (state & priv::UPDATE_BACKGROUND_PROCESS_REFRESH_SCENE)
+        view3D->reload_scene(false);
+
+    if ((state & priv::UPDATE_BACKGROUND_PROCESS_INVALID) != 0)
+        return false;
+
+    // Background validation can invalidate the displayed result after the file dialog closes.
+    if (result_is_current && !result_is_current()) {
+        GUI::show_error(q, _L("工程或切片已变化，请重新检查预览后导出。"));
+        return false;
+    }
+
+    show_warning_dialog = true;
+    notification_manager->new_export_began(output_path_on_removable_media);
+    exporting_status = output_path_on_removable_media ? ExportingStatus::EXPORTING_TO_REMOVABLE : ExportingStatus::EXPORTING_TO_LOCAL;
+    last_output_path = output_path.string();
+    last_output_dir_path = output_path.parent_path().string();
+    background_process.schedule_export(output_path.string(), output_path_on_removable_media);
+    notification_manager->push_delayed_notification(NotificationType::ExportOngoing, [] { return true; }, 1000, 0);
+
+    // If the SLA processing of just a single object's supports is running, restart slicing for the whole object.
+    this->background_process.set_task(PrintBase::TaskParams());
+    this->restart_background_process(priv::UPDATE_BACKGROUND_PROCESS_FORCE_EXPORT);
+    return true;
+}
+
+void Plater::export_gcode(bool prefer_removable, const wxString& title,
+                         const std::function<bool()>& result_is_current)
+{
+    if (p->model.objects.empty())
+        return;
+
+    //if (get_view3D_canvas3D()->get_gizmos_manager().is_in_editing_mode(true))
+    //    return;
+
+    if (p->process_completed_with_error == p->partplate_list.get_curr_plate_index())
+        return;
+
+    // If possible, remove accents from accented latin characters.
+    // This function is useful for generating file names to be processed by legacy firmwares.
+    fs::path default_output_file;
+    try {
+        // Update the background processing, so that the placeholder parser will get the correct values for the ouput file template.
+        // Also if there is something wrong with the current configuration, a pop-up dialog will be shown and the export will not be performed.
+        unsigned int state = this->p->update_restart_background_process(false, false);
+        if (state & priv::UPDATE_BACKGROUND_PROCESS_INVALID)
+            return;
+        default_output_file = this->p->background_process.output_filepath_for_project(
+            into_path(this->p->get_project_filename(".3mf")));
+    } catch (const Slic3r::PlaceholderParserError &ex) {
+        // Show the error with monospaced font.
+        show_error(this, ex.what(), true);
+        return;
+    } catch (const std::exception &ex) {
+        show_error(this, ex.what(), false);
+        return;
+    }
+    default_output_file = fs::path(Slic3r::fold_utf8_to_ascii(default_output_file.string()));
+    AppConfig 				&appconfig 				 = *wxGetApp().app_config;
+    RemovableDriveManager 	&removable_drive_manager = *wxGetApp().removable_drive_manager();
+    // Get a last save path, either to removable media or to an internal media.
+    std::string      		 start_dir 				 = appconfig.get_last_output_dir(default_output_file.parent_path().string(), prefer_removable);
+    if (prefer_removable) {
+        // Returns a path to a removable media if it exists, prefering start_dir. Update the internal removable drives database.
+        start_dir = removable_drive_manager.get_removable_drive_path(start_dir);
+        if (start_dir.empty())
+            // Direct user to the last internal media.
+            start_dir = appconfig.get_last_output_dir(default_output_file.parent_path().string(), false);
+    }
+
+    fs::path output_path;
+    {
+        std::string ext = default_output_file.extension().string();
+        const wxString dialog_title = title.empty()
+            ? (printer_technology() == ptFFF ? _L("Save G-code file as:") : _L("Save SLA file as:")) : title;
+        wxFileDialog dlg(this, dialog_title,
+            start_dir,
+            from_path(default_output_file.filename()),
+            GUI::file_wildcards((printer_technology() == ptFFF) ? FT_GCODE : FT_SL1, ext),
+            wxFD_SAVE | wxFD_OVERWRITE_PROMPT
+        );
+        if (dlg.ShowModal() == wxID_OK) {
+            output_path = into_path(dlg.GetPath());
+            while (has_illegal_filename_characters(output_path.filename().string())) {
+                show_error(this, _L("The provided file name is not valid.") + "\n" +
+                    _L("The following characters are not allowed by a FAT file system:") + " <>:/\\|?*\"");
+                dlg.SetFilename(from_path(output_path.filename()));
+                if (dlg.ShowModal() == wxID_OK)
+                    output_path = into_path(dlg.GetPath());
+                else {
+                    output_path.clear();
+                    break;
+                }
+            }
+        }
+    }
+
+    if (! output_path.empty()) {
+        bool path_on_removable_media = removable_drive_manager.set_and_verify_last_save_path(output_path.string());
+        //bool path_on_removable_media = false;
+        if (!p->export_gcode(output_path, path_on_removable_media, result_is_current))
+            return;
+        // Storing a path to AppConfig either as path to removable media or a path to internal media.
+        // is_path_on_removable_drive() is called with the "true" parameter to update its internal database as the user may have shuffled the external drives
+        // while the dialog was open.
+        appconfig.update_last_output_dir(output_path.parent_path().string(), path_on_removable_media);
+
+        try {
+            json j;
+            auto printer_config = Slic3r::GUI::wxGetApp().preset_bundle->printers.get_edited_preset_with_vendor_profile().preset;
+            if (printer_config.is_system) {
+                j["printer_preset"] = printer_config.name;
+            } else {
+                j["printer_preset"] = printer_config.config.opt_string("inherits");
+            }
+
+            PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+            if (preset_bundle) {
+                j["gcode_printer_model"] = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+            }
+            NetworkAgent *agent = wxGetApp().getAgent();
+        } catch (...) {}
+
+    }
+}
+
+
+//BBS export gcode 3mf to file

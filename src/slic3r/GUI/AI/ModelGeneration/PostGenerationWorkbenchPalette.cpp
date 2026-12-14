@@ -824,8 +824,9 @@ void ModelPreviewColorControls::append_workbench_palette_row(const std::shared_p
     const auto& row = details->append_row();
     wxWeakRef<ModelPreviewColorControls> weak(this);
     for (auto* control : {static_cast<wxWindow*>(row.chip), static_cast<wxWindow*>(row.hex)}) {
-        control->Bind(wxEVT_LEFT_UP, [weak, index, anchor = row.chip](wxMouseEvent& event) {
-            if (weak) weak->edit_workbench_palette_color(index, anchor);
+        control->Bind(wxEVT_LEFT_UP, [weak, details, index, anchor = row.chip](wxMouseEvent& event) {
+            if (weak && weak->m_palette_details == details && details->editable)
+                weak->edit_workbench_palette_color(index, anchor);
             else event.Skip();
         });
     }
@@ -855,6 +856,8 @@ void ModelPreviewColorControls::append_workbench_palette_row(const std::shared_p
         if (pending) weak->request_workbench_count(pending->count, true);
         weak->sync_workbench_count_controls();
         weak->sync_workbench_palette_details();
+        // SetValue does not emit a checkbox event.
+        if (weak->on_locks_changed) weak->on_locks_changed();
     });
 }
 
