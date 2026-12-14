@@ -2562,7 +2562,7 @@
           "tools/ai/test_yoyoclaw.py",
           "tools/ai/test_network_policy.py"
         ],
-        "state_owner": "供应商目录、task／request id 与本地请求映射；高级operation另行冻结图像模型身份",
+        "state_owner": "供应商目录、task／request id 与本地请求映射。YOYOClaw 认证状态随 Sidecar 进程按有效配置持有，高级 operation 另行冻结图像模型身份",
         "contract": "授权、白名单、模型请求体、超时、重试、结果归一化和脱敏错误字段",
         "note": "本地 Provider Gateway 是路由适配，不是已部署的商业计费网关；YOYOClaw图像目录返回全部可用白名单模型，产品默认规则由高级应用／宿主消费。",
         "build_boundary": "本地 Python sidecar 内的供应商模块；远端服务是外部系统。"

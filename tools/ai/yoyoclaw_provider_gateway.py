@@ -197,8 +197,9 @@ def _close_client(client: Any) -> None:
 
 
 class YoYoClawModelProviderGateway:
-    def __init__(self, client_factory: Any = YoYoClawClient) -> None:
+    def __init__(self, client_factory: Any = YoYoClawClient, *, availability_probe=None) -> None:
         self._client_factory = client_factory
+        self._availability_probe = availability_probe
         self._task_models: dict[str, str] = {}
         self._catalog_lock = threading.Lock()
         self._catalog_inflight: dict[tuple[str, YoYoClawConfig], Future] = {}
@@ -208,6 +209,8 @@ class YoYoClawModelProviderGateway:
         return self._client_factory()
 
     def model_generation_available(self) -> bool:
+        if self._availability_probe is not None:
+            return self._availability_probe()
         client = self._client()
         try:
             return bool(client.config.configured)
@@ -269,9 +272,14 @@ class YoYoClawModelProviderGateway:
     def _read_catalog(self, client: Any, role: str) -> dict[str, Any]:
         library = IMAGE_LIBRARY if role == IMAGE_ROLE else GEOMETRY_LIBRARY
         if not client.config.configured:
+            if getattr(client.config, "device_identity_failure", ""):
+                error = client.config.configuration_error()
+                details = {"code": error.code, "message": str(error)}
+            else:
+                details = {"code": "provider_not_configured", "message": "YOYOClaw credentials are not configured."}
             return {
                 "role": role, "provider": "yoyoclaw", "state": "not_configured", "models": [],
-                "default_model": "", "error": {"code": "provider_not_configured", "message": "YOYOClaw credentials are not configured."},
+                "default_model": "", "error": details,
             }
         try:
             entries, server_default = self._entries(client, library)
