@@ -1719,8 +1719,10 @@ wxWindow* ModelGenerationPanel::build_preview_panel(wxWindow* parent)
     for (auto*& color : m_region_color_buttons)
         color = new wxToggleButton(m_local_recolor_controls, wxID_ANY, wxEmptyString);
     m_local_recolor_panel->Hide();
-    m_model_preview = new ModelPreview3D(model_card, false, m_role == Role::WorkbenchAssets
-        ? ModelPreview3D::InitialView::WorkbenchFront : ModelPreview3D::InitialView::Automatic);
+    const bool workbench = m_role == Role::WorkbenchAssets;
+    m_model_preview = new ModelPreview3D(model_card, false,
+        workbench ? ModelPreview3D::InitialView::WorkbenchFront : ModelPreview3D::InitialView::Automatic,
+        workbench ? ModelPreview3D::OrbitPolicy::TopToBottom : ModelPreview3D::OrbitPolicy::Legacy);
     {
         wxWeakRef<ModelGenerationPanel> weak(this);
         m_model_preview->set_library_thumbnail_published_callback([weak] {

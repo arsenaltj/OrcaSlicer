@@ -6,6 +6,8 @@
 
 **下一步**　按用户决定沿用 Orca 原生的共享实例 Z 同步。将 `PR111-002` 修复提交到原 PR #111。
 
+**P0 已验**　`PREVIEW-VERTICAL-ORBIT` 智能、高级、工作台及交接五项通过。新增预算 12/20 次。独立配色预览 P1 的经典界面启动被平台拒绝。[补验报告](../../.tmp/dev/evidence/preview-vertical-orbit-retest-20261214/index.html) · [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#preview-vertical-orbit-20261214)
+
 ---
 
 ## YOYOClaw 桌面认证
