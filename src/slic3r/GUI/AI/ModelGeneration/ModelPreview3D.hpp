@@ -222,6 +222,7 @@ public:
             return m_printer_filament_restore && m_printer_filament_restore->geometry_id == m_geometry_id
                 ? &m_printer_filament_restore->color_trial : nullptr;
         };
+        m_color_trial->on_locks_changed = [this] { refresh_region_color_inputs(); };
         m_color_trial->on_changed = [this] {
             ++m_color_trial_revision;
             m_round_base_material_color.reset();
@@ -3033,7 +3034,12 @@ public:
     bool recolor_portrait_color_block(uint32_t,const std::array<float,3>&);
     nlohmann::json portrait_color_blocks_metadata() const;
     std::optional<PrinterFilamentRestoreSnapshot> printer_restore_snapshot() const {return m_printer_filament_restore;}
-    void restore_printer_restore_snapshot(std::optional<PrinterFilamentRestoreSnapshot> state) {m_printer_filament_restore=std::move(state);}
+    void restore_printer_restore_snapshot(std::optional<PrinterFilamentRestoreSnapshot> state) {
+        m_printer_filament_restore = std::move(state);
+        // Undo/redo and rollback may restore the bound trial before its source.
+        if (m_color_trial && m_color_trial->current_source() == 1)
+            refresh_region_color_inputs();
+    }
     bool has_portrait_color_block_contract() const {return bool(m_color_blocks) || (m_printer_filament_restore && bool(m_printer_filament_restore->color_blocks));}
     FaceColorOverrides import_face_color_overrides(bool use_current_trial = true) const {
         (void)use_current_trial;
@@ -5455,6 +5461,7 @@ private:
     std::unique_ptr<GLModel> m_selection_model;
     std::unique_ptr<GLModel> m_workbench_issue_model;
     void refresh_region_colors();
+    void refresh_region_color_inputs();
     bool region_colors_active() const;
     std::shared_ptr<const WorkbenchRegionColors> m_region_colors;
     std::unique_ptr<GLModel> m_region_color_model;

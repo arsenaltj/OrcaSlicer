@@ -20,9 +20,11 @@ struct WorkbenchRegionColors {
                 corrections.matches(state.mapping_colors, state.colors, state.locks);
         };
         if (automatic(trial)) return true;
+        // The bound trial copied locks at bind time. The details panel reads
+        // and edits the original card, including unlocks after binding.
         return trial.enabled && trial.source == 1 && trial.suite_id.empty() && before_printer &&
             automatic(*before_printer) && trial.project_color_slots.size() == trial.colors.size() &&
-            corrections.matches(trial.mapping_colors, trial.colors, trial.locks);
+            corrections.matches(trial.mapping_colors, trial.colors, before_printer->locks);
     }
 
     // Use the same slots for the preview, the color gate and printer export.

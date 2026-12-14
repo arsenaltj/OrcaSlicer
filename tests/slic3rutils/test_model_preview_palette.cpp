@@ -153,6 +153,37 @@ TEST_CASE("Region colors follow direct physical slots only for an unchanged auto
     CHECK_FALSE(result.matches(projected, &ai));
 }
 
+TEST_CASE("A restored printer projection follows the live card locks and keeps physical slots", "[ModelPreviewPalette][ColorRegions]")
+{
+    using Regions = Slic3r::GUI::WorkbenchRegionColors;
+    Regions::Trial source;
+    source.enabled = true;
+    source.colors = source.mapping_colors = {{1,0,0}, {0,1,0}, {0,0,1}, {0,0,0}, {1,1,1}, {1,1,0}};
+    Regions regions {"partition", {source.colors, {{7,1}, {31,0}}}};
+    source.locks[1] = true;
+    auto bound = source;
+    bound.source = 1;
+    bound.colors[1] = bound.colors[0];
+    bound.project_color_slots = {4,2,0,1,3,5};
+
+    // Replaying the trial before its source must not enable corrections.
+    CHECK_FALSE(regions.matches(bound, nullptr));
+    CHECK_FALSE(regions.matches(bound, &source));
+    source.locks[1] = false;
+    REQUIRE(regions.matches(bound, &source));
+    CHECK(regions.matches(source, nullptr));
+    std::vector<size_t> slots;
+    regions.for_each(bound, [&](size_t, const Color&, auto slot) { slots.push_back(slot.value()); });
+    CHECK(slots == std::vector<size_t>{2,4});
+
+    source.locks[4] = true;
+    CHECK_FALSE(regions.matches(source, nullptr));
+    CHECK_FALSE(regions.matches(bound, &source));
+    source.locks[4] = false;
+    CHECK(regions.matches(bound, &source));
+    CHECK_FALSE(regions.matches(bound, nullptr));
+}
+
 TEST_CASE("Wheel steps accumulate high resolution movement and clamp the color count", "[ModelPreviewPalette]")
 {
     int remainder = 0;

@@ -762,6 +762,9 @@ void ModelPreviewColorControls::show_workbench_palette_details(wxWindow* owner)
             if (pending) weak->request_workbench_count(pending->count, true);
             weak->sync_workbench_count_controls();
             weak->sync_workbench_palette_details();
+            // SetValue does not emit a checkbox event. A full palette change
+            // would cancel the reissued count request and discard semantic edits.
+            if (weak->on_locks_changed) weak->on_locks_changed();
         });
     }
     details->reset->Bind(wxEVT_BUTTON, [weak, details](wxCommandEvent&) {

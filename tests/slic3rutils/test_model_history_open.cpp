@@ -1,4 +1,5 @@
 #include "slic3r/GUI/AI/ModelGeneration/ModelHistoryPreview.hpp"
+#include "slic3r/GUI/AI/ModelGeneration/WorkbenchRegionColors.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/WorkbenchOpenRequest.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/VerifiedModelFiles.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/ModelLibraryRepository.hpp"
@@ -687,6 +688,14 @@ TEST_CASE("A published workbench retry returns its verified frozen carrier witho
         REQUIRE(prepared.native_workbench_checkpoint);
         REQUIRE(prepared.native_portrait_partition);
         REQUIRE(prepared.native_portrait_partition->valid());
+        // This fixture is the unedited output of the native producer. A
+        // display-only history palette would also disable region preparation.
+        REQUIRE_FALSE(prepared.history_colors);
+        REQUIRE(prepared.default_workbench_palette);
+        if (prepared.region_colors) {
+            CHECK(prepared.region_colors->partition_digest == prepared.native_portrait_partition->partition_digest);
+            CHECK(prepared.region_colors->corrections.centers == prepared.default_workbench_palette->source_palette);
+        }
         REQUIRE(prepared.artifact_sha256 == carrier_hash);
         REQUIRE(prepared.render_preparation == ModelPreview3D::PreparedModel::RenderPreparation::Ready);
         REQUIRE(prepared.installable());
