@@ -90,8 +90,7 @@ public:
     wxWindow* workbench_import_history() const;
     void mount_workbench_import_history(wxWindow* parent);
     void restore_workbench_import_history();
-    void mount_workbench_history_sidebar(wxWindow* parent);
-    void restore_workbench_history_sidebar();
+    void set_creation_history_sidebar(wxWindow* parent);
     void set_workbench_import_feedback(bool active);
     void unmount_workbench();
     void set_color_matching_handler(std::function<void(const AI::GeneratedModelArtifact&)> handler);
@@ -105,6 +104,7 @@ public:
     void present_existing_workbench();
     void set_workbench_presented(bool presented);
     void present_workbench_restore_frame();
+    void request_workbench_viewport_refresh();
     void prepare_workbench_presentation(std::function<void(bool)> complete);
     void cancel_workbench_presentation();
     void raise_workbench_modal();

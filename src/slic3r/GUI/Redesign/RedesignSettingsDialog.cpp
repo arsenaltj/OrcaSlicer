@@ -397,6 +397,10 @@ private:
             export_diagnostic_logs(this, DiagnosticLogAppearance::Settings);
         });
         row(page, _L("诊断日志"), export_logs);
+        auto* log_directory = make_button(page, _L("更改日志目录…"));
+        log_directory->SetMinSize(FromDIP(wxSize(field_width, field_height)));
+        log_directory->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { choose_diagnostic_log_directory(this); });
+        row(page, _L("日志目录"), log_directory);
     }
 
     void build_printer(wxPanel* page)

@@ -22,52 +22,61 @@ class RedesignPageTransition
 {
 public:
     using Token = std::uint64_t;
+    enum class Phase { Idle, Preparing, Ready, Revealing };
 
-    std::optional<Token> begin(RedesignPageRoute source, RedesignPageRoute target)
+    std::optional<Token> begin(RedesignPageRoute source, RedesignPageRoute target, bool fade = false)
     {
-        if (m_active) return std::nullopt;
-        m_active = true;
-        m_ready = false;
+        if (active()) return std::nullopt;
+        m_phase = Phase::Preparing;
         m_source = source;
         m_target = target;
+        m_fade = fade;
         return ++m_generation;
     }
 
-    bool current(Token token) const { return m_active && token == m_generation; }
-    bool active() const { return m_active; }
-    bool ready() const { return m_active && m_ready; }
+    bool current(Token token) const { return active() && token == m_generation; }
+    bool active() const { return m_phase != Phase::Idle; }
+    bool ready() const { return m_phase == Phase::Ready || m_phase == Phase::Revealing; }
+    Phase phase() const { return m_phase; }
     RedesignPageRoute source() const { return m_source; }
     RedesignPageRoute target() const { return m_target; }
+    bool fade_requested() const { return m_fade; }
+    void cancel_fade() { m_fade = false; }
 
     bool mark_ready(Token token)
     {
         if (!current(token)) return false;
-        m_ready = true;
+        if (m_phase == Phase::Preparing) m_phase = Phase::Ready;
+        return true;
+    }
+
+    bool begin_reveal(Token token)
+    {
+        if (!current(token) || m_phase != Phase::Ready) return false;
+        m_phase = Phase::Revealing;
         return true;
     }
 
     bool commit(Token token)
     {
-        if (!current(token) || !m_ready) return false;
-        m_active = false;
-        m_ready = false;
+        if (!current(token) || !ready()) return false;
+        m_phase = Phase::Idle;
         return true;
     }
 
     bool rollback(Token token)
     {
         if (!current(token)) return false;
-        m_active = false;
-        m_ready = false;
+        m_phase = Phase::Idle;
         return true;
     }
 
 private:
     Token m_generation {0};
-    bool m_active {false};
-    bool m_ready {false};
+    Phase m_phase {Phase::Idle};
     RedesignPageRoute m_source;
     RedesignPageRoute m_target;
+    bool m_fade {false};
 };
 
 } // namespace Slic3r::GUI

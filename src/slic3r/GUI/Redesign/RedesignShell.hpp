@@ -99,6 +99,9 @@ class LibraryWorkspaceService;
 class InlineModelGenerationView;
 class GenerationCompletionActions;
 class GenerationCompletionToast;
+#ifdef __WXMSW__
+class RedesignPageFade;
+#endif
 
 class RedesignShell final : public wxPanel
 {
@@ -118,9 +121,10 @@ public:
     bool native_workspace_visible() const;
     bool native_slicing_visible() const { return native_workspace_visible() && m_native_slicing; }
     void start_slicing_from_workspace();
-    void refresh_workflow_layout();
+    void refresh_workflow_layout(bool relayout = true);
     void request_viewport_frame();
-    void present_restore_frame();
+    void present_restore_frame(bool geometry_changed);
+    void cancel_page_fade();
     void show_printer_media();
     void refresh_printer_state();
     bool settings_printer_switch_blocked() const;
@@ -138,6 +142,7 @@ private:
     wxPanel* m_assets_page {nullptr};
     AssetsWorkspace* m_assets_workspace {nullptr};
     wxWindow* m_navigation_rail {nullptr};
+    wxWindow* m_navigation_indicator {nullptr};
     void connect_model_generation_host();
     bool import_library_model(const boost::filesystem::path& path, const std::function<bool(int)>& progress);
     void apply_advanced_model_state(const ModelGenerationUIState& state, bool new_generation = false);
@@ -150,11 +155,6 @@ private:
     void open_creation_artifact(CreationSource source);
     void show_generation_completion();
     void show_generation_error(const std::string& reason);
-    void mount_smart_model_history();
-    void restore_smart_model_history();
-    void sync_smart_model_history();
-    void queue_creation_history_refresh();
-    Presentation::RefreshScheduler m_creation_history_refresh;
     void apply_model_generation_state(const ModelGenerationUIState& state);
     void restore_image_input(const ModelGenerationUIInput& input);
     void select_smart_input_mode(SmartCreationInputMode mode);
@@ -223,15 +223,15 @@ private:
     void complete_workbench_presentation(WorkbenchOutcome outcome);
     void restore_workbench_source_page();
     void release_navigation_waits();
-    void queue_navigation(Page page, ModelView view);
+    bool end_page_transition(RedesignPageTransition::Token token, bool ready);
+    void begin_page_fade(RedesignPageTransition::Token token);
     void refresh_creation_workflow();
-    void sync_page_settings_visibility(Page page);
     wxRect workbench_transition_bounds() const;
     void update_history_loading(ModelHistoryOpenEvent::Stage stage);
     void layout_history_loading();
     void finish_history_loading();
     void return_model_overview();
-    bool show_model_view(ModelView view);
+    bool show_model_view(ModelView view, bool fade = false);
     void apply_workbench_state(const PostGenerationWorkbenchState& state);
     void apply_slicing_state(const SmartSlicingWorkbenchState& state);
     bool can_select_workbench_plate(const SmartSlicingWorkbenchState& state) const;
@@ -262,8 +262,9 @@ private:
     bool update_print_preview(bool active, bool layers, bool support);
     void return_to_slice_preview();
     bool navigate_to_workbench();
-    bool navigate_to_slice();
+    bool navigate_to_slice(bool fade = false);
     void refresh_navigation();
+    void refresh_account_navigation_icon();
     bool prepare_preview_transition();
     void check_preview_first_frame(RedesignPageTransition::Token token);
     void finish_preview_transition(RedesignPageTransition::Token token, bool ready);
@@ -282,10 +283,16 @@ private:
     void mount_custom_process(bool visible);
     bool slicing_mode_switch_allowed() const;
     bool block_workbench_navigation(bool leaves_workbench = true, std::function<void()> resume = {});
-    bool navigate_to_impl(Page page, bool allow_locked_image_view);
+    bool navigate_to_impl(Page page, bool allow_locked_image_view, bool fade = false);
     wxWindow* page_route_root(Page page, ModelView view) const;
     wxWindow* active_page_focus_root() const;
+    void add_workspace_page(wxWindow* root, Page page);
+    bool prepare_workspace_page(Page page, ModelView view);
+    void prewarm_workspace_pages(wxIdleEvent& event);
+    void show_workspace_page(wxWindow* source, wxWindow* target);
+    void trace_page_transition(RedesignPageTransition::Token token, const char* stage) const;
     void configure_page_lifecycle();
+    void present_image_page();
     void commit_active_page(Presentation::Dirty flags);
     void apply_slicing_snapshot();
     void present_active_page(bool flush_children = false);
@@ -298,6 +305,7 @@ private:
 
     wxBoxSizer* m_sizer { nullptr };
     wxPanel* m_content_host { nullptr };
+    wxPanel* m_creation_page { nullptr };
     wxPanel* m_image_page { nullptr };
     wxPanel* m_workbench_page { nullptr };
     wxPanel* m_slicing_page { nullptr };
@@ -371,13 +379,15 @@ private:
     SliceCompletionPresentation m_slice_completion;
     bool m_slice_completion_retry_pending {false};
     RedesignPreviewFrameGate m_preview_frame_gate;
+    std::optional<SlicePreviewIdentity> m_presented_preview_result;
+    wxSize m_presented_preview_size;
+    wxSize m_presented_preview_dpi;
     std::optional<RedesignPageTransition::Token> m_preview_transition;
     wxFrame* m_preview_transition_cover {nullptr};
     wxTimer m_preview_transition_timer;
     std::optional<RedesignPageTransition::Token> m_workbench_transition;
     bool m_workbench_presentation_detached {false};
     bool m_import_navigation_detached {false};
-    std::optional<RedesignWorkbenchRoute> m_queued_navigation;
     uint64_t m_history_open_request {0};
     std::string m_history_open_asset;
     uint64_t m_history_open_page_epoch {0};
@@ -393,6 +403,7 @@ private:
     WorkbenchLabel *m_history_stage {nullptr}, *m_history_elapsed {nullptr};
     wxWindow* m_history_cancel {nullptr};
     std::chrono::steady_clock::time_point m_history_started;
+    bool m_history_loading_deferred {false};
     bool m_history_rollback_pending {false}, m_workbench_history_loading {false};
     bool m_workbench_source_reparented {false};
     wxFrame* m_workbench_transition_cover {nullptr};
@@ -426,13 +437,24 @@ private:
     wxTimer m_slice_camera_retry_timer;
     int m_slice_camera_retry_attempts {0};
     std::chrono::steady_clock::time_point m_import_started;
+    bool m_import_loading_deferred {false};
     RedesignPresentationDeadline m_import_presentation_deadline;
     bool m_restoring_import_project {false};
     RedesignPageCoordinator m_page_coordinator;
+#ifdef __WXMSW__
+    std::unique_ptr<RedesignPageFade> m_page_fade;
+#endif
     Presentation::RefreshScheduler m_surface_refresh;
     bool m_presentation_stopping {false};
     Presentation::TaskScope m_design_image_scope;
     std::optional<RedesignPageTransition::Token> m_import_transition;
+    std::chrono::steady_clock::time_point m_page_transition_requested;
+    struct WorkspacePageLayout {
+        wxRect bounds;
+        wxSize dpi;
+    };
+    std::array<WorkspacePageLayout, 8> m_workspace_page_layout;
+    bool m_workflow_layout_pending {false};
     bool m_saved_sidebar_collapsed {false};
     std::optional<bool> m_saved_collapse_toolbar;
     std::string m_pending_workbench_job;

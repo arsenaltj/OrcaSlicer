@@ -98,19 +98,27 @@ private:
 };
 }
 
-void RedesignShell::queue_navigation(Page page, ModelView view)
+bool RedesignShell::end_page_transition(RedesignPageTransition::Token token, bool ready)
 {
-    const bool queued = m_queued_navigation.has_value();
-    m_queued_navigation = RedesignWorkbenchRoute {page, view};
-    if (queued) return;
+    auto& transition = m_page_coordinator.transition();
+    const bool fade = transition.fade_requested() && transition.source().page != transition.target().page;
+    const bool ended = ready ? transition.commit(token) : transition.rollback(token);
+    if (!ended || m_presentation_stopping) return ended;
+    if (!m_page_coordinator.has_queued_navigation()) {
+        if (ready && fade) begin_page_fade(token);
+        return true;
+    }
+    // Post once, after completion. Posting while a transition is active can
+    // keep the pending-event queue busy and starve the timer that finishes it.
     wxWeakRef<RedesignShell> weak(this);
     CallAfter([weak] {
-        if (!weak || weak->m_presentation_stopping || !weak->m_queued_navigation) return;
-        const auto route = *weak->m_queued_navigation;
-        weak->m_queued_navigation.reset();
-        if (route.page == Page::Model || route.page == Page::Slice) weak->show_model_view(route.view);
-        else weak->navigate_to(route.page);
+        if (!weak || weak->m_presentation_stopping) return;
+        const auto route = weak->m_page_coordinator.take_queued_navigation();
+        if (!route) return;
+        if (route->page == Page::Model || route->page == Page::Slice) weak->show_model_view(route->view, route->fade);
+        else weak->navigate_to_impl(route->page, route->page == Page::Image, route->fade);
     });
+    return true;
 }
 
 void RedesignShell::release_navigation_waits()
@@ -119,7 +127,7 @@ void RedesignShell::release_navigation_waits()
     // its request and write gate until its own completion drains.
     if (m_workbench_transition && !m_workbench_presentation_detached) {
         m_workbench_presentation_detached = true;
-        m_page_coordinator.transition().rollback(*m_workbench_transition);
+        end_page_transition(*m_workbench_transition, false);
         restore_workbench_source_page();
         if (m_workbench_transition_cover) m_workbench_transition_cover->Hide();
         if (m_history_loading) m_history_loading->Hide();
@@ -128,18 +136,11 @@ void RedesignShell::release_navigation_waits()
         if (!m_workbench_history_loading && !m_history_rollback_pending)
             finish_workbench_presentation(WorkbenchCompletion::Ready);
     }
-    if (m_preview_transition) {
-        m_preview_transition_timer.Stop();
-        m_preview_frame_gate.finish();
-        m_page_coordinator.transition().rollback(*m_preview_transition);
-        m_preview_transition.reset();
-        if (m_preview_transition_cover) m_preview_transition_cover->Hide();
-    }
     if (m_import_in_progress && !m_import_navigation_detached) {
         m_import_navigation_detached = true;
         if (m_import_session) m_import_session->cancel();
         rollback_import_target_view();
-        if (m_import_transition) m_page_coordinator.transition().rollback(*m_import_transition);
+        if (m_import_transition) end_page_transition(*m_import_transition, false);
         if (m_import_loading) m_import_loading->Hide();
         release_import_source_page();
         if (m_import_project_committed) finish_import_loading();
@@ -217,6 +218,12 @@ void RedesignShell::update_workbench_presentation(wxTimerEvent&)
 {
     if (m_presentation_stopping || !m_history_open_request) return;
     const auto now = RedesignWorkbenchFrameWait::Clock::now();
+    if (m_history_loading_deferred &&
+        std::chrono::duration<double>(now - m_history_started).count() >= 0.3) {
+        m_history_loading_deferred = false;
+        layout_history_loading();
+        if (m_history_loading && m_history_loading->IsShown()) m_history_loading->Update();
+    }
     const bool waiting_for_frame = m_workbench_transition && !m_workbench_history_loading &&
         !m_history_rollback_pending && !m_workbench_presentation_detached;
     if (workbench_owner_blocked()) {
@@ -334,7 +341,7 @@ bool RedesignShell::begin_workbench_presentation()
         }
         auto* retained = static_cast<RetainedWorkbenchPageFrame*>(m_workbench_transition_cover);
         if (!retained->retain(source_bounds)) {
-            m_page_coordinator.transition().rollback(*token);
+            end_page_transition(*token, false);
             m_workbench_transition.reset();
             return false;
         }
@@ -348,7 +355,7 @@ bool RedesignShell::begin_workbench_presentation()
         if (m_workbench_source_reparented) source->Hide();
         if (m_workbench_source_reparented &&
             !m_workbench_source_mount.mount(source, m_workbench_transition_cover)) {
-            m_page_coordinator.transition().rollback(*token);
+            end_page_transition(*token, false);
             m_workbench_transition.reset();
             m_workbench_transition_cover->Hide();
             retained->release();
@@ -361,15 +368,11 @@ bool RedesignShell::begin_workbench_presentation()
         m_history_loading);
     m_workbench_prepared_size = wxSize();
     m_workbench_history_loading = true;
+    m_history_loading_deferred = true;
     m_history_cancel->Enable();
     update_history_loading(ModelHistoryOpenEvent::Stage::Reading);
     m_history_activity->Start();
-    // The retained pixels include the AI settings sibling. Hide it underneath
-    // before measuring the target, rather than waiting until the route commits.
-    sync_page_settings_visibility(Page::Model);
-    Layout();
     layout_workbench_transition_cover();
-    m_history_loading->Update();
     if (m_history_open_local_import)
         BOOST_LOG_TRIVIAL(info) << "[WorkbenchPresentation] external import displaying workbench request=" << m_history_open_request;
     return true;
@@ -388,7 +391,6 @@ bool RedesignShell::continue_workbench_presentation()
         if (weak && weak->m_workbench_transition == token && weak->m_history_open_request == request)
             weak->finish_workbench_presentation(rendered ? WorkbenchCompletion::Ready : WorkbenchCompletion::FrameFailed);
     });
-    restore_smart_model_history();
     if (!m_model_generation_host->request_open_workbench()) {
         finish_workbench_presentation(WorkbenchCompletion::FrameFailed, "workbench layout unavailable");
         return false;
@@ -441,23 +443,11 @@ void RedesignShell::layout_workbench_transition_cover()
     layout_history_loading();
 }
 
-void RedesignShell::sync_page_settings_visibility(Page page)
-{
-    if (!m_image_settings_panel) return;
-    const bool visible = page == Page::Image && !m_page_coordinator.advanced();
-    if (m_image_settings_panel->IsShown() == visible) return;
-    m_image_settings_panel->Show(visible);
-    // Preserve its controls/draft/scroll position; only the shared outer layout
-    // changes. Every navigation path measures the same final content viewport.
-    Layout();
-}
-
 wxRect RedesignShell::workbench_transition_bounds() const
 {
     if (!m_content_host) return {};
     wxRect bounds(m_content_host->ClientToScreen(wxPoint()), m_content_host->GetClientSize());
-    return workbench_retained_page_bounds(bounds, m_image_settings_panel && m_image_settings_panel->IsShown()
-        ? m_image_settings_panel->GetScreenRect() : wxRect{});
+    return bounds;
 }
 
 void RedesignShell::update_history_loading(ModelHistoryOpenEvent::Stage stage)
@@ -480,6 +470,7 @@ void RedesignShell::update_history_loading(ModelHistoryOpenEvent::Stage stage)
 void RedesignShell::layout_history_loading()
 {
     if (!m_history_loading || !m_history_open_request || !m_workbench_transition) return;
+    if (m_history_loading_deferred) { m_history_loading->Hide(); return; }
     if (m_workbench_presentation_detached) { m_history_loading->Hide(); return; }
     auto* owner = wxDynamicCast(wxGetTopLevelParent(this), wxTopLevelWindow);
     if (!owner || owner->IsIconized() || !IsShownOnScreen()) { m_history_loading->Hide(); return; }
@@ -502,6 +493,7 @@ void RedesignShell::finish_history_loading()
 {
     if (m_history_activity) m_history_activity->Stop();
     if (m_history_loading) m_history_loading->Hide();
+    m_history_loading_deferred = false;
     m_history_open_asset.clear();
 }
 
@@ -541,7 +533,7 @@ void RedesignShell::finish_workbench_presentation(WorkbenchCompletion completion
                 return;
             }
             const auto token = *m_workbench_transition;
-            if (!m_page_coordinator.transition().mark_ready(token) || !m_page_coordinator.transition().commit(token)) {
+            if (!m_page_coordinator.transition().mark_ready(token) || !end_page_transition(token, true)) {
                 finish_workbench_presentation(WorkbenchCompletion::FrameFailed, "workbench transition no longer current");
                 return;
             }
@@ -578,7 +570,7 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
     m_workbench_transition_timer.Stop();
     const auto source = m_page_coordinator.transition().source();
     m_model_generation_host->cancel_workbench_presentation();
-    if (!ready && token) m_page_coordinator.transition().rollback(*token);
+    if (!ready && token) end_page_transition(*token, false);
     m_workbench_transition.reset();
     m_workbench_presentation_detached = false;
     m_history_open_local_import = false;
@@ -613,14 +605,11 @@ void RedesignShell::complete_workbench_presentation(WorkbenchOutcome outcome)
     }
     m_history_open_request = 0;
     if (m_advanced_workspace) m_advanced_workspace->Show(m_page_coordinator.page() == Page::Image && m_page_coordinator.advanced());
-    if (m_page_coordinator.advanced()) m_image_page->Hide();
-    sync_page_settings_visibility(m_page_coordinator.page());
+    if (m_page_coordinator.advanced()) m_creation_page->Hide();
     refresh_navigation();
     refresh_workflow_layout();
     m_model_generation_host->set_workbench_presented(
         m_page_coordinator.page() == Page::Model && m_page_coordinator.view() == ModelView::Workbench);
-    sync_smart_model_history();
-    queue_creation_history_refresh();
     restore_active_page_focus();
     present_active_page(!ready);
     if (m_workbench_transition_cover) {

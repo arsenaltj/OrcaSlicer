@@ -5,6 +5,7 @@
 #include "BeautyWorkbenchTransactionController.hpp"
 #include "ModelGenerationPresentation.hpp"
 #include "WorkbenchStyle.hpp"
+#include "WorkbenchPopupMotion.hpp"
 #include "WorkbenchImportColorDialog.hpp"
 #include "slic3r/GUI/ColorPickerDialog.hpp"
 #include "slic3r/GUI/Redesign/RedesignMessageDialog.hpp"
@@ -20,6 +21,7 @@
 #include <wx/display.h>
 #include <wx/menu.h>
 #include <wx/sizer.h>
+#include <wx/toplevel.h>
 #include <wx/utils.h>
 #include <wx/weakref.h>
 #include <wx/wupdlock.h>
@@ -27,6 +29,7 @@
 #include <boost/filesystem/fstream.hpp>
 #include <cctype>
 #include <utility>
+#include <vector>
 
 namespace Slic3r::GUI {
 
@@ -475,13 +478,15 @@ struct ModelPreviewColorControls::PaletteDetails {
         WorkbenchSwitch* keep;
     };
 
-    explicit PaletteDetails(wxWindow* owner)
-        : anchor(owner), window(new WorkbenchFloatingCard(wxGetTopLevelParent(owner)))
+    explicit PaletteDetails(wxWindow* owner) : anchor(owner), host(wxGetTopLevelParent(owner)) {}
+
+    void build_window()
     {
+        window = new WorkbenchFloatingCard(host.get());
         auto* dialog = window.get();
         const auto title = _L("色卡详情");
         dialog->SetTitle(title);
-        dialog->SetFont(owner->GetFont());
+        dialog->SetFont(anchor->GetFont());
         root = new wxBoxSizer(wxVERTICAL);
         auto* header = new wxPanel(dialog, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
         header->SetName("ai_content_color");
@@ -530,34 +535,51 @@ struct ModelPreviewColorControls::PaletteDetails {
         footer->Add(done, 0, wxALIGN_CENTER_VERTICAL);
         root->Add(footer, 0, wxEXPAND | wxALL);
         dialog->SetSizer(root);
+    }
 
-        for (auto& row : rows) {
-            row.panel = new wxPanel(scroll, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxCLIP_CHILDREN);
-            row.panel->SetName("ai_content_color");
-            row.panel->SetBackgroundColour(wxColour(38, 38, 42));
-            auto* line = new wxBoxSizer(wxHORIZONTAL);
-            row.chip = new wxPanel(row.panel, wxID_ANY);
-            row.chip->SetName("ai_content_color");
-            row.chip->SetBackgroundStyle(wxBG_STYLE_PAINT);
-            row.chip->Bind(wxEVT_PAINT, [chip = row.chip](wxPaintEvent&) {
-                wxAutoBufferedPaintDC dc(chip);
-                dc.SetBackground(wxBrush(chip->GetBackgroundColour()));
-                dc.Clear();
-            });
-            row.hex = new WorkbenchStaticText(row.panel, wxID_ANY, wxEmptyString);
-            row.hex->SetForegroundColour(wxColour(235, 235, 235));
-            row.label = new WorkbenchStaticText(row.panel, wxID_ANY, _L("保留"));
-            row.label->SetForegroundColour(wxColour(200, 200, 204));
-            row.keep = new WorkbenchSwitch(row.panel, _L("保留"));
-            line->Add(row.chip, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, dialog->FromDIP(8));
-            line->Add(row.hex, 1, wxALIGN_CENTER_VERTICAL);
-            line->Add(row.label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dialog->FromDIP(4));
-            line->Add(row.keep, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, dialog->FromDIP(6));
-            row.panel->SetSizer(line);
-            list->Add(row.panel, 0, wxEXPAND | wxBOTTOM);
-            row.panel->Hide();
+    const Row& append_row()
+    {
+        auto& row = rows.emplace_back();
+        row.panel = new wxPanel(scroll, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxCLIP_CHILDREN);
+        row.panel->Hide();
+        row.panel->SetName("ai_content_color");
+        row.panel->SetBackgroundColour(wxColour(38, 38, 42));
+        auto* line = new wxBoxSizer(wxHORIZONTAL);
+        row.chip = new wxPanel(row.panel, wxID_ANY, wxDefaultPosition, window->FromDIP(wxSize(42, 22)));
+        row.chip->SetName("ai_content_color");
+        row.chip->SetBackgroundColour(row.panel->GetBackgroundColour());
+        row.chip->SetBackgroundStyle(wxBG_STYLE_PAINT);
+        row.chip->Bind(wxEVT_PAINT, [chip = row.chip](wxPaintEvent&) {
+            wxAutoBufferedPaintDC dc(chip);
+            dc.SetBackground(wxBrush(chip->GetBackgroundColour()));
+            dc.Clear();
+        });
+        row.hex = new WorkbenchStaticText(row.panel, wxID_ANY, wxEmptyString);
+        row.hex->SetForegroundColour(wxColour(235, 235, 235));
+        row.label = new WorkbenchStaticText(row.panel, wxID_ANY, _L("保留"));
+        row.label->SetForegroundColour(wxColour(200, 200, 204));
+        row.keep = new WorkbenchSwitch(row.panel, _L("保留"));
+        line->Add(row.chip, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT);
+        line->Add(row.hex, 1, wxALIGN_CENTER_VERTICAL);
+        line->Add(row.label, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT);
+        line->Add(row.keep, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT);
+        row.panel->SetSizer(line);
+        list->Add(row.panel, 0, wxEXPAND | wxBOTTOM);
+        rescale_row(row);
+        if (editable) set_row_editable(row);
+        colors_dirty = true;
+        return row;
+    }
+
+    void set_row_editable(const Row& row) const
+    {
+        for (auto* control : {static_cast<wxWindow*>(row.chip), static_cast<wxWindow*>(row.hex)}) {
+            control->SetCursor(editable ? wxCursor(wxCURSOR_HAND) : wxNullCursor);
+            control->SetToolTip(editable ? _L("修改试色颜色") : wxEmptyString);
         }
     }
+
+    bool is_open() const { return requested || (window && window->IsShown()); }
 
     wxRect display_area(int display = wxNOT_FOUND) const
     {
@@ -588,11 +610,20 @@ struct ModelPreviewColorControls::PaletteDetails {
         if (handle && handle->HasCapture()) handle->ReleaseMouse();
     }
 
-    void resize()
+    void prepare_layout()
     {
+        if (!window->IsShown()) position_initial();
         const wxRect area = display_area();
-        const auto* owner = window->GetParent();
-        const int host_height = owner ? owner->GetClientSize().y : area.height;
+        const int host_height = host ? host->GetClientSize().y : area.height;
+        const wxSize dpi = window->GetDPI();
+        const bool dpi_changed = layout_dpi != dpi;
+        if (!layout_dirty && !dpi_changed && layout_host_height == host_height && layout_area == area.GetSize())
+            return;
+        layout_dirty = false;
+        layout_dpi = dpi;
+        layout_host_height = host_height;
+        layout_area = area.GetSize();
+        if (dpi_changed) rescale();
         const int width = std::min(window->FromDIP(420), area.width);
         status->SetLabel(notice);
         status->Wrap(std::max(1, width - window->FromDIP(104)));
@@ -607,26 +638,35 @@ struct ModelPreviewColorControls::PaletteDetails {
         if (size_changed) window->SetClientSize(size);
         window->Layout();
         scroll->FitInside();
-        if (size_changed || !window->IsShown())
+        if (size_changed || dpi_changed)
             apply_workbench_floating_card_shape(window.get(), 8, window->GetBackgroundColour());
         if (window->IsShown()) move_inside_display(window->GetPosition());
+        else position_initial();
+    }
+
+    void rescale_row(const Row& row) const
+    {
+        row.panel->SetMinSize(window->FromDIP(wxSize(-1, 36)));
+        row.chip->SetMinSize(window->FromDIP(wxSize(42, 22)));
+        auto* line = row.panel->GetSizer();
+        line->GetItem(row.chip)->SetBorder(window->FromDIP(8));
+        line->GetItem(row.label)->SetBorder(window->FromDIP(4));
+        line->GetItem(row.keep)->SetBorder(window->FromDIP(6));
+        list->GetItem(row.panel)->SetBorder(window->FromDIP(4));
     }
 
     void rescale()
     {
-        if (!window || window->IsBeingDeleted()) return;
         const int margin = window->FromDIP(12);
         scroll->SetScrollRate(0, margin);
         reset->SetMinSize(window->FromDIP(wxSize(92, 32)));
         done->SetMinSize(window->FromDIP(wxSize(72, 32)));
         for (auto* item : root->GetChildren()) item->SetBorder(margin);
+        status->GetContainingSizer()->GetItem(status)->SetBorder(window->FromDIP(8));
         for (const auto& row : rows) {
-            row.panel->SetMinSize(window->FromDIP(wxSize(-1, 36)));
-            row.chip->SetMinSize(window->FromDIP(wxSize(42, 22)));
+            rescale_row(row);
             row.keep->rescale_workbench();
-            list->GetItem(row.panel)->SetBorder(window->FromDIP(4));
         }
-        resize();
     }
 
     void position_initial()
@@ -641,20 +681,15 @@ struct ModelPreviewColorControls::PaletteDetails {
     void show_colors(const std::vector<Color>& colors, bool show_keep, bool enable_keep, bool allow_edit,
         const PreviewPalette::RetainedRows& locks, const wxString& message)
     {
-        bool layout_changed = notice != message;
+        layout_dirty |= notice != message;
         notice = message;
         if (editable != allow_edit) {
             editable = allow_edit;
-            for (const auto& row : rows) {
-                for (auto* control : {static_cast<wxWindow*>(row.chip), static_cast<wxWindow*>(row.hex)}) {
-                    control->SetCursor(editable ? wxCursor(wxCURSOR_HAND) : wxNullCursor);
-                    control->SetToolTip(editable ? _L("修改试色颜色") : wxEmptyString);
-                }
-            }
+            for (const auto& row : rows) set_row_editable(row);
         }
         for (size_t index = 0; index < rows.size(); ++index) {
             const auto& row = rows[index];
-            layout_changed |= row.panel->Show(index < colors.size());
+            layout_dirty |= row.panel->Show(index < colors.size());
             if (index >= colors.size()) continue;
             const auto color = wx_color(colors[index]);
             if (row.chip->GetBackgroundColour() != color) {
@@ -676,10 +711,11 @@ struct ModelPreviewColorControls::PaletteDetails {
             }
             if (row_changed) row.panel->Layout();
         }
-        if (layout_changed) resize();
+        colors_dirty = false;
     }
 
     wxWeakRef<wxWindow> anchor;
+    wxWeakRef<wxWindow> host;
     wxWeakRef<WorkbenchFloatingCard> window;
     wxWindow* drag_handle {nullptr};
     WorkbenchScrolledWindow* scroll;
@@ -688,11 +724,19 @@ struct ModelPreviewColorControls::PaletteDetails {
     WorkbenchLabel* status;
     WorkbenchButton* reset;
     WorkbenchButton* done;
-    std::array<Row, PreviewPalette::max_preview_colors> rows;
+    std::vector<Row> rows;
     wxPoint drag_offset;
     wxString notice;
+    wxSize layout_dpi {0, 0};
+    wxSize layout_area;
+    int layout_host_height {0};
+    bool layout_dirty {true};
+    bool colors_dirty {true};
     bool editable {false};
     bool picker_open {false};
+    unsigned opening_generation {0};
+    std::optional<WorkbenchPopupOrigin> requested;
+    WorkbenchPopupMotion opening;
 };
 
 ModelPreviewColorControls::~ModelPreviewColorControls()
@@ -700,80 +744,182 @@ ModelPreviewColorControls::~ModelPreviewColorControls()
     close_workbench_source_menu();
     cancel_workbench_count();
     dismiss_workbench_palette_details();
+    if (m_palette_details && m_palette_details->window && !m_palette_details->window->IsBeingDeleted())
+        m_palette_details->window->Destroy();
 }
 
-void ModelPreviewColorControls::show_workbench_palette_details(wxWindow* owner)
+void ModelPreviewColorControls::set_workbench_palette_details_button(wxWindow* button, wxWindow* owner)
 {
-    if (!m_workbench_editable || !workbench_palette_details_available() || !owner->IsShownOnScreen()) return;
-    if (m_palette_details && m_palette_details->window) {
-        m_palette_details->window->Raise();
+    m_workbench_palette_details_button = button;
+    button->Show(workbench_palette_source() != honor_suite_source);
+    wxWeakRef<ModelPreviewColorControls> weak(this);
+    wxWeakRef<wxWindow> anchor(owner);
+    button->Bind(wxEVT_IDLE, [weak, anchor](wxIdleEvent& event) {
+        if (weak && anchor) weak->prepare_workbench_palette_details(anchor.get(), event);
+        event.Skip();
+    });
+}
+
+void ModelPreviewColorControls::prepare_workbench_palette_details(wxWindow* owner, wxIdleEvent& event)
+{
+    if (!m_workbench_editable || !m_workbench_palette_details_button ||
+        !m_workbench_palette_details_button->IsEnabled() || !m_workbench_palette_details_button->IsShownOnScreen() ||
+        !owner->IsShownOnScreen() || !workbench_palette_details_available()) return;
+
+    if (!m_palette_details) m_palette_details = std::make_shared<PaletteDetails>(owner);
+    const auto details = m_palette_details;
+    if (!details->host || details->host->IsBeingDeleted() || details->opening.active()) return;
+    if (!details->window) {
+        build_workbench_palette_details(details);
+        event.RequestMore();
         return;
     }
+    const auto count = std::min(workbench_palette_colors().size(), PreviewPalette::max_preview_colors);
+    if (details->rows.size() < count) {
+        // Give pending input and paint events a turn between native control creations.
+        append_workbench_palette_row(details);
+        event.RequestMore();
+        return;
+    }
+    if (details->colors_dirty) update_workbench_palette_details();
+    details->prepare_layout();
+    if (details->requested) open_prepared_workbench_palette_details();
+}
 
-    auto details = m_palette_details = std::make_shared<PaletteDetails>(owner);
+void ModelPreviewColorControls::build_workbench_palette_details(const std::shared_ptr<PaletteDetails>& details)
+{
+    details->build_window();
     auto* dialog = details->window.get();
     wxWeakRef<ModelPreviewColorControls> weak(this);
     const auto close = [weak, details] {
-        if (weak && weak->m_palette_details == details) weak->finish_workbench_palette_details();
+        if (weak && weak->m_palette_details == details && details->is_open())
+            weak->finish_workbench_palette_details();
     };
     details->done->Bind(wxEVT_BUTTON, [close](wxCommandEvent&) { close(); });
-    dialog->Bind(wxEVT_CLOSE_WINDOW, [close](wxCloseEvent&) { close(); });
-    dialog->Bind(wxEVT_CHAR_HOOK, &ModelPreviewColorControls::on_workbench_palette_key, this);
-    if (auto* host = dialog->GetParent())
-        host->Bind(wxEVT_CHAR_HOOK, &ModelPreviewColorControls::on_workbench_palette_key, this);
+    dialog->Bind(wxEVT_CLOSE_WINDOW, [close](wxCloseEvent& event) {
+        if (event.CanVeto()) close();
+        else event.Skip();
+    });
+    dialog->Bind(wxEVT_CHAR_HOOK, [weak](wxKeyEvent& event) {
+        if (weak) weak->on_workbench_palette_key(event);
+        else event.Skip();
+    });
     dialog->Bind(wxEVT_DPI_CHANGED, [details](wxDPIChangedEvent& event) {
         event.Skip();
-        if (details->window) details->window->CallAfter([details] { details->rescale(); });
+        if (details->window) details->window->CallAfter([details] {
+            if (details->window && !details->window->IsBeingDeleted() && details->anchor)
+                details->prepare_layout();
+        });
     });
+    details->reset->Bind(wxEVT_BUTTON, [weak, details](wxCommandEvent&) {
+        if (!weak || weak->m_palette_details != details || !weak->m_workbench_editable || !details->is_open()) return;
+        weak->reset_workbench_trial();
+        if (weak->m_palette_details == details && details->is_open()) details->scroll->Scroll(0, 0);
+    });
+}
 
-    for (size_t index = 0; index < details->rows.size(); ++index) {
-        const auto& row = details->rows[index];
-        for (auto* control : {static_cast<wxWindow*>(row.chip), static_cast<wxWindow*>(row.hex)}) {
-            control->Bind(wxEVT_LEFT_UP, [weak, details, index, anchor = row.chip](wxMouseEvent& event) {
-                if (weak && weak->m_palette_details == details && details->editable)
-                    weak->edit_workbench_palette_color(index, anchor);
-                else
-                    event.Skip();
-            });
-        }
-        auto* keep = row.keep;
-        keep->Bind(wxEVT_TOGGLEBUTTON, [weak, details, index, keep](wxCommandEvent& event) {
-            const int source = weak ? weak->workbench_palette_source() : -1;
-            if (!weak || weak->m_palette_details != details || !weak->m_workbench_editable ||
-                source != 0 || !weak->workbench_count_editable() ||
-                index >= weak->workbench_palette_colors().size()) {
-                keep->SetValue(!event.IsChecked());
-                return;
-            }
-            const auto pending = weak->m_workbench_count_requests.pending()
-                ? weak->m_workbench_count_requests.latest() : std::nullopt;
-            if (pending && pending->kind == WorkbenchPaletteCountRequests::Kind::Reset) {
-                keep->SetValue(!event.IsChecked());
-                return;
-            }
-            weak->cancel_workbench_count();
-            const bool checked = event.IsChecked();
-            auto* original = weak->current_source() == 1 && weak->workbench_printer_source
-                ? weak->workbench_printer_source() : nullptr;
-            if (original) original->locks[index] = checked;
-            else weak->m_locks[index]->SetValue(checked);
-            // A native click changes GetValue() before dispatch, but the painted toggle still has the old bitmap.
-            keep->SetValue(checked);
-            if (pending) weak->request_workbench_count(pending->count, true);
-            weak->sync_workbench_count_controls();
-            weak->sync_workbench_palette_details();
+void ModelPreviewColorControls::append_workbench_palette_row(const std::shared_ptr<PaletteDetails>& details)
+{
+    const size_t index = details->rows.size();
+    const auto& row = details->append_row();
+    wxWeakRef<ModelPreviewColorControls> weak(this);
+    for (auto* control : {static_cast<wxWindow*>(row.chip), static_cast<wxWindow*>(row.hex)}) {
+        control->Bind(wxEVT_LEFT_UP, [weak, index, anchor = row.chip](wxMouseEvent& event) {
+            if (weak) weak->edit_workbench_palette_color(index, anchor);
+            else event.Skip();
         });
     }
-    details->reset->Bind(wxEVT_BUTTON, [weak, details](wxCommandEvent&) {
-        if (!weak || weak->m_palette_details != details || !weak->m_workbench_editable) return;
-        weak->reset_workbench_trial();
-        if (weak->m_palette_details == details) details->scroll->Scroll(0, 0);
+    auto* keep = row.keep;
+    keep->Bind(wxEVT_TOGGLEBUTTON, [weak, details, index, keep](wxCommandEvent& event) {
+        const int source = weak ? weak->workbench_palette_source() : -1;
+        if (!weak || weak->m_palette_details != details || !details->is_open() || !weak->m_workbench_editable ||
+            source != 0 || !weak->workbench_count_editable() ||
+            index >= weak->workbench_palette_colors().size()) {
+            keep->SetValue(!event.IsChecked());
+            return;
+        }
+        const auto pending = weak->m_workbench_count_requests.pending()
+            ? weak->m_workbench_count_requests.latest() : std::nullopt;
+        if (pending && pending->kind == WorkbenchPaletteCountRequests::Kind::Reset) {
+            keep->SetValue(!event.IsChecked());
+            return;
+        }
+        weak->cancel_workbench_count();
+        const bool checked = event.IsChecked();
+        auto* original = weak->current_source() == 1 && weak->workbench_printer_source
+            ? weak->workbench_printer_source() : nullptr;
+        if (original) original->locks[index] = checked;
+        else weak->m_locks[index]->SetValue(checked);
+        // A native click changes GetValue() before dispatch, but the painted toggle still has the old bitmap.
+        keep->SetValue(checked);
+        if (pending) weak->request_workbench_count(pending->count, true);
+        weak->sync_workbench_count_controls();
+        weak->sync_workbench_palette_details();
     });
+}
 
-    sync_workbench_palette_details();
-    details->rescale();
-    details->position_initial();
-    dialog->Show();
+void ModelPreviewColorControls::show_workbench_palette_details(wxWindow* owner, const WorkbenchPopupOrigin& origin)
+{
+    if (!m_workbench_editable || !workbench_palette_details_available() || !owner->IsShownOnScreen()) return;
+    if (!m_palette_details) m_palette_details = std::make_shared<PaletteDetails>(owner);
+    const auto details = m_palette_details;
+    if (details->is_open()) {
+        if (details->window && details->window->IsShown()) {
+            details->window->Raise();
+            auto* focus = wxWindow::FindFocus();
+            if (!focus || wxGetTopLevelParent(focus) != details->window.get()) details->done->SetFocus();
+        }
+        return;
+    }
+
+    details->requested = origin;
+    if (details->host) details->host->Bind(wxEVT_CHAR_HOOK, &ModelPreviewColorControls::on_workbench_palette_key, this);
+    if (details->window && !details->colors_dirty &&
+        details->rows.size() >= std::min(workbench_palette_colors().size(), PreviewPalette::max_preview_colors)) {
+        open_prepared_workbench_palette_details();
+        return;
+    }
+    if (auto* button = static_cast<WorkbenchButton*>(m_workbench_palette_details_button.get())) {
+        button->SetValue(true);
+        button->Refresh(false);
+        button->Update();
+        trace_workbench_popup("palette", "button-feedback", origin.clicked);
+    }
+    wxWakeUpIdle();
+}
+
+void ModelPreviewColorControls::open_prepared_workbench_palette_details()
+{
+    const auto details = m_palette_details;
+    const auto origin = *details->requested;
+    auto* parent = wxDynamicCast(details->host.get(), wxTopLevelWindow);
+    if (!parent || !parent->IsActive() || parent->IsIconized()) {
+        dismiss_workbench_palette_details();
+        return;
+    }
+    details->prepare_layout();
+    auto* dialog = details->window.get();
+    wxWeakRef<ModelPreviewColorControls> weak(this);
+    auto show = [weak, pending = std::weak_ptr<PaletteDetails>(details), generation = details->opening_generation,
+                 started = origin.clicked](bool show_window) {
+        const auto card = pending.lock();
+        if (!weak || !card || weak->m_palette_details != card || !card->window ||
+            card->opening_generation != generation || !card->requested) return;
+        if (!show_window || !weak->m_workbench_editable || !card->anchor || !card->anchor->IsShownOnScreen()) {
+            weak->dismiss_workbench_palette_details();
+            return;
+        }
+        if (card->colors_dirty) weak->update_workbench_palette_details();
+        card->prepare_layout();
+        if (auto* button = static_cast<WorkbenchButton*>(weak->m_workbench_palette_details_button.get()))
+            if (button->GetValue()) button->SetValue(false);
+        card->requested.reset();
+        card->window->Show();
+        trace_workbench_popup("palette", "visible", started);
+    };
+    if (!details->opening.start(*parent, origin, dialog->GetScreenRect(),
+            dialog->GetBackgroundColour(), 8, std::chrono::milliseconds(120), "palette", show))
+        show(true);
 }
 
 void ModelPreviewColorControls::present_workbench_palette_details()
@@ -792,29 +938,39 @@ void ModelPreviewColorControls::present_workbench_palette_details()
 
 void ModelPreviewColorControls::dismiss_workbench_palette_details()
 {
-    auto details = std::move(m_palette_details);
-    if (!details || !details->window || details->window->IsBeingDeleted()) return;
-    auto* dialog = details->window.get();
-    if (auto* host = dialog->GetParent())
-        host->Unbind(wxEVT_CHAR_HOOK, &ModelPreviewColorControls::on_workbench_palette_key, this);
-    dialog->Unbind(wxEVT_CHAR_HOOK, &ModelPreviewColorControls::on_workbench_palette_key, this);
+    const auto details = m_palette_details;
+    if (!details || !details->is_open()) return;
+    details->opening.cancel();
+    details->requested.reset();
+    ++details->opening_generation;
+    if (details->host)
+        details->host->Unbind(wxEVT_CHAR_HOOK, &ModelPreviewColorControls::on_workbench_palette_key, this);
+    if (auto* button = static_cast<WorkbenchButton*>(m_workbench_palette_details_button.get()))
+        if (button->GetValue()) button->SetValue(false);
+    if (!details->window || details->window->IsBeingDeleted()) return;
     details->end_drag();
-    details->window->Hide();
-    details->window->Destroy();
+    if (details->window->Hide()) details->scroll->Scroll(0, 0);
 }
 
 void ModelPreviewColorControls::finish_workbench_palette_details()
 {
+    auto* focus = wxWindow::FindFocus();
+    const bool restore_focus = m_palette_details && (m_palette_details->requested ||
+        (focus && m_palette_details->window && wxGetTopLevelParent(focus) == m_palette_details->window.get()));
     if (m_workbench_count_requests.tracking()) {
         cancel_workbench_count();
         sync_workbench_count_controls();
     }
     dismiss_workbench_palette_details();
+    if (restore_focus && m_workbench_palette_details_button &&
+        m_workbench_palette_details_button->IsShownOnScreen() && m_workbench_palette_details_button->IsEnabled())
+        m_workbench_palette_details_button->SetFocus();
 }
 
 void ModelPreviewColorControls::on_workbench_palette_key(wxKeyEvent& event)
 {
-    if (m_palette_details && !m_palette_details->picker_open && event.GetKeyCode() == WXK_ESCAPE)
+    if (event.GetKeyCode() == WXK_ESCAPE && m_palette_details && m_palette_details->is_open() &&
+        !m_palette_details->picker_open)
         finish_workbench_palette_details();
     else event.Skip();
 }
@@ -838,7 +994,7 @@ void ModelPreviewColorControls::close_workbench_palette_popups()
 
 void ModelPreviewColorControls::close_workbench_palette_details()
 {
-    if (!m_palette_details && !m_workbench_count_requests.latest()) return;
+    if ((!m_palette_details || !m_palette_details->is_open()) && !m_workbench_count_requests.latest()) return;
     cancel_workbench_count();
     dismiss_workbench_palette_details();
     sync_workbench_count_controls();
@@ -847,6 +1003,14 @@ void ModelPreviewColorControls::close_workbench_palette_details()
 void ModelPreviewColorControls::sync_workbench_palette_details()
 {
     if (!m_palette_details || !m_palette_details->window) return;
+    m_palette_details->colors_dirty = true;
+    if (!m_palette_details->window->IsShown()) return;
+    update_workbench_palette_details();
+    m_palette_details->prepare_layout();
+}
+
+void ModelPreviewColorControls::update_workbench_palette_details()
+{
     const auto* original = current_source() == 1 && workbench_printer_source ? workbench_printer_source() : nullptr;
     PreviewPalette::RetainedRows locks {};
     for (size_t index = 0; index < locks.size(); ++index)
@@ -867,7 +1031,7 @@ void ModelPreviewColorControls::sync_workbench_palette_details()
 void ModelPreviewColorControls::edit_workbench_palette_color(size_t index, wxWindow* anchor)
 {
     auto details = m_palette_details;
-    if (!details || !details->window || details->picker_open || !details->editable) return;
+    if (!details || !details->window || !details->window->IsShown() || details->picker_open || !details->editable) return;
     const auto colors = workbench_palette_colors();
     if (index >= colors.size()) return;
     const int source = current_source();
@@ -881,6 +1045,7 @@ void ModelPreviewColorControls::edit_workbench_palette_color(size_t index, wxWin
     sync_workbench_palette_details();
     const auto geometry = m_geometry_id;
     const auto histogram = m_histogram;
+    const auto generation = details->opening_generation;
     wxWeakRef<ModelPreviewColorControls> weak(this);
     // The frame outlives the modeless card if the model changes while the picker is open.
     details->picker_open = true;
@@ -889,7 +1054,8 @@ void ModelPreviewColorControls::edit_workbench_palette_color(size_t index, wxWin
     const int answer = picker.ShowModal();
     details->picker_open = false;
     if (answer != wxID_OK || !picker.selection() || !weak || weak->m_palette_details != details ||
-        !weak->m_workbench_editable || weak->m_geometry_id != geometry || weak->m_histogram != histogram ||
+        details->opening_generation != generation || !weak->m_workbench_editable ||
+        weak->m_geometry_id != geometry || weak->m_histogram != histogram ||
         weak->current_source() != source || weak->workbench_palette_source() != 0 ||
         weak->workbench_palette_colors() != colors) return;
 
@@ -1493,21 +1659,8 @@ void ModelGenerationPanel::finish_beauty_color_gate(
         m_beauty_color_gate_configuration_signature = std::move(current_configuration_signature);
         m_beauty_color_gate_message = "模型颜色已逐面绑定到当前耗材，可安全编辑。";
         if (m_beauty_entry_pending) {
-            m_beauty_entry_pending = false;
-            if (m_beauty_overlay_bar && !mount_beauty_overlay_host()) {
-                m_status->SetLabel(_L("无法打开美颜工作台，请重试。"));
-                refresh_post_generation_workbench();
-                return;
-            }
-            // The session baseline is established before any selection or
-            // appearance input. Region restore, discard and history therefore
-            // all share the same colors, native slots and protected selection.
-            m_beauty_compare_draft.reset();
-            m_beauty_session->start_draft(
-                std::make_shared<BeautyCandidateSnapshot>(capture_beauty_candidate()));
-            m_workbench_editing = true;
-            m_finishing_selection_open = false;
-            update_finishing_selection();
+            present_beauty_popup();
+            return;
         }
         refresh_model_finishing();
         refresh_post_generation_workbench();
@@ -1518,6 +1671,7 @@ void ModelGenerationPanel::finish_beauty_color_gate(
     m_beauty_color_gate_configuration_signature.clear();
     m_beauty_color_gate_message = result.error.empty()
         ? "模型仍有颜色未绑定到当前耗材，新增编辑和保存已暂停。" : result.error;
+    cancel_beauty_popup();
     refresh_model_finishing();
     refresh_post_generation_workbench();
     if (m_beauty_entry_pending && !m_workbench_editing) show_beauty_color_gate_guide(result, identity);
@@ -1571,6 +1725,7 @@ void ModelGenerationPanel::show_beauty_color_gate_guide(const BeautyColorGateRes
 
 void ModelGenerationPanel::cancel_beauty_color_gate()
 {
+    cancel_beauty_popup();
     m_beauty_entry_pending = false;
     ++m_beauty_color_gate_request;
     if (m_beauty_color_gate_cancel) m_beauty_color_gate_cancel->store(true);

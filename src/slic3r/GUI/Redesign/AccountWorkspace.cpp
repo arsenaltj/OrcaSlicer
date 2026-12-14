@@ -162,6 +162,16 @@ AccountWorkspace::AccountWorkspace(wxWindow* parent,Changed changed,std::functio
     Bind(wxEVT_SHOW,[this](wxShowEvent& event) {
         event.Skip(); if(event.IsShown()) m_view_refresh.resume();
     });
+    Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
+        event.Skip();
+        CallAfter([this] {
+            const auto size = m_avatar->FromDIP(wxSize(144, 144));
+            m_avatar->SetMinSize(size);
+            m_avatar->SetMaxSize(size);
+            update_avatar();
+            m_view_refresh.request(Presentation::Dirty::Layout);
+        });
+    });
     // start() runs after the shell's page table has been assembled.
 }
 AccountWorkspace::~AccountWorkspace()
@@ -260,9 +270,10 @@ void AccountWorkspace::poll()
 void AccountWorkspace::update_avatar()
 {
     const auto revision = m_account->avatar_revision();
-    if (m_avatar_bitmap.IsOk() && revision == m_avatar_revision) return;
+    const auto pixels = m_avatar->FromDIP(144);
+    if (m_avatar_bitmap.IsOk() && revision == m_avatar_revision && m_avatar_bitmap.GetWidth() == pixels) return;
     m_avatar_revision = revision;
-    const auto image = AccountAvatar::circle(m_account->avatar().image, FromDIP(144));
+    const auto image = AccountAvatar::circle(m_account->avatar().image, pixels);
     m_avatar_bitmap = image.IsOk() ? wxBitmap(image) : wxBitmap();
     m_avatar->set_icon(m_avatar_bitmap);
 }

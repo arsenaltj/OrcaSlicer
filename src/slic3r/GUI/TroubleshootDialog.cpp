@@ -366,8 +366,7 @@ TroubleshootDialog::TroubleshootDialog()
     auto log_pack_szr = create_label(_L("Stored logs"), _L("Packs all stored logs onto a ZIP archive."));
     auto log_pack_btn = create_btn(_L("Pack") + "...", "");
     log_pack_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
-        auto data_dir   = boost::filesystem::path(Slic3r::data_dir());
-        ExportAsZip({wxString((data_dir / "log").string())}, "OrcaSlicer_Logs_" + GetTimestamp());
+        ExportAsZip({from_path(diagnostic_log_directory())}, "OrcaSlicer_Logs_" + GetTimestamp());
     });
     log_pack_szr->Add(log_pack_btn, 0, wxALIGN_CENTER_VERTICAL);
 
@@ -1164,8 +1163,7 @@ bool TroubleshootDialog::RestartApplication()
 void TroubleshootDialog::ClearLogs()
 {
     // Same method with GUI_App::post_init() only LOG_FILES_MAX_NUM replaced with 1
-    auto data_dir = boost::filesystem::path(Slic3r::data_dir());
-    auto log_folder = data_dir / "log";
+    const auto log_folder = diagnostic_log_directory();
     if (boost::filesystem::exists(log_folder)) {
        std::vector<std::pair<time_t, std::string>> files_vec;
        for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
@@ -1200,7 +1198,7 @@ void TroubleshootDialog::ClearLogs()
 
 void TroubleshootDialog::UpdateLogsStorage()
 {
-    boost::filesystem::path logs_path = boost::filesystem::path(Slic3r::data_dir()) / "log";
+    const auto logs_path = diagnostic_log_directory();
     
     uintmax_t total_bytes = 0;
     int file_count = 0;

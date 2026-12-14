@@ -115,7 +115,18 @@ class InstalledBootstrapTests(unittest.TestCase):
             self.assertEqual(output_dir, Path(directory).resolve() / "generated_models")
             self.assertEqual(log_path, Path(directory).resolve() / "log" / "orca-ai-sidecar.log")
             self.assertTrue(output_dir.is_dir())
-            self.assertTrue(log_path.parent.is_dir())
+            self.assertFalse(log_path.parent.exists())
+
+    def test_sidecar_logging_uses_the_active_desktop_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            custom = root / "selected logs"
+            with mock.patch.dict(os.environ, {"ORCASLICER_AI_LOG_DIR": str(custom)}, clear=True):
+                _, log_path = BOOTSTRAP.configure_runtime(str(root))
+                self.assertEqual(log_path, custom / "orca-ai-sidecar.log")
+                BOOTSTRAP.log_bootstrap_failure(log_path, "test_failure")
+            self.assertIn("test_failure", log_path.read_text(encoding="utf-8"))
+            self.assertFalse((root / "log").exists())
 
     def test_main_rejects_missing_data_directory(self) -> None:
         self.assertEqual(BOOTSTRAP.main([]), 2)

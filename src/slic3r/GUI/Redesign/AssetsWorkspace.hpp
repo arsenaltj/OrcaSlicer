@@ -16,6 +16,7 @@ public:
     void attach(std::shared_ptr<LibraryWorkspaceService>, std::function<void(bool)> detail_layout);
     void set_project_available(bool);
     void set_presented(bool);
+    void prepare();
 private:
     void load();
     void show_unavailable();

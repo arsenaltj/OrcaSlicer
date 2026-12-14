@@ -796,6 +796,7 @@ PrinterWorkspace::PrinterWorkspace(wxWindow* parent, Plater* plater)
     : wxPanel(parent), m_adapter(plater), m_timer(this)
 {
     SetBackgroundColour(RedesignTheme::flow_background_colour());
+    prepare_redesign_restore_background(this);
     build_workspace();
     Bind(wxEVT_TIMER, [this](wxTimerEvent&) { if (!m_destroying) refresh_state(); });
     Bind(wxEVT_WEBREQUEST_STATE, &PrinterWorkspace::on_snapshot_request_state, this);
@@ -826,9 +827,11 @@ void PrinterWorkspace::build_workspace()
     auto* settings = new wxBoxSizer(wxVERTICAL);
     m_settings_scroll = new wxScrolledWindow(m_settings, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     m_settings_scroll->SetBackgroundColour(panel_colour());
+    prepare_redesign_restore_background(m_settings_scroll, true);
     m_settings_scroll->SetScrollRate(0, FromDIP(12));
     auto* sections = new wxBoxSizer(wxVERTICAL);
     m_prepare = new wxPanel(m_settings_scroll); m_prepare->SetBackgroundColour(panel_colour());
+    prepare_redesign_restore_background(m_prepare);
     auto* prepare = new wxBoxSizer(wxVERTICAL);
     m_preview_back = new RoundedActionButton(m_prepare, text("返回切片"), false, 40);
     m_preview_back->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
@@ -884,6 +887,7 @@ void PrinterWorkspace::build_workspace()
     sections->Add(m_prepare, 0, wxEXPAND);
 
     m_monitor = new wxPanel(m_settings_scroll); m_monitor->SetBackgroundColour(panel_colour());
+    prepare_redesign_restore_background(m_monitor);
     auto* monitor = new wxBoxSizer(wxVERTICAL);
     monitor->Add(label(m_monitor, text("智能监控"), 14), 0, wxEXPAND | wxBOTTOM, FromDIP(20));
     auto* metrics = new RoundedPanel(m_monitor, wxDefaultSize, control_colour(), panel_colour(), 12);
@@ -975,6 +979,7 @@ void PrinterWorkspace::build_workspace()
     root->Add(m_settings, 0, wxEXPAND | wxRIGHT, FromDIP(12));
 
     m_stage = new wxPanel(this); m_stage->SetBackgroundColour(flow_background_colour());
+    prepare_redesign_restore_background(m_stage);
     auto* stage = new wxBoxSizer(wxVERTICAL);
     m_prepare_visual = new wxPanel(m_stage); m_prepare_visual->SetBackgroundColour(flow_background_colour());
     auto* preview = new wxBoxSizer(wxVERTICAL);
@@ -1073,6 +1078,7 @@ void PrinterWorkspace::build_workspace()
     gallery->Add(m_gallery_status, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
     m_gallery_scroll = new wxScrolledWindow(m_gallery, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     m_gallery_scroll->SetBackgroundColour(panel_colour()); m_gallery_scroll->SetScrollRate(0, FromDIP(12));
+    prepare_redesign_restore_background(m_gallery_scroll, true);
     m_gallery_items = new wxBoxSizer(wxVERTICAL); m_gallery_scroll->SetSizer(m_gallery_items);
     gallery->Add(m_gallery_scroll, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(16));
     m_gallery->SetSizer(gallery); root->Add(m_gallery, 0, wxEXPAND | wxLEFT, FromDIP(12)); m_gallery->Hide();

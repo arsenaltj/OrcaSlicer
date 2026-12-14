@@ -35,10 +35,15 @@ public:
         actions->Add(new HonorBrandMark(m_toolbar), 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(12));
         actions->AddStretchSpacer();
         add_action(actions, "redesign_startup_minimize", _L("Minimize"), [this] {
-            if (frame_available()) m_frame->Iconize();
+            if (!frame_available()) return;
+#ifdef __WXMSW__
+            ::PostMessageW(m_frame->GetHandle(), WM_SYSCOMMAND, SC_MINIMIZE, 0);
+#else
+            m_frame->Iconize();
+#endif
         });
         m_maximize = add_action(actions, "redesign_startup_maximize", _L("Maximize"), [this] {
-            if (frame_available()) m_frame->Maximize(!m_frame->IsMaximized());
+            toggle_maximize();
         });
         add_action(actions, "redesign_startup_close", _L("Close"), [this] {
             if (frame_available()) m_frame->Close();
@@ -74,7 +79,7 @@ public:
         });
 #endif
         m_toolbar->Bind(wxEVT_LEFT_DCLICK, [this](wxMouseEvent&) {
-            if (frame_available()) m_frame->Maximize(!m_frame->IsMaximized());
+            toggle_maximize();
         });
     }
 
@@ -92,6 +97,17 @@ public:
 
 private:
     bool frame_available() const { return m_frame && !m_frame->IsBeingDeleted(); }
+
+    void toggle_maximize()
+    {
+        if (!frame_available()) return;
+#ifdef __WXMSW__
+        ::PostMessageW(m_frame->GetHandle(), WM_SYSCOMMAND,
+                       m_frame->IsMaximized() ? SC_RESTORE : SC_MAXIMIZE, 0);
+#else
+        m_frame->Maximize(!m_frame->IsMaximized());
+#endif
+    }
 
     void load_logo()
     {

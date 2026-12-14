@@ -5,7 +5,7 @@
 #include <wx/control.h>
 #include <wx/dialog.h>
 #include <wx/clipbrd.h>
-#include <wx/dcbuffer.h>
+#include "slic3r/GUI/Widgets/ClientBufferedPaintDC.hpp"
 #include <wx/dcmemory.h>
 #include <wx/dcgraph.h>
 #include <wx/graphics.h>
@@ -98,7 +98,7 @@ public:
           m_horizontal((style & wxHSCROLL) && !(style & wxVSCROLL)) {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(GetBackgroundColour()));
             dc.Clear();
         });
@@ -109,7 +109,7 @@ public:
         m_bar->SetBackgroundStyle(wxBG_STYLE_PAINT);
         m_bar->SetCursor(wxCURSOR_HAND);
         m_bar->Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(m_bar);
+            ClientBufferedPaintDC dc(m_bar);
             dc.SetBackground(wxBrush(GetBackgroundColour())); dc.Clear();
             dc.SetPen(*wxTRANSPARENT_PEN);
             dc.SetBrush(wxBrush(wxColour(105, 105, 112)));
@@ -371,7 +371,7 @@ public:
         SetDoubleBuffered(true);
 #endif
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC buffer(this);
+            ClientBufferedPaintDC buffer(this);
             const wxColour outside = m_canvas_overlay ? wxColour(32, 32, 37) :
                 m_radius_dip > 0 && GetParent() ? GetParent()->GetBackgroundColour() : m_fill;
             buffer.SetBackground(wxBrush(outside));
@@ -424,7 +424,7 @@ public:
 #endif
         Bind(wxEVT_ERASE_BACKGROUND, [](wxEraseEvent&) {});
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(GetBackgroundColour()));
             dc.Clear();
         });
@@ -523,7 +523,7 @@ public:
         SetDoubleBuffered(true);
 #endif
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(workbench_owned_surface(GetParent())));
             dc.Clear();
             dc.SetFont(GetFont());
@@ -560,7 +560,7 @@ public:
         SetDoubleBuffered(true);
 #endif
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(m_background));
             dc.Clear();
             dc.SetFont(GetFont());
@@ -653,7 +653,7 @@ public:
             Refresh(false);
         }, m_timer.GetId());
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(m_background));
             dc.Clear();
             const wxRect client = GetClientRect();
@@ -745,7 +745,7 @@ public:
         // trackbar still handles dragging, focus, keyboard and accessibility.
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             paint_beauty_size(dc);
         });
         Bind(wxEVT_SIZE, [this](wxSizeEvent& event) { Refresh(false); event.Skip(); });
@@ -925,7 +925,7 @@ public:
         dropdown.SetUseContentWidth(true, true);
         bind_workbench_choice_escape(this);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC buffer(this);
+            ClientBufferedPaintDC buffer(this);
             buffer.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
             buffer.Clear();
             wxGCDC dc(buffer);
@@ -1043,7 +1043,7 @@ public:
         dropdown.SetUseContentWidth(true, true);
         bind_workbench_choice_escape(this);
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC buffer(this);
+            ClientBufferedPaintDC buffer(this);
             buffer.SetBackground(wxBrush(GetParent()->GetBackgroundColour())); buffer.Clear();
             wxGCDC dc(buffer);
             const auto size = GetClientSize();
@@ -1280,7 +1280,7 @@ public:
         // native surface can defer publishing it behind the adjacent GL view.
         refresh_drawer_assets();
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(GetBackgroundColour()));
             dc.Clear();
             const auto size = GetClientSize();
@@ -1554,7 +1554,7 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(wxColour(32, 32, 35));
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC buffer(this);
+            ClientBufferedPaintDC buffer(this);
             buffer.SetBackground(wxBrush(GetParent()->GetBackgroundColour()));
             buffer.Clear();
             wxGCDC dc(buffer);

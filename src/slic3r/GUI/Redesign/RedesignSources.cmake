@@ -40,6 +40,7 @@ set(ORCA_REDESIGN_WORKFLOW_SOURCES
     GUI/AI/ModelGeneration/PostGenerationWorkbenchView.cpp
     GUI/AI/ModelGeneration/PostGenerationWorkbenchPresentation.cpp
     GUI/AI/ModelGeneration/PostGenerationWorkbenchHost.cpp
+    GUI/AI/ModelGeneration/WorkbenchPopupMotion.cpp
     GUI/AI/ModelGeneration/ModelGenerationPortrait.cpp
     GUI/AI/ModelGeneration/ModelGenerationPortraitDraft.cpp
     GUI/AI/ModelGeneration/PostGenerationWorkbenchPalette.cpp

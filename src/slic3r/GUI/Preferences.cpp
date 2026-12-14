@@ -2543,6 +2543,8 @@ void PreferencesDialog::create_items()
     g_sizer->Add(create_item_button(wxString::FromUTF8("诊断日志"),wxString::FromUTF8("导出日志…"),
         wxEmptyString,wxString::FromUTF8("导出主程序及 AI 服务日志，自动隐藏凭据。"),
         [this] {export_diagnostic_logs(this);}));
+    g_sizer->Add(create_item_button(_L("日志目录"), _L("更改日志目录…"), "", "",
+        [this] { choose_diagnostic_log_directory(this); }));
 
     //// DEVELOPER > Debug
 #if !BBL_RELEASE_TO_PUBLIC

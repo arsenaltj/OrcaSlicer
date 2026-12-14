@@ -449,36 +449,36 @@ TEST_CASE("Native snapshots survive hidden routes and minimization without paint
     using Page = RedesignWorkspacePage;
     using View = RedesignModelView;
     pages.register_page(Page::Image, View::Workbench, false, {});
-    pages.register_page(Page::Model, View::Slicing, false, {});
-    pages.select_page(Page::Image); pages.presented_current();
+    pages.register_page(Page::Slice, View::Slicing, false, {});
+    pages.select_route(Page::Image); pages.presented_current();
     bool minimized = false;
     int latest = 0, displayed = 0, commits = 0;
     RefreshScheduler scheduler(mailbox.dispatcher());
     scheduler.configure([&] {
-        return !minimized && pages.page() == Page::Model && pages.view() == View::Slicing;
+        return !minimized && pages.page() == Page::Slice && pages.view() == View::Slicing;
     }, [&](Dirty) { displayed = latest; ++commits; pages.presented_current(); }, "native");
     for (int i = 1; i <= 20; ++i) { latest = i; scheduler.request(Dirty::Content); }
     REQUIRE(mailbox.size() == 0);
     REQUIRE(displayed == 0);
-    pages.select_page(Page::Model); pages.select_view(View::Slicing);
+    pages.select_route(Page::Slice, View::Slicing);
     scheduler.resume();
     REQUIRE(mailbox.pump());
     REQUIRE(displayed == 20);
     REQUIRE(commits == 1);
 
     latest = 21; scheduler.request(Dirty::Content);
-    pages.select_page(Page::Image); pages.presented_current();
+    pages.select_route(Page::Image); pages.presented_current();
     REQUIRE(mailbox.pump());
     REQUIRE(displayed == 20);
     REQUIRE(commits == 1);
-    pages.select_page(Page::Model);
+    pages.select_route(Page::Slice, View::Slicing);
     minimized = true; scheduler.resume();
     REQUIRE(mailbox.size() == 0);
     minimized = false; scheduler.resume();
     REQUIRE(mailbox.pump());
     REQUIRE(displayed == 21);
     REQUIRE(commits == 2);
-    REQUIRE(pages.lifetime(Page::Model, View::Slicing) == RedesignPageCoordinator::Lifetime::Visible);
+    REQUIRE(pages.lifetime(Page::Slice, View::Slicing) == RedesignPageCoordinator::Lifetime::Visible);
 }
 
 TEST_CASE("Abandoning a prepared page preserves the retained source and its session", "[UiLifecycle]")
@@ -491,9 +491,9 @@ TEST_CASE("Abandoning a prepared page preserves the retained source and its sess
     RedesignPageCoordinator::Adapter target;
     target.hidden = [&] { ++hidden; };
     coordinator.register_page(Page::Model, View::Workbench, false, target);
-    coordinator.select_page(Page::Image); coordinator.presented_current();
-    coordinator.select_page(Page::Model); coordinator.prepare_current();
-    coordinator.select_page(Page::Image);
+    coordinator.select_route(Page::Image); coordinator.presented_current();
+    coordinator.select_route(Page::Model); coordinator.prepare_current();
+    coordinator.select_route(Page::Image);
     REQUIRE(hidden == 1);
     REQUIRE(coordinator.lifetime(Page::Image) == RedesignPageCoordinator::Lifetime::Visible);
     REQUIRE(coordinator.lifetime(Page::Model) == RedesignPageCoordinator::Lifetime::Hidden);
@@ -527,7 +527,7 @@ TEST_CASE("Retained page adapters activate once and preserve their own mode", "[
     coordinator.register_page(Page::Image, View::Workbench, false, adapter);
     adapter.presented = [&] { ++advanced; };
     coordinator.register_page(Page::Image, View::Workbench, true, adapter);
-    coordinator.select_page(Page::Image);
+    coordinator.select_route(Page::Image);
     for (int i = 0; i < 20; ++i) {
         coordinator.select_mode(false); coordinator.prepare_current(); coordinator.presented_current();
         coordinator.presented_current(); // A same-size redraw is not another activation.
@@ -710,10 +710,10 @@ TEST_CASE("Page rollback retains the visible source and releases abandoned prepa
     target.hidden = [&] { ++target_hidden; };
     pages.register_page(Page::Image, View::Workbench, false, source);
     pages.register_page(Page::Model, View::Workbench, false, target);
-    pages.select_page(Page::Image); pages.prepare_current(); pages.presented_current();
-    pages.select_page(Page::Model); pages.select_view(View::Workbench); pages.prepare_current();
+    pages.select_route(Page::Image); pages.prepare_current(); pages.presented_current();
+    pages.select_route(Page::Model, View::Workbench); pages.prepare_current();
     REQUIRE(source_hidden == 0);
-    pages.select_page(Page::Image); pages.prepare_current(); pages.presented_current();
+    pages.select_route(Page::Image); pages.prepare_current(); pages.presented_current();
     REQUIRE(source_hidden == 0);
     REQUIRE(target_hidden == 1);
     REQUIRE(pages.lifetime(Page::Model, View::Workbench) == RedesignPageCoordinator::Lifetime::Hidden);

@@ -4,6 +4,8 @@
 #include "I18N.hpp"
 
 #include <atomic>
+#include <chrono>
+#include <boost/filesystem/fstream.hpp>
 #include <boost/smart_ptr/shared_ptr.hpp>
 #include <boost/log/sinks/sync_frontend.hpp>
 #include <boost/log/keywords/severity.hpp>
@@ -125,6 +127,7 @@
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/fstream.hpp>
+#include <boost/nowide/cstdlib.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/nowide/cstdio.hpp>
 
@@ -242,7 +245,6 @@ unsigned get_logging_level()
     }
 }
 
-boost::shared_ptr<boost::log::sinks::synchronous_sink<boost::log::sinks::text_file_backend>> g_log_sink;
 boost::shared_ptr<boost::log::sinks::asynchronous_sink<boost::log::sinks::text_ostream_backend>> g_console_log_sink;
 
 // Force set_logging_level(<=error) after loading of the DLL.
@@ -484,6 +486,153 @@ void shutdown_console_logging()
 	g_console_log_sink.reset();
 }
 
+
+namespace {
+constexpr auto diagnostic_log_setting = "diagnostic-log-root";
+constexpr auto diagnostic_log_subdirectory = "Honor Forge Studio Logs";
+constexpr auto log_retry_delay = std::chrono::seconds(30);
+boost::filesystem::path active_log_directory;
+
+boost::filesystem::path path_from_utf8(const std::string& value)
+{
+    return boost::filesystem::path(std::filesystem::u8path(value).native());
+}
+
+std::string path_to_utf8(const boost::filesystem::path& value)
+{
+    return std::filesystem::path(value.native()).u8string();
+}
+
+boost::filesystem::path log_setting_path()
+{
+    return path_from_utf8(data_dir()) / diagnostic_log_setting;
+}
+
+boost::filesystem::path valid_log_root(const std::string& value)
+{
+    if (value.empty() || value.find('\0') != std::string::npos)
+        return {};
+    try {
+        const auto path = path_from_utf8(value);
+        if (path.is_absolute()) return path.lexically_normal();
+    } catch (const std::filesystem::filesystem_error&) {
+    }
+    return {};
+}
+
+void report_log_io_failure() noexcept
+{
+#ifdef _WIN32
+    ::OutputDebugStringW(L"Honor Forge Studio: diagnostic file logging paused after an I/O error.\n");
+#else
+    std::fputs("Honor Forge Studio: diagnostic file logging paused after an I/O error.\n", stderr);
+#endif
+}
+
+
+class DiagnosticLogBackend : public sinks::text_file_backend
+{
+public:
+    using sinks::text_file_backend::text_file_backend;
+
+    void consume(const logging::record_view& record, const string_type& message)
+    {
+        write([&] { text_file_backend::consume(record, message); });
+    }
+
+    void flush()
+    {
+        write([this] { text_file_backend::flush(); });
+    }
+
+private:
+    using Clock = std::chrono::steady_clock;
+
+    template<class Operation> void write(Operation operation)
+    {
+        if (Clock::now() < m_retry_at)
+            return;
+        try {
+            operation();
+            return;
+        } catch (const boost::filesystem::filesystem_error&) {
+        } catch (const std::ios_base::failure&) {
+        }
+        // The synchronous sink owns this backend lock. Reset the failed stream
+        // so the next attempt uses a fresh file name, even after a failed open.
+        rotate_file();
+        m_retry_at = Clock::now() + log_retry_delay;
+        report_log_io_failure();
+    }
+
+    Clock::time_point m_retry_at {Clock::time_point::min()};
+};
+
+boost::shared_ptr<sinks::synchronous_sink<DiagnosticLogBackend>> g_log_sink;
+
+bool writable_log_directory(const boost::filesystem::path& directory)
+{
+    namespace fs = boost::filesystem;
+    boost::system::error_code error;
+    fs::create_directories(directory, error);
+    if (error || !fs::is_directory(directory, error) || fs::is_symlink(directory, error) || error)
+        return false;
+
+    const auto probe = directory / fs::unique_path(".log-write-test-%%%%%%%%-%%%%%%%%", error);
+    if (error)
+        return false;
+    fs::ofstream output(probe, std::ios::binary);
+    if (!output)
+        return false;
+    output.put('\n');
+    output.close();
+    const bool written = output.good();
+    fs::remove(probe, error);
+    return written && !error;
+}
+
+boost::filesystem::path startup_log_directory()
+{
+    auto root = diagnostic_log_override();
+    if (root.empty())
+        root = saved_diagnostic_log_root();
+    if (!root.empty()) {
+        const auto directory = root / diagnostic_log_subdirectory;
+        if (writable_log_directory(directory))
+            return directory;
+        report_log_io_failure();
+    }
+    return path_from_utf8(data_dir()) / "log";
+}
+} // namespace
+
+boost::filesystem::path diagnostic_log_override()
+{
+    const char* override_root = boost::nowide::getenv("ORCASLICER_LOG_ROOT");
+    return override_root ? valid_log_root(override_root) : boost::filesystem::path{};
+}
+
+boost::filesystem::path saved_diagnostic_log_root()
+{
+    boost::filesystem::ifstream input(log_setting_path(), std::ios::binary);
+    if (!input)
+        return {};
+    std::string value((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    return valid_log_root(value);
+}
+
+boost::filesystem::path diagnostic_log_directory()
+{
+    return active_log_directory.empty() ? path_from_utf8(data_dir()) / "log" : active_log_directory;
+}
+
+bool save_diagnostic_log_root(const boost::filesystem::path& parent)
+{
+    if (!parent.empty() && (!parent.is_absolute() || !writable_log_directory(parent / diagnostic_log_subdirectory)))
+        return false;
+    return !write_file_atomically(path_to_utf8(log_setting_path()), path_to_utf8(parent), true);
+}
+
 void set_log_path_and_level(const std::string& file, unsigned int level)
 {
 #ifdef __APPLE__
@@ -494,26 +643,31 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 	}
 #endif
 
-	//BBS log file at C:\\Users\\[yourname]\\AppData\\Roaming\\OrcaSlicer\\log\\[log_filename].log
-	auto log_folder = boost::filesystem::path(g_data_dir) / "log";
-	if (!boost::filesystem::exists(log_folder)) {
-		boost::filesystem::create_directory(log_folder);
-	}
-	auto full_path = (log_folder / file).make_preferred();
+    active_log_directory = startup_log_directory();
 
-	g_log_sink = boost::log::add_file_log(
-		keywords::file_name = full_path.string() + ".%N",
-		keywords::rotation_size = 100 * 1024 * 1024,
-		keywords::format = private_path_log_formatter(
-		(
-			expr::stream
-			<< "[" << expr::attr< logging::trivial::severity_level >("Severity") << "]\t"
-			<< expr::format_date_time< boost::posix_time::ptime >("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
-			<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
-			<< ":" << expr::smessage
-		)),
-		keywords::auto_flush = true
-	);
+    auto filename = active_log_directory / file;
+    filename += ".%N";
+    auto backend = boost::make_shared<DiagnosticLogBackend>(
+        keywords::file_name = filename,
+        keywords::rotation_size = 100 * 1024 * 1024,
+        keywords::auto_flush = true
+    );
+    backend->set_open_handler([](sinks::text_file_backend::stream_type& stream) {
+        stream.exceptions(std::ios::failbit | std::ios::badbit);
+    });
+    backend->set_close_handler([](sinks::text_file_backend::stream_type& stream) {
+        stream.exceptions(std::ios::goodbit);
+    });
+    auto sink = boost::make_shared<sinks::synchronous_sink<DiagnosticLogBackend>>(backend);
+    sink->set_formatter(private_path_log_formatter(
+        expr::stream
+        << "[" << expr::attr<logging::trivial::severity_level>("Severity") << "]\t"
+        << expr::format_date_time<boost::posix_time::ptime>("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
+        << "[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
+        << ":" << expr::smessage
+    ));
+    logging::core::get()->add_sink(sink);
+    g_log_sink = std::move(sink);
 
 	shutdown_console_logging();
 

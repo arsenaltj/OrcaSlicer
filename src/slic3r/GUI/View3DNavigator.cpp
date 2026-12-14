@@ -1,5 +1,6 @@
 #include <glad/gl.h>
 #include "View3DNavigator.hpp"
+#include "Redesign/RedesignRestorePresentation.hpp"
 #include "AI/ModelGeneration/ModelPreviewCamera.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
@@ -296,6 +297,7 @@ bool WorkbenchViewNavigator::present_surface(bool visible, bool enabled)
     width = int(std::lround(width * self.surface->GetDPIScaleFactor()));
     height = int(std::lround(height * self.surface->GetDPIScaleFactor()));
 #endif
+    const auto restore_generation = RedesignRestoreFrameObserver::begin_frame();
     ::glBindFramebuffer(GL_FRAMEBUFFER, 0);
     ::glViewport(0, 0, width, height);
     ::glDisable(GL_SCISSOR_TEST);
@@ -307,6 +309,8 @@ bool WorkbenchViewNavigator::present_surface(bool visible, bool enabled)
     const bool active = begin(rotation, size, self.surface->GetDPIScaleFactor(), true, enabled);
     render();
     const bool submitted = self.surface->SwapBuffers();
+    if (submitted)
+        RedesignRestoreFrameObserver::submitted(restore_generation, *self.surface);
     self.presentation_failed = !submitted;
     if (active) {
         if (self.changed) self.changed(rotation);

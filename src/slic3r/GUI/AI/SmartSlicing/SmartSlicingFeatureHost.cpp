@@ -880,7 +880,12 @@ struct SmartSlicingFeatureHost::Impl
 
     bool has_current_official_statistics(std::optional<AI::SmartSlicing::RecommendationGoal> goal) const
     {
-        const auto current = current_native_revision();
+        return has_current_official_statistics(current_native_revision(), goal);
+    }
+
+    bool has_current_official_statistics(const AI::SmartSlicing::WorkspaceRevision& current,
+                                         std::optional<AI::SmartSlicing::RecommendationGoal> goal) const
+    {
         if (const auto* committed = current_local_completion(current))
             return !goal || committed->goal == *goal;
         auto* plate = plater.get_partplate_list().get_curr_plate();
@@ -2220,7 +2225,7 @@ struct SmartSlicingFeatureHost::Impl
         state.last_sliced_goal = committed ? std::optional<RecommendationGoal>(committed->goal) :
             slice_goal_history.last_sliced_goal(current_revision);
         state.official = workbench_official;
-        state.official_statistics_ready = has_current_official_statistics(workbench_ai_mode ?
+        state.official_statistics_ready = has_current_official_statistics(current_revision, workbench_ai_mode ?
             std::optional<RecommendationGoal>(selected_goal) : std::nullopt);
         if (committed && state.official_statistics_ready)
             state.official = {OfficialSlicePhase::Completed, {}};
@@ -2490,7 +2495,7 @@ struct SmartSlicingFeatureHost::Impl
             auto captured = SmartSlicingParameterLog::capture(*native, plate->workbench_smart_layers());
             const bool automatic_tower = plate->automatic_wipe_tower_position();
             const auto request = record->request;
-            const auto directory = into_path(wxString::FromUTF8(Slic3r::data_dir())) / "log" / "smart-slicing";
+            const auto directory = diagnostic_log_directory() / "smart-slicing";
             Presentation::TaskContext task;
             task.lifetime = Presentation::TaskLifetime::Transaction;
             const bool queued = Presentation::background_tasks().submit(std::move(task),

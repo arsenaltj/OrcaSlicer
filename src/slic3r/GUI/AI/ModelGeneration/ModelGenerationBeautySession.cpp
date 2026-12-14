@@ -141,11 +141,10 @@ void ModelGenerationPanel::set_finishing_workbench(bool enabled)
     m_reset_model_view->Show(!enabled);
     apply_workbench_theme(m_finishing_panel, enabled);
     apply_workbench_theme(m_workbench_footer, enabled);
-    if (!m_workbench_history_sidebar_mounted)
-        apply_workbench_theme(m_workbench_history_panel, enabled, workbench_overview_history_fill);
-    if (enabled && m_workbench_history_search && !m_workbench_history_sidebar_mounted) {
-        m_workbench_history_search->SetBackgroundColour(wxColour(49, 49, 54));
-        m_workbench_history_search->SetForegroundColour(wxColour(235, 235, 235));
+    apply_workbench_theme(m_workbench_history.panel, enabled, workbench_overview_history_fill);
+    if (enabled && m_workbench_history.search) {
+        m_workbench_history.search->SetBackgroundColour(wxColour(49, 49, 54));
+        m_workbench_history.search->SetForegroundColour(wxColour(235, 235, 235));
     }
     update_workbench_history_visibility();
     if (m_model_preview && m_model_preview->GetParent()) {
@@ -298,8 +297,8 @@ void ModelGenerationPanel::refresh_model_finishing()
         (ready || m_finishing_running || pending);
     const bool repaint_layout = m_finishing_workbench &&
         (m_finishing_panel->IsShown() != show_finishing_panel ||
-         m_workbench_history_panel->IsShown() != m_workbench_history_state.panel_visible(
-             m_workbench_history_sidebar_mounted, m_finishing_workbench, m_workbench_editing) ||
+         m_workbench_history.panel->IsShown() != m_workbench_history_state.panel_visible(
+             false, m_finishing_workbench, m_workbench_editing) ||
          m_workbench_footer->IsShown() != show_beauty_actions);
     // Status/progress updates do not change the page structure. Freezing the
     // GL host for those updates lets Windows retain stale child surfaces.
@@ -424,7 +423,7 @@ void ModelGenerationPanel::refresh_model_finishing()
             page->Layout(); page->FitInside();
         }
     }
-    if (m_workbench_history_scroller) {
+    if (m_workbench_history.scroller) {
         // Browsing is independent of replacing the active asset. In particular
         // importing or checking must not disable the scrollbar or reset cards.
         update_workbench_history_actions();

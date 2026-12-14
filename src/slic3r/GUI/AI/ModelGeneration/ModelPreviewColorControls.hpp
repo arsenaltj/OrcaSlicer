@@ -36,6 +36,8 @@
 #include <boost/log/trivial.hpp>
 
 namespace Slic3r::GUI {
+
+struct WorkbenchPopupOrigin;
 namespace SemanticColoring = AI::SemanticColoring;
 // Trial colors do not modify the project. Real slot edits use the native
 // printer-filament configuration dialog.
@@ -48,7 +50,7 @@ public:
         m_workbench_palette_hint = hint;
         sync_workbench_palette_tooltips();
     }
-    void show_workbench_palette_details(wxWindow* owner);
+    void show_workbench_palette_details(wxWindow* owner, const WorkbenchPopupOrigin& origin);
     void present_workbench_palette_details();
     void close_workbench_palette_popups();
     ~ModelPreviewColorControls() override;
@@ -71,10 +73,7 @@ public:
         return workbench_palette_source() != honor_suite_source &&
             !workbench_palette_colors().empty();
     }
-    void set_workbench_palette_details_button(wxWindow* button) {
-        m_workbench_palette_details_button = button;
-        button->Show(workbench_palette_source() != honor_suite_source);
-    }
+    void set_workbench_palette_details_button(wxWindow* button, wxWindow* owner);
     void set_external_workbench_colors(bool external, bool has_texture) {
         const bool limited = external && !has_texture;
         if (m_external_workbench != external || m_texture_sources_limited != limited) {
@@ -92,10 +91,13 @@ public:
         update();
     }
     void set_workbench_editable(bool editable) {
+        const bool changed = m_workbench_editable != editable;
         m_workbench_editable = editable;
         if (!editable) {
             close_workbench_palette_menus();
             close_workbench_palette_details();
+        } else if (changed) {
+            sync_workbench_palette_details();
         }
         if (!m_workbench_source) return;
         const bool source_enabled = editable && bool(m_histogram);
@@ -1069,10 +1071,15 @@ public:
     std::function<WorkbenchNativePaletteBasis()> capture_native_palette_basis;
 private:
     struct PaletteDetails;
+    void prepare_workbench_palette_details(wxWindow* owner, wxIdleEvent& event);
+    void build_workbench_palette_details(const std::shared_ptr<PaletteDetails>& details);
+    void append_workbench_palette_row(const std::shared_ptr<PaletteDetails>& details);
+    void open_prepared_workbench_palette_details();
     void dismiss_workbench_palette_details();
     void finish_workbench_palette_details();
     void on_workbench_palette_key(wxKeyEvent& event);
     void sync_workbench_palette_details();
+    void update_workbench_palette_details();
     void edit_workbench_palette_color(size_t index, wxWindow* anchor);
     void apply_trial_color(size_t index, const Color& replacement);
     void reset_workbench_trial();

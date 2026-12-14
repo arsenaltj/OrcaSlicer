@@ -1,3 +1,31 @@
+# Honor Forge Studio 1.0.0.7 本地验证
+
+**主线**　`task/workbench-ai-color-mixing`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#honor-forge-1-0-0-7-validation)
+
+**本轮**　合入常驻页面、工作台浮窗和来源工作树未提交源码，保留诊断日志入口及写入保护，产品版本改为 1.0.0.7。
+
+**未结**　工作台浮窗各 DPI 的人工观感和原机隔夜报错继续按原问题验收。
+
+**下一步**　使用独立配置核对合入版。 [本地验证记录](D:/TEST/artifacts/honor-forge-1-0-0-7-validation/evidence/verification.md)
+
+**计划变更**　登记 1.0.0.7 合入来源和验证入口。
+
+---
+
+# Honor Forge 诊断日志目录与写入保护
+
+**主线**　`task/workbench-ai-color-mixing@315d16bfac` 本地改动。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#honor-forge-diagnostic-log-directory)
+
+**本轮**　Windows Release 和七项隔离实窗通过。首日志文件被占用时主窗口仍能打开，释放后恢复写入。设置保存目录并重启核对成功。 [验证记录](D:/TEST/artifacts/honor-forge-diagnostic-log-directory/evidence/verification.md)
+
+**未结**　12 月 13 日的隔夜异常仍待现场定位。
+
+**下一步**　用本地候选按现场条件复测长时间待机。
+
+**计划变更**　新增日志目录设置、启动覆盖和原生文件写入故障恢复。
+
+---
+
 # 648202｜Windows 恢复绘制
 
 **主线**　`task/workbench-ai-color-mixing@8e009e977d` 本地补丁。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#windows-648202-restore-paint)
@@ -9,6 +37,59 @@
 **下一步**　在原测试机分别复测切片准备和刀路预览页的合盖唤醒。
 
 **计划变更**　登记绘制期间销毁窗口的回归和问题单验收范围。
+# Windows｜工作台浮窗从点击处展开
+
+**主线**　`task/upstream-backport-followups-20261205`，基线 `2d716d8372`。
+
+**本轮**　美颜工作台和色卡详情加入 Windows 圆角展开。美颜在耗材核对后打开，按有效 GL 首帧揭示画布。色卡在总览空闲时分批建好并排版，关闭后可复用。
+
+**未结**　更新版仍需在两档 DPI 下复核首个可见反馈、色卡完整显示时间和画布首帧。
+
+**下一步**　用同一萌宠样本切换动效设置并核对键盘、Esc 和快速连点。 [隔离验证记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-popup-motion-20261211/verification.md)
+
+**计划变更**　补充工作台两个浮窗的入口和验收标准。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-popup-motion-20261211)
+
+---
+
+# 本地更新｜叠色撤销与 3MF 原色交接
+
+**主线**　`task/upstream-backport-followups-20261205`，在 `eb82fd6f4e` 上先纳入配色工作区快照，再合并来源提交 `8e009e977d`。
+
+**本轮**　荣耀套装「去切片」将预览叠色、耗材设置和模型追加纳入同一原生事务。外部 3MF 交接保留未编辑盘的源颜色，并对未找到唯一匹配的槽位使用原生映射确认。
+
+**未结**　组合版实窗核对取消、撤销重做及双盘保色。实体色差沿原计划待验。
+
+**下一步**　用独立配置打开验证入口，切片后核对原项目预设。 [打开合并版验证](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-refresh-20261211/打开合并版验证.cmd)
+
+**计划变更**　更新配色工作区快照和定向回归。 [验证记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-refresh-20261211/verification.md)
+
+---
+
+# 本地合并｜常驻页面与工作台配色
+
+**主线**　`task/upstream-backport-followups-20261205`，合并前的窗口版本为 `d1f92ade23b`，来源分支为 `task/workbench-ai-color-mixing@d59758c0e3`。
+
+**本轮**　合入外部 3MF 按盘追加、工作台配色、荣耀套装叠色和原色对照。在原色对照中沿用视口内标题和常驻历史栏。 [合并验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-color-mixing-merge-20261211/verification.md)
+
+**未结**　沿用两侧验收记录中的待测项，重点是组合版本的实窗行为、人物语义锁区和实体色差。
+
+**下一步**　在组合版本核对有色模型的原色对照、配色应用和切片回读。
+
+**计划变更**　配色提交 `2125932dc3` 的文件树与用户确认纳入的工作区快照一致。来源分支随后同步了团队的人物参考图肤色还原。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-ai-color-mixing)
+
+---
+
+# UX/REDESIGN-PAGE-TRANSITION-20261210｜页面切换与加载连续性
+
+**主线**　`task/upstream-backport-followups-20261205@d1f92ade23b`，合并前的窗口版本。
+
+**本轮**　补修主窗四周白边与 Windows 任务栏图标。125% 和 200% 的四边、DPI 往返和系统图标查询通过，200% 核对了 Windows 快照和原生缩放命中。Windows Release 与 187 项定向回归通过。 [验证记录](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/window-border-verification/verification.md)
+
+**未结**　125% 最大化与账号入口点击，原生任务栏还原动画的逐帧记录。淡出开关的可见反馈对照继续待验。
+
+**下一步**　从已更新的原入口打开 DLL 前缀 `e6a7014a68f0` 的隔离版，可复核最大化与任务栏动画。 [打开页面切换验证](D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/page-transition-20261210/打开页面切换验证.cmd)
+
+**计划变更**　追加四边单独取样与系统任务栏图标验证。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#retained-workspace-pages-20261210)
 
 ---
 

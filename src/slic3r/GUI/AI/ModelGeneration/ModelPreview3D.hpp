@@ -1,5 +1,7 @@
 #pragma once
 
+#include "slic3r/GUI/Redesign/RedesignRestorePresentation.hpp"
+
 #include "slic3r/GUI/AI/Model/ModelFilePath.hpp"
 
 #include "slic3r/GUI/3DScene.hpp"
@@ -3567,11 +3569,11 @@ public:
         return m_has_model && m_color_trial->workbench_palette_details_available();
     }
     void set_workbench_palette_details_button(wxWindow* button) {
-        m_color_trial->set_workbench_palette_details_button(button);
+        m_color_trial->set_workbench_palette_details_button(button, this);
     }
-    void show_workbench_palette_details() {
+    void show_workbench_palette_details(const WorkbenchPopupOrigin& origin) {
         if (!m_workbench_input_locked && workbench_palette_details_available())
-            m_color_trial->show_workbench_palette_details(this);
+            m_color_trial->show_workbench_palette_details(this, origin);
     }
     void present_workbench_palette_details() {
         if (m_color_trial) m_color_trial->present_workbench_palette_details();
@@ -4768,6 +4770,7 @@ private:
         const wxSize drawable_size = m_canvas->GetClientSize();
         const auto frame = m_preview_frame.begin(drawable_size, m_canvas->GetDPIScaleFactor());
         if (!preview_frame_current(frame)) return;
+        const auto restore_generation = RedesignRestoreFrameObserver::begin_frame();
         m_in_paint = true;
         const Slic3r::ScopeGuard paint_guard([this] { m_in_paint = false; });
         const auto fail_frame = [this, &frame] {
@@ -5243,8 +5246,11 @@ private:
                 weak->m_overlay_frame_completion.complete(token);
             });
         }
-        if (!frame_failed && navigation_submitted && m_color_shader && !m_gpu_upload_pending && !m_gpu_upload_failed)
-            notify_presentation_frame(frame, true);
+        if (!frame_failed && navigation_submitted && !m_gpu_upload_pending && !m_gpu_upload_failed &&
+            (!m_has_model || m_color_shader)) {
+            RedesignRestoreFrameObserver::submitted(restore_generation, *m_canvas);
+            if (m_color_shader) notify_presentation_frame(frame, true);
+        }
         if (frame_submitted && navigation_submitted && m_has_model && m_color_shader &&
             !m_gpu_upload_pending && !m_gpu_upload_failed && m_diagnostic_frame_observer) {
             const auto sequence = m_diagnostic_frame_sequence;

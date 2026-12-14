@@ -1,10 +1,21 @@
 #include "slic3r/GUI/Redesign/RedesignRestorePixels.hpp"
+#include "slic3r/GUI/Redesign/RedesignRestorePresentation.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <stdexcept>
 #include <string>
 
 using namespace Slic3r::GUI::RestoreCapture;
+
+TEST_CASE("A dark window reveals ready controls while a slow viewport stays covered", "[RestoreCapture]")
+{
+    using namespace Slic3r::GUI;
+    using namespace std::chrono_literals;
+    CHECK(restore_reveal(false, true, 1500ms) == RestoreReveal::Wait);
+    CHECK(restore_reveal(true, false, 999ms) == RestoreReveal::Wait);
+    CHECK(restore_reveal(true, false, 1000ms) == RestoreReveal::ViewportsOnly);
+    CHECK(restore_reveal(true, true, 1ms) == RestoreReveal::Complete);
+}
 
 TEST_CASE("Capture bounds reject overflow and invalid physical extents", "[RestoreCapture]")
 {
@@ -160,6 +171,7 @@ TEST_CASE("Native snapshots require the same live host geometry and DPI", "[Rest
 
 #ifdef __WXMSW__
 #include "slic3r/GUI/Redesign/RedesignPaintPanel.hpp"
+#include <wx/dcmemory.h>
 #include <wx/frame.h>
 #include <wx/init.h>
 #include <memory>
@@ -223,6 +235,7 @@ TEST_CASE("Hiding a page discards its descendants while minimizing preserves the
     auto* child = new wxPanel(parent);
     restore_surface(parent);
     auto& state = restore_surface(child);
+    retain_redesign_restore_frames_once(frame.get(), "minimize", "test");
     state.pixels = {1, 2, 3, 4};
     REQUIRE(::SetPropW(frame->GetHandle(), L"HonorForge.Iconized", reinterpret_cast<HANDLE>(1)));
     RedesignRestoreCaptureMetrics metrics;
@@ -238,6 +251,7 @@ TEST_CASE("Hiding a page discards its descendants while minimizing preserves the
     state.pixels = {1, 2, 3, 4};
     ::SendMessage(child->GetHandle(), WM_PAINT, 0, 0);
     CHECK(state.pixels.empty());
+    release_redesign_restore_frames(frame.get());
 }
 
 TEST_CASE("Destroying a window during paint leaves its retired snapshot untouched", "[RestoreCapture][UiLifecycle]")
@@ -270,5 +284,53 @@ TEST_CASE("Caption and system entry share one snapshot admission until presentat
     retain_redesign_restore_frames_once(frame.get(), "restore", "caption");
     CHECK(redesign_restore_snapshot_count() == before + 2);
     release_redesign_restore_frames(frame.get());
+}
+
+TEST_CASE("A dark pane supplies its background before any retained frame exists", "[RestoreCapture][UiLifecycle]")
+{
+    wxInitializer init; REQUIRE(init.IsOk());
+    auto frame = std::make_unique<wxFrame>(nullptr, wxID_ANY, "print-client-background");
+    auto* pane = new wxPanel(frame.get(), wxID_ANY, wxDefaultPosition, wxSize(20, 20));
+    const wxColour background(32, 32, 34);
+    pane->SetBackgroundColour(background);
+    pane->SetBackgroundStyle(wxBG_STYLE_PAINT);
+    prepare_redesign_restore_background(pane, true);
+    auto& state = restore_surface(pane);
+    REQUIRE(state.pixels.empty());
+
+    wxBitmap bitmap(20, 20, 32);
+    wxMemoryDC dc(bitmap);
+    dc.SetBackground(*wxWHITE_BRUSH);
+    const auto before = redesign_restore_snapshot_count();
+    const UINT message = GENERATE(WM_ERASEBKGND, WM_PRINTCLIENT);
+    dc.Clear();
+    REQUIRE(::SendMessageW(pane->GetHandle(), message,
+        reinterpret_cast<WPARAM>(dc.GetHDC()), PRF_CLIENT) == 1);
+    wxColour painted;
+    REQUIRE(dc.GetPixel(8, 8, &painted));
+    CHECK(painted == background);
+    CHECK(redesign_restore_snapshot_count() == before);
+}
+
+TEST_CASE("Restore discards a viewport frame from an older layout generation", "[RestoreCapture][UiLifecycle]")
+{
+    wxInitializer init; REQUIRE(init.IsOk());
+    auto frame = std::make_unique<wxFrame>(nullptr, wxID_ANY, "restore-frame-generation");
+    unsigned submissions = 0;
+    RedesignRestoreFrameObserver observer(&submissions, [](void* value, wxWindow&) {
+        ++*static_cast<unsigned*>(value);
+    });
+    observer.begin();
+    const auto before_resize = RedesignRestoreFrameObserver::begin_frame();
+    observer.begin();
+    const auto after_resize = RedesignRestoreFrameObserver::begin_frame();
+    REQUIRE(after_resize != before_resize);
+    RedesignRestoreFrameObserver::submitted(before_resize, *frame);
+    CHECK(submissions == 0);
+    RedesignRestoreFrameObserver::submitted(after_resize, *frame);
+    CHECK(submissions == 1);
+    observer.stop();
+    RedesignRestoreFrameObserver::submitted(after_resize, *frame);
+    CHECK(submissions == 1);
 }
 #endif

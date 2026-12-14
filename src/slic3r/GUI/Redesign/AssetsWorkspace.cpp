@@ -37,7 +37,11 @@ AssetsWorkspace::AssetsWorkspace(wxWindow* parent)
     m_messages.configure([this] { return m_loaded && m_web && IsShownOnScreen(); },
         [this](Presentation::Dirty) { flush_messages(); }, "library-html");
     Bind(wxEVT_SHOW,[this](wxShowEvent& event) {
-        if(event.GetEventObject()==this) set_presented(event.IsShown());
+        if (event.GetEventObject() == this) {
+            // Both creating the WebView and suspending its script belong
+            // outside the synchronous Show/Hide path.
+            CallAfter([this] { set_presented(IsShownOnScreen()); });
+        }
         event.Skip();
     });
 }
@@ -68,6 +72,7 @@ void AssetsWorkspace::attach(std::shared_ptr<LibraryWorkspaceService> service,
 }
 void AssetsWorkspace::set_presented(bool value) {
     Presentation::assert_gui_thread();
+    if (m_presented == value && (m_web || m_fallback || !value)) return;
     if (m_presented != value && m_detail_active) {
         m_presented=value;
         update_detail_layout();
@@ -78,6 +83,10 @@ void AssetsWorkspace::set_presented(bool value) {
         if(m_loaded && !m_channel.ready()) send_initialization();
         m_messages.resume();
     }
+}
+void AssetsWorkspace::prepare()
+{
+    load();
 }
 void AssetsWorkspace::update_detail_layout()
 {

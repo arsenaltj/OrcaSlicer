@@ -99,6 +99,7 @@
 #include "AI/AIDesktopFeatureHost.hpp"
 #include "AI/AIWindowAppearance.hpp"
 #include "Redesign/RedesignShell.hpp"
+#include "Redesign/RedesignWindowRestore.hpp"
 #ifdef SLIC3R_CAD
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
 #include "slic3r/GUI/CAD/McpControl.hpp"
@@ -404,6 +405,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     , m_idle([] { return wxGetApp().input_idle_ms(); })
     , m_diff_dialog(std::make_unique<Lazy<DiffPresetDialog>>("compare_presets", 100, [this] { return make_diff_dialog(); }))
 {
+    // Decide the frame style before any initial workspace layout or title update.
+    m_redesign_shell_requested = wxGetApp().should_start_with_redesign_shell();
 #ifdef __WXOSX__
     set_miniaturizable(GetHandle());
 #endif
@@ -419,7 +422,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 #ifdef __WXMSW__
     if (HWND hWnd = GetHandle(); hWnd != nullptr) {
         LONG_PTR style = GetWindowLongPtr(hWnd, GWL_STYLE);
-        if ((style & WS_CAPTION) != 0) {
+        if (!m_redesign_shell_requested && (style & WS_CAPTION) != 0) {
             SetWindowLongPtr(hWnd, GWL_STYLE, style & ~WS_CAPTION);
             SetWindowPos(hWnd, nullptr, 0, 0, 0, 0,
                          SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
@@ -505,11 +508,6 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
         break;
     }
 #endif // __APPLE__
-
-    // Decide the initial surface before the first layout. Once the redesign
-    // shell is shown it becomes a one-way navigation boundary; legacy pages
-    // remain available only as hidden migration hosts.
-    m_redesign_shell_requested = wxGetApp().should_start_with_redesign_shell();
 
     // initialize tabpanel and menubar
     init_tabpanel();
@@ -621,26 +619,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     update_layout();
     sizer->SetSizeHints(this);
 
-    #ifdef __WXMSW__
-    // SetMaximize causes the window to overlap the taskbar, due to the fact this window has wxMAXIMIZE_BOX off
-    // https://forums.wxwidgets.org/viewtopic.php?t=50634
-    // Fix it here
-    this->Bind(wxEVT_MAXIMIZE, [this](auto &e) {
-        wxDisplay display(this);
-        auto      size = display.GetClientArea().GetSize();
-        auto      pos  = display.GetClientArea().GetPosition();
-        HWND      hWnd = GetHandle();
-        RECT      borderThickness;
-        SetRectEmpty(&borderThickness);
-        AdjustWindowRectEx(&borderThickness, GetWindowLongPtr(hWnd, GWL_STYLE), FALSE, 0);
-        const auto max_size = size + wxSize{-borderThickness.left + borderThickness.right, -borderThickness.top + borderThickness.bottom};
-        const auto current_size = GetSize();
-        SetSize({std::min(max_size.x, current_size.x), std::min(max_size.y, current_size.y)});
-        Move(pos + wxPoint{borderThickness.left, borderThickness.top});
-        e.Skip();
-    });
 
-#endif // __WXMSW__
  
 
     // BBS

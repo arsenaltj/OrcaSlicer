@@ -13,6 +13,11 @@ class RedesignPageCoordinator {
 public:
     using Page = RedesignWorkspacePage;
     using View = RedesignModelView;
+    struct Navigation {
+        Page page;
+        View view;
+        bool fade;
+    };
     enum class Lifetime { Uncreated, Hidden, Preparing, Visible, Disposing, Disposed };
     struct Adapter {
         std::function<void()> prepare, apply_snapshot, presented, hidden, dispose;
@@ -29,6 +34,15 @@ public:
     std::uint64_t epoch() const { return m_epoch; }
     RedesignPageTransition& transition() { return m_transition; }
     const RedesignPageTransition& transition() const { return m_transition; }
+    void queue_navigation(Page page, View view, bool fade = false) { m_queued_navigation = Navigation {page, view, fade}; }
+    bool has_queued_navigation() const { return m_queued_navigation.has_value(); }
+    void clear_queued_navigation() { m_queued_navigation.reset(); }
+    std::optional<Navigation> take_queued_navigation() {
+        if (m_transition.active()) return std::nullopt;
+        const auto route = m_queued_navigation;
+        clear_queued_navigation();
+        return route;
+    }
     void select_route(Page page, View view = View::Workbench) {
         const View target = view == View::Preview ? View::Preview : View::Slicing;
         const bool view_changed = page == Page::Slice && m_slice_view != target;
@@ -86,6 +100,7 @@ public:
             page = {}; page.lifetime = Lifetime::Disposed;
         }
         m_presented.reset();
+        clear_queued_navigation();
     }
     Lifetime lifetime(Page page, View view = View::Workbench, bool advanced = false) const {
         return m_pages[key(page, view, advanced)].lifetime;
@@ -110,6 +125,7 @@ private:
     std::uint64_t m_epoch {0};
     std::array<Adapter, 8> m_pages;
     std::optional<std::size_t> m_presented;
+    std::optional<Navigation> m_queued_navigation;
     RedesignPageTransition m_transition;
 };
 } // namespace Slic3r::GUI

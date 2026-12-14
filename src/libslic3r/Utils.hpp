@@ -223,6 +223,10 @@ bool makedir(const std::string path);
 // so the user knows where to search for the debugging output.
 std::string debug_out_path(const char *name, ...);
 // smaller level means less log. level=5 means saving all logs.
+boost::filesystem::path diagnostic_log_directory();
+boost::filesystem::path diagnostic_log_override();
+boost::filesystem::path saved_diagnostic_log_root();
+bool save_diagnostic_log_root(const boost::filesystem::path& parent);
 void set_log_path_and_level(const std::string& file, unsigned int level);
 void flush_logs();
 void shutdown_console_logging();

@@ -57,7 +57,7 @@ public:
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         SetBackgroundColour(parent->GetBackgroundColour());
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this);
+            ClientBufferedPaintDC dc(this);
             dc.SetBackground(wxBrush(GetBackgroundColour())); dc.Clear();
             auto gc = std::unique_ptr<wxGraphicsContext>(wxGraphicsContext::Create(dc));
             if (!gc) return;
@@ -91,7 +91,7 @@ public:
         Bind(wxEVT_SET_FOCUS, [this](wxFocusEvent& e) { Refresh(); e.Skip(); });
         Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& e) { Refresh(); e.Skip(); });
         Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxAutoBufferedPaintDC dc(this); dc.SetBackground(wxBrush(RedesignTheme::panel_colour())); dc.Clear();
+            ClientBufferedPaintDC dc(this); dc.SetBackground(wxBrush(RedesignTheme::panel_colour())); dc.Clear();
             const auto sz = GetClientSize(); const int h = sz.y - FromDIP(26);
             auto gc = std::unique_ptr<wxGraphicsContext>(wxGraphicsContext::Create(dc));
             if (gc) {
