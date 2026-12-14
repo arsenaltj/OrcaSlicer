@@ -367,7 +367,9 @@ struct InlineModelGenerationView::Impl {
             cover_requested = true;
             sync_first_frame_cover();
             if (!preview) {
-                preview = new ModelPreview3D(&view); preview->set_preview_background(background_colour());
+                preview = new ModelPreview3D(&view, false, ModelPreview3D::InitialView::Automatic,
+                    ModelPreview3D::OrbitPolicy::TopToBottom);
+                preview->set_preview_background(background_colour());
                 preview->Hide();
                 preview->set_selection_enabled(false); preview->set_color_controls_visible(false);
             }

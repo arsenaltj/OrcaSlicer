@@ -142,11 +142,14 @@ public:
             [weak] { return weak && !weak->viewport_layout_pending() && weak->viewport_shown(); });
     }
     enum class InitialView { Automatic, WorkbenchFront };
+    using OrbitPolicy = ModelPreviewCameraRotation::OrbitPolicy;
     enum class WorkbenchShading { Palette, White, Material, Normals };
 
     explicit ModelPreview3D(wxWindow* parent, bool retain_surface_attributes = false,
-                            InitialView initial_view = InitialView::Automatic)
-        : wxPanel(parent), m_retain_surface_attributes(retain_surface_attributes), m_initial_view(initial_view)
+                            InitialView initial_view = InitialView::Automatic,
+                            OrbitPolicy orbit_policy = OrbitPolicy::Legacy)
+        : wxPanel(parent), m_retain_surface_attributes(retain_surface_attributes), m_initial_view(initial_view),
+          m_camera_rotation(orbit_policy)
     {
         Presentation::background_tasks().on_shutdown(this, [this] { begin_background_shutdown(); });
         wxString trace_value;
@@ -497,17 +500,17 @@ public:
     bool retains_surface_attributes() const { return m_retain_surface_attributes; }
 
     struct ViewState {
-        double yaw, pitch, zoom; BoundingBoxf3 bounds; double pan_x, pan_y;
-        std::optional<Eigen::Quaterniond> navigator_rotation;
+        ModelPreviewCameraRotation camera_rotation;
+        double zoom;
+        BoundingBoxf3 bounds;
+        double pan_x, pan_y;
     };
     ViewState view_state() const {
-        return {m_camera_rotation.yaw, m_camera_rotation.pitch, m_zoom, m_bounds,
-                m_pan_x, m_pan_y, m_camera_rotation.navigator};
+        return {m_camera_rotation, m_zoom, m_bounds, m_pan_x, m_pan_y};
     }
     void restore_view(const ViewState& state) {
         invalidate_beauty_paint_view();
-        m_camera_rotation.reset(state.yaw, state.pitch);
-        m_camera_rotation.navigator = state.navigator_rotation;
+        m_camera_rotation = state.camera_rotation;
         if (m_navigator) m_navigator->reset();
         m_zoom = state.zoom; m_bounds = state.bounds;
         m_pan_x = state.pan_x; m_pan_y = state.pan_y;

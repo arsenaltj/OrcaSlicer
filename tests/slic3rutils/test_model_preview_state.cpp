@@ -229,6 +229,84 @@ TEST_CASE("Resetting a navigator view restores the established preview camera an
     CHECK_THAT(camera.pitch, Catch::Matchers::WithinAbs(-.5 * PI, 1e-12));
 }
 
+TEST_CASE("Bounded preview dragging visits both poles and reverses without accumulated drag",
+          "[ModelPreviewState][ModelPreviewCamera]")
+{
+    using namespace Slic3r;
+    using CameraRotation = GUI::ModelPreviewCameraRotation;
+    CameraRotation camera(CameraRotation::OrbitPolicy::TopToBottom);
+    const auto front = CameraRotation::front_angles;
+    camera.reset(front.first, front.second);
+    const auto model_up = [&] { return Vec3d(camera.transform().linear().col(2)); };
+    const double toward_top = GENERATE(1.0, -1.0);
+    const Vec3d first_pole = toward_top * Vec3d::UnitZ();
+    camera.orbit(0.0, toward_top * 8.0);
+    REQUIRE(model_up().isApprox(first_pole));
+    const Transform3d first_view = camera.transform();
+    camera.orbit(0.0, toward_top * 8.0);
+    CHECK(camera.transform().matrix().isApprox(first_view.matrix()));
+    camera.orbit(0.0, -toward_top * 0.1);
+    CHECK_THAT(model_up().z(), Catch::Matchers::WithinAbs(toward_top * std::cos(0.1), 1e-10));
+    camera.orbit(0.0, -toward_top * (0.5 * PI - 0.1));
+    CHECK(model_up().isApprox(Vec3d::UnitY()));
+    camera.orbit(0.0, -toward_top * 8.0);
+    CHECK(model_up().isApprox(-first_pole));
+    const Transform3d last_view = camera.transform();
+    camera.orbit(0.0, -toward_top * 8.0);
+    CHECK(camera.transform().matrix().isApprox(last_view.matrix()));
+    camera.orbit(0.0, toward_top * 0.1);
+    CHECK_THAT(model_up().z(), Catch::Matchers::WithinAbs(-toward_top * std::cos(0.1), 1e-10));
+}
+
+TEST_CASE("Bounded preview accepts navigator headings without snapping when a drag begins",
+          "[ModelPreviewState][ModelPreviewCamera]")
+{
+    using namespace Slic3r;
+    using CameraRotation = GUI::ModelPreviewCameraRotation;
+    CameraRotation camera(CameraRotation::OrbitPolicy::TopToBottom);
+    const Vec3d axis = GENERATE(Vec3d(1.,0.,0.), Vec3d(-1.,0.,0.), Vec3d(0.,1.,0.),
+        Vec3d(0.,-1.,0.), Vec3d(0.,0.,1.), Vec3d(0.,0.,-1.), Vec3d(1.,2.,3.));
+    Transform3d view = Transform3d::Identity();
+    view.linear() = Eigen::Quaterniond::FromTwoVectors(axis.normalized(), Vec3d::UnitZ()).toRotationMatrix();
+    camera.set(view);
+    camera.orbit(0.0, 0.0);
+    REQUIRE(camera.transform().matrix().isApprox(view.matrix()));
+    const double inward = axis.z() == 1.0 && axis.x() == 0.0 ? -1.0 : 1.0;
+    const Eigen::Quaterniond before(view.linear());
+    camera.orbit(0.03, inward * 0.04);
+    const Eigen::Quaterniond after(camera.transform().linear());
+    CHECK(after.angularDistance(before) <= 0.07 + 1e-10);
+    CHECK(camera.transform().linear().allFinite());
+    camera.orbit(0.05, inward * 9.0);
+    const Vec3d pole = inward * Vec3d::UnitZ();
+    CHECK(camera.transform().linear().col(2).isApprox(pole));
+}
+
+TEST_CASE("Restoring a bounded preview at a pole preserves its outgoing meridian",
+          "[ModelPreviewState][ModelPreviewCamera]")
+{
+    using namespace Slic3r;
+    using CameraRotation = GUI::ModelPreviewCameraRotation;
+    CameraRotation camera(CameraRotation::OrbitPolicy::TopToBottom);
+    const Transform3d view = Geometry::rotation_transform(0.55 * Vec3d::UnitZ()) *
+        Geometry::rotation_transform(-1.1 * Vec3d::UnitX());
+    camera.set(view);
+    const Vec3d screen_up = view.linear().col(2);
+    const Vec3d meridian = Vec3d(screen_up.x(), screen_up.y(), 0.0).normalized();
+    const double toward_top = GENERATE(1.0, -1.0);
+    camera.orbit(0.0, toward_top * 8.0);
+    const auto saved = camera;
+    camera.reset(0.4, -0.7);
+    camera = saved;
+    CHECK(camera.transform().matrix().isApprox(saved.transform().matrix()));
+    camera.turn(0.2);
+    camera.orbit(-0.09, 0.0);
+    CHECK(camera.transform().linear().col(2).isApprox(toward_top * Vec3d::UnitZ()));
+    camera.orbit(0.0, -toward_top * 0.06);
+    const Vec3d expected = std::sin(0.06) * meridian + toward_top * std::cos(0.06) * Vec3d::UnitZ();
+    CHECK(camera.transform().linear().col(2).isApprox(expected));
+}
+
 namespace {
 indexed_triangle_set original_appearance_fixture_mesh()
 {
