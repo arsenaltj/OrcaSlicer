@@ -306,8 +306,10 @@ inline std::optional<ModelPreviewLoadResult> prepare_published_workbench_retry(
     request->repairs = entries.front().repair_index;
     if (!request->repairs || request->repairs->candidates(request->entry.model_path).empty()) return {};
     auto metadata = std::make_shared<ModelHistoryMetadata>();
+    // A retry re-enters the workbench. An empty history display palette would
+    // otherwise suppress both the automatic basis and the region corrections.
     auto result = prepare_model_preview_load(request->entry.model_path, {}, metadata, request,
-        stopped, share_exact_vertices);
+        stopped, share_exact_vertices, /*workbench_entry=*/true);
     if (stopped() || !request->check) return {};
     if (result.error.empty() && (!result.prepared->native_workbench_checkpoint ||
         !result.prepared->native_portrait_partition || !result.prepared->native_portrait_partition->valid()))

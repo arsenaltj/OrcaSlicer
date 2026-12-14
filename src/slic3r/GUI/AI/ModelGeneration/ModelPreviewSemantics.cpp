@@ -55,6 +55,21 @@ bool ModelPreview3D::region_colors_active() const
         !m_honor_mix && !m_baked_surface_paint && m_color_trial_enabled;
 }
 
+// Locks and the pre-printer source can change without a new palette.
+// Reuse the prepared corrections and invalidate consumers only when the
+// overlay enters or leaves the displayed and exported surface.
+void ModelPreview3D::refresh_region_color_inputs()
+{
+    if (!m_region_colors) return;
+    const bool was_active = region_colors_active();
+    refresh_region_colors();
+    if (was_active == region_colors_active()) return;
+    ++m_color_trial_revision;
+    m_round_base_material_color.reset();
+    if (m_canvas) m_canvas->Refresh(false);
+    if (m_color_trial_changed) m_color_trial_changed(m_trial_palette.size());
+}
+
 void ModelPreview3D::refresh_region_colors()
 {
     m_region_color_model.reset();
