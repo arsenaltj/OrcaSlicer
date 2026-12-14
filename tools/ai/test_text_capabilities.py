@@ -16,7 +16,7 @@ from text_capability_application import (
     TextCapabilityApplication,
     TextCapabilityError,
 )
-from yoyoclaw_client import TextRequestDiagnostics, YoYoClawClient, YoYoClawError
+from yoyoclaw_client import TextRequestDiagnostics, YoYoClawClient, YoYoClawError, _Tokens
 from yoyoclaw_text_gateway import (
     TEXT_LIBRARY,
     YoYoClawTextGateway,
@@ -335,8 +335,7 @@ class TextTransportTests(unittest.TestCase):
     def make_client(self, response):
         session = _Session(response)
         client = YoYoClawClient(session=session)
-        client._access_token = "memory-only-token"
-        client._expires_at = 10_000
+        client._auth.tokens = _Tokens("memory-only-token", "", 10_000)
         client._monotonic = lambda: 0
         return client, session
 

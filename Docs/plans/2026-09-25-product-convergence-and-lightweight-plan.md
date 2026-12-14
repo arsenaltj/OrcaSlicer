@@ -2,7 +2,7 @@
 
 # 工作台验证分支同步团队主线
 
-在 `task/workbench-ai-color-mixing@e94f177188` 接入团队主线 `c233670002`。色卡详情沿用浮窗分批准备与复用，锁色沿用主线区域更新。切片统计使用当前工程修订判断匹配，导入取消同时释放加载状态和待提交的切片交接记录。验证版产品版本为 `1.0.0.7`。
+在 `task/workbench-ai-color-mixing@e94f177188` 依次合入团队主线 `c233670002` 和 `79691f61a3`。后一批包含 PR #119 的 YOYOClaw 桌面授权与会话恢复。色卡详情沿用浮窗分批准备与复用，锁色沿用主线区域更新。切片统计使用当前工程修订判断匹配，导入取消同时释放加载状态和待提交的切片交接记录。验证版产品版本为 `1.0.0.7`。
 
 [合并与验证记录](/D:/TEST/artifacts/workbench-sync-mainline-20261214/evidence/verification.md)
 
@@ -150,6 +150,105 @@ Windows 主窗在执行最小化前提交深色客户区。深色层由主窗的
 验证覆盖 125%／200% DPI、鼠标、键盘、连点、Esc、系统减少动画和慢 GL 首帧。首个可见反馈目标为 50 ms 以内，色卡内容完整揭示在 180 ms 以内。 [隔离验证记录](/D:/TEST/artifacts/upstream-backport-followups-20261205/evidence/workbench-popup-motion-20261211/verification.md)
 
 <a id="workspace-tabs-20261208"></a>
+
+<a id="yoyoclaw-desktop-auth-20261213"></a>
+
+# YOYOCLAW-AUTH-01｜桌面设备身份与认证复用（2026-12-13）
+
+**状态**　2026-12-13 用户确认本次范围为 Windows SN 和 Sidecar Token 复用。代码、离线回归及单机四入口真实查询的结果见下。双机及新 Windows 候选实窗待验。基线 `codex/team/integration@f247fc210f`。
+
+## 需求与改动范围
+
+| 需求 | 开发方案 | 验收口径 |
+| --- | --- | --- |
+| 同一账号跨 PC 独立登录 | 在 `tools/ai/yoyoclaw_client.py` 的配置和登录入口沿用原请求头 `X-Client-ID: change-hmac-client-id`。设备 SN 加密后放在登录 JSON 请求体的 `sn_ciphertext`。当前登录 JSON 沿用原三个字段。服务端 `app_id` 试验保留在下文，后续接入待用户与维护团队确认。`X-Client-ID` 与 HMAC 签名输入使用同一个值。保留运维显式配置入口 `YOYOCLAW_HMAC_CLIENT_ID` 和兼容别名 `YOYOCLAW_CLIENT_ID`，发布验收核对候选实际生效值。软件版本取安装包已有 `ORCASLICER_AI_APP_VERSION` 用于诊断。供应商确认能采集时再用独立的 `User-Agent` 标记版本。 | 按当前测试环境的登录协议，用 Windows SN 区分设备。同一账号两台 PC 的 SN 不同，第二台登录后，第一台原 Token 仍有效。 |
+| 获取稳定的 Windows SN | 在 Sidecar 的 YOYOClaw 配置入口解析设备 SN。优先读取非空 `YOYOCLAW_SERIAL_NUMBER`，其次用有超时的 Windows CIM 查询获取 `Win32_ComputerSystemProduct.IdentifyingNumber`。过滤空值和 OEM 占位值，进程内复用已解析结果。读不到时返回可定位的供应商配置错误，并引导设置显式 SN。供应商认可安装 ID 后再纳入回退。 | 普通用户能读到有效整机 SN。同机重复调用与重启后的 SN 一致。空值、占位值、超时路径均可诊断。 |
+| 同机跨业务复用认证 | 由 Sidecar 组合入口持有进程生命周期的 YOYOClaw 认证状态。按服务地址及有效身份配置隔离 Token，配置包括 `userid`、SN、`X-Client-ID` 和 HMAC 凭据。文本、图像和 3D 客户端从同一认证状态取得 Bearer，请求传输仍按各自客户端生命周期管理。每个身份的并发首次登录和临期刷新各合并为一次，刷新结果按 `expires_in` 计算有效期，有轮换时原子更新 Token。 | 同一进程内，三种模型目录及后续调用复用首次登录。并发临期调用只刷新一次。不同身份与不同服务环境各自登录。 |
+| 处理失败并跟踪服务结果 | 登录、刷新和业务调用记录版本、操作、耗时、状态和供应商请求 ID。日志使用脱敏字段。区分明确会话失效、权限拒绝和暂时网络失败。已有任务继续按当前轮询策略和原任务 ID 查询。付费请求的失败沿既有确认及同操作幂等规则处理。 | 失败能关联具体入口与请求 ID。原任务引用可回查。受理不明确或下载失败时，能够从原记录定位，创建次数与用户已确认的操作数一致。 |
+
+认证状态归 `tools/ai` 的 YOYOClaw 适配层持有。`orca_ai_sidecar.py` 在组合入口注入同一个认证状态到 `YoYoClawTextGateway` 和 `YoYoClawModelProviderGateway`。覆盖文本润色、智能切片建议、高级 2D、智能与高级 3D，以及目录查询和任务轮询。回查各实际工厂的注入点，包括高级图像运行时的默认工厂。GUI、HTTP 和业务 Application 沿既有契约取能力及结果。
+
+当前智能创作用 GPT 取得 2D 参考图，选择 YOYOClaw 时由 YOYOClaw 单图建模。高级创作分别选择 2D 供应商及 3D 供应商，覆盖同一身份跨两类调用。对应源码见 [智能创作准入](../../tools/ai/model_job_application.py#L108)、[高级图像网关](../../tools/ai/advanced_multiview_image_gateway.py#L258)、[模型网关](../../tools/ai/yoyoclaw_provider_gateway.py#L199)、[文本网关](../../tools/ai/yoyoclaw_text_gateway.py#L96) 和 [Sidecar 入口](../../tools/ai/orca_ai_sidecar.py#L449)。
+
+## API 覆盖
+
+| 供应商请求 | 实际消费路径 |
+| --- | --- |
+| `POST /yoyoclaw/auth/login`、`POST /yoyoclaw/auth/refresh` | 下列业务共用的首次认证和临期刷新。 |
+| `GET /yoyoclaw/model/{library}/whitelist` | `model-library` 用于魔法棒与智能切片建议。`image-model-library` 用于高级 2D。`3d-model-library` 用于智能与高级建模。 |
+| `POST /yoyoclaw/model/chat/completions` | 纯文字、带参考图的润色、智能切片建议、高级 2D 文生图与图生图、智能与高级的单图和具名多图 3D 提交。 |
+| `GET /yoyoclaw/model/3d-model-library/tasks/{task_id}?model=…` | 轮询智能及高级 3D 任务，使用已确认的模型 ID 和供应商任务 ID。 |
+| 供应商结果 URL 的下载 | 下载高级 2D 图片和 3D 模型，验证实际图片、模型预览及历史能打开。 |
+
+## 离线用例
+
+P0 为发版候选必测。固定样本包括原创短描述、合成参考图、已确认的主左后右设计图副本、能在当前打印机预设下切片的小型现有模型。用现有 Python 传输测试注入响应与时钟。应用层复用已有测试套件，实际 Windows 读取用标准用户和隔离配置确认。
+
+| 用例 | 前置与操作 | 通过标准 |
+| --- | --- | --- |
+| `YC-OFF-01` P0 签名与版本 | 用测试凭据捕获两种软件版本的登录请求，按现有登录协议核对正文与 HMAC，另测显式配置覆盖。 | 解密后的测试 `userid`、SN 与样本一致。登录 JSON 沿用原三个字段。默认 `X-Client-ID` 精确为 `change-hmac-client-id`，签名包含同值，两种版本的身份字段一致。 |
+| `YC-OFF-02` P0 SN 解析 | 输入显式值、有效系统 SN、空值、占位值、读取超时及无效供应商配置。在本机以普通用户测真实 Windows 读取。 | 优先级正确，取值稳定。错误能指向 SN 配置。日志中没有样本 SN、Token、密钥。 |
+| `YC-OFF-03` P0 并发与隔离 | 同一身份并发查三个目录，再走文本、生图、建模和轮询。推进时钟到刷新窗口，加入两个不同 SN、不同账号及不同服务地址的客户端。 | 首个身份恰好登录一次、临期只刷新一次、所有消费者使用正确 Bearer。其他身份的 Token 不串用，凭据变化后独立认证。 |
+| `YC-OFF-04` P0 鉴权失败与恢复 | 分别返回登录失败、刷新超时、刷新 Token 轮换、业务 401／403、429、网络中断和超时。覆盖当前任务轮询与已受理结果下载失败。 | 错误分类、超时和请求 ID 可核对。进程可按现有流程恢复业务，任务查询沿原 ID。每个已确认的生成目标最多受理一次。响应丢失时核对原操作记录。 |
+| `YC-OFF-05` P0 文本与图片契约 | 回放文字、图文、SSE／JSON、建议结果。覆盖高级 2D 的纯文字、已有参考图、全组和单视角编辑／补图，验证白名单空、模型停用及下载。 | 正确目录与模型 ID 发往供应商。四格和单图更新正确。有效结果能解析和落盘，错误与空目录显示可定位状态。 |
+| `YC-OFF-06` P0 3D 请求与结果 | 智能按文本或图片入口准备 GPT 参考图。高级遍历 1～4 张已选图，覆盖两张、三张及四张具名组合、GLB／OBJ 结果，以及取消和失败。 | 单图与多图字段正确，仅上传已确认方向。确认模型、输入摘要及 task ID 在提交、轮询和下载之间一致。取消前的准备阶段创建数为 0，每次合法确认仅创建一次。 |
+| `YC-OFF-07` P0 回归与包验证 | 用当前源码运行 YOYOClaw、文本能力、切片建议、高级 2D／3D、智能创作及现有包验证。覆盖服务不可用时的普通导入、手动切片和既有资产回读。 | 定向测试通过，ABI／HTTP 契约按既有检查通过，安装包 Sidecar 模块和版本与候选一致，普通 Orca 流程及历史资产可用。针对认证边界变化运行 `python scripts/verify_ai_integration.py --json`。 |
+
+实现阶段沿 `tools/ai/test_yoyoclaw.py`、`test_text_capabilities.py`、`test_slicing_recommendation.py`、`test_advanced_multiview.py`、`test_advanced_multiview_models.py` 及对应智能创作测试补证据。现有 Windows 包扫描对 `yoyoclaw_client.py` 检查整文件指纹，随实际改动复核并同步维护记录。现有 Windows GUI 仓库用例的配置为 `offline`。真实服务步骤保留在本项的 `YC-LIVE` 矩阵，联调复用已登记的历史资产样本。现有用例定义和索引已通过 `qa.py validate`、`qa.py export --check`。
+
+## 下一版真实 Windows 主窗口用例
+
+前置为两台可访问 YOYOClaw 的 Windows PC、同一授权账号、同一候选安装包、不同有效 SN 和独立测试配置。真实生成按单独确认的供应商和额度执行，优先用已完成的设计图副本串联建模用例。每条记录候选版本、时间、脱敏设备标签、供应商及模型、HTTP 状态、请求 ID、任务 ID 和结果证据。
+
+| 用例 | 从主窗口操作 | 通过标准 |
+| --- | --- | --- |
+| `YC-LIVE-01` P0 双机登录与三个目录 | A 打开魔法棒、高级 2D 和 3D 模型选择。B 同账号重复操作，随后回 A 再触发实时目录查询。连续使用跨一次自然 Token 刷新期。 | 三个真实目录均成功且有预期模型。A 在 B 登录后使用原有效 Token 查目录，服务端没有 A 被替换或重复登录。自然到期刷新后，两台继续可用。 |
+| `YC-LIVE-02` P0 魔法棒纯文字与图文 | 智能模式输入短描述点击魔法棒。高级模式分别在纯文字页和带主图的图文页润色。 | 真实 `model-library` 请求返回建议。文案出现在对应编辑区，图文提交关联当前主图，页面切换沿用同一认证会话。 |
+| `YC-LIVE-03` P0 智能切片在线建议 | 打开固定模型副本，选择在线建议并获取参数，查看对比，显式应用后切片，再执行撤销。 | 请求确由 YOYOClaw 返回、界面显示可用建议。应用前预设保持原状态，应用后能生成预览，撤销恢复初值。 |
+| `YC-LIVE-04` P0 高级 2D 生图与局部重生成 | 在高级纯文字页选 YOYOClaw 及可用图像模型，确认生成。然后在图文页用授权的参考图补一个方向，再从已生成的设计图局部重生成一个方向。按确认框核对各自的提交范围。 | 真实图像请求成功，下载图片可在四格或单图打开。单方向操作只发布目标图，其余方向保持原版本，历史可重开。 |
+| `YC-LIVE-05` P0 智能 3D 单图完整链路 | 分别用短描述和上传样本走智能创作，选择 YOYOClaw 建模并确认。 | GPT 参考图显示后，YOYOClaw 受理单图任务。原任务 ID 轮询到成功，下载后能在工作台预览，历史能重新打开。每个确认对应一个供应商任务。 |
+| `YC-LIVE-06` P0 高级 3D 单图及多图 | 复用已确认的设计图组，先仅勾主图，再选主图加辅助方向发起第二次授权。多图优先使用主、左、后、右。用这两笔任务覆盖候选界面可选的 GLB 和 OBJ 输出。 | 分别走单图和具名多图请求。两笔任务均成功下载并打开，OBJ 取回供应商的 OBJ 或 ZIP 结果。确认方向与真实提交相符，任务与历史一一对应。 |
+| `YC-LIVE-07` P1 当前任务连续性与历史 | 正在轮询时切换页面或经历短时断线，在原会话恢复后核对进行中的任务。重启后打开已完成模型，并回读一个升级前的完成历史。 | 当前会话沿原 ID 继续查询，重开后展示历史中同一模型。重启时进行中任务遵循现有终止及收尾规则。 |
+| `YC-LIVE-08` P1 账号切换与服务不可用 | 在授权配置下切换至另一测试账号，再恢复。另用常规断网方式检查服务不可用提示与普通切片。 | 两账号各自取得会话，恢复可用后消费正确身份的 Token。故障有可定位提示，普通导入、手动切片和已有模型可用。 |
+
+## 风险与放行条件
+
+- **应用凭据兼容。** 下一版观察沿用原 `X-Client-ID` 的登录成功率、401／403 和刷新成功率。请求头与签名正确而仍失败时，供应商按请求 ID 核对应用、凭据与服务端规则。
+- **设备身份碰撞。** OEM SN 缺失、虚拟机克隆以及系统维修后 SN 变化均可能影响身份。双机仍互踢时，供应商按请求 ID 检查实际三元组和设备指纹是否参与会话判定。
+- **会话缓存和存量任务。** 并发刷新、身份切换及旧身份历史各有独立用例。已完成资产按现有历史加载。旧身份任务的远端可见性由下一版运行证据确认，记录原任务 ID 与供应商响应。
+- **离线放行。** 全部 `YC-OFF` P0 通过且安装包身份核对通过后，候选具备试用条件。实际 API 成功以 `YC-LIVE` P0 的完整业务证据为准，含返回值、可打开结果及双机服务端日志。真实登录及生成待下一版联调。
+
+**实施记录（2026-12-13）**　首轮实现将 YOYOClaw 默认签名应用 ID 设为 `HonorForgeStudio`。后续用户决定及验证记录见下。生产配置以显式覆盖优先，普通 Windows 权限下实测自动 SN 跨两次独立进程稳定。Sidecar 中实际文本、切片建议、图像和几何网关使用同一个认证状态注册表，目录调用测试覆盖并发首登及刷新轮换。3D 轮询收到供应商明确的 `invalid_token`、`token_expired` 或 `expired_token` 时，按原任务 ID 重查一次。认证日志记录版本、HTTP 状态和能取得的请求 ID。
+
+**离线证据**　588 项定向测试通过，其中包扫描 25 项。[测试汇总](../../.tmp/dev/evidence/yoyoclaw-auth-20261213/test-summary.txt) · [候选源码摘要](../../.tmp/dev/evidence/yoyoclaw-auth-20261213/source.txt)。`verify_ai_integration.py --json` 报告团队基线 `CMakeLists.txt` 加行预算 `+214 > +210`，本次无 CMake 变更。[集成检查](../../.tmp/dev/evidence/yoyoclaw-auth-20261213/integration-final.json)
+
+**Windows 运行树**　Sidecar 快速刷新检测到团队原生输入变化。带已解析外部依赖的 `dev.ps1 Run -NoLaunch` 完成 CMake 配置并进入原生核心重编译，本轮结束该编译。候选运行树与安装包验收待完成。[Windows 构建日志](../../.tmp/dev/logs/20261213-211143-610/build.log)
+
+**继续验收（2026-12-13）**　用户授权 YOYOClaw 调用不限额，目标覆盖全部 `YC-OFF`／`YC-LIVE`。当时的候选使用系统 SN 和 `HonorForgeStudio`，在供应商测试环境收到两次 `POST /yoyoclaw/auth/login` 的 `401 UNAUTHORIZED`。请求 ID 为 `96e93a53-cb03-467d-8f49-d60dc79b17a4` 和 `8520c2c9-9145-482c-a213-7974f19afa84`。本地已复算签名并校验 SN 和用户 ID 加密往返。服务端判定仍须按请求 ID 核查。[登录证据](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/provider-auth-diagnosis.log) · [本地签名核对](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/local-login-audit.log)
+
+**SN 单变量试验（2026-12-13 21:48）**　以改动前 `f247fc210f` 的测试配置为基准，仅把固定 SN 替换为同一台机器的 Windows SN。保留原 `X-Client-ID` 时登录返回 HTTP 200，请求 ID `b9f5f1af-0059-48ad-886a-f8b3c65152d3`。同一 Token 查询文本、图像、3D 白名单均为 HTTP 200，分别返回 16、3、9 条模型。在相同本机 SN 下，前序 401 配置与本次成功配置的唯一字段差异是 `X-Client-ID`。`HonorForgeStudio` 的服务端注册或凭据绑定仍需核对。[SN 单变量请求记录](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/provider-sn-only.log)
+
+`YC-LIVE-01` 的单机登录及三类白名单已验证。`YC-LIVE-02`～`06` 的真实主窗口业务结果仍待验收。`YC-LIVE-07`／`08` 中需真实会话或第二账号的步骤待联调，本地历史、导入及切片可独立验收。双机验证需要第二台受控 Windows 电脑。智能 3D 用例的 GPT 参考图环节按原供应商授权执行。
+
+Windows 增量构建曾在当前 checkout 从既有缓存恢复。切换为本次请求头纠正后结束了该构建。本地已准备创作切换、历史回工作台、多色 3MF 切片三条实窗用例的候选验证记录。实窗以最终匹配的主程序、Sidecar 和样本身份为准。三份本地样本已重新计算 SHA-256，均与 fixture 清单相符。另按集成锁指定的比较基线复算发行门禁，团队 HEAD 和候选的 `CMakeLists.txt` 字节一致，相对该基线均为 `+214/-33`。Windows 安装包须通过原有零错误门禁。已在独立 CMake 试验验证，把现有语言目录检查移入 Windows AI 构建模块后，根目录预计 `+205/-33`，简繁目录齐全可继续安装，缺任一目录仍报原错误。候选源码的迁移与集成验证仍待处理。[构建日志](../../.tmp/dev/logs/20261213-212826-198/build.log) · [实窗用例准备](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/windows-fixtures/index.html) · [样本完整性](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/fixture-integrity.json) · [门禁基线比较](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/integration-baseline-comparison.json) · [语言目录 CMake 试验](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/cmake-localization-probe.json)
+
+**恢复原应用标识（2026-12-13 21:56）**　用户明确要求沿用原 `X-Client-ID`，已恢复默认 `change-hmac-client-id`。SN 从 Windows 读取或由显式配置提供，加密后发送在登录 JSON 的 `sn_ciphertext`。修正后的默认配置在真实环境登录与三种白名单查询均返回 200，分别取得 16、3、9 条模型。登录请求 ID 为 `a23d29c1-0760-436c-a059-d5965af50284`。YOYOClaw 定向测试 46 项和包扫描测试 25 项通过。[真实请求记录](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/client-id-restored-live.log) · [定向测试](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/client-id-restored-unit.log) · [包扫描测试](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/client-id-restored-package-audit.log)
+
+**登录 JSON 字段复核（2026-12-13 22:03）**　用户澄清改动目标为登录 JSON 的 `app_id`。此前方案误将其视为请求头 `X-Client-ID`。复查基线、当前源码和本地运行树的登录构造，并离线截获当前客户端准备发送的请求。JSON 正文只有 `device_name_ciphertext`、`sn_ciphertext` 和 `user_id_ciphertext`。`X-Client-ID` 在 HMAC 签名头中。当前实现缺少 `app_id` 字段，服务端期望类型、取值和编码待以登录接口规范或脱敏请求核对。[序列化请求字段记录](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/login-body-wire-shape.json)
+
+**补齐登录 `app_id`（2026-12-13 22:10）**　用户已核对供应商开发文档。客户端在 `POST /yoyoclaw/auth/login` 的 JSON 写入必填字符串 `app_id`，值为 `HonorForgeStudio`。实服请求使用 `X-Client-ID: change-hmac-client-id`，请求正文 SHA-256 与签名请求头一致。测试环境登录返回 `401 UNAUTHORIZED`，请求 ID `4206c1b3-2d27-490b-b3f9-9edb2f5b493a`，因此此轮三种白名单均未触发。前序 `200` 记录对应无请求体 `app_id` 的候选。请供应商按请求 ID 核对测试环境的应用授权与字段校验。46 项 YOYOClaw 定向测试及 25 项包扫描测试通过。[真实请求记录](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/body-app-id-live.log) · [定向测试](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/body-app-id-unit.log) · [包扫描测试](../../.tmp/dev/evidence/yoyoclaw-auth-20261213-live/body-app-id-package-audit.log)
+
+**最终范围复核（2026-12-13）**　保留 Windows SN 读取并重新接入 Sidecar 进程级 YOYOClaw 认证状态。登录 JSON 采用基线的 `device_name_ciphertext`、`sn_ciphertext`、`user_id_ciphertext`，请求头沿用 `X-Client-ID: change-hmac-client-id`。测试环境上，文本、图像、3D 和切片建议四个业务入口的可用性查询均返回 HTTP 200，四次查询共享同一 Bearer 并且只登录一次。登录请求 ID 为 `313d4209-4bb3-416c-af55-6b6f8dc2e934`。并发登录、刷新轮换、短时刷新故障和身份隔离用离线测试覆盖。双机交替调用及自然刷新和 Windows 候选实窗尚待联调。集成检查仍报告团队基线 CMake 加行预算 `+214 > +210`。[真实目录请求](../../.tmp/dev/evidence/yoyoclaw-sn-auth-final-20261213/live-shared-catalog.log) · [离线测试](../../.tmp/dev/evidence/yoyoclaw-sn-auth-final-20261213/test-summary.txt) · [集成检查](../../.tmp/dev/evidence/yoyoclaw-sn-auth-final-20261213/integration.json)
+
+**10 次调用上限的实窗复验**　Windows Release 构建、安装树身份及内置 Python 环境验证通过。使用独立配置打开候选主窗口后，Windows 防火墙入站权限提示拦截主窗口操作，待操作者取消弹窗。已发出 0 次 YOYOClaw 请求。测试运行的 Sidecar 引导层限制发送次数，原生产 Sidecar 模块参与测试。测试限定最多 10 次真实 HTTP 发送。[构建收据](../../.tmp/dev/logs/20261213-224348-025/result.json) · [防火墙提示截图](../../.tmp/dev/evidence/yoyoclaw-gui-budget10-20261213/firewall-prompt.png)
+
+**10 次调用的实窗结果（2026-12-14）**　防火墙提示解除后，已定位原生进程启动的 `pythonw` 运行 CIM 时继承无效标准输入句柄（Windows 错误 6）。在 SN 查询中为 CIM 子进程设置 `stdin=subprocess.DEVNULL` 后，匹配的 Windows 运行树从主窗口成功读取 SN 并登录。45 项客户端定向测试和 25 项包扫描复测通过。本轮真实发送 10 次，全部 HTTP 200，其中 1 次登录。智能创作完成文字润色，云端切片生成有效建议并切出 140 层预览，高级图像及 3D 白名单查询成功，3D 供应商显示已连接。图片生成、3D 建模与产物下载留待后续预算。双机和自然刷新仍待联调。[实窗报告及请求账本](../../.tmp/dev/evidence/yoyoclaw-gui-budget10-20261213/index.html) · [Sidecar 刷新收据](../../.tmp/dev/logs/20261214-093657-844/result.json)
+
+**追加 20 次的实窗结果（2026-12-14）**　累计发送 30 次。本轮新增的 20 次均为 HTTP 200，其中登录 1 次、目录 10 次、生图及下载 2 次、建模提交 1 次、任务查询 6 次。高级主视角由 YOYOClaw Qwen-Image-3.0 生成并下载 768 × 1024 PNG，主窗口和历史套图均显示。该 PNG 与 3D 冻结输入的 SHA-256 相同。高级单图 GLB 任务 `1523873871912034304` 由 Hy-3D-3.1 受理，本地 job `26b24bad-c19f-4f6a-894e-5a54058b6909`。最后一次已发送轮询后界面仍显示生成中。预算计数器拦截了后续 4 次状态查询，GUI 记录 `provider_connection_failed` 并保留任务 ID。该错误来自本地预算限制。原任务完成回执、下载、工作台预览和历史重新打开待验证。`YC-LIVE-04` 完成主视角图生图和下载子项，`YC-LIVE-06` 完成高级单图提交和轮询子项，其他用例按原记录继续。已关闭测试实例并核对候选引导文件恢复。[补充实窗报告](../../.tmp/dev/evidence/yoyoclaw-gui-budget10-20261213/extra20-report.html)
+
+**第二次追加 20 次的结果（2026-12-14）**　实际新增 16 次真实请求，均返回 HTTP 200，累计 46/50。以原供应商任务 ID `1523873871912034304` 查询到 `completed`，经 YOYOClaw 客户端下载 25,497,016 字节 GLB，Windows 1.0.0.6 主窗口从工作台导入同一文件，显示 50 万三角面并检查通过。原高级任务的自动恢复待单独验收。重开独立配置中的原套图后，通过主视角星芒完成一笔局部生图和下载，核对主图从 `149464e5-b8b3-4de8-80e0-930c2d4e5d8a` 更新到 `099e810f-3398-435c-aa59-75106f41b7ff`，两个版本保留，仅主视角发生变化。高级图文和纯文字润色均从主窗口成功运行及回填，承接前轮智能模式润色结果，`YC-LIVE-02` 三入口已验证。高级多图、智能 3D、其余生图组合和双机会话／自然刷新待验。[本轮实窗报告](../../.tmp/dev/evidence/yoyoclaw-gui-budget10-20261213/continuation20-report.html) · [原任务回执](../../.tmp/dev/evidence/yoyoclaw-gui-budget10-20261213/original-task-recovery.json)
+
+**团队交付（2026-12-14）**　用户授权本地提交及创建集成 PR，并跳过本笔 AI 提交核对。分支 `codex/task/yoyoclaw-desktop-auth-20261214` 基于团队集成 `c233670002`，纳入 SN、Token 复用、配套测试及维护文档。此前 Windows 构建及实窗证据沿用已记录的运行树身份。候选合入状态以远端检查、非作者复核及维护者操作为准。
 
 # WORKSPACE-TABS｜工作台、切片与打印
 

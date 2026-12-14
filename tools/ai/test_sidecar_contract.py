@@ -101,6 +101,21 @@ def temporary_environment(**values):
 
 
 class SidecarHealthContractTests(unittest.TestCase):
+    def test_yoyoclaw_business_gateways_share_sidecar_authentication(self):
+        with mock.patch.dict(os.environ, {"YOYOCLAW_SERIAL_NUMBER": "fixture-sn"}):
+            clients = [
+                PRODUCTION._yoyoclaw_client(),
+                PRODUCTION._YOYOCLAW_PROVIDER_GATEWAY._client(),
+                PRODUCTION._TEXT_CAPABILITIES._gateway_factory()._client_factory(),
+                PRODUCTION._SLICING_RECOMMENDATIONS._gateway_factory()._client_factory(),
+            ]
+            try:
+                self.assertTrue(all(client._auth is clients[0]._auth for client in clients))
+                self.assertEqual(len({id(client._session) for client in clients}), len(clients))
+            finally:
+                for client in clients:
+                    client.close()
+
     def test_text_capability_routes_require_native_client_and_keep_contract_separate(self):
         endpoint = "/v1/orcaslicer/text-capabilities/image_prompt_polish"
         availability = {

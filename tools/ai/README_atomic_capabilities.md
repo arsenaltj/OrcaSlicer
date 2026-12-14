@@ -54,6 +54,8 @@ flowchart TD
 高级多视角使用独立 `AdvancedCreationSession`／`AdvancedCreationFeatureHost`／`AdvancedCreationWorkspace`。侧车由 `advanced_multiview_runtime.py` 组装应用、仓库及供应商端口，认证入口是 `/v1/orcaslicer/advanced-multiview`，不经旧单图创建设计接口：
 
 - `GET /capabilities` 查询具名多参考、当前图编辑及`model_providers.*.supported_image_counts`；旧`named_four_view_model`保留四图语义，不推定其它张数。
+- <a id="yoyoclaw-desktop-auth"></a> Windows Sidecar 在后台解析设备身份。优先使用显式 `YOYOCLAW_SERIAL_NUMBER`。自动路径读取当前 Windows 用户的 `%LOCALAPPDATA%/HonorForgeStudio/YOYOClaw/device-identity.json`。首次使用有效整机 SN，硬件查询失败则生成 16 位大写字母与数字的随机 SN。首次结果经进程锁与原子写入后才使用，后续启动复用已保存值。记录损坏或存储不可用会报设备配置错误，可用显式 SN 恢复服务。原登录请求的 `sn_ciphertext` 继续携带加密后的 SN。
+- 文本、智能切片、图片和 3D 在 Sidecar 内按服务及有效身份共享 Token。共享刷新失败时清空该身份的两种令牌，下一批业务请求合并一次登录，已受理的 3D 任务沿用供应商任务 ID。健康检查可在准备设备身份时返回。`yoyoclaw.device_identity.unavailable` 和 `yoyoclaw.authentication.succeeded` 提供脱敏诊断。
 - YOYOClaw图像目录来自实时白名单。桌面仅在选择YOYOClaw时显示模型下拉框，保存完整canonical ID而只在界面移除`-PC-YOYO`；新草稿仅在精确`image-model-library/Qwen-Image-3.0-PC-YOYO`存在时默认选择它，不回落到其它模型。目录未配置、空或失败时不回落GPT并禁止2D生成。
 - `POST /groups` 接受JSON纯文字或multipart具名 `front_image/left_image/back_image/right_image`；`front_image`是兼容字段名，语义为必填主参考相机0°，其它字段分别指主体左侧／背面／主体右侧，各槽一张，受原20MiB及解码校验约束。
 - `POST /groups/<id>/plans` 准备2D范围及最大调用数；显式确认后用 `/operations` 执行。首次图片输入仅取已上传方向，纯文字取正左后右；操作冻结`design_targets`、主参考0°及各相机方向和当前图／只读上下文。每个目标最多一次图像创建调用；失败后只有显式新操作才产生新调用。

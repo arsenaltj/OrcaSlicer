@@ -2,7 +2,7 @@
 
 **主线**　`task/workbench-ai-color-mixing`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-sync-mainline-20261214)
 
-**本轮**　接入 `c233670002` 的配色区域和切片交接修复，保留 1.0.0.7 的工作台浮窗和日志功能。
+**本轮**　同步团队主线至 `79691f61a3`，纳入配色区域、切片交接和桌面授权更新。验证使用 1.0.0.7 的工作台浮窗和日志功能。
 
 **未结**　浮窗各档 DPI 的人工验收与隔夜报错沿各自问题记录。
 
@@ -49,6 +49,10 @@
 **下一步**　按用户决定沿用 Orca 原生的共享实例 Z 同步。将 `PR111-002` 修复提交到原 PR #111。
 
 ---
+
+## YOYOClaw 桌面认证
+
+[主计划与用例](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#yoyoclaw-desktop-auth-20261213) 当前范围为 Windows SN 和 Sidecar Token 复用。登录采用原三个 JSON 字段及原 `X-Client-ID`。单机真实服务四个业务入口的可用性查询只登录一次。Windows 实窗已修复 `pythonw` 读取 SN 的无效标准输入句柄。10/10 次真实请求均为 200，其中 1 次登录。文字润色、云端推荐到 140 层刀路及图像和 3D 目录通过。累计 46/50 次真实 HTTP 请求。原单图 3D 任务 `1523873871912034304` 已完成，GLB 下载并在主窗口工作台导入预览和检查通过。高级主视角历史重开、局部重生成、纯文字和图文润色通过。待验高级多图、智能 3D、其余生图组合、双机及自然刷新。候选交付分支 `codex/task/yoyoclaw-desktop-auth-20261214`，团队集成基线 `c233670002`。
 
 # SOURCE-SUPPORT-EXECUTION｜实体槽与叠色执行域（2026-12-11）
 
