@@ -71,7 +71,8 @@ def main():
     test_args = ['-I' + str(output / 'include'), '-I' + str(source / 'tests'),
                  '-I' + str(source / 'tests/catch2/src'), '-DTEST_DATA_DIR="' + (source / 'tests/data').as_posix() + '"']
     units = [source / 'src/orca_mobile_slicing_sdk' / name for name in
-             ('project_support.cpp', 'geometry_tools_support.cpp', 'engine.cpp', 'recommendation_support.cpp', 'c_api.cpp')]
+             ('project_support.cpp', 'geometry_tools_support.cpp', 'engine.cpp', 'recommendation_support.cpp', 'c_api.cpp',
+              'complete_project_support.cpp', 'project_sessions.cpp', 'project_tool_context.cpp', 'project_import_support.cpp')]
     tests = [source / 'tests/slic3rutils/test_orca_slicing_support.cpp',
              source / 'tests/slic3rutils/test_orca_scoped_parameters.cpp',
              source / 'tests/slic3rutils/test_orca_geometry_candidate.cpp',
@@ -102,7 +103,7 @@ def main():
                 return 1
     if options.link_tests or options.relink_only:
         objects = []
-        for unit in [units[0], units[1], units[2], units[3], source / 'src/libslic3r/Format/objparser.cpp'] + tests + [source / 'tests/catch2/extras/catch_amalgamated.cpp']:
+        for unit in [unit for unit in units if unit.name != 'c_api.cpp'] + [source / 'src/libslic3r/Format/objparser.cpp'] + tests + [source / 'tests/catch2/extras/catch_amalgamated.cpp']:
             obj = output / (unit.stem + '.o')
             if options.relink_only:
                 if not obj.exists() or obj.stat().st_mtime < unit.stat().st_mtime:

@@ -1,6 +1,8 @@
+#include "project_tool_context.hpp"
 #include "engine.hpp"
-#include "project_support.hpp"
+#include "project_sessions.hpp"
 #include "geometry_tools_support.hpp"
+#include "project_support.hpp"
 #include "recommendation_support.hpp"
 #include "smart_slice_bridge.hpp"
 #include "resident_memory.hpp"
@@ -154,17 +156,29 @@ LoadedProject load(const Json& request,const std::string& workspace,const std::f
     const auto operation=text(request,"operation");
     const bool sourceExecution=sourceVersion!=0 &&
         operation!="prepareSourceMaterialPlan" && operation!="inspectSourceMaterials";
+    const auto journal=request.value("projectCommands",Json::array());
+    const bool canonical=has_tool_canonical(journal);
+    if(canonical&&request.value("commandPrefixHashVersion",std::string())!=tool_canonical_encoding)throw std::runtime_error("CANONICAL_PREFIX_VERSION_REQUIRED");
+    const auto executionJournal=canonical?tool_semantic_json(journal):journal;
     // Source model/paint/commands are reconstructed independently. A complete
     // source-plan execution image must not merge missing original machine keys.
     LoadedProject project=load_project(text(request,"inputPath"),sourceExecution?Json::object():request.value("config",Json::object()),
-        request.value("transforms",Json::array()),workspace,request.value("projectCommands",Json::array()),text(request,"selectedPlateId"),check,
-        request.value("texturedSource",Json::object()));
+        request.value("transforms",Json::array()),workspace,executionJournal,text(request,"selectedPlateId"),check,
+        request.value("texturedSource",Json::object()),request.value("completeProject",false),request.value("explicitPlateJournal",false));
     if (request.contains("inputSha256") && request["inputSha256"]!=project.inputSha256) throw std::runtime_error("INPUT_IDENTITY_MISMATCH");
+    project.metadata["projectCommands"]=journal;
+    if(canonical&&!request.contains("entityAliasTableV1"))throw std::runtime_error("CANONICAL_ALIAS_TABLE_REQUIRED");
+    if(request.contains("entityAliasTableV1")) {
+        const auto& a=request.at("entityAliasTableV1");
+        if(!a.is_object()||!a.contains("objectIndex")||!a.contains("instanceIndex"))throw std::runtime_error("CANONICAL_ALIAS_TABLE_MISMATCH");
+        if(!project.metadata.contains("entityAliasTableV1")||tool_semantic_json(a)!=tool_semantic_json(project.metadata.at("entityAliasTableV1")))throw std::runtime_error("CANONICAL_ALIAS_TABLE_MISMATCH");
+    }
     project.metadata["projectId"]=request.value("projectId",Json());
     project.metadata["revision"]=request.value("projectRevision",request.value("revision",Json(1)));
-    project.metadata["quality"]=text(request,"quality","standard");
+    project.metadata["geometryRevision"]=request.value("geometryRevision",project.metadata["revision"]);
+    if(!project.metadata.contains("processPresetId"))project.metadata["quality"]=project.metadata.value("quality",text(request,"quality","standard"));
     for(const char* key:{"devicePresetId","materialPresetId","devicePresetSourceRefs","materialPresetSourceRefs","devicePresetUnsupportedSourceOptions","materialPresetUnsupportedSourceOptions","presetCatalogVersion","costCurrency","smartSliceContext","multiMaterialConfirmed"})
-        if(request.contains(key)) project.metadata[key]=request[key];
+        if(request.contains(key)&&!project.metadata.contains(key)) project.metadata[key]=request[key];
     // Plan recomputation reads project identity, including revision, through
     // prepare_color_config. Initialize metadata before restoring the plan.
     if(sourceExecution)restore_source_execution_config(project,request);
@@ -188,6 +202,15 @@ Json scene_and_snapshot(LoadedProject& project,const stdfs::path& prefix)
     commit_file(partial,scene);
     Json description=describe_project(project);
     description.update(sceneInfo);
+    bool aliasQualified=false;
+    try {instance_tool_descriptor(project);aliasQualified=true;description["instanceToolAvailability"]=Json{{"supported",true}};}
+    catch(const std::runtime_error& error) {description["instanceToolAvailability"]=Json{{"supported",false},{"reason",error.what()}};}
+    if(aliasQualified) {
+        const auto aliasPath=prefix.parent_path()/"entity-alias-table.json";
+        write_json(aliasPath,project.metadata.at("entityAliasTableV1"));
+        description["entityAliasTableV1"]=project.metadata.at("entityAliasTableV1");
+        description["aliasTablePath"]=aliasPath.u8string();description["aliasTableSha256"]=file_sha256(aliasPath.u8string());
+    }
     if(!project.sourceConfig.empty()) {
         const Json source{{"schemaVersion",2},{"inputPath",project.inputPath},{"inputSha256",project.inputSha256},
             {"config",project.sourceConfig},{"configSha256",json_sha256(project.sourceConfig)}};
@@ -199,17 +222,42 @@ Json scene_and_snapshot(LoadedProject& project,const stdfs::path& prefix)
     description["scenePath"]=scene.u8string();
     description["sceneSha256"]=file_sha256(scene.u8string());
     description["sceneSize"]=stdfs::file_size(scene);
+    description["projectRevision"]=project.metadata.at("revision");
+    description["geometryRevision"]=project.metadata.value("geometryRevision",project.metadata.at("revision"));
+    description["entityMapVersion"]=json_sha256(Json{{"inputSha256",project.inputSha256},
+        {"geometryRevision",description["geometryRevision"]},{"sceneSha256",description["sceneSha256"]},{"ranges",description["sceneRanges"]},
+        {"canonicalFaceMappingSha256",description.at("canonicalFaceMapping").at("sha256")}});
     auto snapshot=prefix; snapshot+=".project.json";
     description["snapshotPath"]=snapshot.u8string();
     description["sceneMetadataPath"]=snapshot.u8string();
     description["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
-    description["engineVersion"]="orca-mobile-slicing-sdk/1.0.0";
+    description["engineVersion"]=sdk_version;
     write_json(snapshot,description);
     return description;
 }
 
-Json export_native_project(LoadedProject& project,const Json& request,const std::string& workspace)
+Json export_native_project(LoadedProject& project,const Json& request,const std::string& workspace,Budget& budget)
 {
+    const auto exportMode=text(request,"exportMode","derived");
+    if(exportMode!="derived" && exportMode!="complete")
+        throw std::runtime_error("PROJECT_EXPORT_MODE_UNSUPPORTED");
+    if(exportMode=="complete") {
+        auto directory=root(request,workspace);
+        const auto prefix=directory/artifact_key(request,project);
+        auto partial=prefix;partial+=".complete.partial.3mf";
+        auto target=prefix;target+=".complete.3mf";
+        require_distinct_project_output(project.inputPath,target.u8string());
+        auto result=save_complete_project(project,partial.u8string(),[&]{budget.check();});
+        budget.check();
+        require_distinct_project_output(project.inputPath,target.u8string());
+        commit_file(partial,target);
+        result.update(Json{{"schemaVersion",2},{"state","succeeded"},{"projectId",request.value("projectId",Json())},
+            {"projectRevision",project.metadata.at("revision")},{"inputSha256",project.inputSha256},
+            {"sourceOriginalPreserved",true},{"derivative",false},
+            {"artifacts",Json::array({{{"kind","manufacturingProject"},{"format","3mf"},{"path",target.u8string()},
+                {"sha256",file_sha256(target.u8string())},{"sizeBytes",stdfs::file_size(target)}}})}});
+        return result;
+    }
     if(!request.value("confirmDerivedProject",false))
         throw std::runtime_error("DERIVED_PROJECT_CONFIRMATION_REQUIRED");
     if(!project.metadata.value("blockingFeatures",Json::array()).empty())
@@ -218,21 +266,30 @@ Json export_native_project(LoadedProject& project,const Json& request,const std:
     const auto prefix=directory/artifact_key(request,project);
     auto partial=prefix;partial+=".partial.3mf";
     auto target=prefix;target+=".3mf";
+    require_distinct_project_output(project.inputPath,partial.u8string());
+    require_distinct_project_output(project.inputPath,target.u8string());
+    budget.check();
     // Save a detached native model/config through the existing 3MF writer.
     // The unchanged source archive remains authoritative for excluded plates,
     // auxiliary payloads and vendor presets that this derivative does not copy.
     Slic3r::Model model(project.model);
+    model.set_backup_path((stdfs::u8path(Slic3r::temporary_dir())/"orcaslicer_model"/"exports"/
+        json_sha256(Json{{"output",partial.u8string()}})).u8string());
     Slic3r::PlateData plate;
     plate.plate_index=0;
-    plate.config=project.config;
+    Slic3r::DynamicPrintConfig config(project.config);bind_config_enum_definitions(config);
+    plate.config=config;
     for(size_t oi=0;oi<model.objects.size();++oi)
         for(size_t ii=0;ii<model.objects[oi]->instances.size();++ii)
             plate.objects_and_instances.emplace_back(int(oi),int(ii));
     Slic3r::StoreParams params;
-    params.path=partial.u8string();params.model=&model;params.config=&project.config;
+    params.path=partial.u8string();params.model=&model;params.config=&config;
     params.plate_data_list={&plate};params.strategy=Slic3r::SaveStrategy::Zip64|Slic3r::SaveStrategy::Silence;
+    params.proFn=[&](int,int,int,bool& canceled){try{budget.check();}catch(...){canceled=true;}};
     if(!Slic3r::store_bbs_3mf(params))
-        throw std::runtime_error("NATIVE_3MF_EXPORT_FAILED:"+Slic3r::bbs_3mf_last_error());
+        {budget.check();throw std::runtime_error("NATIVE_3MF_EXPORT_FAILED:"+Slic3r::bbs_3mf_last_error());}
+    budget.check();
+    require_distinct_project_output(project.inputPath,target.u8string());
     commit_file(partial,target);
     const auto bytes=stdfs::file_size(target);
     return Json{{"schemaVersion",2},{"state","succeeded"},{"projectId",request.value("projectId",Json())},
@@ -272,6 +329,17 @@ void validate_material_compatibility(const LoadedProject& project)
     const auto* diameters=project.config.option<Slic3r::ConfigOptionFloats>("nozzle_diameter");
     const auto* presets=project.config.option<Slic3r::ConfigOptionStrings>("filament_settings_id");
     if (!diameters || diameters->values.empty()) throw std::runtime_error("NOZZLE_CONFIGURATION_REQUIRED");
+    // Imported serialized enum columns are generic vectors. Print::apply uses
+    // their first entry while resolving extruder variants; an empty column is
+    // not the same as an absent/default typed column and would dereference an
+    // empty vector before Print::validate. Preserve it for inspection/save,
+    // but require an explicit printer profile before manufacturing it.
+    auto extruderKeys=Slic3r::print_config_def.extruder_option_keys();
+    extruderKeys.push_back("nozzle_volume_type");
+    for(const auto& key:extruderKeys)
+        if(const auto* column=dynamic_cast<const Slic3r::ConfigOptionEnumsGeneric*>(project.config.option(key));
+           column && column->values.empty())
+            throw std::runtime_error("EMPTY_EXTRUDER_VARIANT:"+key+":Select an explicit printer profile before slicing");
     if (!presets || presets->values.empty()) return;
     const auto* maps=project.config.option<Slic3r::ConfigOptionInts>("filament_map");
     const auto* types=dynamic_cast<const Slic3r::ConfigOptionInts*>(project.config.option("nozzle_volume_type"));
@@ -505,7 +573,7 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
         {"outputMode",project.metadata.value("outputMode",Json("native"))},
         {"singleMaterialFilamentIndex",project.metadata.value("singleMaterialFilamentIndex",Json())},
         {"sourceColorCount",description["model"]["colors"].size()},
-        {"engineVersion","orca-mobile-slicing-sdk/1.0.0"},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
+        {"engineVersion",sdk_version},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
         {"algorithmVersion",SMART_SLICE_ALGORITHM_VERSION},
         {"profileHash",request.value("smartSliceContext",Json::object()).value("profileHash",std::string())},
         {"capabilityHash",request.value("smartSliceContext",Json::object()).value("capabilityHash",std::string())},
@@ -586,7 +654,46 @@ Json describe_warning(const LoadedProject& project,const Slic3r::StringObjectExc
     return item;
 }
 
-Engine::Engine(std::string workspace):workspace_(std::move(workspace)) {}
+Json sdk_capabilities()
+{
+    Json metadata{{"schemaVersion",2},{"abiVersion","1.0"},{"contractVersion","1.2"},
+        {"engineVersion",sdk_version},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
+        {"sourceIdentityRequiresManifest",true},{"available",true},{"nativeSlicing",true},
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+        {"executableTriangulation",true},{"multiMaterialRequiresConfirmation",true},{"selectedPlateId",true},
+#endif
+        {"nativeRecommendation",true},{"nativeProjectExport",true},{"completeProjectExport",true},{"strictMeshRepair",false},
+        {"fullParameterSchema",true},{"remoteAI",false},{"nativeCheckpointResume",false},
+        {"projectSessions",true},{"projectSessionHistoryOwner","caller"},{"maxProjectSessions",2},{"explicitPlateJournal",true},
+        {"restoreProjectSnapshot",true},{"importPreparedModel",true},{"projectSessionSourceMaterialPlan",false},
+        {"projectPresetCommands",true},
+        {"projectGeometryTools",geometry_tools_capabilities().at("geometryTools")},
+        {"instanceToolContractVersion",1},{"instanceToolShearPolicy","unsupported"},{"instanceToolMaxSourceTriangles",200000},{"instanceToolContextV1",true},{"worldInstanceMatrixCandidateV1",true},{"instanceToolQualification","unique-single-instance-stl-qualified-prefix"},
+        {"projectGeometryHistoryOwner","caller"},{"geometryToolReplay",true},
+        {"projectSessionOperations",Json::array({"openProjectSession","getProjectToolContext","getProjectSnapshot","prepareProjectTransaction","adoptProjectRevision","discardProjectTransaction","closeProjectSession"})},
+        {"maxWorkers",1},{"formats",Json::array({"stl","obj","3mf"})},
+        {"qualities",Json::array({"standard","fine","fast","smart"})}};
+    metadata.update(geometry_tools_capabilities());
+    metadata.update(detail::resource_limit_capabilities());
+    metadata.update(parameter_command_capabilities());
+    metadata.update(Json{{"nativeColorDocumentExport",true},{"nativeColorManufacturingConfig",true},
+        {"printColorBridgeVersion",1},{"nativePrintValidationVersion",1}});
+#ifdef ORCA_MOBILE_REAL_TRIANGULATION
+    metadata["nativeColorDocumentRebind"]=true;
+    metadata["materialPlanValidationVersions"]=Json::array({1,2});
+    metadata["sourceMaterialPlan"]=source_material_plan_capabilities();
+#else
+    metadata["nativeColorDocumentRebind"]=false;
+    metadata["materialPlanValidationVersions"]=Json::array({1});
+#endif
+#ifdef ORCA_MOBILE_TEXTURE_IMPORT
+    metadata["texturedSourceModel"]=textured_source_model_capabilities();
+    metadata["formats"].push_back("glb");
+#endif
+    return metadata;
+}
+
+Engine::Engine(std::string workspace):workspace_(std::move(workspace)),sessions_(std::make_unique<ProjectSessions>()) {}
 Engine::~Engine() {cancel();}
 void Engine::cancel() noexcept {canceled_.store(true);}
 Json Engine::execute(const Json& raw,const EventSink& sink)
@@ -598,37 +705,27 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
     const Json request=request_snapshot(raw);
     (void)detail::source_plan_version(request);
     const std::string operation=text(request,"operation","slice");
-    if (operation=="capabilities") {
-        Json metadata{{"schemaVersion",2},{"available",true},{"nativeSlicing",true},
-#ifdef ORCA_MOBILE_REAL_TRIANGULATION
-        {"executableTriangulation",true},{"multiMaterialRequiresConfirmation",true},{"selectedPlateId",true},
-        {"nativeColorDocumentRebind",true},{"materialPlanValidationVersions",Json::array({1,2})},
-#else
-        {"nativeColorDocumentRebind",false},{"materialPlanValidationVersions",Json::array({1})},
-#endif
-        {"nativeRecommendation",true},{"nativeProjectExport",true},{"nativeColorDocumentExport",true},
-        {"nativeColorManufacturingConfig",true},{"printColorBridgeVersion",1},{"fullParameterSchema",true},
-        {"remoteAI",false},{"nativeCheckpointResume",false},
-        {"nativePrintValidationVersion",1},{"qualities",Json::array({"standard","fine","fast","smart"})}};
-        metadata.update(geometry_tools_capabilities());
-        metadata.update(detail::resource_limit_capabilities());
-        metadata.update(parameter_command_capabilities());
-#ifdef ORCA_MOBILE_REAL_TRIANGULATION
-        metadata["sourceMaterialPlan"]=source_material_plan_capabilities();
-#ifdef ORCA_MOBILE_TEXTURE_IMPORT
-        metadata["texturedSourceModel"]=textured_source_model_capabilities();
-#endif
-#endif
-        return metadata;
-    }
+    if(request.contains("replayMode")||(request.contains("command")&&request["command"].is_object()&&request["command"].value("type",std::string())=="applyInstanceMatrixCanonicalV1"))
+        throw std::runtime_error("EXTERNAL_CANONICAL_FORBIDDEN");
+    if (operation=="capabilities") return sdk_capabilities();
     const auto limits=detail::resource_limits(request);
     tbb::global_control threads(tbb::global_control::max_allowed_parallelism,size_t(limits.maxThreads));
     Budget budget(canceled_,operation=="recommend"?limits.maxRecommendationMs:0,limits.maxMemoryBytes);
+    if(operation=="openProjectSession" || operation=="getProjectToolContext" || operation=="getProjectSnapshot" || operation=="prepareProjectTransaction" ||
+       operation=="adoptProjectRevision" || operation=="discardProjectTransaction" || operation=="closeProjectSession")
+        return sessions_->execute(request,[&](const Json& r){return load(r,workspace_,[&]{budget.check();});},
+            [&](LoadedProject& p,const std::string& key){
+                // One opaque directory avoids repeating session and candidate
+                // identities in every filename (notably Windows path budgets).
+                const auto directory=stdfs::u8path(workspace_)/"session-artifacts"/json_sha256(key).substr(0,32);
+                stdfs::create_directories(directory);
+                return scene_and_snapshot(p,directory/"snapshot");
+            },[&]{budget.check();});
     emit(sink,request,"importing",2,"读取工程快照");
     LoadedProject project=load(request,workspace_,[&]{budget.check();});
     budget.check();
     if(operation=="geometryCandidate") return geometry_candidate(project,request,workspace_,[&]{budget.check();});
-    if(operation=="exportProject") return export_native_project(project,request,workspace_);
+    if(operation=="exportProject") return export_native_project(project,request,workspace_,budget);
     if(operation=="exportColorDocument") return export_color_document(project,request,workspace_,budget);
     if(operation=="prepareColorManufacturingConfig") return prepare_color_config(project,request);
     if(operation=="prepareSourceMaterialPlan") return prepare_source_material_plan(project,request);
@@ -650,7 +747,7 @@ Json Engine::execute(const Json& raw,const EventSink& sink)
         // Persist a native 3MF derivative to retain objects, volumes, instances,
         // current effective configuration and applied native paint together.
         Json exportedRequest=request;exportedRequest["confirmDerivedProject"]=true;
-        return export_native_project(project,exportedRequest,workspace_);
+        return export_native_project(project,exportedRequest,workspace_,budget);
     }
     if(operation=="preset") {
         apply_preset(project,text(request,"kind"),text(request,"presetId"));

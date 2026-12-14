@@ -1,0 +1,10 @@
+plugins { id 'com.android.application' version '8.11.1' apply false }
+tasks.register('recordBuildClasspath') {
+    doLast {
+        def files = buildscript.configurations.classpath.files.sort { it.absolutePath }.collect { f ->
+            [path:f.absolutePath, sha256:java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString()]
+        }
+        def out = file('out/gradle-classpath.json'); out.parentFile.mkdirs()
+        out.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(files))
+    }
+}

@@ -24,35 +24,8 @@ char* copy(const std::string& text){auto* p=static_cast<char*>(std::malloc(text.
 int failure(int code,const char* name,const std::string& message,char** result){if(result)*result=copy(orca::mobile::slicing::Json{{"schemaVersion",2},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},{"ok",false},{"error",{{"code",name},{"message",message}}}}.dump());return code;}
 }
 extern "C" {
-const char* orca_mobile_slicing_version(){return "orca-mobile-slicing-sdk/1.0.0";}
-const char* orca_mobile_slicing_capabilities(){
- static const std::string value=[] {
- auto metadata=orca::mobile::slicing::Json{{"available",true},{"schemaVersion",2},{"abiVersion","1.0"},
-  {"engineVersion","orca-mobile-slicing-sdk/1.0.0"},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
-  {"sourceIdentityRequiresManifest",true},{"formats",{"stl","obj","3mf"}},{"qualities",{"standard","fine","fast","smart"}},
-  {"nativeSlicing",true},{"nativeRecommendation",true},{"nativeProjectExport",true},{"nativeColorDocumentExport",true},
-  {"nativeColorManufacturingConfig",true},{"printColorBridgeVersion",1},
-#ifdef ORCA_MOBILE_REAL_TRIANGULATION
-  {"nativeColorDocumentRebind",true},{"materialPlanValidationVersions",{1,2}},
-#else
-  {"nativeColorDocumentRebind",false},{"materialPlanValidationVersions",{1}},
-#endif
-  {"fullParameterSchema",true},{"nativePrintValidationVersion",1},{"remoteAI",false}};
- metadata.update(orca::mobile::slicing::geometry_tools_capabilities());
- metadata.update(orca::mobile::slicing::detail::resource_limit_capabilities());
- metadata.update(orca::mobile::slicing::parameter_command_capabilities());
-#ifdef ORCA_MOBILE_REAL_TRIANGULATION
- metadata["sourceMaterialPlan"]=orca::mobile::slicing::source_material_plan_capabilities();
-#endif
-#ifdef ORCA_MOBILE_TEXTURE_IMPORT
- metadata["texturedSourceModel"]=orca::mobile::slicing::textured_source_model_capabilities();
- metadata["formats"].push_back("glb");
-#endif
- return metadata.dump();
- }();
- return value.c_str();
-}
-
+const char* orca_mobile_slicing_version(){return orca::mobile::slicing::sdk_version;}
+const char* orca_mobile_slicing_capabilities(){try{static const std::string value=orca::mobile::slicing::sdk_capabilities().dump();return value.c_str();}catch(...){return "{\"schemaVersion\":2,\"available\":false,\"error\":\"CAPABILITIES_UNAVAILABLE\"}";}}
 orca_mobile_slicing_context* orca_mobile_slicing_create(const char* workspace){if(!workspace||!*workspace)return nullptr;try{auto context=std::make_shared<Context>(workspace);auto id=next_handle.fetch_add(1);std::lock_guard<std::mutex> lock(registry_mutex);registry.emplace(id,std::move(context));return reinterpret_cast<orca_mobile_slicing_context*>(id);}catch(...){return nullptr;}}
 int orca_mobile_slicing_execute(orca_mobile_slicing_context* handle,const char* request,orca_mobile_slicing_event_fn event,void* user,char** result){
  if(!result)return ORCA_MOBILE_SLICING_INVALID;*result=nullptr;auto context=acquire(handle);if(!context||!request)return failure(ORCA_MOBILE_SLICING_INVALID,"INVALID_ARGUMENT","Invalid slicing handle/request",result);

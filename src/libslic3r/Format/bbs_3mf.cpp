@@ -95,6 +95,7 @@
 #include <boost/beast/core/detail/base64.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
+#include <filesystem>
 #include <boost/foreach.hpp>
 #include <openssl/md5.h>
 #include <string>
@@ -1839,6 +1840,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate->locked = it->second->locked;
             plate->plate_index = it->second->plate_index-1;
             plate->obj_inst_map = it->second->obj_inst_map;
+            plate->source_object_instances = it->second->source_object_instances;
             plate->gcode_file = it->second->gcode_file;
             plate->gcode_prediction = it->second->gcode_prediction;
             plate->gcode_weight = it->second->gcode_weight;
@@ -2637,6 +2639,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             plate_data_list[it->first-1]->plate_index = it->second->plate_index-1;
             plate_data_list[it->first-1]->plate_name = it->second->plate_name;
             plate_data_list[it->first-1]->obj_inst_map = it->second->obj_inst_map;
+            plate_data_list[it->first-1]->source_object_instances = it->second->source_object_instances;
             plate_data_list[it->first-1]->gcode_file = (m_load_restore || it->second->gcode_file.empty()) ? it->second->gcode_file : m_backup_path + "/" + it->second->gcode_file;
             plate_data_list[it->first-1]->gcode_prediction = it->second->gcode_prediction;
             plate_data_list[it->first-1]->gcode_weight = it->second->gcode_weight;
@@ -5326,6 +5329,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_curr_plater->obj_inst_map.emplace(m_curr_instance.object_id, std::make_pair(m_curr_instance.instance_id, m_curr_instance.identify_id));
         m_plate_instances[m_curr_plater].emplace(
             std::make_pair(m_curr_instance.object_id, m_curr_instance.instance_id), m_curr_instance.identify_id);
+        m_curr_plater->source_object_instances.push_back({m_curr_instance.object_id,m_curr_instance.instance_id,m_curr_instance.identify_id});
         m_curr_instance.object_id = m_curr_instance.instance_id = -1;
         m_curr_instance.identify_id = 0;
         return true;
@@ -10529,7 +10533,34 @@ void backup_soon()
 
 void remove_backup(Model& model, bool removeAll)
 {
+#ifdef ORCA_MOBILE_ANDROID
+    // The SDK worker owns project persistence; a temporary Model has no GUI
+    // task pump. Starting the desktop backup thread during Model destruction
+    // also races DLL teardown on Windows. Clean only the worker's generated
+    // model cache here, synchronously on its background execution thread.
+    namespace fs=std::filesystem;
+    try {
+        std::error_code error;
+        const auto root=fs::weakly_canonical(fs::u8path(temporary_dir())/"orcaslicer_model",error);
+        if(error) return;
+        const auto path=fs::weakly_canonical(fs::u8path(model.get_backup_path()),error);
+        if(error) return;
+        const auto relative=path.lexically_relative(root);
+        if(relative.empty() || relative=="." || relative.is_absolute() || *relative.begin()=="..") {
+            BOOST_LOG_TRIVIAL(warning) << "Skip temporary model cleanup outside worker model cache";
+            return;
+        }
+        if(removeAll) fs::remove_all(path,error);
+        else {
+            fs::remove(path/".3mf",error);error.clear();
+            fs::remove_all(path/"3D"/"Objects",error);error.clear();
+            fs::create_directories(path/"3D"/"Objects",error);
+        }
+        if(error) BOOST_LOG_TRIVIAL(warning) << "Temporary model cleanup failed: " << error.message();
+    } catch(...) { /* A cleanup failure must never escape a Model destructor. */ }
+#else
     _BBS_Backup_Manager::get().remove_backup(model, removeAll);
+#endif
 }
 
 void set_backup_interval(long interval)

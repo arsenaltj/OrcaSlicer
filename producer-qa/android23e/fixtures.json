@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "provenance": "Existing reviewed public/generated Host QA assets; copied verbatim, no user models.",
+  "fixtures": [
+    {
+      "name": "asymmetric.stl",
+      "source": "evidence/qa-tool-context-host01/independent-v2/asymmetric.stl",
+      "bytes": 684,
+      "triangles": 12,
+      "sha256": "1cd0126f0fe6d6eb1abe89060a8f21ff9e2733c1e71fff4766c673c4c67fc18f"
+    },
+    {
+      "name": "200000.stl",
+      "source": "evidence/qa-tool-context-host01/boundaries-v2/200000.stl",
+      "bytes": 10000084,
+      "triangles": 200000,
+      "sha256": "d6844bd1990806481430b4b1859e2e806744517bbbe7efe9b1d704528916fd85"
+    },
+    {
+      "name": "200001.stl",
+      "source": "evidence/qa-tool-context-host01/boundaries-v2/200001.stl",
+      "bytes": 10000134,
+      "triangles": 200001,
+      "sha256": "4d58213e8e32fae9e1dad7d7c6babb8a7d4d445fe6c03004da43cb42fa99ce33"
+    },
+    {
+      "name": "parameter-cube.obj",
+      "source": "evidence/parameter-android-implementation-20261116/inputs/cube.obj",
+      "bytes": 360,
+      "sha256": "eb07cc088b42a704b63a38105f26fd5f806c2d391d3693f1587f4a136d20c763"
+    }
+  ]
+}

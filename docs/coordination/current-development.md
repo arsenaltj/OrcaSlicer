@@ -68,6 +68,14 @@ R-SDK-SUPPORT-INHERIT-002 round1：v2完整supportRoutes两字段各自可null/c
 
 ---
 
+## 平板专业原生工程接续（2026-12-11，源码候选待独立审查）
+
+本分支已由 `19400ff9` 快进至当前远端 `8c2695ba`，17 项冲突已语义合并。保留最新几何、严格参数编辑、资源限制、源材质计划和纹理操作；原生会话仅作为调用方持久历史的可重建候选缓存。当前 8 个原生编译单元通过语法检查，catalog 来源回归 7 项及源码交付边界/Core 清单检查通过。
+
+本批尚未生成新 SDK、运行 APK 或完成 M1/M3 验收。内部 `PlateData` 布局有增量变化，必须按同一冻结源码实际重建 Core 与 SDK。材质/纹理计划的会话恢复及 plate 参数写入仍明确不支持，属于未完成项。公开 ABI 1.0/execute schema 2 保持，上游版本字符串为 1.0.0；本地完整工程/会话扩展必须以新 manifest/锁和独立批准识别，不能复用旧 23e/SDK14 资格。
+
+完整证据与下一构建批次建议：`D:/Codex/artifacts/task-20261112-tablet-pro-project/reports/test-report-latest-remote-source-dev-v1.md`。下面保留上游协调信息及历史平板证据，历史通过结论不等于当前组合版本通过。
+
 # SDK-SOURCE-DELIVERY｜构建依赖外置（2026-12-11）
 
 **主线** 关联任务 task-20261211-sdk-source-dependency-boundary，正常源码供给与固定外部依赖分开。
@@ -1627,6 +1635,139 @@ Plan change: none to paused Desktop work, device/production/paid/PR/push prohibi
 
 # 2026-11-16 此前：清理与窗口优化成果提交、主线同步
 
+## Historical tablet local checkpoint (superseded source baseline)
+
+## 平板任务最新远端接续（2026-11-16）
+
+主线：task/task-20261112-tablet-pro-project，已快进到19400ff9ad14eddf0110ec019eccc819cfb62af0；原23e差异及stash恢复点完整保留，非桌面任务接管。
+本轮：11项上游提交仅与本流3份维护文档交叉，旧49项来源中48项编译/运行输入字节未变，另1项review-map维护元数据已合并上游并单独绑定；固定原Android23e O3 SDK按原来源继续作consumer输入，不能把旧producer标记成新HEAD编译。参数harness新增独立1633坐标精确恢复仓库，来源绑定原manifest/lineage/proof与本轮授权，拒绝额外缓存union及网络回退。
+未结：最新现场离线build/audit/freeze及独立review/QA；全881/1374、制造、Android实机和主App集成未验，SDK14组合不换版。
+下一步：在初始空本流nonce仓库验证完整依赖闭包，以有界owned Job执行参数Debug harness构建；后代或句柄未知立即停留未证，不自动重试。
+计划变更：仅用户授权最新远端迁移及原参数离线批次；不推送、正式安装、执行ADB、下载依赖或重编SDK。
+
+## 当前Android参数离线焦点（2026-11-16）
+
+TABLET-PARAM-ANDROID：固定A/B单会话消费者、raw独立oracle、guarded controller离线实现；无ADB/SDK执行，无主App/SDK14摄入。完成离线build/audit/freeze后交原review，第三QA与fresh grant另批。M1设备优先及以下历史暂停边界保持，细节以主计划原编号和本批测试报告为准。
+
+## 当前参数Host B批次（2026-11-16）
+
+TABLET-PARAM-B：Host A已获独立QA有限通过；显式B8新project键/200call开发验证通过，默认A6/87回归通过。新B候选交独立review→第三QA，全部881/1374/制造/Android/App仍未完成；主M1/SDK14和下述旧暂停边界不变。详见主计划TABLET-PARAM-B及PARAMETER-CAPABILITY-HARNESS维护文档。
+
+## 参数预飞当前修复（2026-11-16）
+
+TABLET-PARAM-A / PROJ-PARAM-A-IDENTITY-01：initial0独立review未通过；repair1已补publication identity/restore对象闭包，开发87ABI及6checker通过，candidate02交原review再QA。源码生产者不改，M1/SDK14及原暂停边界保持；细节归主计划原编号。
+
+## 平板专业参数并行焦点（2026-11-16）
+
+TABLET-PARAM-A：独立Project Host预飞开发；固定Host23e，SDK14/main M1不变。六代表case/87 ABI的最终run05开发自测通过，run01长路径open失败保留。最终冻结后需独立review→QA；881/1374与Android/App/制造均未完成。详情见主计划TABLET-PARAM-A及Docs/mobile-slicing/PARAMETER-CAPABILITY-HARNESS.md。其他既有焦点和暂停边界按下文保留。
+
+2026-11-14 latest23e Host requalification: HEAD23e9998; source51/stash9a29644f retained; upstream strict/PolygonSoup/CGAL concurrency changes merged. Task-local patched CGAL57d8ed0a, separate Host output root; actual new Host qualification pending, old4aad pass historical only. No Android/App/SDK14 change.
+
+# 2026-11-14 Project ToolContext Host首批
+
+主线：原Project任务/分支，f57基线；PROJ-PKG-R01第2轮离线producer已独立review/QA通过，历史问题及制品保留。
+
+本轮：单实例STL实际source alias、精确矩阵/pivot、caller-owned candidate与独立semantic-json-numbers-v1 canonical replay，当前增量Host资格验证。
+
+未结：Host新源码须独立review/QA；Android、App接入、全T08/M3均未完成。原112保护中的未发布Core归档缓存发生真实重编，失败历史/裁定保留，其余111发布物继续保护。
+
+下一步：同cache/新输出根实际增量编译，完整prefix数值transport/fresh replay与旧164 ABI回归，冻结新Host输入输出再交独立review。
+
+计划变更：本批只做Host受限前置，不改固定SDK14/App组合，不做设备操作。
+
+# 2026-11-14 Latest f57 Project迁移与PROJ-PKG-R01第1轮
+
+主线：task/task-20261112-tablet-pro-project，HEAD f57d0b8b57517195211169843c5c583963e15f08。stash 68a8da1/refs/backup/project-latest-f57-20261114保留，3冲突已逐项合并；原分支/问题第1轮不重置。
+
+本轮：新Expat2.10官方固定源/DTD/GE、任务内TBB当前MSVC patch与IPO OFF、最新profiles/PrintConfig重新生成catalog后，最终host SDK+gates编译通过；164次真实ABI及最新metadata查询过（实际881项目录，不代表全部可编辑）。Cereal两实际归档SHA不同但87公开头相同，SDK variant如实记录。
+
+未结：新basehost独立门禁、Android完整编译/新proof/新producer及App运行均待；旧e5包/proof只是历史，原69不覆盖。
+
+下一步：新host/Android全输入冻结与新不可变候选，再原review→QA。
+
+计划变更：按用户要求迁移最新远端及受影响验证重做，无降低标准。
+
+# 2026-11-14 PROJ-PKG-R01第1轮
+
+主线：Project04 Android producer，dev-project-pkg-r01-round1-20261114。
+
+本轮：初次review失败0确认打包器未校完整proof/current输入；已补schema3全路径/首末/当前摘要与工具绑定。3组隔离负测及原review陈旧镜像拒绝通过，94560输入真实新冻结构建exit0/无变化；新不可变包正例在途。
+
+未结：本修复待原review→第三QA；旧proof/失败包保留，设备/JNI/App及完整M3未验证。
+
+下一步：新candidate/proof/源/包冻结回原review，保留第1轮计数。
+
+计划变更：补原已约定来源链，无降低标准。
+
+# 2026-11-14 Project geometry Android生产者阶段
+
+主线：TABLET-PRO-PROJECT-001，dev-project-geometry-android-20261114。
+
+本轮：geometry-session04 host已独立review及第三QA通过；恢复本checkout Android arm64/API24增量构建。新packager tools/package_project_geometry_producer.py仅写新sdk-project04-geometry-<sourceSnapshot>目录，旧Project03c/Model10/SDK14不覆盖。
+
+未结：Android制品在构建/封装阶段，尚无独立review/QA或设备/JNI/App运行通过；cut/base内部取消、多实例base、完整M3不豁免。
+
+下一步：冻结输入与新producer，离线ELF/exports/NDK consumer验证后交独立review→QA；App消费另行受控集成。
+
+计划变更：沿DEC-P01从已验host进入新不可变producer，不改变ABI1/schema2或当前M1组合。
+
+# 2026-11-14 Project geometry session host子批
+
+主线：TABLET-PRO-PROJECT-001，dev-project-geometry-20261114，本task唯一writer。
+
+本轮：已验geometry helper精准引入Project03c journal replay；生产Loader透传取消检查。新host编译成功，33次几何会话ABI及旧会话/预设/整数域/导入恢复回归通过；源码和产物冻结交独立review，未冒充QA。
+
+未结：Android仅完成重新配置后按协调要求停止自有构建；无新Android包/JNI/App通过。cut/base内部中途取消、多实例base和完整M3仍未完成。
+
+下一步：独立review→第三QA本host子批，通过后再产新不可变Android producer；原Project03c/SDK14组合不覆盖。
+
+计划变更：本批仅将已批准专业几何接到既有唯一权威候选，不新增持久undo。
+
+# 2026-11-13 PROJ-R01首轮：未知实例语义拒绝
+
+主线：TABLET-PRO-PROJECT-001/task-20261112-tablet-pro-project，独立dev session-tablet-project-dev-20261113。
+
+本轮：独立review首次发现complete保存静默丢失未知model_instance metadata。首轮修复按完整成员范围拒绝未知key、子结构、属性、namespace及非空文本，保留三种已知ID字段。新SDK/gate从当前e5a0b3ae源码快照真实增量构建，完整输入前后hash记录；公开22项与私有4副本回归通过，原失败复现明确拒绝。最初dev自测文本回调注册遗漏及随后测试诊断错误保留证据，不冒充独立修复轮。
+
+未结：当前仍为dev自测，待原review首轮复检，通过后第三QA；原5项全局架构门禁失败、Android制品/持久会话/最终APP保持未完成。
+
+下一步：固定candidate02 manifest/完整依赖输入和真实worker回归，交原review→QA；本问题首轮独立结果尚待。
+
+计划变更：修复完整IO保留/明确拒绝标准，无降低范围，无远端/付费/线上操作。
+
+# 2026-11-13 接续：完整工程IO宿主候选01待独立门禁
+
+主线：TABLET-PRO-PROJECT-001/task-20261112-tablet-pro-project；当前独立dev为session-tablet-project-dev-20261113。原范围、失败历史和主任务验收保持。
+
+本轮：原分支安全fast-forward至实际远端e5a0b3ae092f47193adeb3b5c7cef90dad7594bf（与旧072f52d5文件树相同，21项原现场修改hash不变）。旧candidate01冷构建实际已完成，exit0、冻结输入无变化，复用同源DLL/gate进行公开14项、私有4副本和worker5项真实回归，全部通过；没有冒充新的冷构建或独立验收。
+
+未结：本批为Windows宿主完整3MF IO/多盘保存及选中盘切片，不含Android SO、持久跨请求工程会话、移动端集成、桌面GUI或实体打印。集成架构检查仍有原4个GUI预算和候选tag共5项失败，未改标准。
+
+下一步：固定当前候选和全依赖输入哈希交独立review，通过后第三Agent QA；再按主计划本条“下一批接口”推进持久LoadedProject与Android不可变制品，手机projectCommands仍为唯一权威历史。
+
+计划变更：本轮只接续已授权完整工程IO批次，未降低范围/验证标准；无push/远端merge/线上或付费操作。
+
+# 2026-11-13 当前：Android平板完整工程，冻结host候选
+
+主线：用户批准完整20项平板专业能力及高级AI；本worktree承接TABLET-PRO-PROJECT-001/task-20261112-tablet-pro-project，base072f52d5，根会话作为本流dev。完整状态见主计划同名稳定条目；其他独立流和总体门禁以D:/Codex/control/tasks/task-20261112-tablet-pro/task.json为准。
+
+本轮：完整Model/盘/预设/根配置快照、complete导出、同object多instance成员、源别名保护与取消原子发布已实现。Windows同源host SDK/gate及桌面strict拆分单元编译通过；公开14项两盘/四实例保存重开，私有四副本（空工程拒绝、三几何1mm变换后配置/面数相同）通过。修复组件重复打包、移动析构误启GUI backup线程及导入空喷头enum在Print::apply前崩溃；真实取消、同context恢复、旧cube/选中盘100层切片通过。
+
+未结：当前只有开发自测，完整依赖冻结及独立review/QA待完成。Android制品/消费者恢复、匹配桌面GUI、专业几何/参数作用域/材料/高级预览和最终性能保留未完成。
+
+下一步：记录实际工具链及完整依赖输入，构建期间冻结源，候选交不同Agent review→QA；合格批次才整合移动端。用户模型原件和副本hash均未变，不上传、不复制进源码或包。
+
+计划变更：新增已授权平板实现流，不取消下方桌面旧未结项；无远端提交/合入/生产部署/付费授权。
+
+# 2026-11-11 历史焦点：提交现有代码与开放PR，单一工作台修复待实施
+
+
+<!-- retained latest upstream record; historical scope does not start work -->
+
+<!-- Latest upstream records retained; this tablet task does not authorize unrelated desktop execution. -->
+
+# 2026-11-16 当前：清理与窗口优化成果提交、主线同步
+
 主线：MAINLINE-BUGFIX-001／task/mainline-bugfix→codex/team/integration；本轮按明确授权交付[PR #77](https://github.com/arsenaltj/OrcaSlicer/pull/77)，保持Draft，不直接合入主线。最终同步确认团队主线仍为d3764bdc72。
 
 本轮：原186项成果完整保护后分批提交：a17eae9897清理、bd2bf95a75窗口优化；459c527835普通合入最新主线。15个交叉文件复核，3处冲突解决，主线页内3D、防闪烁、引导及重试保留。Windows Release构建通过；632项C++选择中631通过、1项原符号链接环境跳过，先行9项采集测试包含在内不重复累计；97项离线回归通过。
@@ -1917,6 +2058,7 @@ Plan change: none to paused Desktop work, device/production/paid/PR/push prohibi
 
 此前交付记录：
 
+
 主线：MAINLINE-BUGFIX-001／codex-mainline-bugfix-20261109／task/mainline-bugfix，远端集成仍为40680c85f71ef5bdb0fc577b2765dc9d30dad56a，原PR #63已合入。当前55文件功能提交21b0644445已推送，中文[PR #65](https://github.com/arsenaltj/OrcaSlicer/pull/65)已开放草稿；两仓库原快照、stash与网站8项改动保留。
 
 本轮：已提交本地HTML模型库／我的模型／详情、共享账号、下载与本地资产接入，以及固定视口背景、本人作品完整分页和日志导出。业务代码未变，本轮只补状态记录。PR正文分别说明相对主线的实际改动与已确认但尚未修复的工作台问题，创建时head／base和正文回读一致，文档声明通过。
@@ -1949,3 +2091,16 @@ Plan change: none to paused Desktop work, device/production/paid/PR/push prohibi
 **下一步**　冻结本地测试修复提交并释放writer，交独立复检后由Root普通push更新PR90；不运行Windows/native/服务/设备。
 
 **计划变更**　原CI首失败作为initial0保留，当前fix1尚待独立验证；不删断言、不恢复held流程。
+
+## Historical tablet validation (not latest SDK approval)
+
+
+### 参数设备UID门禁修复1（2026-11-16，待独立检视）
+
+PROJ-PARAM-ANDROID-UID-01 initial0/repair1：严格ASCII LF/CRLF解析；target/test独立唯一且不同UID，各自--uid仅精确一包。每case在Loader/SDK之前写固定run/suite/ordinal/nonce/UID/PID/startTicks ready，外部在instrument client活态读取同PID的stat/status四UID，再写固定nonce释放；summary回连同一episode，不能用退出后的陈旧PID证明。
+
+DEC-P11-H1预算80普通/96总：A62+11=73/B78+11=89；990=900+90与case45原起点不变，ready8/proc3/release2、Java等候15，无额外探测/重试。未知join保占用；客户端退出不单独证明native停。新Java必须新target/test包及审计/冻结；旧候选/问题初次失败和原历史保留。当前仅离线开发，无ADB/SDK执行或主App摄入，实际运行仍须独立review/QA和root fresh grant。
+
+## 2026-12-12 平板专业任务接续
+
+当前基线为57ee8082；上游Windows恢复绘制、AI配色和外部3MF记录完整保留。PROJ-LATEST-R01 repair1及历史本地差异延续；本轮重新验证与冻结，未生成SDK或完成M1/M3验收。

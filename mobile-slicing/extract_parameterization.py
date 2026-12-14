@@ -34,4 +34,6 @@ using EpicKernel=CGAL::Exact_predicates_inexact_constructions_kernel;
 using _EpicMesh=CGAL::Surface_mesh<EpicKernel::Point_3>;
 '''
 target.parent.mkdir(parents=True,exist_ok=True)
-target.write_text(header+convert+algorithm+'\n}}}\n',encoding='utf-8')
+content=header+convert+algorithm+'\n}}}\n'
+if not target.exists() or target.read_text(encoding='utf-8')!=content:
+    target.write_text(content,encoding='utf-8')

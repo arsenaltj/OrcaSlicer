@@ -229,7 +229,7 @@ inline constexpr char kOfflinePresetCatalog[] =
       "defaultMaterialId": "generic/pla",
       "schemaSourceRef": {
         "path": "src/libslic3r/PrintConfig.cpp",
-        "sha256": "f008e2f4c6922f64ed66ea30e3184272400e5d6020b680dd9b6ba99e1c0a0f45",
+        "sha256": "7f79bf571274c28e4127e81c5c89f9d775f217caca233f06f74aa94a819e5e86",
         "hashFormat": "utf8-lf"
       },
       "unsupportedSourceOptions": {
@@ -859,7 +859,7 @@ inline constexpr char kOfflinePresetCatalog[] =
       ],
       "schemaSourceRef": {
         "path": "src/libslic3r/PrintConfig.cpp",
-        "sha256": "f008e2f4c6922f64ed66ea30e3184272400e5d6020b680dd9b6ba99e1c0a0f45",
+        "sha256": "7f79bf571274c28e4127e81c5c89f9d775f217caca233f06f74aa94a819e5e86",
         "hashFormat": "utf8-lf"
       },
       "unsupportedSourceOptions": {
@@ -1163,7 +1163,7 @@ inline constexpr char kOfflinePresetCatalog[] =
       ],
       "schemaSourceRef": {
         "path": "src/libslic3r/PrintConfig.cpp",
-        "sha256": "f008e2f4c6922f64ed66ea30e3184272400e5d6020b680dd9b6ba99e1c0a0f45",
+        "sha256": "7f79bf571274c28e4127e81c5c89f9d775f217caca233f06f74aa94a819e5e86",
         "hashFormat": "utf8-lf"
       },
       "unsupportedSourceOptions": {
@@ -1223,7 +1223,7 @@ inline constexpr char kOfflinePresetCatalog[] =
         ]
       },
       "family": "PLA",
-      "presetVersion": "f151cf05769087c49835a35fc2e54c12094c6dbfc5f43a40c5de65295bb08ca4"
+      "presetVersion": "6f605cfb8982a211f49eeba73db9896773e93b0e2c15335ea67ed2ff0fdf47d1"
     },
     {
       "id": "generic/petg",
@@ -1405,7 +1405,7 @@ inline constexpr char kOfflinePresetCatalog[] =
       ],
       "schemaSourceRef": {
         "path": "src/libslic3r/PrintConfig.cpp",
-        "sha256": "f008e2f4c6922f64ed66ea30e3184272400e5d6020b680dd9b6ba99e1c0a0f45",
+        "sha256": "7f79bf571274c28e4127e81c5c89f9d775f217caca233f06f74aa94a819e5e86",
         "hashFormat": "utf8-lf"
       },
       "unsupportedSourceOptions": {
@@ -1465,7 +1465,7 @@ inline constexpr char kOfflinePresetCatalog[] =
         ]
       },
       "family": "PETG",
-      "presetVersion": "02896a6b51c73abf4f1fad9d15259195171fd2aa9601748b8bdecf8f9846172a"
+      "presetVersion": "8241700c1505debf2a63a3ed5d02ac0915e929bf27aebc864a2e58dd3541e920"
     },
     {
       "id": "wondermaker/pla-basic",
@@ -1624,7 +1624,7 @@ inline constexpr char kOfflinePresetCatalog[] =
       ],
       "schemaSourceRef": {
         "path": "src/libslic3r/PrintConfig.cpp",
-        "sha256": "f008e2f4c6922f64ed66ea30e3184272400e5d6020b680dd9b6ba99e1c0a0f45",
+        "sha256": "7f79bf571274c28e4127e81c5c89f9d775f217caca233f06f74aa94a819e5e86",
         "hashFormat": "utf8-lf"
       },
       "unsupportedSourceOptions": {
@@ -1684,7 +1684,7 @@ inline constexpr char kOfflinePresetCatalog[] =
         ]
       },
       "family": "PLA",
-      "presetVersion": "eabd3a84e17b1c84c8cd172fc1fd56aa569f9ecdc4bd5b896fd2ad5fd576ac77"
+      "presetVersion": "ee3f7a6e3f25f60a87dbbda997ea9e4ee6f2d964d8a4605242af65eeec77ea06"
     }
   ],
   "sourceRefs": [
@@ -1695,7 +1695,7 @@ inline constexpr char kOfflinePresetCatalog[] =
     },
     {
       "path": "src/libslic3r/PrintConfig.cpp",
-      "sha256": "f008e2f4c6922f64ed66ea30e3184272400e5d6020b680dd9b6ba99e1c0a0f45",
+      "sha256": "7f79bf571274c28e4127e81c5c89f9d775f217caca233f06f74aa94a819e5e86",
       "hashFormat": "utf8-lf"
     },
     {

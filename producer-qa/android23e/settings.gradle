@@ -1,0 +1,21 @@
+pluginManagement {
+    resolutionStrategy { eachPlugin { if (requested.id.id == 'com.android.application') useModule('com.android.tools.build:gradle:' + requested.version) } }
+    repositories {
+        def selected = gradle.startParameter.projectProperties['producerParameterRepo']
+        if (selected != null) {
+            def repo = new File(selected).canonicalFile
+            if (repo.parentFile != new File(settingsDir, 'out').canonicalFile || !(repo.name ==~ /pm-[a-f0-9]{8}/)) throw new GradleException('PARAMETER_REPO_OUTSIDE_OWN_OUT')
+            maven { url = uri(repo) }
+        } else { maven { url = uri('out/offline-maven') }; google(); mavenCentral(); gradlePluginPortal() }
+    }
+}
+dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories {
+    def selected = gradle.startParameter.projectProperties['producerParameterRepo']
+    if (selected != null) {
+        def repo = new File(selected).canonicalFile
+        if (repo.parentFile != new File(settingsDir, 'out').canonicalFile || !(repo.name ==~ /pm-[a-f0-9]{8}/)) throw new GradleException('PARAMETER_REPO_OUTSIDE_OWN_OUT')
+        maven { url = uri(repo) }
+    } else { maven { url = uri('out/offline-maven') }; google(); mavenCentral() }
+} }
+rootProject.name = 'ProducerConsumer23e'
+include ':app'

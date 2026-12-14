@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.honor.forge.mobile.producerqa23e'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'com.honor.forge.mobile.producerqa23e'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '23e-offline-harness-1'
+        testApplicationId 'com.honor.forge.mobile.producerqa23e.test'
+        testInstrumentationRunner 'com.honor.forge.mobile.producerqa23e.SmokeInstrumentation'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets { main { jniLibs.srcDirs = ['../out/staged/jniLibs']; assets.srcDirs = ['../out/staged/assets'] } }
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += ['**/*.so'] } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    signingConfigs { isolatedQa { storeFile file('../out/harness-debug.jks'); storePassword 'android'; keyAlias 'producerqa23e'; keyPassword 'android' } }
+    buildTypes { debug { debuggable true; minifyEnabled false; signingConfig signingConfigs.isolatedQa } }
+}

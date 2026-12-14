@@ -4,6 +4,10 @@ project(orca_mobile_slicing LANGUAGES C CXX)
 option(ORCA_SDK_HOST "Build standalone host SDK Core without the desktop GUI" OFF)
 option(ORCA_SDK_ACCEPTANCE_BUILD "SDK-only moderate optimization for local compilation acceptance" OFF)
 option(ORCA_SDK_PRECOMPILED_HEADERS "Reuse stable SDK Core C++ headers during standalone builds" OFF)
+set(ORCA_SDK_COMPILE_JOBS "1" CACHE STRING "MSVC compiler processes per standalone Core target")
+if(NOT ORCA_SDK_COMPILE_JOBS MATCHES "^[1-8]$")
+ message(FATAL_ERROR "ORCA_SDK_COMPILE_JOBS must be 1 through 8")
+endif()
 if(NOT ORCA_SDK_HOST AND (NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a"))
     message(FATAL_ERROR "This entry is for Android arm64-v8a; use the pinned NDK toolchain and -DANDROID_ABI=arm64-v8a")
 endif()
@@ -404,6 +408,7 @@ set(_mobile_excludes
     "/Format/SL1.cpp$" "/Format/STEP.cpp$" "/Format/svg.cpp$"
     "/ObjColorUtils.cpp$"
     "/TexturePainting.cpp$" "/TextureToColor/"
+    "/MeshRepairStrict.cpp$"
     "/PNGReadWrite.cpp$" "/MeshBoolean.cpp$" "/CutSurface.cpp$" "/IntersectionPoints.cpp$"
     "/Triangulation.cpp$" "/TryCatchSignal"
     "/OpenVDBUtils.cpp$" "/Geometry/VoronoiUtilsCgal.cpp$"
@@ -513,6 +518,9 @@ if(NOT MSVC)
 else()
  target_compile_definitions(orca_slicer_core PUBLIC _USE_MATH_DEFINES PRIVATE __TBB_NO_IMPLICIT_LINKAGE=1 __TBBMALLOC_NO_IMPLICIT_LINKAGE=1)
  target_compile_options(orca_slicer_core PRIVATE /utf-8 /bigobj)
+ if(ORCA_SDK_COMPILE_JOBS GREATER 1)
+  target_compile_options(orca_slicer_core PRIVATE "/MP${ORCA_SDK_COMPILE_JOBS}")
+ endif()
  # The desktop root enables the conforming lambda frontend. Preserve that
  # behavior for the implementation units that require constexpr local lookup,
  # without invalidating unrelated SDK Core objects or changing upstream source.
@@ -568,8 +576,12 @@ if(EXISTS "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp" AND EXISTS
     add_library(orca_mobile_slicing_sdk SHARED
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/engine.cpp"
-        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/project_support.cpp"
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/project_sessions.cpp"
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/project_tool_context.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/geometry_tools_support.cpp"
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/project_import_support.cpp"
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/project_support.cpp"
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/complete_project_support.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/recommendation_support.cpp"
         "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/smart_slice_bridge.cpp"
 )
@@ -600,6 +612,13 @@ if(EXISTS "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp" AND EXISTS
      target_link_options(orca_mobile_slicing_sdk PRIVATE -Wl,--gc-sections)
     endif()
     add_executable(orca_mobile_slicing_json_gate "${CMAKE_CURRENT_LIST_DIR}/slicing_json_gate.cpp")
+    add_executable(orca_mobile_slicing_session_gate "${CMAKE_CURRENT_LIST_DIR}/slicing_session_gate.cpp")
+    target_include_directories(orca_mobile_slicing_session_gate PRIVATE
+        "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/include" "${ORCA_DEPS_SOURCE}")
+    target_link_libraries(orca_mobile_slicing_session_gate PRIVATE orca_mobile_slicing_sdk)
+    if(ANDROID)
+        target_link_options(orca_mobile_slicing_session_gate PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+    endif()
     target_include_directories(orca_mobile_slicing_json_gate PRIVATE "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/include")
     target_link_libraries(orca_mobile_slicing_json_gate PRIVATE orca_mobile_slicing_sdk)
     if(ORCA_SDK_HOST)
@@ -639,6 +658,7 @@ if(EXISTS "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp" AND EXISTS
             target_compile_options(orca_honor_mixed_routing_test PRIVATE /utf-8 /bigobj)
             target_compile_definitions(orca_honor_mixed_routing_test PRIVATE BOOST_ALL_NO_LIB __TBB_NO_IMPLICIT_LINKAGE=1 __TBBMALLOC_NO_IMPLICIT_LINKAGE=1)
         endif()
+        # Strict repair is provided by the current shared Core MeshRepair.cpp.
     endif()
 endif()
 
@@ -652,3 +672,15 @@ if(TARGET orca_mobile_slicing_sdk)
     install(TARGETS orca_mobile_slicing_sdk LIBRARY DESTINATION lib)
 endif()
 install(TARGETS orca_mobile_stl_gate RUNTIME DESTINATION bin)
+
+set(ORCA_SDK_CANDIDATE_OUTPUT_ROOT "" CACHE PATH "Isolated host candidate outputs")
+if(ORCA_SDK_HOST AND ORCA_SDK_CANDIDATE_OUTPUT_ROOT)
+ set_target_properties(orca_slicer_core PROPERTIES ARCHIVE_OUTPUT_DIRECTORY "${ORCA_SDK_CANDIDATE_OUTPUT_ROOT}" PDB_OUTPUT_DIRECTORY "${ORCA_SDK_CANDIDATE_OUTPUT_ROOT}")
+ foreach(_candidate_target orca_mobile_slicing_sdk orca_mobile_slicing_json_gate orca_mobile_slicing_session_gate)
+  set_target_properties(${_candidate_target} PROPERTIES
+   RUNTIME_OUTPUT_DIRECTORY "${ORCA_SDK_CANDIDATE_OUTPUT_ROOT}"
+   LIBRARY_OUTPUT_DIRECTORY "${ORCA_SDK_CANDIDATE_OUTPUT_ROOT}"
+   ARCHIVE_OUTPUT_DIRECTORY "${ORCA_SDK_CANDIDATE_OUTPUT_ROOT}"
+   PDB_OUTPUT_DIRECTORY "${ORCA_SDK_CANDIDATE_OUTPUT_ROOT}")
+ endforeach()
+endif()

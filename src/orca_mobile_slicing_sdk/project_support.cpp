@@ -1,4 +1,8 @@
+#include "project_tool_context.hpp"
 #include "project_support.hpp"
+#include "geometry_tools_support.hpp"
+#include "smart_slice_bridge.hpp"
+#include <climits>
 #include "preset_catalog.generated.hpp"
 #include "three_mf_inspection.hpp"
 #include "parameter_tokens.hpp"
@@ -6,7 +10,6 @@
 #include "parameter_contract.hpp"
 #include "material_selector_domain.hpp"
 #include "textured_source_contract.hpp"
-#include "geometry_tools_support.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MeshRepair.hpp"
@@ -136,8 +139,8 @@ void apply_transforms(Model& model, const Json& transforms)
     for (const Json& entry : transforms) {
         if (!entry.is_object())
             throw std::invalid_argument("each transform must be an object");
-        const int object_index = entry.value("objectIndex", -1);
-        const int instance_index = entry.value("instanceIndex", -1);
+        const int object_index = static_cast<int>(checked_json_integer(entry.value("objectIndex",Json(-1)),-1,INT_MAX,"TRANSFORM_OBJECT_INDEX_INVALID"));
+        const int instance_index = static_cast<int>(checked_json_integer(entry.value("instanceIndex",Json(-1)),-1,INT_MAX,"TRANSFORM_INSTANCE_INDEX_INVALID"));
         const size_t object_begin = object_index < 0 ? 0 : static_cast<size_t>(object_index);
         const size_t object_end = object_index < 0 ? model.objects.size() : object_begin + 1;
         if (object_end > model.objects.size())
@@ -260,7 +263,7 @@ Json inspect_three_mf(const std::string& inputPath) {return detail::inspect_arch
 
 LoadedProject load_project(const std::string& inputPath, const Json& configOverrides,
                            const Json& transforms, const std::string& workspaceRoot, const Json& projectCommands,
-                           const std::string& selectedPlateId, const std::function<void()>& check,const Json& texturedSource)
+                           const std::string& selectedPlateId, const std::function<void()>& check,const Json& texturedSource, bool completeProject, bool explicitPlateJournal)
 {
     if(check) check();
     if (inputPath.empty())
@@ -274,10 +277,9 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     Json unsupported=Json::array();
     Json inspection;
     Json texturedEvidence;
-    PlateDataPtrs plates;std::vector<Preset*> presets;
-    struct SourceData {PlateDataPtrs& plates;std::vector<Preset*>& presets;
-        ~SourceData(){release_PlateData_list(plates);for(auto* preset:presets) delete preset;}
-    } sourceData{plates,presets};
+    auto sourceData=std::make_shared<CompleteProjectSource>();
+    auto& plates=sourceData->plates;
+    auto& presets=sourceData->presets;
     std::string sourceExtension=std::filesystem::u8path(inputPath).extension().u8string();
     int nativePlateId=0;
     std::transform(sourceExtension.begin(),sourceExtension.end(),sourceExtension.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
@@ -286,7 +288,8 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
         if(!selectedPlateId.empty()) {
             const auto& sourcePlates=inspection.at("plates");
             const auto selected=std::find_if(sourcePlates.begin(),sourcePlates.end(),[&](const Json& plate){return plate.value("id",std::string())==selectedPlateId;});
-            if(selected==sourcePlates.end()) throw std::runtime_error("SELECTED_PLATE_NOT_FOUND");
+            if(selected==sourcePlates.end() && !completeProject) throw std::runtime_error("SELECTED_PLATE_NOT_FOUND");
+            if(selected!=sourcePlates.end()) {
             size_t consumed=0;
             try { nativePlateId=std::stoi(selectedPlateId,&consumed); }
             catch(...) { throw std::runtime_error("SELECTED_PLATE_ID_NOT_NATIVE"); }
@@ -299,6 +302,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
             inspection["currentPlate"]=selectedPlateId;
             inspection["selectedPlateId"]=selectedPlateId;
             inspection["features"].push_back(Json{{"id","selected_plate"},{"status","supported_native"},{"path",inputPath},{"message","Native importer filters the explicitly selected source plate; all original source bytes and plate metadata retained"}});
+            }
         }
         substitutions.rule=ForwardCompatibilitySubstitutionRule::Enable; // retain default-substitution evidence
     }
@@ -320,7 +324,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
         model = Model::read_from_file(inputPath, &config, &substitutions,
                                       LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel |
                                       LoadStrategy::LoadConfig | LoadStrategy::LoadAuxiliary,&plates,&presets,
-                                      nullptr,nullptr,nullptr,nullptr,nullptr,nativePlateId);
+                                      nullptr,nullptr,nullptr,nullptr,nullptr,completeProject?0:nativePlateId);
     } catch (const std::exception& error) {
         const std::string detail = bbs_3mf_last_error();
         throw std::runtime_error(std::string(error.what()) + (detail.empty() ? std::string() : "; " + detail) +
@@ -337,7 +341,7 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     if(sourceExtension==".3mf") {
         for(const auto& declared:inspection.at("plates")) {
             const auto id=declared.value("id",std::string());
-            if((nativePlateId>0 && id!=selectedPlateId) || (nativePlateId==0 && plates.size()!=1)) continue;
+            if(!completeProject && ((nativePlateId>0 && id!=selectedPlateId) || (nativePlateId==0 && plates.size()!=1))) continue;
             if(!declared.contains("validatedNativeProcess") && !declared.contains("validatedNativeSkirtStartAngle")) continue;
             const auto found=std::find_if(plates.begin(),plates.end(),[&](const auto* plate){
                 return plate && std::to_string(plate->plate_index+1)==id;
@@ -397,13 +401,16 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
             }
         }
     }
+    // Preserve the root scope independently from an explicitly selected plate.
+    sourceData->globalConfig=DynamicPrintConfig::full_print_config();
+    sourceData->globalConfig.apply(config);
     // Single-plate settings are part of the original profile, before user
     // overrides. Multi-plate projects are inspected but never silently flattened.
-    if(sourceExtension==".3mf" && plates.size()==1) config.apply(plates.front()->config);
+    if(sourceExtension==".3mf" && plates.size()==1 && !completeProject) config.apply(plates.front()->config);
     if(sourceExtension==".3mf" && nativePlateId>0) {
         auto selected=std::find_if(plates.begin(),plates.end(),[&](const auto* plate){return plate && plate->plate_index==nativePlateId-1;});
         if(selected==plates.end()) throw std::runtime_error("SELECTED_PLATE_NATIVE_METADATA_MISSING");
-        config.apply((*selected)->config);
+        if(!completeProject) config.apply((*selected)->config);
         model.curr_plate_index=nativePlateId-1;
     }
     if(sourceExtension==".3mf") {
@@ -445,6 +452,32 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
         project.metadata["texturedSourceCandidate"]=texturedEvidence;
         project.metadata["texturedSource"]=texturedSource;
     }
+    if(completeProject) {
+        project.completeSource=std::move(sourceData);
+        project.metadata["completeProject"]=true;
+        project.metadata["projectScope"]="complete";
+        project.metadata["nativePlates"]=Json::array();
+        project.metadata["explicitPlateJournal"]=explicitPlateJournal;
+        const bool sourcePlates=inspection.is_object()&&inspection.value("plateCount",0)>0;
+        for(const auto* plate:project.completeSource->plates) {
+            if(explicitPlateJournal&&!sourcePlates)continue;
+            if(!plate) throw std::runtime_error("COMPLETE_PROJECT_PLATE_MISSING");
+            if(plate->objects_and_instances.size()!=plate->source_object_instances.size())
+                throw std::runtime_error("COMPLETE_PROJECT_PLATE_MEMBERSHIP_UNRESOLVED");
+            Json members=Json::array();
+            for(const auto& member:plate->objects_and_instances)
+                members.push_back(Json{{"objectIndex",member.first},{"instanceIndex",member.second}});
+            project.metadata["nativePlates"].push_back(Json{{"id",std::to_string(plate->plate_index+1)},
+                {"plateIndex",plate->plate_index},{"name",plate->plate_name},{"locked",plate->locked},{"members",members},{"origin",sourcePlates?"source":"legacy-default"}});
+        }
+        if(project.metadata["nativePlates"].empty()&&!explicitPlateJournal) {
+            Json members=Json::array();
+            for(size_t oi=0;oi<project.model.objects.size();++oi)
+                for(size_t ii=0;ii<project.model.objects[oi]->instances.size();++ii)
+                    members.push_back(Json{{"objectIndex",oi},{"instanceIndex",ii}});
+            project.metadata["nativePlates"].push_back(Json{{"id","1"},{"plateIndex",0},{"name",""},{"locked",false},{"members",members},{"origin","legacy-default"}});
+        }
+    }
     if (offlinePreset) {
         const Json catalog=offline_presets();
         project.metadata["basePreset"]=catalog["devices"][1];
@@ -479,8 +512,23 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
     project.metadata["workspaceRoot"] = workspaceRoot;
     project.metadata["transforms"] = transforms.is_null() ? Json::array() : transforms;
     project.metadata["sourceFormat"] = sourceExtension;
+    if(project.completeSource) {
+        Json plateConfigs=Json::object();
+        for(const auto& item:project.metadata.at("nativePlates")) {
+            const auto id=item.at("id").get<std::string>();
+            plateConfigs[id]=Json::object();
+            for(const auto* plate:project.completeSource->plates)
+                if(plate && std::to_string(plate->plate_index+1)==id)plateConfigs[id]=config_json(plate->config);
+        }
+        std::set<std::string> writable;
+        for(const auto key:Slic3r::PlateProcess::keys)writable.emplace(key);
+        project.configScopes.emplace(config_json(project.config),plateConfigs,std::move(writable));
+        const auto selected=project.metadata.value("selectedPlateId",std::string());
+        if(!selected.empty())project.config=restore_effective_config(project.configScopes->effective(selected));
+    }
     project.metadata["colors"] = colors_json(project.config);
     project.metadata["filamentMap"] = filament_map_json(project.config);
+    initialize_instance_alias(project);
     apply_project_commands(project, projectCommands, check);
     if(project.metadata.contains("texturedSourceCandidate")){
         auto& candidate=project.metadata["texturedSourceCandidate"];
@@ -491,6 +539,12 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
         candidate["candidateSha256"]=json_sha256(candidate);
         candidate["accepted"]=texturedSource.value("acceptedCandidateSha256",std::string())==candidate.at("candidateSha256");
     }
+    if(completeProject&&!selectedPlateId.empty() && !project.metadata.contains("selectedPlateId")) {
+        const auto& all=project.metadata.at("nativePlates");
+        if(std::none_of(all.begin(),all.end(),[&](const Json& p){return p.at("id")==selectedPlateId;}))throw std::runtime_error("SELECTED_PLATE_NOT_FOUND");
+        project.metadata["selectedPlateId"]=selectedPlateId;
+        project.config=restore_effective_config(project.configScopes->effective(selectedPlateId));
+    }
     for(const char* key:{"post_process","plugins","slicing_pipeline_plugin","print_plugin_config_overrides","printer_plugin_config_overrides","filament_plugin_config_overrides"}) {
         bool active=false;
         const ConfigOption* rawOption=project.config.option(key);
@@ -498,6 +552,24 @@ LoadedProject load_project(const std::string& inputPath, const Json& configOverr
             for(const auto& script:scripts->values) active=active||detail::ThreeMfScan::active(Json(script));
         } else if(const auto* script=dynamic_cast<const ConfigOptionString*>(rawOption)) active=detail::ThreeMfScan::active(Json(script->value));
         const std::string id=std::string("external_processing:")+key;
+        bool explicitClear=configOverrides.is_object()&&configOverrides.contains(key);
+        for(const auto& command:projectCommands)if(command.is_object()&&command.value("type",std::string())=="setParameters"&&
+            command.value("scope",std::string("project"))=="project"&&command.value("values",Json::object()).contains(key))explicitClear=true;
+        if(!active&&explicitClear) {
+            bool removed=false;
+            for(const auto* list:{"blockingFeatures","unsupportedOutputFeatures"}) {
+                auto& features=project.metadata[list];
+                features.erase(std::remove_if(features.begin(),features.end(),[&](const Json& feature){
+                    const bool match=feature.value("id",std::string())==id&&detail::ThreeMfScan::lower(feature.value("path",std::string()))=="metadata/project_settings.config";
+                    removed=removed||match;return match;
+                }),features.end());
+            }
+            if(removed) {
+                project.metadata["resolvedSourceFeatures"].push_back(Json{{"id",id},{"resolution","explicit-clear"},{"scope","project"}});
+                const bool remains=std::any_of(project.metadata["blockingFeatures"].begin(),project.metadata["blockingFeatures"].end(),[&](const Json& f){return f.value("id",std::string())==id;});
+                if(!remains) {auto& unsupported=project.metadata["unsupportedFeatures"];unsupported.erase(std::remove(unsupported.begin(),unsupported.end(),Json(id)),unsupported.end());}
+            }
+        }
         if(active && std::none_of(project.metadata["blockingFeatures"].begin(),project.metadata["blockingFeatures"].end(),[&](const Json& item){return item.value("id",std::string())==id;})) {
             Json feature{{"id",id},{"status","blocked"},{"path",inputPath},{"message","Android does not execute external scripts/Python plugins"},
                 {"blocksAllOutputModes",true},{"requiresExplicitSingleMaterial",false}};
@@ -698,6 +770,8 @@ Json source_material_options(const Json& original)
 Json project_presets(const Json& request)
 {
     Json result=offline_presets();
+    result["processes"]=Json::array();
+    for(const auto* id:{"standard","fine","fast"})result["processes"].push_back(Json{{"id",id},{"kind","process"},{"algorithmVersion",SMART_SLICE_ALGORITHM_VERSION},{"nativeDerived",true}});
     result["parameterMetadata"]=common_parameter_metadata(request.value("parameterScope",std::string("common"))=="all");
     for(const char* group:{"devices","materials"}) {
         result[group][0]["available"]=false;
@@ -727,10 +801,16 @@ void apply_preset(LoadedProject& project,const std::string& kind,const std::stri
     const Json& entries=catalog.at(kind=="device"?"devices":"materials");
     auto match=std::find_if(entries.begin(),entries.end(),[&](const Json& item){return item.at("id")==presetId;});
     if(match==entries.end()) throw std::invalid_argument("PRESET_NOT_FOUND:"+presetId);
+    if(project.configScopes)project.config=restore_effective_config(project.configScopes->root());
     Json provenance=match->value("sourceRefs",Json::array());
+    if(kind=="device") {
+        for(const auto* key:{"materialPresetId","materialPresetSourceRefs","materialPresetUnsupportedSourceOptions","processPresetId","processPresetSourceRefs","processPresetDerivation","processPresetCatalogVersion"})project.metadata.erase(key);
+        if(project.metadata.contains("presetBaselines")) {project.metadata["presetBaselines"].erase("material");project.metadata["presetBaselines"].erase("process");}
+        project.metadata["quality"]="standard";project.metadata["applyQualityPreset"]=false;
+    }
     if(presetId=="source/current") {
         // Reload unchanged source; do not use the current overrides as a source.
-        const auto source=load_project(project.inputPath,Json::object(),Json::array(),project.metadata.value("workspaceRoot",std::string()),Json::array(),project.metadata.value("selectedPlateId",std::string()));
+        const auto source=load_project(project.inputPath,Json::object(),Json::array(),project.metadata.value("workspaceRoot",std::string()),Json::array(),{},{},Json::object(),true,true);
         if(kind=="device") project.config=source.config;
         else {
             const Json options=source_material_options(config_json(source.config));
@@ -770,6 +850,10 @@ void apply_preset(LoadedProject& project,const std::string& kind,const std::stri
     }
     // Retain user consent across a profile reset, but never manufacture it.
     if(project.metadata.value("outputMode",std::string())=="singleMaterial") project.config.set("enable_prime_tower",false,true);
+    if(project.configScopes) {
+        project.configScopes->replace_root(config_json(project.config));
+        project.config=restore_effective_config(project.configScopes->effective(project.metadata.value("selectedPlateId",std::string())));
+    }
     validate_material_assignments(project);
     project.metadata[kind+"PresetId"]=presetId;
     project.metadata[kind+"PresetSourceRefs"]=provenance;
@@ -778,10 +862,11 @@ void apply_preset(LoadedProject& project,const std::string& kind,const std::stri
     project.metadata["filamentMap"]=filament_map_json(project.config);
     project.metadata["presetCatalogVersion"]=catalog.at("version");
     project.metadata["executeEffectiveConfig"]=false;
+    project.metadata["presetBaselines"][kind]=kind=="material"?source_material_options(config_json(project.config)):config_json(project.config);
 }
 Json orientation_preview(LoadedProject& temporary,const Json& request)
 {
-    const int oi=request.value("objectIndex",0), ii=request.value("instanceIndex",0);
+    const int oi=static_cast<int>(checked_json_integer(request.value("objectIndex",Json(0)),0,INT_MAX,"COMMAND_OBJECT_NOT_FOUND")), ii=static_cast<int>(checked_json_integer(request.value("instanceIndex",Json(0)),0,INT_MAX,"COMMAND_INSTANCE_NOT_FOUND"));
     if(oi<0 || size_t(oi)>=temporary.model.objects.size()) throw std::out_of_range("COMMAND_OBJECT_NOT_FOUND");
     auto& object=*temporary.model.objects[oi];
     if(ii<0 || size_t(ii)>=object.instances.size()) throw std::out_of_range("COMMAND_INSTANCE_NOT_FOUND");
@@ -895,6 +980,16 @@ Json describe_project(const LoadedProject& project)
 
     Json result = project.metadata.is_object() ? project.metadata : Json::object();
     result["schemaVersion"] = 2;
+    if(result.contains("nativePlates"))result["plateCount"]=result["nativePlates"].size();
+    result["effectiveConfigSha256"]=json_sha256(config_json(project.config));
+    result["presetUserDifferences"]=Json::object();
+    const Json baselines=result.value("presetBaselines",Json::object());
+    for(const auto& baseline:baselines.items()) {
+        Json changes=Json::object();const auto current=config_json(project.config);
+        for(const auto& item:baseline.value().items())if(current.contains(item.key())&&current.at(item.key())!=item.value())
+            changes[item.key()]=Json{{"preset",item.value()},{"current",current.at(item.key())}};
+        result["presetUserDifferences"][baseline.key()]=changes;
+    }
     result["inputPath"] = project.inputPath;
     result["inputSha256"] = project.inputSha256;
     result["name"] = project.model.objects.empty() ? std::filesystem::u8path(project.inputPath).stem().u8string()
@@ -907,11 +1002,13 @@ Json describe_project(const LoadedProject& project)
     for (size_t oi = 0; oi < project.model.objects.size(); ++oi) {
         const auto* object = project.model.objects[oi];
         Json item{{"objectId", "object-" + std::to_string(oi)}, {"objectIndex", oi},
+                  {"config",config_json(object->config.get())},
                   {"name", object->name}, {"bounds", bounds_json(object->bounding_box_exact())},
                   {"parts", Json::array()}, {"instances", Json::array()}, {"config",config_json(object->config.get())}};
         for (size_t vi = 0; vi < object->volumes.size(); ++vi) {
             const auto* volume = object->volumes[vi];
             item["parts"].push_back(Json{{"volumeIndex", vi}, {"name", volume->name},
+                {"partId","object-"+std::to_string(oi)+"-part-"+std::to_string(vi)},
                 {"material", volume->extruder_id()}, {"isModelPart", volume->is_model_part()}, {"config",config_json(volume->config.get())},
                 {"painted", !volume->mmu_segmentation_facets.empty()},
                 {"bounds", bounds_json(volume->mesh().transformed_bounding_box(volume->get_matrix()))},{"boundsSpace","object"}});
@@ -955,6 +1052,7 @@ Json write_scene(const LoadedProject& project, const std::string& outputPath)
     std::vector<stl_vertex> vertices;
     std::vector<stl_triangle_vertex_indices> triangles;
     std::vector<std::uint16_t> face_palettes;
+    std::vector<std::uint32_t> canonical_faces;
     Json ranges=Json::array();
     for (size_t oi=0;oi<project.model.objects.size();++oi) {
         const ModelObject* object=project.model.objects[oi];
@@ -966,10 +1064,16 @@ Json write_scene(const LoadedProject& project, const std::string& outputPath)
                 if (!volume->is_model_part())
                     continue;
                 const size_t firstTriangle=triangles.size();
+                std::string plateId=project.metadata.value("selectedPlateId",std::string());
+                size_t memberships=0;
+                for(const auto& plate:project.metadata.value("nativePlates",Json::array()))if(plate.value("origin",std::string("source"))!="legacy-default")for(const auto& member:plate.at("members"))
+                    if(member.at("objectIndex")==oi&&member.at("instanceIndex")==ii) {plateId=plate.at("id").get<std::string>();++memberships;}
+                if(memberships>1)throw std::runtime_error("SCENE_PLATE_MEMBERSHIP_AMBIGUOUS");
                 const Transform3d matrix = instance_matrix * volume->get_matrix();
                 const bool reverseWinding=matrix.linear().determinant()<0;
                 const int defaultMaterial=std::max(1,volume->extruder_id());
-                auto append_mesh = [&](const indexed_triangle_set& mesh, size_t color) {
+                auto append_mesh = [&](const indexed_triangle_set& mesh, size_t color, const std::vector<int>* origins=nullptr) {
+                    if(origins && origins->size()!=mesh.indices.size())throw std::runtime_error("SCENE_FACE_MAPPING_INVALID");
                     if (mesh.vertices.size()>UINT32_MAX-vertices.size() || mesh.indices.size()>UINT32_MAX-triangles.size())
                         throw std::overflow_error("SCENE_TOO_LARGE");
                     const uint32_t vertex_offset=static_cast<uint32_t>(vertices.size());
@@ -977,7 +1081,10 @@ Json write_scene(const LoadedProject& project, const std::string& outputPath)
                         const Vec3d transformed=matrix*vertex.cast<double>();
                         vertices.emplace_back(transformed.cast<float>());
                     }
+                    size_t faceIndex=0;
                     for (const auto& triangle:mesh.indices) {
+                        const auto sourceFace=origins?origins->at(faceIndex):int(faceIndex);
+                        if(sourceFace<0 || size_t(sourceFace)>=volume->mesh().its.indices.size())throw std::runtime_error("SCENE_FACE_MAPPING_INVALID");
                         stl_triangle_vertex_indices output_triangle;
                         output_triangle << static_cast<int>(triangle[0]+vertex_offset),static_cast<int>(triangle[1]+vertex_offset),static_cast<int>(triangle[2]+vertex_offset);
                         // A reflection reverses geometric winding. Restore the
@@ -986,6 +1093,7 @@ Json write_scene(const LoadedProject& project, const std::string& outputPath)
                         if(reverseWinding) std::swap(output_triangle[1],output_triangle[2]);
                         triangles.push_back(output_triangle);
                         face_palettes.push_back(static_cast<uint16_t>(std::min(color,palette_count-1)));
+                        canonical_faces.push_back(uint32_t(sourceFace));++faceIndex;
                     }
                 };
                 if (volume->mmu_segmentation_facets.empty()) {
@@ -994,13 +1102,26 @@ Json write_scene(const LoadedProject& project, const std::string& outputPath)
                     // Render the real painted leaf triangles, including split
                     // facets. Matching painted leaves back to original vertices
                     // silently lost partial-face colors. Source mesh stays intact.
-                    std::vector<indexed_triangle_set> groups;
-                    volume->mmu_segmentation_facets.get_facets(*volume,groups);
-                    for (size_t state=0;state<groups.size();++state)
-                        if (!groups[state].indices.empty()) append_mesh(groups[state],state==0?size_t(defaultMaterial-1):state-1);
+                    TriangleSelector selector(volume->mesh());
+                    selector.deserialize(volume->mmu_segmentation_facets.get_data(),false);
+                    auto states=TriangleSelector::extract_used_facet_states(volume->mmu_segmentation_facets.get_data());
+                    states.push_back(EnforcerBlockerType::NONE);
+                    std::sort(states.begin(),states.end());states.erase(std::unique(states.begin(),states.end()),states.end());
+                    for(const auto state:states) {
+                        std::vector<int> origins;
+                        auto group=selector.get_facets_strict(state,&origins);
+                        if(!group.indices.empty())append_mesh(group,int(state)==0?size_t(defaultMaterial-1):size_t(int(state)-1),&origins);
+                    }
                 }
                 if (triangles.size()>firstTriangle) ranges.push_back(Json{{"firstTriangle",firstTriangle},
                     {"triangleCount",triangles.size()-firstTriangle},{"objectIndex",oi},{"instanceIndex",ii},{"volumeIndex",vi},
+                    {"objectId","object-"+std::to_string(oi)},
+                    {"partId","object-"+std::to_string(oi)+"-part-"+std::to_string(vi)},
+                    {"instanceId","object-"+std::to_string(oi)+"-instance-"+std::to_string(ii)},
+                    {"entityId","object-"+std::to_string(oi)+"-part-"+std::to_string(vi)+"-instance-"+std::to_string(ii)},
+                    {"plateId",memberships?Json(plateId):Json()}, {"plateAssignment",memberships?"assigned":"unassigned"},
+                    {"canonicalTriangleCount",volume->mesh().its.indices.size()},
+                    {"canonicalFaceMapping",true},
                     {"bounds",bounds_json(volume->mesh().transformed_bounding_box(matrix))},{"boundsSpace","world"}});
             }
         }
@@ -1036,10 +1157,21 @@ Json write_scene(const LoadedProject& project, const std::string& outputPath)
         output.write(reinterpret_cast<const char*>(color.data()), color.size());
     if (!output)
         throw std::runtime_error("cannot write scene: " + outputPath);
+    output.close();
+    const auto mapPath=outputPath+".faces";
+    require_distinct_project_output(project.inputPath,mapPath);
+    std::ofstream mapping(std::filesystem::u8path(mapPath),std::ios::binary|std::ios::trunc);
+    mapping.write("ORCAFM01",8);
+    const auto little=[&](uint64_t value,int bytes){for(int i=0;i<bytes;++i){const char byte=char((value>>(8*i))&255);mapping.write(&byte,1);}};
+    little(canonical_faces.size(),8);
+    for(const auto face:canonical_faces)little(face,4);
+    mapping.close();if(!mapping)throw std::runtime_error("SCENE_FACE_MAPPING_WRITE_FAILED");
 
     return Json{{"scenePath", outputPath}, {"vertexCount", vertex_count}, {"triangleCount", triangle_count},
                 {"paletteCount", palette_size}, {"flags", flags}, {"bounds", bounds_json(project.model.bounding_box_exact())},
-                {"sceneRanges",ranges},{"printVolume",print_volume(project.config)}};
+                {"sceneRanges",ranges},{"printVolume",print_volume(project.config)},
+                {"canonicalFaceMapping",Json{{"path",mapPath},{"sha256",file_sha256(mapPath)},
+                    {"format","ORCAFM01"},{"entryCount",canonical_faces.size()},{"complete",true}}}};
 }
 
 
@@ -1052,6 +1184,19 @@ std::string json_sha256(const Json& value)
     const auto result = digest.final_hex();
     if (result.empty()) throw std::runtime_error("HASH_FAILED");
     return result;
+}
+
+int64_t checked_json_integer(const Json& value,int64_t minimum,int64_t maximum,const char* error)
+{
+    if(minimum>maximum||!value.is_number_integer())throw std::invalid_argument(error);
+    if(value.is_number_unsigned()) {
+        const auto number=value.get<uint64_t>();
+        if(maximum<0||number>uint64_t(maximum)||(minimum>0&&number<uint64_t(minimum)))throw std::invalid_argument(error);
+        return static_cast<int64_t>(number);
+    }
+    const auto number=value.get<int64_t>();
+    if(number<minimum||number>maximum)throw std::invalid_argument(error);
+    return number;
 }
 
 void apply_config_overrides(DynamicPrintConfig& config, const Json& overrides)
@@ -1082,6 +1227,18 @@ void apply_config_overrides(DynamicPrintConfig& config, const Json& overrides)
             config.set_key_value(it.key(),enum_option_with_definition(config,it.key(),*target).release());
         config.set_deserialize(it.key(), value, substitutions);
     }
+}
+
+void bind_config_enum_definitions(DynamicPrintConfig& config)
+{
+    for(const auto& key:config.keys())if(const auto* option=config.option(key);option&&(option->type()==coEnum||option->type()==coEnums))
+        config.set_key_value(key,enum_option_with_definition(config,key,*option).release());
+}
+
+void validate_parameter_patch(const Json& values,const std::string& scope)
+{
+    DynamicPrintConfig candidate;
+    apply_parameter_patch(candidate,values,scope);
 }
 
 namespace {
@@ -1117,7 +1274,7 @@ void orient_instance(ModelObject& object,size_t ii,const Json& command,const Dyn
         instance->set_rotation(Vec3d(zyx.z(),zyx.y(),zyx.x()));
     } else {
         const auto& rotations=cardinal_rotations();
-        int selected=command.value("candidateIndex",-1);
+        int selected=static_cast<int>(checked_json_integer(command.value("candidateIndex",Json(-1)),-1,INT_MAX,"ORIENTATION_CANDIDATE_INVALID"));
         if (selected<-1 || selected>=int(rotations.size())) throw std::out_of_range("ORIENTATION_CANDIDATE_NOT_FOUND");
         if (selected<0) {
             double height=std::numeric_limits<double>::infinity();
@@ -1188,7 +1345,10 @@ void arrange_project(LoadedProject& project, double gap)
     double x = lo.x()+gap, y = lo.y()+gap, row = 0;
     struct Placement { ModelObject* object; size_t instance; Vec3d offset; };
     std::vector<Placement> placements;
-    for (auto* object : project.model.objects) for (size_t ii=0; ii<object->instances.size(); ++ii) {
+    const auto members=active_plate_members(project);
+    for (size_t oi=0;oi<project.model.objects.size();++oi) for (size_t ii=0; ii<project.model.objects[oi]->instances.size(); ++ii) {
+        if(!members.count({oi,ii})) continue;
+        auto* object=project.model.objects[oi];
         const auto bb = object->instance_bounding_box(ii);
         const Vec3d size = bb.size();
         if (x+size.x() > hi.x()-gap) { x=lo.x()+gap; y+=row+gap; row=0; }
@@ -1273,12 +1433,103 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
     if (!commands.is_array()) throw std::invalid_argument("PROJECT_COMMANDS_MUST_BE_ARRAY");
     project.metadata["projectCommands"] = commands;
     project.metadata["materialAssignments"] = Json::array();
+    Json appliedPrefix=Json::array();
     for (const auto& raw : commands) {
         checkpoint();
+        appliedPrefix.push_back(raw);
         const Json cmd = raw.is_string() ? Json{{"type",raw}} : raw;
         if (!cmd.is_object()) throw std::invalid_argument("INVALID_PROJECT_COMMAND");
         const std::string type = cmd.value("type", std::string());
-        if(type=="geometryTool") {apply_geometry_tool(project,cmd,checkpoint);continue;}
+        if(type=="applyInstanceMatrixCanonicalV1") {
+            Json prior=appliedPrefix;prior.erase(prior.end()-1);replay_instance_matrix(project,cmd,prior);continue;
+        }
+        if(type=="geometryTool") {
+            const auto before=config_json(project.config);
+            apply_geometry_tool(project, cmd, checkpoint);
+            if(project.configScopes) {
+                auto root=project.configScopes->root();const auto after=config_json(project.config);
+                for(const auto& item:after.items())if(!before.contains(item.key()) || before.at(item.key())!=item.value())root[item.key()]=item.value();
+                project.configScopes->replace_root(std::move(root));
+                project.config=restore_effective_config(project.configScopes->effective(project.metadata.value("selectedPlateId",std::string())));
+            }
+            continue;
+        }
+        if(type=="applyPreset") {
+            const auto kind=cmd.at("kind").get<std::string>(),id=cmd.at("presetId").get<std::string>();
+            if(kind=="process") {
+                const auto mode=id=="fast"?"speed":id=="fine"?"quality":id=="standard"?"balanced":"";
+                if(!*mode)throw std::runtime_error("QUALITY_UNSUPPORTED");
+                if(project.configScopes)project.config=restore_effective_config(project.configScopes->root());
+                const auto before=config_json(project.config);
+                const auto plans=smart_slice_plans(project,cmd);
+                Json patch;
+                for(const auto& plan:plans.at("plans"))if(plan.at("mode")==mode)patch=plan.at("patch");
+                if(!patch.is_object())throw std::runtime_error("SMART_SLICE_PLAN_MISSING");
+                apply_config_overrides(project.config,patch);
+                const auto after=config_json(project.config);Json baseline=Json::object();
+                for(const auto& item:patch.items())baseline[item.key()]=after.at(item.key());
+                project.metadata["quality"]=id;project.metadata["processPresetId"]=id;
+                project.metadata["processPresetSourceRefs"]=Json::array({Json{{"path",project.inputPath},{"sha256",project.inputSha256}}});
+                project.metadata["processPresetDerivation"]=Json{{"algorithmVersion",plans.at("algorithmVersion")},{"inputConfigSha256",json_sha256(before)},
+                    {"commandPrefixHash",json_sha256(appliedPrefix)},{"context",cmd.value("smartSliceContext",Json::object())}};
+                project.metadata["presetBaselines"][kind]=baseline;
+                project.metadata["processPresetCatalogVersion"]=plans.at("algorithmVersion");
+                if(project.configScopes) {
+                    project.configScopes->replace_root(config_json(project.config));
+                    project.config=restore_effective_config(project.configScopes->effective(project.metadata.value("selectedPlateId",std::string())));
+                }
+            } else apply_preset(project,kind,id);
+            project.metadata["applyQualityPreset"]=false;project.metadata["executeEffectiveConfig"]=true;
+            continue;
+        }
+        if(type=="importPreparedModel") {import_prepared_model(project,cmd);continue;}
+        if(type=="createPlate" || type=="assignImportedMembers" || type=="assignPlateMembers" || type=="selectPlate" || type=="deletePlate" || type=="updatePlate") {
+            if(!project.completeSource)throw std::runtime_error("COMPLETE_PROJECT_REQUIRED");
+            auto& plates=project.metadata["nativePlates"];const auto id=cmd.at("plateId").get<std::string>();
+            auto found=std::find_if(plates.begin(),plates.end(),[&](const Json& p){return p.at("id")==id;});
+            if(type=="createPlate") {
+                if(found!=plates.end())throw std::runtime_error("PLATE_ID_ALREADY_EXISTS");
+                size_t used=0;int number=0;try{number=std::stoi(id,&used);}catch(...){throw std::runtime_error("PLATE_ID_INVALID");}
+                if(number<1 || used!=id.size() || std::to_string(number)!=id)throw std::runtime_error("PLATE_ID_INVALID");
+                plates.push_back(Json{{"id",id},{"plateIndex",number-1},{"name",cmd.value("name",std::string())},{"locked",false},{"members",Json::array()},{"origin","workspace-default"}});
+                project.configScopes->add_plate(id);continue;
+            }
+            if(found==plates.end())throw std::runtime_error("SELECTED_PLATE_NOT_FOUND");
+            if(type=="selectPlate") {
+                project.metadata["selectedPlateId"]=id;
+                project.config=restore_effective_config(project.configScopes->effective(id));
+                continue;
+            }
+            if(type=="updatePlate") {if(cmd.contains("name"))(*found)["name"]=cmd.at("name").get<std::string>();if(cmd.contains("locked"))(*found)["locked"]=cmd.at("locked").get<bool>();continue;}
+            if(found->value("locked",false))throw std::runtime_error("PLATE_LOCKED");
+            if(type=="deletePlate") {
+                if(!found->at("members").empty())throw std::runtime_error("PLATE_NOT_EMPTY");plates.erase(found);
+                project.configScopes->erase_plate(id);
+                if(project.metadata.value("selectedPlateId",std::string())==id) {
+                    project.metadata.erase("selectedPlateId");project.config=restore_effective_config(project.configScopes->root());
+                }
+                continue;
+            }
+            Json members=Json::array();
+            if(type=="assignImportedMembers") {
+                for(const auto& plate:plates)if(plate.at("id")!=id&&!plate.at("members").empty())throw std::runtime_error("IMPORTED_MEMBERS_ALREADY_ASSIGNED");
+                for(size_t oi=0;oi<project.model.objects.size();++oi)for(size_t ii=0;ii<project.model.objects[oi]->instances.size();++ii)members.push_back(Json{{"objectIndex",oi},{"instanceIndex",ii}});
+            } else members=cmd.at("members");
+            if(!members.is_array()||members.empty())throw std::runtime_error("PLATE_MEMBERS_REQUIRED");
+            std::set<std::pair<size_t,size_t>> moving;
+            for(const auto& member:members) {
+                const auto oi=size_t(checked_json_integer(member.at("objectIndex"),0,int64_t(project.model.objects.size())-1,"PLATE_MEMBER_INVALID")),ii=size_t(checked_json_integer(member.at("instanceIndex"),0,int64_t(project.model.objects[oi]->instances.size())-1,"PLATE_MEMBER_INVALID"));
+                if(oi>=project.model.objects.size()||ii>=project.model.objects[oi]->instances.size()||!moving.emplace(oi,ii).second)throw std::runtime_error("PLATE_MEMBER_INVALID");
+            }
+            for(auto& plate:plates) {
+                auto& current=plate["members"];
+                for(const auto& member:current)if(moving.count({member.at("objectIndex").get<size_t>(),member.at("instanceIndex").get<size_t>()})&&plate.value("locked",false)&&plate.at("id")!=id)throw std::runtime_error("PLATE_LOCKED");
+                current.erase(std::remove_if(current.begin(),current.end(),[&](const Json& m){return moving.count({m.at("objectIndex").get<size_t>(),m.at("instanceIndex").get<size_t>()});}),current.end());
+            }
+            found=std::find_if(plates.begin(),plates.end(),[&](const Json& p){return p.at("id")==id;});
+            for(const auto& member:members)(*found)["members"].push_back(member);
+            continue;
+        }
         if(type=="setParameters" || type=="resetParameters") {
             const auto scope=cmd.value("scope",std::string("project"));
             // Validate against the actual Core catalog. Do not synthesize defaults
@@ -1318,15 +1569,19 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
                 auto* object=project.model.objects[index(cmd.at("objectIndex"),project.model.objects.size(),"COMMAND_OBJECT_NOT_FOUND")];
                 target=scope=="object"?&object->config:&object->volumes[index(cmd.at("volumeIndex"),object->volumes.size(),"COMMAND_VOLUME_NOT_FOUND")]->config;
             }
-            DynamicPrintConfig candidate=target?target->get():project.config;
+            DynamicPrintConfig candidate=target?target->get():project.configScopes?restore_effective_config(project.configScopes->root()):project.config;
             if(reset) for(auto i=values.begin();i!=values.end();++i) candidate.erase(i.key());
             else apply_parameter_patch(candidate,values,scope);
-            if(target) target->assign_config(candidate);else project.config=std::move(candidate);
+            if(target) target->assign_config(candidate);
+            else if(project.configScopes) {
+                project.configScopes->replace_root(config_json(candidate));
+                project.config=restore_effective_config(project.configScopes->effective(project.metadata.value("selectedPlateId",std::string())));
+            } else project.config=std::move(candidate);
             continue;
         }
         if (type == "arrange") { arrange_project(project,cmd.value("gapMm",5.0)); continue; }
         if (type == "singleMaterial") {
-            const int filament=cmd.value("filamentIndex",-1);
+            const int filament=static_cast<int>(checked_json_integer(cmd.value("filamentIndex",Json(-1)),0,INT_MAX-1,"INVALID_FILAMENT_INDEX"));
             if (filament<0) throw std::out_of_range("INVALID_FILAMENT_INDEX");
             for (size_t oi=0;oi<project.model.objects.size();++oi)
                 for (size_t vi=0;vi<project.model.objects[oi]->volumes.size();++vi)
@@ -1335,14 +1590,19 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
             // This is an explicit persisted USER COMMAND. Never call on import,
             // quality changes or a failed multi-material validation as fallback.
             project.config.set("enable_prime_tower",false,true);
+            if(project.configScopes) {
+                auto root=project.configScopes->root();root["enable_prime_tower"]=project.config.option("enable_prime_tower")->serialize();
+                project.configScopes->replace_root(std::move(root));
+                project.config=restore_effective_config(project.configScopes->effective(project.metadata.value("selectedPlateId",std::string())));
+            }
             project.metadata["outputMode"]="singleMaterial";
             project.metadata["singleMaterialFilamentIndex"]=filament;
             continue;
         }
-        const int oi=cmd.value("objectIndex",0);
+        const int oi=static_cast<int>(checked_json_integer(cmd.value("objectIndex",Json(0)),0,INT_MAX,"COMMAND_OBJECT_NOT_FOUND"));
         if (oi<0 || size_t(oi)>=project.model.objects.size()) throw std::out_of_range("COMMAND_OBJECT_NOT_FOUND");
         auto& object=*project.model.objects[oi];
-        const int ii=cmd.value("instanceIndex",0);
+        const int ii=static_cast<int>(checked_json_integer(cmd.value("instanceIndex",Json(0)),0,INT_MAX,"COMMAND_INSTANCE_NOT_FOUND"));
         if (ii<0 || size_t(ii)>=object.instances.size()) throw std::out_of_range("COMMAND_INSTANCE_NOT_FOUND");
         auto* instance=object.instances[ii];
         if(type=="applyAppearance") {
@@ -1356,7 +1616,7 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
             if(appearance.value("schemaVersion",0)!=1 || appearance.value("units",std::string())!="mm" ||
                appearance.value("upAxis",std::string())!="Z" || appearance.at("geometrySha256")!=project.inputSha256)
                 throw std::runtime_error("APPEARANCE_GEOMETRY_MISMATCH");
-            const auto vi=cmd.value("volumeIndex",0);
+            const auto vi=static_cast<int>(checked_json_integer(cmd.value("volumeIndex",Json(0)),0,INT_MAX,"COMMAND_VOLUME_NOT_FOUND"));
             if(vi<0||size_t(vi)>=object.volumes.size())throw std::runtime_error("COMMAND_VOLUME_NOT_FOUND");
             auto* volume=object.volumes[size_t(vi)];
             const auto& ids=appearance.at("materialIds");
@@ -1366,7 +1626,7 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
             if(!slots||slots->values.empty())throw std::runtime_error("MATERIAL_REMAP_REQUIRED");
             TriangleSelector selector(volume->mesh());
             for(size_t face=0;face<ids.size();++face){
-                const auto material=ids.at(face).get<int>();
+                const auto material=static_cast<int>(checked_json_integer(ids.at(face),0,int64_t(slots->values.size())-1,"APPEARANCE_MATERIAL_OUT_OF_RANGE"));
                 if(material<0||size_t(material)>=slots->values.size()||material+1>int(EnforcerBlockerType::ExtruderMax))
                     throw std::runtime_error("APPEARANCE_MATERIAL_OUT_OF_RANGE");
                 selector.set_facet(int(face),static_cast<EnforcerBlockerType>(material+1));
@@ -1394,7 +1654,7 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
         } else if(type=="repairMesh") {
 #ifdef ORCA_MOBILE_REAL_TRIANGULATION
             if(!cmd.value("acceptTopologyChange",false))throw std::runtime_error("TOPOLOGY_CHANGE_CONFIRMATION_REQUIRED");
-            const auto vi=cmd.value("volumeIndex",0);
+            const auto vi=static_cast<int>(checked_json_integer(cmd.value("volumeIndex",Json(0)),0,INT_MAX,"COMMAND_VOLUME_NOT_FOUND"));
             if(vi<0 || size_t(vi)>=object.volumes.size())throw std::runtime_error("COMMAND_VOLUME_NOT_FOUND");
             auto* volume=object.volumes[size_t(vi)];
             require_geometry_topology_permission(*volume,cmd,
@@ -1433,10 +1693,27 @@ void apply_project_commands(LoadedProject& project, const Json& commands, const 
             if (cmd.contains("offset")) shift=json_vec3(cmd["offset"],shift);
             auto* copy=object.add_instance(*instance);
             copy->set_offset(instance->get_offset()+shift);
+            copy->loaded_id=0; // A new instance must not reuse the source label identity.
+            if(project.completeSource) {
+                auto selected=project.metadata.value("selectedPlateId",std::string());
+                auto& plates=project.metadata.at("nativePlates");
+                if(selected.empty())for(const auto& plate:plates)for(const auto& member:plate.at("members"))
+                    if(member.at("objectIndex")==oi&&member.at("instanceIndex")==ii) {
+                        if(!selected.empty()&&selected!=plate.at("id"))throw std::runtime_error("PLATE_MEMBERSHIP_AMBIGUOUS");
+                        selected=plate.at("id").get<std::string>();
+                    }
+                if(selected.empty() && plates.size()==1 && !project.metadata.value("explicitPlateJournal",false)) selected=plates.front().at("id").get<std::string>();
+                auto plate=std::find_if(plates.begin(),plates.end(),[&](const Json& item){return item.at("id")==selected;});
+                if(plate==plates.end()) {if(!project.metadata.value("explicitPlateJournal",false))throw std::runtime_error("PLATE_SELECTION_REQUIRED");}
+                else {
+                    if(plate->value("locked",false))throw std::runtime_error("PLATE_LOCKED");
+                    (*plate)["members"].push_back(Json{{"objectIndex",oi},{"instanceIndex",object.instances.size()-1}});
+                }
+            }
         } else if (type == "orient" || type == "faceOrient") {
             orient_instance(object,size_t(ii),cmd,project.config);
         } else if (type == "assignMaterial" || type == "material") {
-            const int vi=cmd.value("volumeIndex",-1), filament=cmd.value("filamentIndex",-1);
+            const int vi=static_cast<int>(checked_json_integer(cmd.value("volumeIndex",Json(-1)),-1,INT_MAX,"COMMAND_VOLUME_NOT_FOUND")), filament=static_cast<int>(checked_json_integer(cmd.value("filamentIndex",Json(-1)),0,INT_MAX-1,"INVALID_FILAMENT_INDEX"));
             if (filament<0) throw std::out_of_range("INVALID_FILAMENT_INDEX");
             if (vi < -1 || (vi>=0 && size_t(vi)>=object.volumes.size())) throw std::out_of_range("COMMAND_VOLUME_NOT_FOUND");
             for (size_t v=0;v<object.volumes.size();++v) if (vi<0 || int(v)==vi) {
@@ -1462,6 +1739,16 @@ Model slicing_model(const LoadedProject& project)
         auto* volume=model.objects.at(assignment.at("objectIndex").get<size_t>())->volumes.at(assignment.at("volumeIndex").get<size_t>());
         volume->mmu_segmentation_facets.reset();
         volume->config.set("extruder",assignment.at("filamentIndex").get<int>()+1);
+    }
+    if(project.completeSource) {
+        const auto members=active_plate_members(project);
+        for(size_t oi=model.objects.size();oi-->0;) {
+            auto* object=model.objects[oi];
+            for(size_t ii=object->instances.size();ii-->0;)
+                if(!members.count({oi,ii})) object->delete_instance(ii);
+            if(object->instances.empty()) model.delete_object(oi);
+        }
+        if(model.objects.empty()) throw std::runtime_error("SELECTED_PLATE_EMPTY");
     }
     return model;
 }
@@ -1552,9 +1839,11 @@ void validate_project_bounds(const LoadedProject& project)
             Polygon polygon=Polygon::new_scale(region); polygon.make_counter_clockwise(); excluded.push_back(std::move(polygon));
         }
     }
+    const auto activeMembers=active_plate_members(project);
     for (size_t oi=0;oi<project.model.objects.size();++oi) {
         const auto& object=*project.model.objects[oi];
         for (size_t ii=0;ii<object.instances.size();++ii) {
+            if(!activeMembers.count({oi,ii})) continue;
             const auto bounds=object.instance_bounding_box(ii);
             if (!bounds.defined || !bounds.min.allFinite() || !bounds.max.allFinite()) throw std::runtime_error("INVALID_MODEL_BOUNDS");
             if (bounds.min.z() < -0.001) throw std::runtime_error("MODEL_BELOW_BED");

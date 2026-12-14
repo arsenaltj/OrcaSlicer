@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/no_data_extraction" android:extractNativeLibs="true" android:usesCleartextTraffic="false" android:icon="@android:drawable/ic_menu_info_details" android:label="Producer23e isolated QA">
+        <activity android:name=".HarnessActivity" android:exported="false" />
+    </application>
+</manifest>

@@ -1,0 +1,406 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orca:mobile:slicing:project-session-request:1.2",
+  "title": "Reconstructible project session execute request (ABI 1.0, schema 2)",
+  "type": "object",
+  "required": [
+    "operation"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 2
+    },
+    "operation": {
+      "enum": [
+        "openProjectSession",
+        "getProjectSnapshot",
+        "prepareProjectTransaction",
+        "adoptProjectRevision",
+        "discardProjectTransaction",
+        "closeProjectSession",
+        "getProjectToolContext"
+      ]
+    },
+    "workspaceId": {
+      "$ref": "#/$defs/text"
+    },
+    "projectId": {
+      "$ref": "#/$defs/text"
+    },
+    "sessionId": {
+      "$ref": "#/$defs/text"
+    },
+    "inputPath": {
+      "$ref": "#/$defs/text"
+    },
+    "inputSha256": {
+      "$ref": "#/$defs/sha"
+    },
+    "commandPrefixHash": {
+      "$ref": "#/$defs/sha"
+    },
+    "revision": {
+      "$ref": "#/$defs/revision"
+    },
+    "geometryRevision": {
+      "$ref": "#/$defs/revision"
+    },
+    "activationGeneration": {
+      "$ref": "#/$defs/revision"
+    },
+    "expectedRevision": {
+      "$ref": "#/$defs/revision"
+    },
+    "expectedGeometryRevision": {
+      "$ref": "#/$defs/revision"
+    },
+    "requestId": {
+      "$ref": "#/$defs/text"
+    },
+    "candidateId": {
+      "$ref": "#/$defs/text"
+    },
+    "requestHash": {
+      "$ref": "#/$defs/sha"
+    },
+    "committedAuthority": {
+      "$ref": "#/$defs/authority"
+    },
+    "explicitPlateJournal": {
+      "const": true
+    },
+    "config": {
+      "type": "object"
+    },
+    "restoreRequest": {
+      "type": "object",
+      "required": [
+        "workspaceId",
+        "projectId",
+        "inputPath",
+        "inputSha256",
+        "config",
+        "projectCommands",
+        "dependencyRefs"
+      ]
+    },
+    "projectCommands": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
+    "commands": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/command"
+          },
+          {
+            "not": {
+          "type": "object",
+              "properties": {
+                "type": {
+                  "const": "applyInstanceMatrixCanonicalV1"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "dependencyRefs": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/artifact"
+      }
+    },
+    "selection": {
+      "type": "object",
+      "required": [
+        "scope",
+        "objectId",
+        "instanceId",
+        "objectIndex",
+        "instanceIndex"
+      ]
+    },
+    "callerBinding": {
+      "type": "object",
+      "required": [
+        "workspaceId",
+        "projectId",
+        "revision",
+        "geometryRevision",
+        "inputSha256",
+        "sceneSha256",
+        "entityMapVersion"
+      ]
+    },
+    "entityAliasTableV1": {
+      "type": "object"
+    },
+    "commandPrefixHashVersion": {
+      "const": "semantic-json-numbers-v1"
+    },
+    "originBodyHash": {
+      "$ref": "#/$defs/sha"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "openProjectSession"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "inputPath",
+          "revision",
+          "geometryRevision"
+        ]
+      },
+      "else": {
+        "required": [
+          "sessionId"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "enum": [
+              "prepareProjectTransaction",
+              "adoptProjectRevision"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "requestId",
+          "expectedRevision",
+          "expectedGeometryRevision"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "enum": [
+              "adoptProjectRevision",
+              "discardProjectTransaction"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "requestId",
+          "candidateId",
+          "requestHash"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "adoptProjectRevision"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "committedAuthority"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operation": {
+            "const": "getProjectToolContext"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "sessionId",
+          "selection",
+          "callerBinding"
+        ]
+      },
+      "else": {
+        "required": [
+          "workspaceId",
+          "projectId",
+          "inputSha256",
+          "activationGeneration"
+        ]
+      }
+    },
+    {
+      "not": {
+        "required": [
+          "replayMode"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "artifact": {
+      "type": "object",
+      "required": [
+        "path",
+        "sha256",
+        "sizeBytes"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/text"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "workspaceId",
+        "projectId",
+        "inputSha256",
+        "revision",
+        "geometryRevision",
+        "activationGeneration",
+        "commandPrefixHash"
+      ],
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/text"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/text"
+        },
+        "projectId": {
+          "$ref": "#/$defs/text"
+        },
+        "inputSha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "geometryRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "activationGeneration": {
+          "$ref": "#/$defs/revision"
+        },
+        "commandPrefixHash": {
+          "$ref": "#/$defs/sha"
+        },
+        "commandPrefixHashVersion": {
+          "const": "semantic-json-numbers-v1"
+        }
+      },
+      "additionalProperties": false
+    },
+    "command": {
+      "type": [
+        "string",
+        "object"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "materialSlotMap": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483646
+          }
+        },
+        "objectIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "instanceIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "volumeIndex": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 2147483647
+        },
+        "filamentIndex": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483646
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "objectIndex",
+              "instanceIndex"
+            ],
+            "properties": {
+              "objectIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "instanceIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

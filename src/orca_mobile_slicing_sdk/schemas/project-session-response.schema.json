@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "orca:mobile:slicing:project-session-response:1.2",
+  "title": "Successful session payload within C ABI envelope.result",
+  "type": "object",
+  "required": [
+    "state"
+  ],
+  "properties": {
+    "state": {
+      "enum": [
+        "succeeded",
+        "prepared",
+        "adopted",
+        "discarded",
+        "closed"
+      ]
+    },
+    "authority": {
+      "$ref": "#/$defs/authority"
+    },
+    "project": {
+      "type": "object"
+    },
+    "normalizedRequest": {
+      "type": "object"
+    },
+    "normalizedCommands": {
+      "type": "array"
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/artifact"
+      }
+    },
+    "requestId": {
+      "type": "string"
+    },
+    "candidateId": {
+      "type": "string"
+    },
+    "requestHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "durableHistoryOwner": {
+      "const": "caller"
+    },
+    "requiresCallerCommit": {
+      "const": true
+    },
+    "normalizationBinding": {
+      "type": "object",
+      "required": [
+        "originRequestId",
+        "originBodyHash",
+        "nativeRequestHash",
+        "candidateId",
+        "priorCanonicalPrefixHash",
+        "canonicalCommandHashes",
+        "sourceIdentityDigest",
+        "targetAlias",
+        "beforeMatrix16",
+        "absoluteAfterMatrix16",
+        "toolCanonicalEncoding"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "enum": [
+              "succeeded",
+              "adopted"
+            ]
+          }
+        },
+        "not": {
+          "required": [
+            "nativeContextId"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "authority",
+          "project",
+          "durableHistoryOwner"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "prepared"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "authority",
+          "project",
+          "candidateId",
+          "requestId",
+          "requestHash",
+          "normalizedRequest",
+          "normalizedCommands",
+          "artifacts",
+          "requiresCallerCommit",
+          "durableHistoryOwner"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "nativeContextId"
+        ]
+      },
+      "then": {
+        "required": [
+          "state",
+          "nativeContextHash",
+          "sourceIdentity",
+          "targets",
+          "pivotWorld",
+          "pivotSource",
+          "canonicalBoundsWorld",
+          "entityAliasTableV1",
+          "toolCanonicalEncoding",
+          "durableHistoryOwner"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9223372036854775807
+    },
+    "artifact": {
+      "type": "object",
+      "required": [
+        "path",
+        "sha256",
+        "sizeBytes"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/text"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "$ref": "#/$defs/text"
+        }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "required": [
+        "sessionId",
+        "workspaceId",
+        "projectId",
+        "inputSha256",
+        "revision",
+        "geometryRevision",
+        "activationGeneration",
+        "commandPrefixHash"
+      ],
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/text"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/text"
+        },
+        "projectId": {
+          "$ref": "#/$defs/text"
+        },
+        "inputSha256": {
+          "$ref": "#/$defs/sha"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "geometryRevision": {
+          "$ref": "#/$defs/revision"
+        },
+        "activationGeneration": {
+          "$ref": "#/$defs/revision"
+        },
+        "commandPrefixHash": {
+          "$ref": "#/$defs/sha"
+        },
+        "commandPrefixHashVersion": {
+          "const": "semantic-json-numbers-v1"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

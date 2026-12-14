@@ -17,7 +17,7 @@ namespace orca::mobile::slicing::detail {
 struct ThreeMfScan {
     Json result{{"schemaVersion",1},{"features",Json::array()},{"blockedFeatures",Json::array()},{"plates",Json::array()},
         {"buildItems",Json::array()},{"sourcePreserved",true},{"currentPlate",nullptr}};
-    std::set<std::string> seen,archivePaths;
+    std::set<std::string> seen,archivePaths,referencedModelParts;
     std::map<std::string,std::string> namespaces;
     std::map<std::string,size_t> instanceCounts;
     static std::string lower(std::string value) {std::transform(value.begin(),value.end(),value.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});return value;}
@@ -26,6 +26,7 @@ struct ThreeMfScan {
     bool model=false,settings=false,sliceInfo=false,ranges=false,inPlate=false,inMember=false,paint=false,support=false,seam=false,fuzzy=false;
     Json plate,member;
     std::vector<std::string> xmlPath;
+    unsigned memberDepth=0;
     void feature(const std::string& id,const std::string& status,const std::string& message) {
         if(!seen.insert(id+":"+file).second) return;
         Json item{{"id",id},{"status",status},{"path",file},{"message",message},
@@ -50,14 +51,19 @@ struct ThreeMfScan {
         try {
             const auto name=local(raw);
             if(s.ranges && name=="option") {s.config(Json{{s.optionKey,s.optionValue}});s.optionKey.clear();s.optionValue.clear();}
-            if(s.settings && name=="model_instance") {s.plate["members"].push_back(s.member);s.inMember=false;}
+            if(s.settings && s.inMember && s.memberDepth) --s.memberDepth;
+            else if(s.settings && name=="model_instance") {s.plate["members"].push_back(s.member);s.inMember=false;}
             if(s.settings && name=="plate") {s.result["plates"].push_back(s.plate);s.inPlate=false;}
             if(!s.xmlPath.empty())s.xmlPath.pop_back();
         } catch(const std::exception& e) {s.error=e.what();XML_StopParser(s.parser,XML_FALSE);}
     }
     static void text(void* data,const XML_Char* value,int count) {
         auto& s=*static_cast<ThreeMfScan*>(data);
-        try {if(!s.optionKey.empty()) s.optionValue.append(value,size_t(count));}
+        try {
+            if(!s.optionKey.empty()) s.optionValue.append(value,size_t(count));
+            if(s.settings && s.inMember && std::any_of(value,value+count,[](unsigned char c){return std::isspace(c)==0;}))
+                s.feature("instance_text","blocked","Unknown model-instance text cannot be discarded");
+        }
         catch(const std::exception& e) {s.error=e.what();XML_StopParser(s.parser,XML_FALSE);}
     }
     static void doctype(void* data,const XML_Char*,const XML_Char*,const XML_Char*,int) {
@@ -124,6 +130,7 @@ struct ThreeMfScan {
                     std::string normalized=target.lexically_normal().generic_u8string();if(!normalized.empty()&&normalized.front()=='/') normalized.erase(0,1);
                     if(reference.find(':')!=std::string::npos || normalized.rfind("..",0)==0 || !archivePaths.count(lower(normalized)))
                         feature("external_component:"+reference,"blocked","Component geometry is not available inside the unchanged source archive");
+                    else referencedModelParts.insert(normalized);
                 }
             } else if(name=="object" && *attr(at,"type") && std::string(attr(at,"type"))!="model") feature("object_type:"+std::string(attr(at,"type")),"blocked","Unsupported object semantics cannot be treated as ordinary model mesh");
             else if(name=="metadata" || name=="resources" || name=="object" || name=="mesh" || name=="vertices" ||
@@ -131,14 +138,28 @@ struct ThreeMfScan {
             else if(name=="colorgroup" || name=="color") feature("object_color_group","supported_native","Native importer maps object color groups to filament slots");
             else feature("model_element:"+name,"blocked","Unknown/unsupported model element; geometry semantics cannot be discarded");
         } else if(settings) {
+            // Native model_settings output regenerates members from known IDs.
+            // Any other member payload would be silently lost by that writer.
+            if(inMember || (name=="model_instance" && inPlate)) {
+                if(separator) feature("instance_namespace:"+std::string(raw),"blocked","Unknown model-instance namespace");
+                if(inMember && (memberDepth>0 || name!="metadata"))
+                    feature("instance_element:"+name,"blocked","Unknown model-instance child semantics");
+                for(size_t i=0;at[i];i+=2) {
+                    const std::string key=at[i];
+                    if(name!="metadata" || (key!="key" && key!="value"))
+                        feature("instance_attribute:"+name+":"+key,"blocked","Unknown model-instance attribute cannot be discarded");
+                }
+            }
+            if(inMember) ++memberDepth;
             if(name=="plate") {inPlate=true;plate=Json{{"id",nullptr},{"members",Json::array()},{"directives",Json::object()}};}
-            else if(name=="model_instance" && inPlate) {inMember=true;member=Json::object();}
+            else if(name=="model_instance" && inPlate) {inMember=true;memberDepth=0;member=Json::object();}
             else if(name=="metadata") {
                 const std::string key=attr(at,"key"),value=attr(at,"value");
                 if(inMember) {
                     if(key=="object_id") member["sourceObjectId"]=value;
                     else if(key=="instance_id") member["sourceInstanceId"]=value;
                     else if(key=="identify_id") member["identifyId"]=value;
+                    else feature("instance_directive:"+key,"blocked","Unknown model-instance metadata cannot be discarded");
                 } else if(inPlate) {
                     if(key=="plater_id") plate["id"]=value;
                     else if(key=="plater_name") plate["name"]=value;
@@ -198,7 +219,7 @@ struct ThreeMfScan {
         parser=XML_ParserCreateNS(nullptr,'|');if(!parser) throw std::bad_alloc();
         XML_SetUserData(parser,this);XML_SetElementHandler(parser,start,end);XML_SetNamespaceDeclHandler(parser,ns,nullptr);
         if(!sliceInfo) XML_SetStartDoctypeDeclHandler(parser,doctype);
-        if(ranges) XML_SetCharacterDataHandler(parser,text);
+        if(ranges || settings) XML_SetCharacterDataHandler(parser,text);
         const bool ok=mz_zip_reader_extract_to_callback(&zip,index,chunk,this,0) && XML_Parse(parser,"",0,XML_TRUE)==XML_STATUS_OK;
         std::string why=error;
         if(!ok&&why.empty()) {const char* reason=XML_ErrorString(XML_GetErrorCode(parser));why=reason?reason:"3MF_XML_PARSE_FAILED";}
@@ -223,8 +244,12 @@ struct ThreeMfScan {
         }
         return true;
     }
-    void config(const Json& values) {
+    static const std::set<std::string>& profile_metadata_keys() {
         static const std::set<std::string> metadata{"version","name","type","from","setting_id","filament_id","description","instantiation","inherits","renamed_from","url"};
+        return metadata;
+    }
+    void config(const Json& values) {
+        const auto& metadata=profile_metadata_keys();
         for(auto it=values.begin();it!=values.end();++it) {
             if(it.key()=="silent_mode" && (it.value()=="0" || it.value()=="false" || it.value()==false || it.value()==0)) {
                 feature("retired_disabled_silent_mode","preserved_metadata","Native explicitly retires this disabled legacy flag; original value is retained");continue;
@@ -310,10 +335,12 @@ struct ThreeMfScan {
         for(const auto& profile:embeddedProfiles) {
             file=profile.first;config(profile.second);
             for(auto option=profile.second.begin();option!=profile.second.end();++option)
-                if(Slic3r::print_config_def.get(option.key()) && !sourceConfig.contains(option.key()))
+                if(!profile_metadata_keys().count(option.key()) && Slic3r::print_config_def.get(option.key()) && !sourceConfig.contains(option.key()))
                     feature("unresolved_embedded_option:"+option.key(),"blocked","Embedded profile option is not present in the expanded project settings");
             feature("embedded_profile","preserved_metadata","Profile retained in source; explicit project settings remain authoritative");
         }
+        result["referencedModelParts"]=Json::array();
+        for(const auto& path:referencedModelParts) result["referencedModelParts"].push_back(path);
         result["plateCount"]=result["plates"].size();return result;
     }
 };
@@ -327,10 +354,12 @@ inline Json inspect_archive(const std::string& path) {
     for(mz_uint i=0;i<count;++i) {
         mz_zip_archive_file_stat stat{};if(!mz_zip_reader_file_stat(&zip,i,&stat)) throw std::runtime_error("3MF_ARCHIVE_INDEX_FAILED");
         std::string entry=stat.m_filename;std::replace(entry.begin(),entry.end(),'\\','/');
-        bool unsafe=entry.empty() || entry.front()=='/' || (entry.size()>1 && std::isalpha(static_cast<unsigned char>(entry[0])) && entry[1]==':');
+        bool unsafe=entry.empty() || entry.front()=='/' || entry.find(':')!=std::string::npos;
         std::istringstream parts(entry);std::string part;while(std::getline(parts,part,'/')) unsafe=unsafe||part=="..";
         if(unsafe) throw std::runtime_error("3MF_UNSAFE_ARCHIVE_ENTRY:"+std::string(stat.m_filename));
-        scan.archivePaths.insert(ThreeMfScan::lower(entry));
+        const auto normalized=std::filesystem::u8path(entry).lexically_normal().generic_u8string();
+        if(!scan.archivePaths.insert(ThreeMfScan::lower(normalized)).second)
+            throw std::runtime_error("3MF_DUPLICATE_ARCHIVE_ENTRY:"+entry);
     }
     for(mz_uint i=0;i<count;++i) {
         mz_zip_archive_file_stat stat{};if(!mz_zip_reader_file_stat(&zip,i,&stat)) throw std::runtime_error("3MF_ARCHIVE_INDEX_FAILED");

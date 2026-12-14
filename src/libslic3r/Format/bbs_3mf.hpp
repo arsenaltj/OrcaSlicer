@@ -9,6 +9,8 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <array>
+
 #include <functional>
 #include <string>
 #include <set>
@@ -101,6 +103,9 @@ struct PlateData
     std::string workbench_slicing;
     // In memory these use ModelObject IDs. The reader/writer maps archive object IDs.
     std::map<uint64_t, std::vector<double>> workbench_layer_profiles;
+    // All serialized instances, including multiple instances of one object.
+    // obj_inst_map remains for legacy consumers that only need object lookup.
+    std::vector<std::array<int,3>> source_object_instances;
     std::string     printer_model_id;
     std::string     nozzle_diameters;
     std::string     nozzle_volume_types;
