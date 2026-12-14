@@ -8,11 +8,14 @@
 
 namespace Slic3r::GUI {
 
-// Ordinary previews retain their established yaw/pitch orbit. A navigator can
-// supply a complete orientation (including the bottom view) without losing it
-// when the user next orbits, compares appearances, or restores an edit snapshot.
+// A complete orientation can come from the navigator or a bounded drag. Keep
+// it together with the pitch axis used to leave either pole.
 struct ModelPreviewCameraRotation {
     static constexpr std::pair<double, double> front_angles {-0.5 * PI, -0.5 * PI};
+
+    enum class OrbitPolicy { Legacy, TopToBottom };
+
+    explicit ModelPreviewCameraRotation(OrbitPolicy policy = OrbitPolicy::Legacy) : m_policy(policy) {}
 
     double yaw {-0.65};
     double pitch {-1.05};
@@ -27,14 +30,22 @@ struct ModelPreviewCameraRotation {
     }
 
     void reset(double new_yaw, double new_pitch) {
-        yaw = new_yaw; pitch = new_pitch; navigator.reset();
+        yaw = new_yaw;
+        pitch = new_pitch;
+        navigator.reset();
+        m_pitch_axis = Vec3d::UnitX();
     }
 
     void set(const Transform3d& rotation) {
         navigator = Eigen::Quaterniond(rotation.linear()).normalized();
+        m_pitch_axis = Vec3d::UnitX();
     }
 
     void orbit(double horizontal, double vertical) {
+        if (m_policy == OrbitPolicy::TopToBottom) {
+            orbit_top_to_bottom(horizontal, vertical);
+            return;
+        }
         if (navigator) {
             const auto rotation = Geometry::rotation_transform(vertical * Vec3d::UnitX()) *
                 transform() * Geometry::rotation_transform(horizontal * Vec3d::UnitZ());
@@ -46,9 +57,38 @@ struct ModelPreviewCameraRotation {
     }
 
     void turn(double angle) {
-        if (navigator) set(transform() * Geometry::rotation_transform(angle * Vec3d::UnitZ()));
-        else yaw = std::remainder(yaw + angle, 6.283185307179586);
+        if (navigator) {
+            *navigator = (*navigator * Eigen::AngleAxisd(angle, Vec3d::UnitZ())).normalized();
+        } else {
+            yaw = std::remainder(yaw + angle, 6.283185307179586);
+        }
     }
+
+private:
+    void orbit_top_to_bottom(double horizontal, double vertical) {
+        // R * Z is the model's up axis in view coordinates. Rotating about the
+        // normal of its meridian moves toward or away from the top view.
+        const Transform3d current = transform();
+        const Vec3d up = current.linear().col(2);
+        const double projected_up = std::hypot(up.x(), up.y());
+        constexpr double pole_tolerance = 1e-7;
+        double polar_angle = up.z() >= 0.0 ? 0.0 : PI;
+        if (projected_up > pole_tolerance) {
+            polar_angle = std::atan2(projected_up, up.z());
+            m_pitch_axis = Vec3d(up.y(), -up.x(), 0.0) / projected_up;
+        }
+
+        const double pitch_step = polar_angle - std::clamp(polar_angle - vertical, 0.0, PI);
+        if (pitch_step == 0.0 && horizontal == 0.0)
+            return;
+
+        const Eigen::AngleAxisd pitch_delta(pitch_step, m_pitch_axis);
+        const Eigen::AngleAxisd yaw_delta(horizontal, Vec3d::UnitZ());
+        navigator = (pitch_delta * Eigen::Quaterniond(current.linear()) * yaw_delta).normalized();
+    }
+
+    OrbitPolicy m_policy;
+    Vec3d m_pitch_axis = Vec3d::UnitX();
 };
 
 inline Transform3d workbench_model_display_basis()
