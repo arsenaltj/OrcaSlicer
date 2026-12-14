@@ -7,6 +7,7 @@
 #include <wx/datetime.h>
 #include <algorithm>
 #include <array>
+#include <ctime>
 #include <regex>
 #include <stdexcept>
 #ifdef _WIN32
@@ -85,6 +86,14 @@ std::string relative_name(const boost::filesystem::path& path) {
     return path.generic_string();
 #endif
 }
+
+bool is_native_log(const boost::filesystem::path& path)
+{
+    // Match the native writer's timestamp, process ID and rotation counter.
+    // Weekday and month abbreviations may depend on the process locale.
+    static const std::regex name(R"(debug_[^_]+_[^_]+_[0-9]{2}_[0-9]{2}_[0-9]{2}_[0-9]{2}_[0-9]+\.log\.[0-9]+)");
+    return std::regex_match(relative_name(path.filename()), name);
+}
 void snapshot(const boost::filesystem::path& source,const boost::filesystem::path& dest,const std::atomic_bool& cancel) {
     boost::filesystem::ifstream input(source,std::ios::binary);if(!input) throw ReadError("无法读取／文件被占用");
     boost::system::error_code error;const auto size=boost::filesystem::file_size(source,error);
@@ -135,6 +144,35 @@ std::string redact_log_text(const std::string& text) {
     }
     return result+redact_plain(text.substr(copied));
 }
+
+void prune_native_logs(const boost::filesystem::path& root, std::size_t keep)
+{
+    namespace fs = boost::filesystem;
+    boost::system::error_code error;
+    if (!fs::is_directory(fs::symlink_status(root, error)) || error)
+        return;
+
+    std::vector<std::pair<std::time_t, fs::path>> logs;
+    for (fs::directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
+        boost::system::error_code entry_error;
+        const auto& path = it->path();
+        if (!fs::is_regular_file(it->symlink_status(entry_error)) || entry_error || !is_native_log(path))
+            continue;
+        const auto modified = fs::last_write_time(path, entry_error);
+        if (!entry_error)
+            logs.emplace_back(modified, path);
+    }
+    if (error || logs.size() <= keep)
+        return;
+
+    std::sort(logs.begin(), logs.end());
+    for (std::size_t index = 0; index < logs.size() - keep; ++index) {
+        const auto& path = logs[index].second;
+        if (fs::is_regular_file(fs::symlink_status(path, error)) && !error)
+            fs::remove(path, error);
+    }
+}
+
 LogExportResult export_logs(const boost::filesystem::path& root,const boost::filesystem::path& target,
     const std::string& version,const std::atomic_bool& cancel,std::function<void(const std::string&)> progress) {
     namespace fs=boost::filesystem;LogExportResult result;Temporary temporary;

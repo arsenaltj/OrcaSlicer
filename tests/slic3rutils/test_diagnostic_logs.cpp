@@ -1,12 +1,14 @@
 #include "slic3r/Utils/DiagnosticLogs.hpp"
 #include "slic3r/Utils/ZipArchive.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <wx/wfstream.h>
 #include <wx/zipstrm.h>
 #include <wx/log.h>
 #include <nlohmann/json.hpp>
+#include <ctime>
 #include <map>
 #ifdef _WIN32
 #include <windows.h>
@@ -85,6 +87,47 @@ TEST_CASE("Diagnostic exports read the configured directory", "[DiagnosticLogs]"
     const auto files = unzip(target);
     CHECK(files.count("logs/old.log") == 0);
     CHECK(files.at("logs/active.log") == "active diagnostics");
+}
+
+TEST_CASE("Native log cleanup keeps the newest logs and preserves other files", "[DiagnosticLogs]")
+{
+    LogsDirectory root;
+    const fs::path directory = fs::path(L"诊断日志") / "Honor Forge Studio Logs";
+    const auto keep = GENERATE(1, 30);
+    const std::time_t now = std::time(nullptr);
+    std::vector<fs::path> native_logs;
+    for (int rotation = 0; rotation < 32; ++rotation) {
+        const auto file = directory / ("debug_Mon_Dec_14_12_00_00_1234.log." + std::to_string(rotation));
+        root.put(file, "native log");
+        fs::last_write_time(root.path / file, now - 100 + rotation);
+        native_logs.push_back(file);
+    }
+    const std::vector<fs::path> retained{
+        directory / "backup.zip",
+        directory / fs::path(L"故障记录.txt"),
+        directory / "debug_Mon_Dec_14_12_00_00_1234.log.1.bak",
+        directory / "test.log",
+        directory / "crash_Mon_Dec_14_12_00_00_0.log",
+        directory / "orca-ai-sidecar.log",
+        directory / "debug_Mon_Dec_14_12_00_00_1234.log.100" / "nested.txt"
+    };
+    for (const auto& file : retained) {
+        root.put(file, "preserved");
+        fs::last_write_time(root.path / file, now - 200);
+    }
+    root.put("outside.txt", "outside");
+    const auto link = root.path / directory / "debug_Mon_Dec_14_12_00_00_1234.log.101";
+    boost::system::error_code link_error;
+    fs::create_symlink(root.path / "outside.txt", link, link_error);
+
+    prune_native_logs(root.path / directory, keep);
+    for (std::size_t index = 0; index < native_logs.size(); ++index)
+        CHECK(fs::exists(root.path / native_logs[index]) == (index >= native_logs.size() - keep));
+    for (const auto& file : retained)
+        CHECK(read(root.path / file) == "preserved");
+    if (!link_error)
+        CHECK(fs::is_symlink(fs::symlink_status(link)));
+    CHECK(read(root.path / "outside.txt") == "outside");
 }
 
 TEST_CASE("Diagnostic exports include only generated smart slice snapshots from their dedicated directory", "[DiagnosticLogs]")

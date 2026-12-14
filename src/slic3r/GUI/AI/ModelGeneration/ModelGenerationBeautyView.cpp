@@ -1207,9 +1207,20 @@ void ModelGenerationPanel::watch_beauty_canvas_frame()
             weak->request_workbench_viewport_refresh();
             return;
         }
-        if (!rendered) return;
-        covered->uncover_canvas(true);
         weak->m_model_preview->observe_presentation_frame({});
+        covered->uncover_canvas(rendered);
+        if (!rendered) {
+            const bool returned = !weak->m_finishing_before && !weak->beauty_session_has_changes() &&
+                weak->request_return_overview();
+            if (!weak || weak->m_shutdown || !weak->m_workbench_presented) return;
+            RedesignConfirmationOptions options;
+            options.actions = {{wxID_OK, _L("关闭"), true}};
+            show_redesign_confirmation(weak.get(),
+                returned ? _L("美颜预览未能绘制。请在模型总览重新打开美颜工作台。")
+                         : _L("美颜预览未能绘制。可使用返回按钮处理当前修改。"),
+                _L("美颜预览失败"), options);
+            return;
+        }
         auto* owner = wxDynamicCast(wxGetTopLevelParent(weak.get()), wxTopLevelWindow);
         if (owner && owner->IsActive()) weak->m_model_preview->focus_beauty_canvas();
     });

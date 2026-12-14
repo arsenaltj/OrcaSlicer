@@ -17,6 +17,16 @@ TEST_CASE("A dark window reveals ready controls while a slow viewport stays cove
     CHECK(restore_reveal(true, true, 1ms) == RestoreReveal::Complete);
 }
 
+TEST_CASE("A window restore releases its cover when drawing never becomes ready", "[RestoreCapture]")
+{
+    using namespace Slic3r::GUI;
+    using namespace std::chrono_literals;
+    CHECK(restore_reveal(true, false, 2999ms) == RestoreReveal::ViewportsOnly);
+    CHECK(restore_reveal(true, false, 3000ms) == RestoreReveal::TimedOut);
+    CHECK(restore_reveal(false, false, 3000ms) == RestoreReveal::TimedOut);
+    CHECK(restore_reveal(true, true, 3000ms) == RestoreReveal::Complete);
+}
+
 TEST_CASE("Capture bounds reject overflow and invalid physical extents", "[RestoreCapture]")
 {
     Bounds output;

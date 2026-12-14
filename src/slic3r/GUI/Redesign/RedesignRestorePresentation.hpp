@@ -7,13 +7,13 @@ class wxWindow;
 
 namespace Slic3r::GUI {
 
-enum class RestoreReveal { Wait, ViewportsOnly, Complete };
+enum class RestoreReveal { Wait, ViewportsOnly, Complete, TimedOut };
 
 inline RestoreReveal restore_reveal(bool controls_ready, bool viewports_ready, std::chrono::milliseconds elapsed)
 {
-    if (!controls_ready) return RestoreReveal::Wait;
-    if (viewports_ready) return RestoreReveal::Complete;
-    return elapsed >= std::chrono::seconds(1) ? RestoreReveal::ViewportsOnly : RestoreReveal::Wait;
+    if (controls_ready && viewports_ready) return RestoreReveal::Complete;
+    if (elapsed >= std::chrono::seconds(3)) return RestoreReveal::TimedOut;
+    return controls_ready && elapsed >= std::chrono::seconds(1) ? RestoreReveal::ViewportsOnly : RestoreReveal::Wait;
 }
 
 // A render records the generation before drawing and reports it after a

@@ -1,5 +1,7 @@
 # 工作台验证分支同步团队主线
 
+**当前焦点**　PR #120 复核处理日志误删和两处 GL 恢复遮罩。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#pr120-review-fixes)
+
 **主线**　`task/workbench-ai-color-mixing`。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#workbench-sync-mainline-20261214)
 
 **本轮**　同步团队主线至 `79691f61a3`，纳入配色区域、切片交接和桌面授权更新。验证使用 1.0.0.7 的工作台浮窗和日志功能。

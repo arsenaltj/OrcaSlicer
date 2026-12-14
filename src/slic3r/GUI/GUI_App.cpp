@@ -14,6 +14,7 @@
 #include "libslic3r/Format/ExternalModelFileTypes.hpp"
 #include "libslic3r/Platform.hpp"
 #include "GUI_App.hpp"
+#include "slic3r/Utils/DiagnosticLogs.hpp"
 #include "ApplicationUpdatePolicy.hpp"
 #include "BBLTopbar.hpp"
 #include "Shortcuts.hpp"
@@ -1738,41 +1739,7 @@ void GUI_App::finish_post_init()
                 mainframe->refresh_plugin_tips();
         });
 
-    // remove old log files over LOG_FILES_MAX_NUM
-    try {
-        const auto log_folder = diagnostic_log_directory();
-        if (boost::filesystem::exists(log_folder)) {
-           std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
-               auto temp_path = it.path();
-               try {
-                   if (it.status().type() == boost::filesystem::regular_file) {
-                       std::time_t lw_t = boost::filesystem::last_write_time(temp_path) ;
-                       files_vec.push_back({ lw_t, temp_path.filename().string() });
-                   }
-               } catch (const std::exception &) {
-               }
-           }
-           std::sort(files_vec.begin(), files_vec.end(), [](
-               std::pair<time_t, std::string> &a, std::pair<time_t, std::string> &b) {
-               return a.first > b.first;
-           });
-
-           while (files_vec.size() > LOG_FILES_MAX_NUM) {
-               auto full_path = log_folder / boost::filesystem::path(files_vec[files_vec.size() - 1].second);
-               BOOST_LOG_TRIVIAL(info) << "delete log file over " << LOG_FILES_MAX_NUM << ", filename: "<< files_vec[files_vec.size() - 1].second;
-               try {
-                   boost::filesystem::remove(full_path);
-               }
-               catch (const std::exception& ex) {
-                   BOOST_LOG_TRIVIAL(error) << "failed to delete log file: "<< files_vec[files_vec.size() - 1].second << ". Error: " << ex.what();
-               }
-               files_vec.pop_back();
-           }
-        }
-    } catch (const boost::filesystem::filesystem_error&) {
-        // Log storage may be temporarily unavailable.
-    }
+    Diagnostics::prune_native_logs(diagnostic_log_directory(), LOG_FILES_MAX_NUM);
     if (m_startup_cloud_report)
         std::exchange(m_startup_cloud_report, nullptr)();
 

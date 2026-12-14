@@ -445,13 +445,17 @@ private:
                 return;
             }
         }
-        if (!m_layout_ready || window_dpi_layout_pending(&m_owner)) return;
-        std::vector<wxWindow*> viewports;
-        collect_viewports(m_owner, viewports);
-        const auto waiting = waiting_viewports(viewports);
-        const auto reveal = restore_reveal(m_viewports_only || controls_painted(viewports), waiting.empty(), elapsed);
-        if (reveal == RestoreReveal::Complete) {
-            trace("revealed");
+        std::vector<wxRect> waiting;
+        bool controls_ready = false;
+        if (m_layout_ready && !window_dpi_layout_pending(&m_owner)) {
+            std::vector<wxWindow*> viewports;
+            collect_viewports(m_owner, viewports);
+            waiting = waiting_viewports(viewports);
+            controls_ready = m_viewports_only || controls_painted(viewports);
+        }
+        const auto reveal = restore_reveal(controls_ready, waiting.empty(), elapsed);
+        if (reveal == RestoreReveal::Complete || reveal == RestoreReveal::TimedOut) {
+            trace(reveal == RestoreReveal::Complete ? "revealed" : "cover-timeout");
             const bool restore_full_focus = !m_viewports_only;
             ::GdiFlush();
             cancel();
