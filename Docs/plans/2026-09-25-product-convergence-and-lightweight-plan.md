@@ -1,3 +1,17 @@
+<a id="external-3mf-six-head-filaments-20261214"></a>
+
+# 外部 3MF 同步 Honor Forge 六头耗材草稿
+
+在 `task/workbench-ai-color-mixing` 当前校验基线上实施。工作台读取归档文件的原色和材料类型，匹配本机耗材预设。六色及以下保留实体原色，超过六色从源色选六个底色，剩余色生成原生叠色。预览和原生按盘追加共用明确的源槽绑定，以当前打印机、工艺和支撑设定为准。
+
+验收包括新开和旧历史、模型用色统计、多盘涂色、占用、容量、回滚与 3MF 重开。用 Windows 隔离运行树检查显示和交接，用 Honor Forge 生成的 G-code 确认实体喷头调用。
+
+代码已接入工作台。未匹配的源材料可以选择本机兼容材料后重新准备草稿。切片盘和支撑仍引用的耗材受保护，槽位不足时提示处理占用。预览显示叠色估算和实体耗材比例。
+
+Windows Release 已构建。定向 CTest 75/75 通过，包含 Honor Forge 六实体头及虚拟叠色组件的 G-code 验证。共享配方及外部模型测试 61/61 通过，1、5、6、7 色样本归档和解码均通过。当前工具策略拦截自动启动，实窗应用、双盘交接和保存重开待用隔离实例验收。[验证记录](D:/TEST/artifacts/external-3mf-six-head-filaments-20261214/evidence/verification.md)
+
+---
+
 <a id="workbench-sync-mainline-20261214"></a>
 
 # 工作台验证分支同步团队主线

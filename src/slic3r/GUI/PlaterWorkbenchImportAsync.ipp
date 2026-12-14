@@ -5,15 +5,18 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
 {
     if (!session || !asset_current || !asset_current() || !wxGetApp().preset_bundle ||
         !get_ui_job_worker().is_idle() || !p->can_begin_project_config_change() ||
-        is_background_process_slicing() || !session->honor_mix_current()) return false;
+        is_background_process_slicing() || !session->filaments_current()) return false;
     const auto honor_mix = session->honor_mix();
-    if (honor_mix) {
-        if (!request.matched_colors || !honor_mix->configuration) return false;
+    const auto draft = session->external_filaments();
+    if (honor_mix && (!request.matched_colors || !honor_mix->configuration)) return false;
+    if (draft && (!draft->configuration || !request.external_workbench_source.is_object())) return false;
+    if (draft || honor_mix) {
         asset_current = [session, current = std::move(asset_current)] {
-            return current() && session->honor_mix_current();
+            return current() && session->filaments_current();
         };
     }
-    const auto& import_bundle = honor_mix ? *honor_mix->configuration : *wxGetApp().preset_bundle;
+    const auto& import_bundle = draft ? *draft->configuration :
+        honor_mix ? *honor_mix->configuration : *wxGetApp().preset_bundle;
     if (request.external_workbench_source.is_object()) {
         struct Prepared {
             std::unique_ptr<priv::ExternalWorkbenchSource> source;
@@ -36,11 +39,11 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
         if (!session->advance(WorkbenchImportPhase::Reading)) return false;
         if (progress) progress(WorkbenchImportPhase::Reading, {});
         return queue_job(get_ui_job_worker(),
-            [request, root, colors = std::move(colors), position, session, prepared](Job::Ctl& ctl) {
+            [request, root, colors = std::move(colors), position, session, prepared, draft](Job::Ctl& ctl) {
                 const auto started = std::chrono::steady_clock::now();
                 const auto stopped = [&] { return ctl.was_canceled() || session->cancelled(); };
                 try {
-                    prepared->source = priv::prepare_external_workbench_source(request, root, colors, position, stopped);
+                    prepared->source = priv::prepare_external_workbench_source(request, root, colors, position, stopped, draft.get());
                 } catch (const ProjectOpenCancelled&) {
                 } catch (const std::exception& error) {
                     if (!stopped()) prepared->result.error = error.what();
@@ -49,7 +52,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()
                     << " cancelled=" << stopped() << " prepared=" << bool(prepared->source);
             },
-            [ui_guard, session, prepared, progress, completion, honor_mix](bool cancelled, std::exception_ptr& error) {
+            [ui_guard, session, prepared, progress, completion, honor_mix, draft](bool cancelled, std::exception_ptr& error) {
                 if (!ui_guard->window() || !session->valid()) { error = nullptr; return; }
                 if (error) {
                     try { std::rethrow_exception(error); } catch (const std::exception& e) { prepared->result.error = e.what(); }
@@ -70,7 +73,7 @@ bool Plater::import_workbench_model_async(const AI::ModelImportRequest& request,
                         session->set_project_completion(ui_guard->window()->capture_workbench_project_import(import_snapshot, session));
                         if (progress) progress(WorkbenchImportPhase::Committing, {});
                         return session->valid();
-                    }, import_snapshot.get(), honor_mix.get());
+                    }, import_snapshot.get(), honor_mix.get(), draft.get());
                 } else if (result.error.empty()) {
                     result.outcome = AI::ModelImportOutcome::Cancelled;
                 }

@@ -48,6 +48,7 @@
 #include "slic3r/GUI/AI/ModelGeneration/BeautyWorkbenchColorGate.hpp"
 #include "slic3r/GUI/AI/ModelGeneration/WorkbenchImportColorDialog.hpp"
 #include "slic3r/GUI/AI/Orca/WorkbenchPrinterFilaments.hpp"
+#include "slic3r/GUI/AI/Orca/External3mfFilamentDraft.hpp"
 #include "slic3r/GUI/PrinterFilamentSlotRemap.hpp"
 #include "slic3r/Utils/ProjectConfigUndo.hpp"
 #ifdef __WXMSW__
@@ -3408,6 +3409,93 @@ TEST_CASE("direct workbench card import creates one unique native identity per c
     }
     CHECK(live.project_config == project_before);
     CHECK(live.filament_presets == presets_before);
+}
+
+TEST_CASE("External 3MF stages original spools and executable mixes on six heads", "[External3mfFilaments]")
+{
+    using namespace Slic3r;
+    const size_t count = GENERATE(1u, 5u, 6u, 7u);
+    auto live = printer_filament_fixture(6, 1);
+    live.printers.get_edited_preset().config.set_key_value("printer_model", new ConfigOptionString("Honor Forge"));
+    const auto before = live.full_config();
+    const auto card = filament_import_card(count);
+    std::vector<External3mfSourceFilament> source;
+    for (size_t i = 0; i < count; ++i) source.push_back({int(i), card.colors[i], "PLA"});
+    const auto draft = stage_external_3mf_filaments(live, source, {});
+    INFO(draft.error);
+    REQUIRE(draft.configuration);
+    REQUIRE(draft.source_slots.size() == count);
+    CHECK(draft.physical_colors == std::min(size_t(6), count));
+    CHECK(live.full_config() == before);
+    CHECK(live.filament_presets == std::vector<std::string>{"Loaded PLA"});
+    const auto state = PrinterFilamentConfig::capture(*draft.configuration);
+    REQUIRE(state.ready);
+    CHECK(state.slots.size() == std::min(size_t(6), count));
+    CHECK(state.mixed.size() == count - state.slots.size());
+    for (size_t i = 0; i < count; ++i) {
+        const auto slot = draft.source_slots.at(int(i));
+        if (draft.configuration->is_mixed_filament(slot)) {
+            CHECK(WorkbenchFilamentRecipes::valid_recipe(*draft.configuration, slot));
+            const auto ids = parse_mixed_components(draft.configuration->project_config.opt_string("filament_mixed_components", slot));
+            REQUIRE(ids.size() >= 2);
+            for (const unsigned id : ids) CHECK(id <= 6);
+        } else {
+            CHECK(draft.configuration->project_config.opt_string("filament_colour", slot) == source[i].color);
+            CHECK(draft.configuration->filament_presets[slot] == "Loaded PLA");
+        }
+    }
+}
+
+TEST_CASE("External 3MF drafts preserve occupied spools and require compatible materials", "[External3mfFilaments]")
+{
+    using namespace Slic3r;
+    auto live = printer_filament_fixture(6, 6);
+    auto draft = stage_external_3mf_filaments(live, {{0, "#FF8000", "PLA"}}, {});
+    CHECK_FALSE(draft.configuration);
+    live.printers.get_edited_preset().config.set_key_value("printer_model", new ConfigOptionString("Honor Forge"));
+    draft = stage_external_3mf_filaments(live, {{0, "#FF8000", "Unavailable test material"}}, {});
+    CHECK_FALSE(draft.configuration);
+    CHECK(draft.unmatched_material == "Unavailable test material");
+    draft = stage_external_3mf_filaments(live, {{0, "#FF8000", "PLA"}}, {0, 1, 2, 3, 4, 5});
+    CHECK_FALSE(draft.configuration);
+    CHECK(draft.affected_slots.size() == 6);
+    draft = stage_external_3mf_filaments(live, {{0, "#FF8000", "PLA"}, {2, "#ff8000", "PLA"}}, {0, 1, 2, 3, 4});
+    REQUIRE(draft.configuration);
+    CHECK(draft.source_slots.at(0) == 5);
+    CHECK(draft.source_slots.at(2) == 5);
+    CHECK(draft.affected_slots == std::set<size_t>{5});
+}
+
+TEST_CASE("External 3MF mixtures use the matched source material on every component", "[External3mfFilaments]")
+{
+    using namespace Slic3r;
+    auto live = printer_filament_fixture(6, 1);
+    live.printers.get_edited_preset().config.set_key_value("printer_model", new ConfigOptionString("Honor Forge"));
+    auto petg = live.filaments.find_preset("Loaded PLA", false)->config;
+    petg.option<ConfigOptionStrings>("filament_type")->values = {"PETG"};
+    live.filaments.load_preset("", "Loaded PETG", petg, false);
+    const auto card = filament_import_card(7);
+    std::vector<External3mfSourceFilament> source;
+    for (size_t i = 0; i < card.colors.size(); ++i)
+        source.push_back({int(i), card.colors[i], i < 4 ? "PLA" : "PETG"});
+
+    const auto draft = stage_external_3mf_filaments(live, source, {});
+    INFO(draft.error);
+    REQUIRE(draft.configuration);
+    const auto& staged = *draft.configuration;
+    const auto materials = staged.full_config();
+    size_t mixtures = 0;
+    for (const auto& entry : source) {
+        const auto slot = draft.source_slots.at(entry.slot);
+        CHECK(materials.opt_string("filament_type", slot) == entry.material);
+        if (!staged.is_mixed_filament(slot)) continue;
+        ++mixtures;
+        const auto ids = parse_mixed_components(staged.project_config.opt_string("filament_mixed_components", slot));
+        REQUIRE(ids.size() >= 2);
+        for (const auto id : ids)
+            CHECK(materials.opt_string("filament_type", id - 1) == entry.material);
+    }
+    CHECK(mixtures == 1);
 }
 
 TEST_CASE("direct workbench card staging supports repeated expansion and compression",

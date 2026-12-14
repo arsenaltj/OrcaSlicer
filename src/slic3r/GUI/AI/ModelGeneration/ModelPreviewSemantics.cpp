@@ -7,6 +7,7 @@
 #include "BeautyWorkbenchColorGate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/AI/Orca/External3mfFilamentDraft.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/stdpaths.h>
 
@@ -138,6 +139,72 @@ bool ModelPreview3D::install_honor_mix(std::shared_ptr<const HonorSuiteMix> appe
     return true;
 }
 
+void ModelPreview3D::clear_external_3mf_filament_preview()
+{
+    if (m_external_filament_faces.empty()) return;
+    m_external_filament_model.reset();
+    m_external_filament_geometry.clear();
+    m_external_filament_faces.clear();
+    m_external_filament_colors.clear();
+    ++m_color_trial_revision;
+    m_canvas->Refresh(false);
+}
+
+bool ModelPreview3D::show_external_3mf_filament_preview(const nlohmann::json& runs, const External3mfFilamentDraft& draft)
+{
+    clear_external_3mf_filament_preview();
+    if (!runs.is_array() || !draft.configuration || !m_context) return false;
+    const auto& mesh = m_semantic_source ? m_semantic_source->mesh :
+        m_region_editor->ready() ? m_region_editor->mesh() : m_pending_mesh;
+    if (mesh.indices.empty()) return false;
+    const auto* palette = draft.configuration->project_config.option<ConfigOptionStrings>("filament_colour");
+    if (!palette) return false;
+    std::vector<PreviewPalette::Color> colors(palette->values.size());
+    for (const auto& [source, target] : draft.source_slots) {
+        if (target < 0 || size_t(target) >= colors.size() || !AI::is_rgb_hex_color(palette->values[target]))
+            return false;
+        colors[target] = WorkbenchFilamentRecipes::color(palette->values[target]);
+    }
+    std::vector<uint8_t> faces;
+    faces.reserve(mesh.indices.size());
+    FaceColorOverrides overlay_colors;
+    for (const auto& run : runs) {
+        if (!run.is_array() || run.size() != 2 || !run[0].is_number_unsigned() || !run[1].is_number_integer())
+            return false;
+        const auto count = run[0].get<size_t>();
+        const auto source = run[1].get<int>();
+        const auto target = draft.source_slots.find(source - 1);
+        if (!count || count > mesh.indices.size() - faces.size() || source < 1 ||
+            target == draft.source_slots.end() || target->second < 0 || size_t(target->second) >= colors.size())
+            return false;
+        const auto begin = faces.size();
+        faces.insert(faces.end(), count, uint8_t(target->second));
+        if (draft.configuration->is_mixed_filament(size_t(target->second)))
+            for (size_t face = begin; face < faces.size(); ++face)
+                overlay_colors.emplace_back(face, colors[target->second]);
+    }
+    if (faces.size() != mesh.indices.size()) return false;
+    if (!overlay_colors.empty()) {
+        if (!m_canvas->SetCurrent(*m_context)) return false;
+        try {
+            if (m_manual_corner_normals.size() != mesh.indices.size() * 3)
+                m_manual_corner_normals = ModelPreviewNormals::corner_normals(mesh);
+            auto overlay = std::make_unique<GLModel>();
+            overlay->init_from(ModelPreviewGeometry::manual_color_geometry(mesh, m_manual_corner_normals, overlay_colors));
+            m_external_filament_model = std::move(overlay);
+        } catch (const std::exception& error) {
+            BOOST_LOG_TRIVIAL(warning) << "External 3MF mixed color preview: " << error.what();
+            return false;
+        }
+    }
+    m_external_filament_geometry = m_geometry_id;
+    m_external_filament_faces = std::move(faces);
+    m_external_filament_colors = std::move(colors);
+    ++m_color_trial_revision;
+    m_canvas->Refresh(false);
+    return true;
+}
+
 bool ModelPreview3D::restore_applied_honor_mix(std::shared_ptr<const HonorSuiteMix> appearance)
 {
     const auto* bundle = wxGetApp().preset_bundle;
@@ -166,7 +233,7 @@ void ModelPreview3D::accept_honor_mix()
         m_honor_mix->requested_count, unsigned(m_honor_mix->used_colors));
 }
 
-std::set<size_t> ModelPreview3D::project_filament_references()
+std::set<size_t> ModelPreview3D::project_filament_references(bool protect_support)
 {
     auto* plater = wxGetApp().plater();
     const auto* bundle = wxGetApp().preset_bundle;
@@ -176,8 +243,13 @@ std::set<size_t> ModelPreview3D::project_filament_references()
     for (int i = 0; i < plate_list.get_plate_count(); ++i)
         plates.push_back(plate_list.get_plate(i)->config());
     const auto configuration = bundle->full_config();
-    return PrinterFilamentConfig::honor_suite_referenced_slots(plater->model(), plates,
+    auto references = PrinterFilamentConfig::honor_suite_referenced_slots(plater->model(), plates,
         plater->model().objects.empty() ? nullptr : &configuration);
+    if (protect_support)
+        for (const auto* key : {"support_filament", "support_interface_filament"})
+            if (const auto* slot = configuration.option<ConfigOptionInt>(key); slot && slot->value > 0)
+                references.insert(size_t(slot->value - 1));
+    return references;
 }
 
 void ModelPreview3D::request_honor_mix_preview(int count)
@@ -680,7 +752,14 @@ ModelPreview3D::WorkbenchSurfacePalette ModelPreview3D::workbench_surface_palett
     };
 
     result.faces.reserve(mesh.indices.size());
+    const bool external = !trial.enabled && m_external_filament_geometry == m_geometry_id &&
+        m_external_filament_faces.size() == mesh.indices.size();
     for (size_t face = 0; face < mesh.indices.size(); ++face) {
+        if (external) {
+            const size_t slot = m_external_filament_faces[face];
+            result.faces.push_back({m_external_filament_colors[slot], slot});
+            continue;
+        }
         PreviewPalette::Color color {.7f, .7f, .7f};
         if (!baked && m_semantic_source && m_semantic_source->face_colors.size() == mesh.indices.size()) {
             const auto& rgba = m_semantic_source->face_colors[face];

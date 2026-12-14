@@ -10,6 +10,7 @@
 #include "slic3r/GUI/AI/Model/BeautyDocument.hpp"
 #include "slic3r/GUI/AI/Model/BeautySurface.hpp"
 #include "slic3r/GUI/AI/Model/ModelArtifact.hpp"
+#include "slic3r/GUI/AI/Orca/External3mfFilamentDraft.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
@@ -1301,6 +1302,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     bool layout_changed = false;
     const auto state = post_generation_ui_state();
     const auto snapshot = workbench_snapshot();
+    refresh_external_3mf_filaments();
     refresh_workbench_filament_rows(snapshot);
     update_workbench_round_base_color(snapshot.printer_filaments);
     const auto appearance_state = workbench_original_appearance_state(state.status, m_preview_loading,
@@ -1445,8 +1447,10 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     set_workbench_enabled(m_workbench_download, download_available);
     set_workbench_tooltip(m_workbench_download, download_available ? _L("下载当前已保存的 GLB 模型") :
         _L("当前模型就绪且编辑已保存后可以下载。"));
+    const bool external_filaments = uses_external_3mf_filaments() && m_external_filaments &&
+        (m_external_filaments->configuration || !m_external_filaments->error.empty());
     for (wxWindow* color : m_workbench_project_colors->GetChildren())
-        set_workbench_enabled(color, snapshot.can_edit_project_colors);
+        set_workbench_enabled(color, snapshot.can_edit_project_colors && !external_filaments);
     if (m_workbench_apply_project_filaments) {
         const bool can_map = snapshot.can_apply_printer_filaments && !m_apply_filaments_saving;
         set_workbench_enabled(m_workbench_apply_project_filaments, can_map);
@@ -1465,12 +1469,12 @@ void ModelGenerationPanel::apply_workbench_snapshot()
         const bool capacity_blocked = !model_unavailable && suite_compatibility.needs_more_physical_nozzles;
         const auto card = m_model_preview
             ? m_model_preview->model_color_pack_for_filament_import() : std::nullopt;
-        const bool has_card = card && card->valid_for_workbench_import();
+        const bool has_card = external_filaments || (card && card->valid_for_workbench_import());
         const bool suite_allowed = !honor_suite || suite_compatibility.compatible;
         const bool apply_mix = m_model_preview && m_model_preview->honor_mix_pending();
         const bool mix_busy = m_model_preview && m_model_preview->honor_mix_busy();
         const bool exiting_trial = m_printer_filament_trial_active && !apply_mix;
-        const bool can_trial = !mix_busy && workbench_printer_trial_action_allowed(
+        const bool can_trial = !mix_busy && !m_external_filaments_busy && workbench_printer_trial_action_allowed(
             exiting_trial, m_apply_filaments_saving,
             snapshot.can_edit_project_colors, has_card) &&
             (exiting_trial || (suite_allowed && !capacity_blocked));
@@ -1490,7 +1494,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
         }
         set_workbench_tooltip(m_workbench_printer_filament_trial, exiting_trial
             ? _L("退出试色并恢复进入前的模型外观；已提交的耗材配置保留。")
-            : can_trial ? apply_mix
+            : can_trial ? external_filaments ? _L("应用当前 3MF 耗材草稿。") : apply_mix
                 ? _L("应用当前预览的叠色配方和模型颜色绑定。")
                 : honor_suite ? _L("按套装顺序绑定六个实体耗材槽。")
                 : _L("将模型配色直接生成实体耗材与叠色配方；成功后一次提交并进入试色。")
@@ -1516,7 +1520,8 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     set_workbench_tooltip(m_workbench_palette_details, original_appearance_available
         ? _L("查看和调整当前模型配色") : original_appearance_reason);
     m_model_preview->set_workbench_palette_editable(state.can_edit && m_finishing_candidate.empty());
-    const bool can_import = snapshot.can_import_for_slicing && is_nonempty_model(m_displayed_model_path);
+    const bool can_import = snapshot.can_import_for_slicing && is_nonempty_model(m_displayed_model_path) &&
+        !m_external_filaments_busy;
     if (auto* portrait = FindWindowByName("portrait_r6_entry", m_workbench_shell)) {
         set_workbench_enabled(portrait, snapshot.actions.can_edit && snapshot.portrait_available);
         layout_changed = set_workbench_label(portrait,
@@ -1538,7 +1543,8 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     const auto trial = m_model_preview->color_trial_state();
     const bool honor_suite_active = m_model_preview->active_honor_filament_suite() != nullptr;
     const size_t palette_count = m_model_preview->workbench_palette_color_count();
-    const wxString palette_status = !m_model_preview->honor_mix_notice().empty()
+    const auto external_status = external_3mf_filament_status();
+    const wxString palette_status = !external_status.empty() ? external_status : !m_model_preview->honor_mix_notice().empty()
         ? m_model_preview->honor_mix_notice() : m_model_preview->keeps_original_history_colors() && palette_count == 0 &&
         original_appearance_available ? _L("模型原色") : from_u8(workbench_palette_status_line(
         appearance_state, honor_suite_active,
@@ -1557,7 +1563,7 @@ void ModelGenerationPanel::apply_workbench_snapshot()
     layout_changed = set_wrapped_workbench_text(m_workbench_palette_status, palette_status,
         FromDIP(292), true) || layout_changed;
     const bool show_palette_status = appearance_state != WorkbenchOriginalAppearanceState::Available ||
-        honor_suite_active || palette_count == 0;
+        honor_suite_active || palette_count == 0 || !external_status.empty();
     layout_changed = set_workbench_shown(m_workbench_palette_status, show_palette_status && !palette_status.empty()) ||
         layout_changed;
     if (layout_changed) {

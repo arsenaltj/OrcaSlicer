@@ -306,6 +306,7 @@ TEST_CASE("Workbench 3MF geometry keeps plate membership and saved paint with or
     project.set_deserialize_strict({{"layer_height", "0.24"}, {"printer_settings_id", "External test printer"}});
     const std::vector<std::string> project_palette{"#EEEEEE", "#FF8800", "#FF8800"};
     project.set_key_value("filament_colour", new ConfigOptionStrings(project_palette));
+    project.set_key_value("filament_type", new ConfigOptionStrings({"PLA", "PETG", "TPU"}));
     PlateData plate_a, plate_b;
     plate_a.plate_index = 0;
     plate_b.plate_index = 1;
@@ -351,8 +352,28 @@ TEST_CASE("Workbench 3MF geometry keeps plate membership and saved paint with or
     const auto* read_palette = settings.option<ConfigOptionStrings>("filament_colour");
     REQUIRE(read_palette);
     CHECK(read_palette->values == project_palette);
+    const auto* read_materials = settings.option<ConfigOptionStrings>("filament_type");
+    REQUIRE(read_materials);
+    CHECK(read_materials->values == std::vector<std::string>{"PLA", "PETG", "TPU"});
     CHECK_FALSE(settings.has("layer_height"));
     CHECK_FALSE(settings.has("printer_settings_id"));
+    if (!desktop_project) {
+        const auto from_metadata = external_workbench_source_filaments(asset, folder.path(), {});
+        REQUIRE(from_metadata.size() == 2);
+        CHECK(from_metadata[0].slot == 0);
+        CHECK(from_metadata[1].slot == 1);
+        CHECK(from_metadata[1].material == "PETG");
+        auto legacy = asset;
+        legacy.erase("source_filaments");
+        const auto from_original = external_workbench_source_filaments(legacy, folder.path(), {});
+        REQUIRE(from_original.size() == 2);
+        CHECK(from_original[1].material == "PETG");
+        Model rebound(loaded);
+        REQUIRE(bind_external_3mf_colors(rebound, {{0, 4}, {1, 6}}, [] { return false; }));
+        CHECK(rebound.objects[0]->volumes[0]->mmu_segmentation_facets.has_facets(
+            *rebound.objects[0]->volumes[0], EnforcerBlockerType::Extruder7));
+        CHECK(rebound.objects[1]->volumes[0]->extruder_id() == 5);
+    }
     TriangleMesh first_plate, second_plate;
     ObjInfo colors;
     std::string error;

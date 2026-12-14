@@ -131,11 +131,11 @@ TEST_CASE("Honor mixing settles with its workbench import",
         accepted.push_back(accept);
     });
     CHECK(session.honor_mix() == mix);
-    CHECK(session.honor_mix_current());
+    CHECK(session.filaments_current());
     std::string error;
     if (completion == 0) {
         current = false;
-        CHECK_FALSE(session.honor_mix_current());
+        CHECK_FALSE(session.filaments_current());
         REQUIRE(session.cancel());
         REQUIRE_FALSE(session.advance(WorkbenchImportPhase::Committing));
     } else {
