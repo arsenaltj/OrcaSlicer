@@ -12,7 +12,7 @@ node mobile-slicing/build_android_arm64.cjs
 
 The script uses the Visual Studio bundled Ninja when `NINJA` is unset and the pinned NDK when `ANDROID_NDK` is unset. It configures with `-DANDROID_ABI=arm64-v8a`, `-DANDROID_PLATFORM=android-24`, and 16 KiB ELF page alignment linker flags. It builds the `OrcaSlicer::Core` static archive first; when coordinator `src/orca_mobile_slicing_sdk/c_api.cpp` and `engine.cpp` exist, the same entry also defines `orca_mobile_slicing_sdk`.
 
-Set `ORCA_SLICING_TBB_RUNTIME` to the explicit absolute, already qualified shared Model/Slicing `libtbb.so`; its bytes and same-source headers are verified against `src/orca_model_sdk/repair_core/approved_tbb.json`. It is copied unchanged, never stripped or replaced by a newly compiled same-name runtime. The allocator and all native Slicing implementation objects are built in this task's own build directory. `ORCA_SLICING_BUILD_DIR` and `ORCA_SLICING_EVIDENCE` select explicit build/evidence locations. `ORCA_SLICING_CONFIGURE_ARGS` may contain a JSON array of exact CMake arguments for pinned pure dependency source roots, real CGAL triangulation and the explicit Expat source root; it does not discover another build's objects.
+Set `ORCA_SLICING_TBB_RUNTIME` to the explicit absolute, already qualified shared Model/Slicing `libtbb.so`; its bytes and same-source headers are verified against `src/orca_model_sdk/repair_core/approved_tbb.json`. It is copied unchanged, never stripped or replaced by a newly compiled same-name runtime. The allocator and all native Slicing implementation objects are built in this task's own build directory. `ORCA_SLICING_BUILD_DIR` and `ORCA_SLICING_EVIDENCE` select explicit build/evidence locations. `ORCA_SLICING_CONFIGURE_ARGS` may contain a JSON array of exact CMake arguments for pinned pure dependency source roots, real CGAL triangulation and the explicit Expat source root; it does not discover another build's objects. Set `-DORCA_MOBILE_EXPAT_SOURCE=<extracted-expat-2.10.0>` from the verified archive in `deps/Expat/EXPAT.cmake`. Slicing builds and links the static parser with `EXPAT_DTD` and `EXPAT_GE` enabled.
 
 Fetched dependency URLs and SHA256 pins are in `CMakeLists.txt`. Local dependency sources are referenced from `deps_src`; no desktop superbuild is used.
 
@@ -89,32 +89,3 @@ The catalog was regenerated with the unchanged generator against the integrated 
 This PR combines business source `0a86364f85d807ee24250789b74440b22f74c1b5`, SDK tooling `7b03dbf3dc77636fcc67e7fce75623dde0792d01` and virtual-printer source `819e4e609c6f136f5458f7d6304a7d452874f44b` over remote integration `7c7298edc895b1655138f2736bff563d339221aa`. The SDK/shared C++ implementation is preserved from the business source; the older tooling branch contributes only its final tool changes. This source integration is not a newly built SDK/APK or a new device qualification. Previous source-specific artifacts retain their original identities. GLB/affected AI, 16KiB dynamic qualification, physical printing and remaining mobile routes remain open; stopped candidates are not an execution queue.
 
 `filamentVolumePerSlotMm3` retains native logical filament/material IDs as its keys. For Honor Forge physical tool readback, `GCodeProcessor` converts `Tn` through `filament_map` back to logical IDs before statistics. Consumers needing physical spool totals must join each key to `activeMaterialRoutes[].materialId` and then use its `physicalSlot`/`toolId`; key `0` can therefore describe physical T4 when `filament_map` is `5`. Do not debit physical slot 0 from the key alone. `singleMaterialFilamentIndex` is populated only by the explicit `singleMaterial` project command; one active material with `outputMode="native"` can leave it null. This clarification does not change the payload or reinterpret historical results.
-
-## iOS arm64 XCFramework
-
-On macOS with Xcode selected, CMake, Ninja and Python 3.10+, check out the same
-frozen commit used by the Android build. Resolve the external Core source inputs
-using `scripts/resolve_sdk_dependencies.py` as described in
-[SDK source delivery](../Docs/sdk-source-delivery.md). Use the CGAL 6.2.1
-archive and SHA-256 in `deps/CGAL/CGAL.cmake` and supply its verified include
-directory. The per-slice builds use the pinned FetchContent dependencies in
-`mobile-slicing/CMakeLists.txt`. Explicit offline source roots may be supplied
-with `--cmake-arg=-DFETCHCONTENT_SOURCE_DIR_<NAME>=<verified-path>`.
-
-```sh
-export ORCA_EXTERNAL_DEPS_ROOT=/external/cache/verified-core-root
-python3 mobile-slicing/build_ios_arm64.py \
-  --source-commit "$FROZEN_SOURCE_COMMIT" \
-  --cgal-include /external/deps/CGAL-6.2.1/include \
-  --output /external/evidence/slicing-ios
-```
-
-The entry builds the actual Slicing target for arm64 device and simulator with
-an iOS 15.0 deployment target, real CGAL triangulation and the existing default
-texture-import setting. Both slices record the Git revision and the SDK version
-from the public C header. The packaged XCFramework is checked for both platforms,
-C ABI exports, system dynamic dependencies, per-slice binary hashes and C link
-probes against the final framework slices. The output directory also holds build
-and probe evidence. Only the runtime XCFramework, required notices and approval
-receipts are intended for delivery. App execution and app signing occur in the
-consumer workflow.

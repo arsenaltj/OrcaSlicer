@@ -100,7 +100,7 @@
 #include "ExPolygon.hpp"
 
 // ModelIO support
-#if defined(__APPLE__) && !defined(ORCA_MOBILE_ANDROID)
+#ifdef __APPLE__
 #include "Format/ModelIO.hpp"
 #endif
 
@@ -532,7 +532,7 @@ Model Model::read_from_file(const std::string&                                  
         //FIXME options & LoadStrategy::CheckVersion ?
         //BBS: is_xxx is used for is_bbs_3mf when load 3mf
         result = load_bbs_3mf(input_file.c_str(), config, config_substitutions, &model, plate_data, project_presets, is_xxx, nullptr, file_version, proFn, options, project, plate_id);
-#if defined(__APPLE__) && !defined(ORCA_MOBILE_ANDROID)
+#ifdef __APPLE__
     else if (boost::algorithm::iends_with(input_file, ".usd") || boost::algorithm::iends_with(input_file, ".usda") ||
              boost::algorithm::iends_with(input_file, ".usdc") || boost::algorithm::iends_with(input_file, ".usdz") ||
              boost::algorithm::iends_with(input_file, ".abc") || boost::algorithm::iends_with(input_file, ".ply")) {
