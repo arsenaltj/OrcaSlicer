@@ -6,6 +6,17 @@ namespace Slic3r::GUI {
 
 enum class RedesignWorkspacePage { Assets, Image, Model, Slice, Print, Account, Count };
 enum class RedesignModelView { Workbench, Slicing, Preview };
+enum class RedesignNavigationIntent { Programmatic, Sidebar };
+enum class SlicePreviewNavigation { UseNormalRouting, KeepWaiting, CancelWait };
+
+inline SlicePreviewNavigation slice_preview_navigation(RedesignNavigationIntent intent,
+    RedesignWorkspacePage target, bool preview_wait_active)
+{
+    if (intent != RedesignNavigationIntent::Sidebar || !preview_wait_active)
+        return SlicePreviewNavigation::UseNormalRouting;
+    return target == RedesignWorkspacePage::Slice ? SlicePreviewNavigation::KeepWaiting
+                                                : SlicePreviewNavigation::CancelWait;
+}
 
 inline bool creation_history_sidebar_active(RedesignWorkspacePage page, bool smart_creation, bool advanced)
 {

@@ -19,7 +19,18 @@
     "workspace_slice.export_two_plates": "分别完成两盘预览，经「导出文件 → 导出当前盘 G-code…」逐盘保存并核对对话框盘号。",
     "workspace_slice.invalidate_and_recover": "修改第 2 盘摆放，切回仍有效的第 1 盘，最后重切第 2 盘。",
     "workspace_slice.export_retry": "先用 Esc 取消导出菜单，再取消 G-code 保存对话框。向受控只读目标保存，随后换可写目录重试。",
-    "workspace_slice.check_print_export": "切片完成后从「去打印」进入打印确认，选择「导出到电脑」后返回切片。"
+    "workspace_slice.check_print_export": "切片完成后从「去打印」进入打印确认，选择「导出到电脑」后返回切片。",
+    "workspace_preview.first_workbench": "干净配置冷启。首页可操作后等待页面空闲预排版，再首次点击「工作台」。有一条本地历史的配置另跑一次。",
+    "workspace_preview.first_slice": "冷启空工程，直接点击「切片」，默认智能模式。另跑样本 A 经工作台「去切片」进入智能模式。",
+    "workspace_preview.switch_modes": "样本 A 在智能→原生→智能间切换，再经工作台往返切片。改变窗口大小后再操作一次。",
+    "workspace_preview.leave_preview": "样本 A 得到有效 G-code，切到工作台并最大化，再进切片。日志报 staged 后、首帧前点「AI 创作」。再用「工作台」作为目标重跑。",
+    "workspace_preview.return_preview": "在 HF107-04 离页后从侧栏返回切片，分别在相同尺寸和改变尺寸后验证。",
+    "workspace_preview.reject_stale_preview": "样本 B 成功切片后切换到空盘或未切盘。另跑一次修改当前盘摆放使原结果失效。离页再返回。",
+    "workspace_preview.restore_window": "切片预览可见时最小化，从 Windows 任务栏图标恢复。对工作台有模型的状态重跑。",
+    "workspace_preview.print_and_import_roundtrip": "在匹配的有效预览点击「去打印」，确认页返回切片。另执行工作台导入或历史恢复一次。",
+    "workspace_preview.last_sidebar_request": "在 staged 后再次点「切片」。另跑快速点两个不同侧栏目标，观察旧首帧或旧超时回调晚到。",
+    "workspace_preview.restore_waiting_preview": "预览等待中最小化。观察超过 15 秒后从任务栏恢复。同一设备做普通窗口、最大化和可取得的异 DPI 屏幕组合。",
+    "workspace_preview.restore_timeout": "受控的恢复环境持续缺少布局、控件或当前 GL 帧。记录从恢复遮罩开始的时间和日志。"
   },
   "assertions": {
     "creation.smart_input_ready": "智能模式为当前页，描述输入和模式切换可用。",
@@ -42,6 +53,17 @@
     "workspace_slice.exported_current_plate": "文件各自匹配所选盘的刀路和层数。",
     "workspace_slice.export_recovers": "失效结果的 G-code 项置灰，3MF 仍按整份工程判断。切回有效盘或重切后 G-code 项恢复。",
     "workspace_slice.export_retry_ready": "取消不创建文件，失败有反馈，重试后生成文件且留在当前预览。",
-    "workspace_slice.print_export_return": "输出对应盘文件，回到相同的有效预览。"
+    "workspace_slice.print_export_return": "输出对应盘文件，回到相同的有效预览。",
+    "workspace_preview.first_workbench_ready": "首次点击即可显示工作台参数、视口及历史容器，空历史显示可操作的空状态。历史配置的记录可见、可选。截图附首路由提交日志。",
+    "workspace_preview.first_slice_ready": "右侧实际画布与宿主的客户端范围对应。打印板、坐标轴和工具栏按宿主尺寸定位。有模型时可旋转，空盘时切片按钮按规则禁用。",
+    "workspace_preview.switch_modes_ready": "每一步画布范围正确。对应参数面板可用，回到原位置后保持正确焦点。样本、打印盘及切片模式符合进入路径。",
+    "workspace_preview.leave_preview_ready": "日志证明点击发生于等待期。目标路由由该点击提交，次序独立于旧 token 取得首帧。遮罩撤除，选中指示正确，切片任务启动计数在离页动作前后相同。",
+    "workspace_preview.return_preview_ready": "同一 plate_id/result_id 的刀路、层数和当前盘统计一致。尺寸变化时，新 token 用对应画布的新帧完成。离页至返回的切片任务启动增量为 0。打印和当前盘 G-code 导出资格恢复。",
+    "workspace_preview.reject_stale_preview_ready": "当前盘进入切片准备视图，预览、打印及 G-code 导出资格与该盘结果一致。回到仍有效的另一盘时可校验该盘身份及刀路。",
+    "workspace_preview.restore_window_ready": "两处都看到模型或刀路和可操作控件。恢复日志中当代帧和撤罩顺序正确，切片预览保留相同盘及结果身份。",
+    "workspace_preview.print_and_import_roundtrip_ready": "打印确认往返后返回同一有效预览。导入或历史打开达到既有有效首帧和项目提交条件。使用本地副本验证页面及文件资格。",
+    "workspace_preview.last_sidebar_request_ready": "相同页点击延续同一次等待。不同页连续点击后最终页匹配最后一次有效选择。旧 token 对最终页、遮罩和提示的影响次数为 0。",
+    "workspace_preview.restore_waiting_preview_ready": "最小化不计入 15 秒可见等待预算。恢复后以当前尺寸及 DPI 的帧结束展示等待，或运行当前剩余预算的超时和重试。滚动、遮罩边界、焦点均可操作。",
+    "workspace_preview.restore_timeout_ready": "主窗可处理消息时按三秒规则出现 cover-timeout 并撤罩，常规恢复能继续操作。缺少可控条件时保留阻塞原因及同构逻辑测试证据。"
   }
 }

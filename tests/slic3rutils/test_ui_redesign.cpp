@@ -1105,6 +1105,62 @@ TEST_CASE("A page transition dispatches only the last queued route after it sett
     CHECK_FALSE(coordinator.take_queued_navigation());
 }
 
+TEST_CASE("Sidebar navigation cancels only a pending preview for a different page",
+          "[UiRedesign][WorkbenchNavigation][PreviewPresentation]")
+{
+    using Page = RedesignWorkspacePage;
+    using Intent = RedesignNavigationIntent;
+    using Action = SlicePreviewNavigation;
+    CHECK(slice_preview_navigation(Intent::Sidebar, Page::Slice, true) == Action::KeepWaiting);
+    for (const auto page : {Page::Assets, Page::Image, Page::Model, Page::Print, Page::Account}) {
+        CAPTURE(static_cast<int>(page));
+        CHECK(slice_preview_navigation(Intent::Sidebar, page, true) == Action::CancelWait);
+        CHECK(slice_preview_navigation(Intent::Sidebar, page, false) == Action::UseNormalRouting);
+        CHECK(slice_preview_navigation(Intent::Programmatic, page, true) == Action::UseNormalRouting);
+    }
+}
+
+TEST_CASE("Leaving a pending preview preserves the result for a new preview session",
+          "[UiRedesign][WorkbenchNavigation][PreviewPresentation]")
+{
+    using Page = RedesignWorkspacePage;
+    using View = RedesignModelView;
+    using Status = RedesignPreviewFrameGate::Status;
+    const SlicePreviewIdentity result {7, 42};
+    const auto now = RedesignPreviewFrameGate::Clock::now();
+    RedesignPageCoordinator coordinator;
+    RedesignPreviewFrameGate gate;
+    auto& transition = coordinator.transition();
+    const RedesignPageRoute workbench {int(Page::Model), int(View::Workbench)};
+    const RedesignPageRoute preview {int(Page::Slice), int(View::Preview)};
+    const auto abandoned = transition.begin(workbench, preview);
+    REQUIRE(abandoned);
+    coordinator.select_route(Page::Slice, View::Preview);
+    gate.begin(*abandoned, result, now);
+    coordinator.queue_navigation(Page::Print, View::Workbench);
+
+    REQUIRE(slice_preview_navigation(RedesignNavigationIntent::Sidebar, Page::Model,
+                                    transition.current(*abandoned)) == SlicePreviewNavigation::CancelWait);
+    coordinator.clear_queued_navigation();
+    REQUIRE(transition.rollback(*abandoned));
+    gate.finish();
+    coordinator.select_route(Page::Model);
+    CHECK_FALSE(coordinator.take_queued_navigation());
+    CHECK_FALSE(transition.mark_ready(*abandoned));
+    CHECK(gate.observe(*abandoned, result.result_id, true, true, 900, 600, 23,
+                       now + std::chrono::seconds(15)) == Status::Stale);
+
+    CHECK(retained_slice_view(coordinator.slice_view(), false) == View::Slicing);
+    REQUIRE(retained_slice_view(coordinator.slice_view(), true) == View::Preview);
+    const auto resumed = transition.begin(workbench, preview);
+    REQUIRE(resumed);
+    gate.begin(*resumed, result, now);
+    CHECK(gate.result() == result);
+    CHECK(gate.observe(*abandoned, result.result_id, true, true, 900, 600, 24, now) == Status::Stale);
+    CHECK(gate.observe(*resumed, result.result_id, true, true, 1200, 700, 24, now) == Status::Waiting);
+    CHECK(gate.observe(*resumed, result.result_id, true, true, 1200, 700, 25, now) == Status::Ready);
+}
+
 TEST_CASE("Print preparation requires a valid result and returns to the matching slicing stage",
           "[UiRedesign][WorkbenchNavigation]")
 {

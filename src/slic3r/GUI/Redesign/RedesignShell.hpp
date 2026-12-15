@@ -108,6 +108,7 @@ class RedesignShell final : public wxPanel
 {
 public:
     using Page = RedesignWorkspacePage;
+    using NavigationIntent = RedesignNavigationIntent;
 
     explicit RedesignShell(wxWindow* parent, ModelGenerationFeatureHost* model_generation_host = nullptr,
                            Plater* plater = nullptr, AITextFeatureHost* text_feature_host = nullptr);
@@ -231,7 +232,7 @@ private:
     void update_history_loading(ModelHistoryOpenEvent::Stage stage);
     void layout_history_loading();
     void finish_history_loading();
-    bool show_model_view(ModelView view, bool fade = false);
+    bool show_model_view(ModelView view, bool fade = false, NavigationIntent intent = NavigationIntent::Programmatic);
     void apply_workbench_state(const PostGenerationWorkbenchState& state);
     void apply_slicing_state(const SmartSlicingWorkbenchState& state);
     bool can_select_workbench_plate(const SmartSlicingWorkbenchState& state) const;
@@ -268,14 +269,15 @@ private:
     void open_print_preparation();
     bool update_print_preview(bool active, bool layers, bool support);
     void return_to_slice_preview();
-    bool navigate_to_workbench(bool fade = false);
-    bool navigate_to_slice(bool fade = false);
+    bool navigate_to_workbench(bool fade = false, NavigationIntent intent = NavigationIntent::Programmatic);
+    bool navigate_to_slice(bool fade = false, NavigationIntent intent = NavigationIntent::Programmatic);
     void refresh_navigation();
     void refresh_account_navigation_icon();
     bool prepare_preview_transition();
     void check_preview_first_frame(RedesignPageTransition::Token token);
     void finish_preview_transition(RedesignPageTransition::Token token, bool ready);
     void layout_preview_transition_cover();
+    bool handle_preview_sidebar_navigation(Page target, NavigationIntent intent);
     void cancel_preview_presentation();
     bool can_save_print_project() const;
     void refresh_project_save_actions();
@@ -290,7 +292,8 @@ private:
     void mount_custom_process(bool visible);
     bool slicing_mode_switch_allowed() const;
     bool block_workbench_navigation(bool leaves_workbench = true, std::function<void()> resume = {});
-    bool navigate_to_impl(Page page, bool allow_locked_image_view, bool fade = false);
+    bool navigate_to_impl(Page page, bool allow_locked_image_view, bool fade = false,
+        NavigationIntent intent = NavigationIntent::Programmatic);
     wxWindow* page_route_root(Page page, ModelView view) const;
     wxWindow* active_page_focus_root() const;
     void add_workspace_page(wxWindow* root, Page page);

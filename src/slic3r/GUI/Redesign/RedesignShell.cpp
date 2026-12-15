@@ -2065,13 +2065,13 @@ void RedesignShell::build_image_workspace()
             cancel_page_fade();
             item->show_press_feedback(page);
             if (page == Page::Image)
-                navigate_to_impl(page, true, true);
+                navigate_to_impl(page, true, true, NavigationIntent::Sidebar);
             else if (page == Page::Model)
-                navigate_to_workbench(true);
+                navigate_to_workbench(true, NavigationIntent::Sidebar);
             else if (page == Page::Slice)
-                navigate_to_slice(true);
+                navigate_to_slice(true, NavigationIntent::Sidebar);
             else
-                navigate_to_impl(page, false, true);
+                navigate_to_impl(page, false, true, NavigationIntent::Sidebar);
         });
     }
     const auto position_indicator = [this] {
@@ -2115,12 +2115,14 @@ void RedesignShell::build_image_workspace()
     m_account_nav->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent& event) {
         if (m_account_nav->IsEnabled() && event.GetModifiers() == wxMOD_NONE &&
             (event.GetKeyCode() == WXK_RETURN || event.GetKeyCode() == WXK_NUMPAD_ENTER)) {
-            navigate_to(Page::Account);
+            navigate_to_impl(Page::Account, false, false, NavigationIntent::Sidebar);
             return;
         }
         event.Skip();
     });
-    m_account_nav->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { navigate_to(Page::Account); });
+    m_account_nav->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        navigate_to_impl(Page::Account, false, false, NavigationIntent::Sidebar);
+    });
     navigation_sizer->Add(m_account_nav, 0, wxALIGN_CENTER | wxBOTTOM, FromDIP(24));
 
     constexpr std::array<const char*, 3> footer_icons = {
@@ -4250,7 +4252,7 @@ void RedesignShell::trace_page_transition(RedesignPageTransition::Token token, c
         route, m_page_transition_requested)(stage);
 }
 
-bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view, bool fade)
+bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view, bool fade, NavigationIntent intent)
 {
     const auto requested = std::chrono::steady_clock::now();
     if (m_presentation_stopping) return false;
@@ -4258,9 +4260,10 @@ bool RedesignShell::navigate_to_impl(Page page, bool allow_locked_image_view, bo
     const bool keeps_presented_workbench = page == Page::Model &&
         m_page_coordinator.page() == Page::Model && m_page_coordinator.view() == ModelView::Workbench;
     wxWeakRef<RedesignShell> weak(this);
-    if (block_workbench_navigation(!keeps_presented_workbench, [weak, page, allow_locked_image_view, fade] {
-            if (weak) weak->navigate_to_impl(page, allow_locked_image_view, fade);
+    if (block_workbench_navigation(!keeps_presented_workbench, [weak, page, allow_locked_image_view, fade, intent] {
+            if (weak) weak->navigate_to_impl(page, allow_locked_image_view, fade, intent);
         })) return false;
+    if (handle_preview_sidebar_navigation(page, intent)) return true;
     release_navigation_waits();
     if (m_page_coordinator.transition().active()) {
         m_page_coordinator.queue_navigation(page, ModelView::Workbench, fade);

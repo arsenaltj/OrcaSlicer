@@ -14,5 +14,9 @@
   "workspace-tabs-two-plate-v1": {
     "kind": "local-project",
     "description": "两盘刀路或高度可明显区分的 3MF 和一份保留空盘的项目副本。记录样本哈希、盘位、摆放、耗材颜色及预期层数。"
+  },
+  "workspace-preview-box-v1": {
+    "kind": "local-project",
+    "description": "使用 tests/data/test_stl/ASCII/20mmbox-LF.stl 副本与独立测试配置。走工作台交接，生成可重复检查的单盘 20 mm 方块刀路。"
   }
 }
