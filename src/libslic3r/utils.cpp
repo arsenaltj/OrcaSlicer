@@ -76,7 +76,10 @@
 #include "libslic3r_version.h"
 
 #ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
 #include "MacUtils.hpp"
+#endif
 #endif
 
 #ifdef WIN32
@@ -94,7 +97,11 @@
 	#endif
 	#ifdef __APPLE__
 		#include <mach/mach.h>
-		#include <libproc.h>
+		#if TARGET_OS_OSX
+			#include <libproc.h>
+		#else
+			#include <mach-o/dyld.h>
+		#endif
 	#endif
 	#ifdef __linux__
 		#include <sys/stat.h>
@@ -635,7 +642,7 @@ bool save_diagnostic_log_root(const boost::filesystem::path& parent)
 
 void set_log_path_and_level(const std::string& file, unsigned int level)
 {
-#ifdef __APPLE__
+#if defined(__APPLE__) && TARGET_OS_OSX
 	//currently on old macos, the boost::log::add_file_log will crash
 	//TODO: need to be fixed
 	if (!is_macos_support_boost_add_file_log()) {
@@ -1784,10 +1791,17 @@ std::string get_process_name(int pid)
 		p = q;
 	return decode_path(p);
 #elif defined __APPLE__
+#if TARGET_OS_OSX
 	char pathbuf[PROC_PIDPATHINFO_MAXSIZE] = { 0 };
 	if (pid == 0) pid = ::getpid();
 	int ret = proc_pidpath(pid, pathbuf, sizeof(pathbuf));
 	if (ret <= 0) return {};
+#else
+	if (pid != 0 && pid != ::getpid()) return {};
+	char pathbuf[PATH_MAX] = { 0 };
+	uint32_t length = sizeof(pathbuf);
+	if (_NSGetExecutablePath(pathbuf, &length) != 0) return {};
+#endif
 	char* p = pathbuf;
 	while (auto q = strchr(p + 1, '/')) p = q;
 	return p;

@@ -87,6 +87,12 @@ def main():
     print('Evidence: '+str(args.output.resolve()),flush=True)
     dll_directory=os.add_dll_directory(str(args.library.resolve().parent)) if os.name=='nt' else None
     lib=C.CDLL(str(args.library.resolve()));cb_type=C.CFUNCTYPE(None,C.c_char_p,C.c_void_p)
+    lib.orca_mobile_slicing_version.restype=C.c_char_p
+    lib.orca_mobile_slicing_capabilities.restype=C.c_char_p
+    version=lib.orca_mobile_slicing_version().decode()
+    capabilities=json.loads(lib.orca_mobile_slicing_capabilities())
+    assert version=='orca-mobile-slicing-sdk/1.0.1' and capabilities['engineVersion']==version
+    assert capabilities['abiVersion']=='1.0' and capabilities['schemaVersion']==2
     lib.orca_mobile_slicing_create.argtypes=[C.c_char_p];lib.orca_mobile_slicing_create.restype=C.c_void_p
     lib.orca_mobile_slicing_execute.argtypes=[C.c_void_p,C.c_char_p,cb_type,C.c_void_p,C.POINTER(C.c_void_p)];lib.orca_mobile_slicing_execute.restype=C.c_int
     lib.orca_mobile_slicing_free_string.argtypes=[C.c_void_p];lib.orca_mobile_slicing_destroy.argtypes=[C.c_void_p]
@@ -128,6 +134,8 @@ def main():
             row=execute(name,path);expected_v,expected_f=expected_scene(path)
             if row['status']!=0 or not row['result'].get('ok'):
                 row['geometryPass']=False;failures.append(name);save();continue
+            assert row['result']['engineVersion']==version
+            assert row['result']['result']['project']['engineVersion']==version
             scene_path=next(args.output.joinpath(name).rglob('*.scene'));actual=scene(scene_path)
             vertex_ok=len(actual['vertices'])==len(expected_v) and all(abs(a-b)<=1e-5 for v,w in zip(actual['vertices'],expected_v) for a,b in zip(v,w))
             face_ok=actual['faces']==expected_f
@@ -140,6 +148,9 @@ def main():
                 for op in ('recommend','validate','slice'):
                     row=execute(original[:-4]+'-'+op,args.fixtures/original,op)
                     ok=row['status']==0 and row['result'].get('ok')
+                    if op=='slice' and ok:
+                        payload=row['result']['result']
+                        assert row['result']['engineVersion']==payload['engineVersion']==payload['project']['engineVersion']==version
                     if op=='recommend' and ok:
                         plans=row['result']['result']['smartSliceAnalysis']['plans'];ok=len(plans)==3 and all(not p['patch']['enable_support'] for p in plans)
                     row['operationPass']=ok;save()

@@ -1,5 +1,8 @@
 #pragma once
 #include <stdint.h>
+
+#define ORCA_MOBILE_SLICING_SDK_VERSION "1.0.1"
+#define ORCA_MOBILE_SLICING_ENGINE_VERSION "orca-mobile-slicing-sdk/" ORCA_MOBILE_SLICING_SDK_VERSION
 #if defined(_WIN32) && defined(ORCA_SLICING_BUILD)
 #define ORCA_MOBILE_SLICING_API __declspec(dllexport)
 #elif defined(_WIN32)
