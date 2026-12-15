@@ -36,6 +36,8 @@
 
 **计划变更**　登记 1.0.0.7 合入来源和验证入口。
 
+**安装版回归**　已复现工作台首次空白和智能切片画布未铺满，定位到 `d1f92ade23` 经 PR #120 合入。两处布局与预览主动离页已修复。Windows Release 与 29 项定向 CTest 通过，内部候选已构建。实窗已覆盖首次显示、有效预览往返及常规窗口激活恢复。待补安装后剩余场景。[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#honor-forge-107-layout-regression-20261214)
+
 ---
 
 # Honor Forge 诊断日志目录与写入保护

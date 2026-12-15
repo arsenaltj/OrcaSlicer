@@ -1188,13 +1188,13 @@ bool RedesignShell::open_model_workbench()
     return show_model_view(ModelView::Workbench);
 }
 
-bool RedesignShell::navigate_to_slice(bool fade)
+bool RedesignShell::navigate_to_slice(bool fade, NavigationIntent intent)
 {
     if (!owns_model_workflow()) return false;
     auto retained = m_page_coordinator.slice_view();
     if (native_workspace_visible() && m_plater->is_preview_shown())
         retained = ModelView::Preview;
-    return show_model_view(retained_slice_view(retained, current_preview_result(m_plater).has_value()), fade);
+    return show_model_view(retained_slice_view(retained, current_preview_result(m_plater).has_value()), fade, intent);
 }
 
 bool RedesignShell::block_workbench_navigation(bool leaves_workbench, std::function<void()> resume)
@@ -1208,24 +1208,25 @@ bool RedesignShell::block_workbench_navigation(bool leaves_workbench, std::funct
     return true;
 }
 
-bool RedesignShell::navigate_to_workbench(bool fade)
+bool RedesignShell::navigate_to_workbench(bool fade, NavigationIntent intent)
 {
     const bool from_slice = owns_model_workflow() && m_page_coordinator.page() == Page::Slice;
-    if (!show_model_view(ModelView::Workbench, fade)) return false;
+    if (!show_model_view(ModelView::Workbench, fade, intent)) return false;
     if (from_slice) m_model_generation_host->request_return_overview();
     return true;
 }
 
-bool RedesignShell::show_model_view(ModelView view, bool fade)
+bool RedesignShell::show_model_view(ModelView view, bool fade, NavigationIntent intent)
 {
     const auto requested = std::chrono::steady_clock::now();
     DiagnosticStageTimer timing("ORCASLICER_UI_LATENCY_TRACE", "SlicePreviewRoute");
     if (m_presentation_stopping || !owns_model_workflow()) return false;
     const Page target_page = view == ModelView::Workbench ? Page::Model : Page::Slice;
     wxWeakRef<RedesignShell> weak(this);
-    if (block_workbench_navigation(target_page != Page::Model, [weak, view, fade] {
-            if (weak) weak->show_model_view(view, fade);
+    if (block_workbench_navigation(target_page != Page::Model, [weak, view, fade, intent] {
+            if (weak) weak->show_model_view(view, fade, intent);
         })) return false;
+    if (handle_preview_sidebar_navigation(target_page, intent)) return true;
     release_navigation_waits();
     if (m_page_coordinator.transition().active()) {
         m_page_coordinator.queue_navigation(target_page, view, fade);
@@ -1272,7 +1273,11 @@ bool RedesignShell::show_model_view(ModelView view, bool fade)
     if (target_page == Page::Slice && m_print_page) m_print_page->set_active(false);
     const bool layout_prepared = prepare_workspace_page(target_page, view);
     trace_page_transition(*transition, layout_prepared ? "layout-prepared" : "layout-reused");
-    const bool wait_for_preview = view == ModelView::Preview && !preview_reusable();
+    const bool reuse_preview = view == ModelView::Preview && preview_reusable();
+    // The toolpaths can be reused after hiding Plater, but the back buffer
+    // must be presented again when the native canvas becomes visible.
+    const bool wait_for_preview = view == ModelView::Preview &&
+        (!reuse_preview || !m_plater->get_preview_canvas3D()->get_wxglcanvas()->IsShownOnScreen());
     if (wait_for_preview) {
         m_preview_transition = *transition;
         if (!prepare_preview_transition()) {
@@ -1280,7 +1285,7 @@ bool RedesignShell::show_model_view(ModelView view, bool fade)
             end_page_transition(*transition, false);
             return false;
         }
-        m_preview_auto_fit.request();
+        if (!reuse_preview) m_preview_auto_fit.request();
     }
     if (!matching_panel()) {
         m_plater->select_view_3D(view == ModelView::Preview ? "Preview" : "3D");
@@ -1296,10 +1301,13 @@ bool RedesignShell::show_model_view(ModelView view, bool fade)
     m_page_coordinator.select_route(target_page, view);
     m_active_tab_id = view == ModelView::Preview ? TAB_ID_PREVIEW :
         view == ModelView::Slicing ? TAB_ID_PREPARE : TAB_ID_GENERATE_3D;
+    const bool revealing_workbench = view == ModelView::Workbench && !target->IsShown();
     show_workspace_page(source, target);
     refresh_navigation();
     if (view == ModelView::Workbench) {
         m_model_generation_host->present_existing_workbench();
+        // The mounted workbench was hidden when the outer page was prewarmed.
+        if (revealing_workbench) m_workbench_page->Layout();
         m_workflow_layout_pending = true;
     } else {
         m_workflow_layout_pending = false;
@@ -1363,6 +1371,20 @@ bool RedesignShell::prepare_preview_transition()
     BOOST_LOG_TRIVIAL(info) << "[RedesignPreview] staged token=" << *m_preview_transition
         << " result=" << result->result_id;
     return true;
+}
+
+bool RedesignShell::handle_preview_sidebar_navigation(Page target, NavigationIntent intent)
+{
+    const bool preview_wait_active = m_preview_transition && m_page_coordinator.transition().current(*m_preview_transition);
+    const auto action = slice_preview_navigation(intent, target, preview_wait_active);
+    if (action == SlicePreviewNavigation::UseNormalRouting) return false;
+
+    // This sidebar input supersedes requests queued behind the current preview.
+    m_page_coordinator.clear_queued_navigation();
+    if (action == SlicePreviewNavigation::KeepWaiting) return true;
+    trace_page_transition(*m_preview_transition, "preview-cancelled-by-navigation");
+    cancel_preview_presentation();
+    return false;
 }
 
 void RedesignShell::cancel_preview_presentation()
@@ -1574,7 +1596,9 @@ void RedesignShell::refresh_workflow_layout(bool relayout)
     m_slicing_page->Show(slicing);
     // Keep the native empty plate drawable during OpenGL startup. The shell
     // can reveal Workbench for a file only after Orca finishes that warmup.
-    if (m_plater->IsShown() != (slicing || render_print)) m_plater->Show(slicing || render_print);
+    const bool show_plater = slicing || render_print;
+    const bool revealing_slice_plater = slicing && !m_plater->IsShown();
+    if (m_plater->IsShown() != show_plater) m_plater->Show(show_plater);
     m_slicing_settings->Show();
     m_plater->get_current_canvas3D()->enable_render(slicing || render_print);
     if (slicing || render_print) m_plater->get_current_canvas3D()->set_as_dirty();
@@ -1617,17 +1641,15 @@ void RedesignShell::refresh_workflow_layout(bool relayout)
         static_cast<WorkbenchButton*>(m_native_preview)->SetTextColor(StateColor(m_page_coordinator.view() == ModelView::Preview
             ? RedesignTheme::accent_colour() : RedesignTheme::primary_text_colour()));
     }
-    layout_slicing_overlays();
-    // Plater is reparented through two nested panels. Lay out each host when
-    // the slicing page changes visibility so its canvas receives the new size.
-    if (relayout) {
-        m_content_host->Layout();
-        if (slicing) {
-            m_slicing_page->Layout();
-            m_native_plater_host->Layout();
-            m_plater->Layout();
-        }
+    if (relayout) m_content_host->Layout();
+    // A prewarmed page can have the final outer bounds while Plater still has
+    // its hidden size. Lay out the native subtree once after revealing it.
+    if (slicing && (relayout || revealing_slice_plater)) {
+        m_slicing_page->Layout();
+        m_native_plater_host->Layout();
+        m_plater->Layout();
     }
+    layout_slicing_overlays();
     const bool slicing_model_visible = slicing && m_page_coordinator.view() == ModelView::Slicing &&
         !m_plater->model().objects.empty();
     auto* slicing_canvas = m_plater->get_view3D_canvas3D();
