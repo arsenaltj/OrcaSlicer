@@ -1,4 +1,5 @@
 #include "engine.hpp"
+#include "include/orca/mobile/slicing_sdk_c.h"
 #include "project_support.hpp"
 #include "geometry_tools_support.hpp"
 #include "recommendation_support.hpp"
@@ -203,7 +204,7 @@ Json scene_and_snapshot(LoadedProject& project,const stdfs::path& prefix)
     description["snapshotPath"]=snapshot.u8string();
     description["sceneMetadataPath"]=snapshot.u8string();
     description["sourceCommit"]=ORCA_MOBILE_SLICING_SOURCE_COMMIT;
-    description["engineVersion"]="orca-mobile-slicing-sdk/1.0.0";
+    description["engineVersion"]=ORCA_MOBILE_SLICING_ENGINE_VERSION;
     write_json(snapshot,description);
     return description;
 }
@@ -505,7 +506,7 @@ Json slice_one(LoadedProject& project,const Json& request,const EventSink& sink,
         {"outputMode",project.metadata.value("outputMode",Json("native"))},
         {"singleMaterialFilamentIndex",project.metadata.value("singleMaterialFilamentIndex",Json())},
         {"sourceColorCount",description["model"]["colors"].size()},
-        {"engineVersion","orca-mobile-slicing-sdk/1.0.0"},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
+        {"engineVersion",ORCA_MOBILE_SLICING_ENGINE_VERSION},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
         {"algorithmVersion",SMART_SLICE_ALGORITHM_VERSION},
         {"profileHash",request.value("smartSliceContext",Json::object()).value("profileHash",std::string())},
         {"capabilityHash",request.value("smartSliceContext",Json::object()).value("capabilityHash",std::string())},

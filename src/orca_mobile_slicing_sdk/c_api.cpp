@@ -24,11 +24,11 @@ char* copy(const std::string& text){auto* p=static_cast<char*>(std::malloc(text.
 int failure(int code,const char* name,const std::string& message,char** result){if(result)*result=copy(orca::mobile::slicing::Json{{"schemaVersion",2},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},{"ok",false},{"error",{{"code",name},{"message",message}}}}.dump());return code;}
 }
 extern "C" {
-const char* orca_mobile_slicing_version(){return "orca-mobile-slicing-sdk/1.0.0";}
+const char* orca_mobile_slicing_version(){return ORCA_MOBILE_SLICING_ENGINE_VERSION;}
 const char* orca_mobile_slicing_capabilities(){
  static const std::string value=[] {
  auto metadata=orca::mobile::slicing::Json{{"available",true},{"schemaVersion",2},{"abiVersion","1.0"},
-  {"engineVersion","orca-mobile-slicing-sdk/1.0.0"},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
+  {"engineVersion",ORCA_MOBILE_SLICING_ENGINE_VERSION},{"sourceCommit",ORCA_MOBILE_SLICING_SOURCE_COMMIT},
   {"sourceIdentityRequiresManifest",true},{"formats",{"stl","obj","3mf"}},{"qualities",{"standard","fine","fast","smart"}},
   {"nativeSlicing",true},{"nativeRecommendation",true},{"nativeProjectExport",true},{"nativeColorDocumentExport",true},
   {"nativeColorManufacturingConfig",true},{"printColorBridgeVersion",1},
