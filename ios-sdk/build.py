@@ -95,9 +95,21 @@ def dependency(cache, name, url, digest, archive_dirs):
             with tarfile.open(archive) as package:
                 for member in package.getmembers():
                     safe_name(member.name)
-                    if not member.isfile() and not member.isdir():
+                    if member.issym():
+                        safe_name(member.linkname)
+                    elif not member.isfile() and not member.isdir():
                         raise ValueError('Dependency archive contains a nonregular member')
                 package.extractall(stage, filter='data')
+                # A pinned NLopt documentation image is a relative symlink.
+                # Materialize contained regular files so receipts remain link-free.
+                for link in stage.rglob('*'):
+                    if link.is_symlink():
+                        resolved = link.resolve(strict=True)
+                        if not resolved.is_relative_to(stage.resolve()) or not resolved.is_file():
+                            raise ValueError('Dependency link escapes its source tree')
+                        content = resolved.read_bytes()
+                        link.unlink()
+                        link.write_bytes(content)
         children = list(stage.iterdir())
         if len(children) != 1 or not children[0].is_dir():
             raise ValueError('Unexpected dependency archive root')
