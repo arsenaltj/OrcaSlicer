@@ -186,6 +186,7 @@ def main():
             '-DCMAKE_SYSTEM_NAME=iOS', '-DCMAKE_OSX_ARCHITECTURES=arm64', '-DCMAKE_OSX_SYSROOT=' + platform,
             '-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0', '-DCMAKE_BUILD_TYPE=Release',
             '-DCMAKE_CXX_FLAGS=-Wno-missing-template-arg-list-after-template-kw',
+            '-DOPENCV_DOWNLOAD_PATH=' + str(build / 'opencv-downloads'),
             '-DPython3_EXECUTABLE=' + sys.executable, '-DORCA_EXTERNAL_DEPS_ROOT=' + external,
             '-DORCA_MODEL_DEPENDENCY_ROOT=' + str(model_root), '-DORCA_MOBILE_CGAL_INCLUDE=' + str(sources['cgal'] / 'include'),
             '-DORCA_MOBILE_EXPAT_SOURCE=' + str(sources['expat']), '-DORCA_MODEL_SOURCE_COMMIT=' + commit,
@@ -195,6 +196,13 @@ def main():
         subprocess.run(['cmake', '--build', str(build), '--target', 'orca_model_sdk', 'orca_mobile_slicing_sdk', '--parallel', str(args.jobs)], check=True)
         products[platform] = {name: dict(path=str(path), rawSha256=sha(path)) for name, path in {
             'model': build / 'model/liborca_model_sdk_c.dylib', 'slicing': build / 'slicing/liborca_mobile_slicing_sdk_c.dylib'}.items()}
+    # Cached upstream paths must not redirect generated files into verified
+    # extractions. Recheck after configure/build before issuing source evidence.
+    for name, url, digest in pins():
+        pinned = dependency(cache, name, url, digest, args.archive_cache)
+        build_input(cache, name, pinned)
+    if run('git', '-C', ROOT, 'rev-parse', 'HEAD') != commit or (not dirty and run('git', '-C', ROOT, 'status', '--porcelain', '--untracked-files=normal')):
+        raise ValueError('Source identity changed during the build')
     evidence = dict(releaseVersion='1.0.1', sourceCommit=commit, sourceTree=tree, developmentOnly=dirty,
         externalInputLockSha256=sha(ROOT / 'cmake/sdk-external-inputs.lock.json'), products=products,
         dependencies=[{k: row[k] for k in ('name', 'url', 'sha256')} for row in rows])
