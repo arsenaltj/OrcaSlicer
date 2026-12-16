@@ -118,6 +118,25 @@ def dependency(cache, name, url, digest, archive_dirs):
     return directory
 
 
+def build_input(cache, name, pinned):
+    # Upstream zlib renames zconf.h and OpenCV creates a cache sentinel during
+    # configure. Keep the verified extraction immutable and isolate these exact
+    # side effects in the CMake input copy; reject every other change on reuse.
+    target = cache / 'ios-cmake-inputs' / pinned.name
+    expected = inventory(pinned)
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(pinned, target)
+    actual = inventory(target)
+    if name == 'zlib' and 'zconf.h' not in actual and actual.get('zconf.h.included') == expected.get('zconf.h'):
+        actual['zconf.h'] = actual.pop('zconf.h.included')
+    if name == 'opencv' and actual.get('.cache/.gitignore') == hashlib.sha256(b'*\n').hexdigest():
+        actual.pop('.cache/.gitignore')
+    if actual != expected:
+        raise ValueError('CMake dependency inputs were modified: ' + name)
+    return target
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cache', required=True, type=Path)
@@ -144,7 +163,8 @@ def main():
     external = run(*resolve).splitlines()[-1]
     rows = []
     for name, url, digest in pins():
-        source = dependency(cache, name, url, digest, args.archive_cache)
+        pinned = dependency(cache, name, url, digest, args.archive_cache)
+        source = build_input(cache, name, pinned)
         rows.append(dict(name=name, url=url, sha256=digest.lower(), source=str(source)))
     (cache / 'ios-dependencies.json').write_text(json.dumps(rows, indent=2) + '\n')
     sources = {row['name']: Path(row['source']) for row in rows}
