@@ -4,7 +4,7 @@ project(orca_mobile_slicing LANGUAGES C CXX)
 option(ORCA_SDK_HOST "Build standalone host SDK Core without the desktop GUI" OFF)
 option(ORCA_SDK_ACCEPTANCE_BUILD "SDK-only moderate optimization for local compilation acceptance" OFF)
 option(ORCA_SDK_PRECOMPILED_HEADERS "Reuse stable SDK Core C++ headers during standalone builds" OFF)
-if(NOT ORCA_SDK_HOST AND (NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a"))
+if(NOT IOS AND NOT ORCA_SDK_HOST AND (NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a"))
     message(FATAL_ERROR "This entry is for Android arm64-v8a; use the pinned NDK toolchain and -DANDROID_ABI=arm64-v8a")
 endif()
 set(CMAKE_CXX_STANDARD 17)
@@ -164,10 +164,18 @@ FetchContent_MakeAvailable(libnoise)
 set(PNG_SHARED OFF CACHE BOOL "" FORCE)
 set(PNG_STATIC ON CACHE BOOL "" FORCE)
 set(PNG_TESTS OFF CACHE BOOL "" FORCE)
+if(IOS)
+ set(PNG_FRAMEWORK OFF CACHE BOOL "Build a static iOS codec" FORCE)
+endif()
 set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zlib URL https://github.com/madler/zlib/archive/refs/tags/v1.2.13.zip
  URL_HASH SHA256=c2856951bbf30e30861ace3765595d86ba13f2cf01279d901f6c62258c57f4ff)
 FetchContent_MakeAvailable(zlib)
+if(IOS)
+ # zlib 1.2.13 mistakes modern TargetConditionals for classic MacOS and
+ # replaces fdopen with NULL. iOS has real POSIX fdopen; keep it unchanged.
+ target_compile_definitions(zlibstatic PRIVATE fdopen=fdopen)
+endif()
 if(NOT TARGET ZLIB::ZLIB)
  add_library(ZLIB::ZLIB INTERFACE IMPORTED GLOBAL)
  set_target_properties(ZLIB::ZLIB PROPERTIES INTERFACE_LINK_LIBRARIES "$<BUILD_INTERFACE:zlibstatic>")
@@ -210,6 +218,15 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
  else()
   set(_orca_jpeg_archive "${jpeg_BINARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}jpeg${CMAKE_STATIC_LIBRARY_SUFFIX}")
  endif()
+ set(_orca_jpeg_platform_args "")
+ if(IOS)
+  list(APPEND _orca_jpeg_platform_args
+   "-DCMAKE_SYSTEM_NAME=iOS"
+   "-DCMAKE_SYSTEM_PROCESSOR=arm64"
+   "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}"
+   "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+   "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+ endif()
  ExternalProject_Add(orca_mobile_jpeg_external
   SOURCE_DIR "${jpeg_SOURCE_DIR}"
   BINARY_DIR "${jpeg_BINARY_DIR}"
@@ -220,6 +237,7 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
   CMAKE_ARGS
    "-DCMAKE_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
    "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}"
+   ${_orca_jpeg_platform_args}
    "-DANDROID_ABI=${ANDROID_ABI}"
    "-DANDROID_PLATFORM=${ANDROID_PLATFORM}"
    "-DANDROID_STL=${ANDROID_STL}"
@@ -270,7 +288,7 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
  # OpenCV exports its static targets even when this SDK does not install them.
  # Give that export graph the actual archives from the pinned parent targets;
  # linking target names here makes OpenCV's export depend on foreign sets.
- if(ANDROID)
+ if(ANDROID OR IOS)
   function(_orca_mobile_pinned_archive target expected_name fallback_dir output)
    get_target_property(_name ${target} OUTPUT_NAME)
    if(NOT "${_name}" STREQUAL "${expected_name}")
@@ -306,7 +324,7 @@ if(ORCA_MOBILE_TEXTURE_IMPORT)
   message(FATAL_ERROR "Pinned OpenCV imgcodecs target is unavailable")
  endif()
  add_dependencies(opencv_imgcodecs orca_mobile_jpeg_external)
- if(ANDROID)
+ if(ANDROID OR IOS)
   add_dependencies(opencv_core zlibstatic)
   add_dependencies(opencv_imgcodecs png_static zlibstatic)
  endif()
@@ -349,7 +367,7 @@ set(ORCA_MOBILE_EXPAT_SOURCE "${ORCA_DEPS_SOURCE}/expat" CACHE PATH "Pinned Expa
 if(NOT EXISTS "${ORCA_MOBILE_EXPAT_SOURCE}/CMakeLists.txt")
  message(FATAL_ERROR "Supply explicit pinned ORCA_MOBILE_EXPAT_SOURCE; this checkout no longer vendors Expat")
 endif()
-if(ANDROID)
+if(ANDROID OR IOS)
  # Match the desktop parser pin and entity-amplification guard configuration.
  set(_orca_expat_header "${ORCA_MOBILE_EXPAT_SOURCE}/lib/expat.h")
  if(NOT EXISTS "${_orca_expat_header}")
@@ -621,6 +639,8 @@ if(EXISTS "${ORCA_SOURCE_ROOT}/src/orca_mobile_slicing_sdk/c_api.cpp" AND EXISTS
      target_compile_definitions(orca_mobile_slicing_sdk PRIVATE _USE_MATH_DEFINES __TBB_NO_IMPLICIT_LINKAGE=1 __TBBMALLOC_NO_IMPLICIT_LINKAGE=1)
      target_compile_options(orca_mobile_slicing_sdk PRIVATE /utf-8 /bigobj /Zc:lambda)
      target_link_options(orca_mobile_slicing_sdk PRIVATE /OPT:REF)
+    elseif(APPLE)
+     target_link_options(orca_mobile_slicing_sdk PRIVATE -Wl,-dead_strip)
     else()
      target_link_options(orca_mobile_slicing_sdk PRIVATE -Wl,--gc-sections)
     endif()

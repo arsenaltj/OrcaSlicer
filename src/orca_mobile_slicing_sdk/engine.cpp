@@ -35,6 +35,9 @@
 #include <array>
 #include <cmath>
 #include <map>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#endif
 #if defined(__linux__) || defined(__ANDROID__)
 #include <unistd.h>
 #endif
@@ -76,6 +79,13 @@ class Budget {
 #if defined(__linux__) || defined(__ANDROID__)
         std::ifstream status("/proc/self/status");
         return detail::resident_bytes_from_status(status);
+#elif defined(__APPLE__)
+        mach_task_basic_info_data_t info{};
+        mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+        if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO,
+                      reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS)
+            return std::nullopt;
+        return static_cast<uint64_t>(info.resident_size);
 #else
         return 0;
 #endif
