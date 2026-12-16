@@ -1,3 +1,37 @@
+<a id="ios-sdk101-20261216"></a>
+
+# IOS-SDK101｜iOS SDK 1.0.1 与应用接入
+
+用户于 2026-12-16 明确授权实施，承接此前只分析范围：iOS 至少达到 Android SDK 1.0.1
+的模型与切片能力，完善正式构建、打包后替换、真实加载字节身份检查、参数写入及材料计划。
+原 Android 制品、批准及默认构建选项不变。应用的授权、任务恢复与页面适配由移动应用继续负责。
+
+负责会话：当前 iOS SDK 会话；两个仓库分支均为 `codex/ios-sdk-101-20261216`。
+隔离工作树位于本机 `.codex/worktrees/ios-sdk101-20261216/{OrcaSlicer,orca-mobile}`。
+来源基线：源码 `1c0a7b31e6552d19e592569186a29e2a2cc1105a`；移动端
+`5d1b02f9bed66eea94f6563f4d1be22a1fd81540`，已通过远端 main API 核对。
+原工作区已有的 20 个源码文件和 12 个移动端文件已在仓外备份并保留。
+
+状态：正式 `ios-sdk` 入口已启用完整 Model/Slicing profile，两个库的 arm64
+模拟器与真机编译通过。模拟器公开 Model C ABI 严格检查 39 项通过；新源码身份的
+重构建、修复及切片材料计划实测、精确分发清单、应用桥接与批准仍在进行。
+编译证据在仓外 `/Users/feitiandasheng/.codex/backups/ios-sdk101-20261216/`。
+Android Model 旧发行源码 `eead19a4` 暂无法取得，不能声称其与当前 Model 源码完全相同。
+
+范围：`ios-sdk` 构建入口，SDK 的 Apple 便携适配和现有提取器精确 hash；移动端
+打包器、框架与 Pod 版本、Swift 加载器和工程任务状态、Flutter 材料计划与参数消费者。
+SDK 源码不接管 GUI/供应商状态，不增加日志系统。依赖下载、raw、生成树、缓存和日志不入交付。
+
+验收：真机与模拟器构建；模型导入/严格检查/修复/编辑/颜色/纹理；3MF 与 GLB
+材料映射；参数写入；切片/导出/取消/重试/过期/恢复；iPhone、iPhone Duo、iPad
+横竖屏完整流程。真机运行和实物打印未测时必须保留待验，不用 Android 或模拟器记录代替。
+仅提交本任务，默认草稿 PR，源码 PR 指向 `codex/team/integration`，移动 PR 指向 main；不合并。
+
+下一步：绑定最终源码 commit/tree 重构建，打包候选后集成，完成公开接口及应用验证，
+按新 iOS runtime 身份独立审查/QA。维护文档入口为 [iOS 构建说明](../../ios-sdk/README.md)。
+
+---
+
 <a id="external-3mf-six-head-filaments-20261214"></a>
 
 # 外部 3MF 同步 Honor Forge 六头耗材草稿

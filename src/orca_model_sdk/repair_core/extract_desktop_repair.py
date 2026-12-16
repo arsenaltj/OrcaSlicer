@@ -81,7 +81,8 @@ namespace Slic3r { namespace MeshBoolean {
 """, solid_parts, "\n} }\n")
 def local_sections(filename, expected_sha, definitions):
     data = source.with_name(filename).read_text(encoding="utf-8").replace("\r\n", "\n")
-    if hashlib.sha256(data.encode()).hexdigest() != expected_sha:
+    approved = (expected_sha,) if isinstance(expected_sha, str) else expected_sha
+    if hashlib.sha256(data.encode()).hexdigest() not in approved:
         raise SystemExit("Desktop " + filename + " changed; review selected definitions")
     result = []
     for name, begin, end in definitions:
@@ -89,7 +90,11 @@ def local_sections(filename, expected_sha, definitions):
             raise SystemExit("Ambiguous geometry-only source anchor: " + name)
         result.append((name, data[data.index(begin):data.index(end)]))
     return result
-triangle_parts = local_sections("TriangleMesh.cpp", "ff43d4bce733056ab3c99c3b55514ee27e9b65ca6fd7ca058aa56f4cf3a2af61", [
+# The newer source changes only STL import outside these ten sections. All ten
+# extracted definitions were compared byte-for-byte with the original source.
+triangle_parts = local_sections("TriangleMesh.cpp", (
+    "ff43d4bce733056ab3c99c3b55514ee27e9b65ca6fd7ca058aa56f4cf3a2af61",
+    "b68fe3342bf238e6e7da7404e183b5e498947975d0e945b685ca03763fd7d557"), [
     ('stats_and_its_constructors', 'static void update_bounding_box', '// #define SLIC3R_TRACE_REPAIR'),
     ('volume', 'float TriangleMesh::volume()', 'void TriangleMesh::WriteOBJFile'),
     ('flip', 'void TriangleMesh::flip_triangles()', 'void TriangleMesh::align_to_origin()'),

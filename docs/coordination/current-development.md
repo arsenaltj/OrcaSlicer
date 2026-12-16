@@ -1,3 +1,19 @@
+# iOS SDK 1.0.1
+
+**焦点**　当前用户已授权 Model/Slicing iOS SDK 1.0.1 构建、替换与应用接入；Android 保持原制品。
+[主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#ios-sdk101-20261216)
+
+**本轮**　两个库的 arm64 真机及模拟器构建通过，模拟器 Model 严格检查 39 项通过。
+两个独立工作树使用 `codex/ios-sdk-101-20261216`，原工作区已有修改保留。
+
+**未结**　最终源码身份重构建、打包、应用桥接与验收、独立批准及草稿 PR；真机运行未验。
+
+**下一步**　完成精确候选制品和桥接回归，不直接合并。
+
+**计划变更**　新增 IOS-SDK101，记录从分析到实施的明确授权，其余任务保留原状态。
+
+---
+
 # 外部 3MF 六头耗材草稿
 
 **焦点**　工作台外部 3MF 原色与材料同步、六头叠色及原生槽位交接。 [主计划](../../Docs/plans/2026-09-25-product-convergence-and-lightweight-plan.md#external-3mf-six-head-filaments-20261214)

@@ -6,7 +6,10 @@ import sys
 source=pathlib.Path(sys.argv[1]);target=pathlib.Path(sys.argv[2])
 text=source.read_text(encoding='utf-8')
 expected={'6c097b3f98ea98f9ac6dc4737f55730a6d9f92eeac22400c0ef26326bd07d891',
-          '3b5bb9de4e70908cb30710784fdd8900b6adc50cc5c5f4bc5a322e90535feb55'}
+          '3b5bb9de4e70908cb30710784fdd8900b6adc50cc5c5f4bc5a322e90535feb55',
+          # The exact Git LF form of the reviewed CRLF source above. Both
+          # extracted algorithm digests below remain mandatory and unchanged.
+          '9adf158ee49c0d46306f55accf777b87781b4371d383f87770f72d43b5ac2b48'}
 if hashlib.sha256(source.read_bytes()).hexdigest() not in expected:
     raise SystemExit('MeshBoolean source changed; re-review parameterization extraction anchors')
 def section(start,end):

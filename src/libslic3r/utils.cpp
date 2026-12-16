@@ -94,7 +94,12 @@
 	#endif
 	#ifdef __APPLE__
 		#include <mach/mach.h>
-		#include <libproc.h>
+		#include <TargetConditionals.h>
+        #if TARGET_OS_OSX
+        #include <libproc.h>
+        #else
+        #include <mach-o/dyld.h>
+        #endif
 	#endif
 	#ifdef __linux__
 		#include <sys/stat.h>
@@ -1784,10 +1789,17 @@ std::string get_process_name(int pid)
 		p = q;
 	return decode_path(p);
 #elif defined __APPLE__
+	#if TARGET_OS_OSX
 	char pathbuf[PROC_PIDPATHINFO_MAXSIZE] = { 0 };
 	if (pid == 0) pid = ::getpid();
 	int ret = proc_pidpath(pid, pathbuf, sizeof(pathbuf));
 	if (ret <= 0) return {};
+	#else
+    if (pid != 0 && pid != ::getpid()) return {};
+    char pathbuf[PATH_MAX] = { 0 };
+    uint32_t length = sizeof(pathbuf);
+    if (_NSGetExecutablePath(pathbuf, &length) != 0) return {};
+	#endif
 	char* p = pathbuf;
 	while (auto q = strchr(p + 1, '/')) p = q;
 	return p;

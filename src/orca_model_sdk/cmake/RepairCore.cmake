@@ -13,19 +13,22 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 set(repair_generated "${CMAKE_CURRENT_BINARY_DIR}/generated/MeshBooleanRepair.cpp")
 execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_LIST_DIR}/../repair_core/extract_desktop_repair.py"
  "${CMAKE_CURRENT_LIST_DIR}/../../libslic3r/MeshBoolean.cpp" "${repair_generated}" COMMAND_ERROR_IS_FATAL ANY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
- "${CMAKE_CURRENT_LIST_DIR}/../../libslic3r/MeshBoolean.cpp"
- "${CMAKE_CURRENT_LIST_DIR}/../../libslic3r/TriangleMesh.cpp"
- "${CMAKE_CURRENT_LIST_DIR}/../../libslic3r/BoundingBox.cpp"
- "${CMAKE_CURRENT_LIST_DIR}/../../libslic3r/MeshRepair.cpp"
- "${CMAKE_CURRENT_LIST_DIR}/../repair_core/extract_desktop_repair.py")
+foreach(_repair_input IN ITEMS ../../libslic3r/MeshBoolean.cpp ../../libslic3r/TriangleMesh.cpp
+        ../../libslic3r/BoundingBox.cpp ../../libslic3r/MeshRepair.cpp ../repair_core/extract_desktop_repair.py)
+ get_filename_component(_repair_input_absolute "${CMAKE_CURRENT_LIST_DIR}/${_repair_input}" ABSOLUTE)
+ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_repair_input_absolute}")
+endforeach()
 file(GLOB repair_boost_headers LIST_DIRECTORIES true "${ORCA_MODEL_DEPENDENCY_ROOT}/boost-src/libs/*/include" "${ORCA_MODEL_DEPENDENCY_ROOT}/boost-src/libs/numeric/*/include")
 if(NOT TARGET Eigen3::Eigen)
  add_library(orca_repair_eigen INTERFACE)
  target_include_directories(orca_repair_eigen INTERFACE "${ORCA_MODEL_DEPENDENCY_ROOT}/eigen-src")
  add_library(Eigen3::Eigen ALIAS orca_repair_eigen)
 endif()
-set(BUILD_SHARED_LIBS ON)
+if(IOS)
+ set(BUILD_SHARED_LIBS OFF)
+else()
+ set(BUILD_SHARED_LIBS ON)
+endif()
 set(TBB_TEST OFF CACHE BOOL "" FORCE)
 set(TBB_EXAMPLES OFF CACHE BOOL "" FORCE)
 # Old oneTBB's non-strict Clang helper removes the -Werror substring and
@@ -40,7 +43,7 @@ set(TBBMALLOC_BUILD OFF CACHE BOOL "" FORCE)
 set(TBB_DISABLE_HWLOC_AUTOMATIC_SEARCH ON CACHE BOOL "" FORCE)
 if(ANDROID)
  include("${CMAKE_CURRENT_LIST_DIR}/ApprovedAndroidTbb.cmake")
-else()
+elseif(NOT TARGET TBB::tbb)
  add_subdirectory("${ORCA_MODEL_DEPENDENCY_ROOT}/tbb-src" "repair-deps/tbb")
 endif()
 
@@ -90,6 +93,8 @@ add_executable(orca_repair_core_consumer "${CMAKE_CURRENT_LIST_DIR}/../tests/rep
 target_link_libraries(orca_repair_core_consumer PRIVATE orca_model_repair_core)
 if(MSVC)
  target_link_options(orca_repair_core_consumer PRIVATE /OPT:REF)
+elseif(APPLE)
+ target_link_options(orca_repair_core_consumer PRIVATE -Wl,-dead_strip)
 else()
  target_link_options(orca_repair_core_consumer PRIVATE -Wl,--gc-sections)
 endif()
