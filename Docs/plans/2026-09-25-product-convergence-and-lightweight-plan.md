@@ -9,18 +9,26 @@
 负责会话：当前 iOS SDK 会话；两个仓库分支均为 `codex/ios-sdk-101-20261216`。
 隔离工作树位于本机 `.codex/worktrees/ios-sdk101-20261216/{OrcaSlicer,orca-mobile}`。
 来源基线：源码 `1c0a7b31e6552d19e592569186a29e2a2cc1105a`；移动端
-`5d1b02f9bed66eea94f6563f4d1be22a1fd81540`，已通过远端 main API 核对。
+`5d1b02f9bed66eea94f6563f4d1be22a1fd81540`；已通过 API 精确导入并合入 main
+`b1d66a8e1cfe83a8d44bd4e212b6c1991f7cb969`，保留新增耗材库功能，merge `eb7cb564`。
 原工作区已有的 20 个源码文件和 12 个移动端文件已在仓外备份并保留。
 
-状态：正式 `ios-sdk` 入口已启用完整 Model/Slicing profile；两个库 arm64 真机与
-模拟器编译通过，正式 Python 入口也已从固定依赖重新完成双平台构建。首次严格解包
-遇到 NLopt 文档图片的内部链接，现安全物化为普通文件并继续拒绝越界及未知成员。
-模拟器 Model 严格检查 39 项、修复 30 项通过；移动端新框架的原有 12 项 iOS
-回归通过，新增真实加载身份/篡改拒绝、3MF 材料计划 v1/v2 切片、参数事务/恢复/
-只读检查/本地方案 3 项集成测试通过。全部以实际受测身份为准，后续最终构建身份须单独记录。
-精确分发清单、真机应用构建、设备布局与独立 review/QA 仍在进行，不宣称生产资格。
+状态：正式 `ios-sdk` 入口启用完整 Model/Slicing profile，来源
+`6688671389a5301a185fc9455f4dac7fd6eec65f` / tree `4d4a4c830bc05640860b49d271f85202e151a1b0`；
+arm64 真机/模拟器正式构建与重复构建通过，四 raw SHA 全部一致，构建后重新核对 pins 与 clean 来源。
+NLopt 内部链接安全物化；上游 configure 可写副本与 OpenCV 下载缓存均在仓外。
+移动端已替换 1.0.1 候选，精确清单与真实 Mach-O 校验通过，只有 Debug 允许未批准候选，
+Release/Profile 拒绝；独立批准不复用 Android。Generic iOS 无签名 Debug 测试构建通过。
+最终身份的 Model 严格检查 39、修复 30、状态/制造色回归通过；应用原 12 项及新增真实身份/
+3MF v1/v2/参数事务恢复/只读检查/本地方案 3 项通过，Duo/iPad 各 3 项 SDK 测试通过；Flutter 30 项通过。
+iPhone/iPad 真实页面入口竖屏及左右横屏测试通过；Duo 横屏窗口尺寸断言失败，未放宽断言，原因待验。
+实物 iPad 独立测试应用签名失败（账号/App Groups provisioning/team），未覆盖原设备应用。
+完整有模型 GUI、实物打印、独立 iOS runtime review/QA 尚未完成，不宣称生产资格。
 编译/测试证据在仓外 `/Users/feitiandasheng/.codex/backups/ios-sdk101-20261216/`。
 Android Model 旧发行源码 `eead19a4` 暂无法取得，不能声称其与当前 Model 源码完全相同。
+原工作区后续审计有三文件与初始备份不同，归属待核实，本任务未覆盖它们。
+Android 原 Device lock LF/CRLF 摘要不一致使总交付/安装器检查失败；Source 原 root CMake
+差异 +214/-33 超 +210 架构预算；均保留为既有问题，不更改原批准/锁或降低门槛。
 
 范围：`ios-sdk` 构建入口，SDK 的 Apple 便携适配和现有提取器精确 hash；移动端
 打包器、框架与 Pod 版本、Swift 加载器和工程任务状态、Flutter 材料计划与参数消费者。
@@ -31,8 +39,10 @@ SDK 源码不接管 GUI/供应商状态，不增加日志系统。依赖下载�
 横竖屏完整流程。真机运行和实物打印未测时必须保留待验，不用 Android 或模拟器记录代替。
 仅提交本任务，默认草稿 PR，源码 PR 指向 `codex/team/integration`，移动 PR 指向 main；不合并。
 
-下一步：绑定最终源码 commit/tree 重构建，打包候选后集成，完成公开接口及应用验证，
-按新 iOS runtime 身份独立审查/QA。维护文档入口为 [iOS 构建说明](../../ios-sdk/README.md)。
+下一步：分别提交源码及移动端草稿 PR，固定版本后独立只读审查，意见交开发者逐项决定。
+后续补齐真机签名、Duo 横屏归因及完整 GUI/打印验收，再按新 runtime 身份独立批准。
+维护文档入口为 [iOS 构建说明](../../ios-sdk/README.md)，移动端 `ios/OrcaMobileSDK/validation-1.0.1.md`
+保存精确受测身份、结果、失败及回退边界。
 
 ---
 
